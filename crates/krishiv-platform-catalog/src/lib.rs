@@ -5,6 +5,7 @@
 //! of without keys ([`iceberg`]) and the storage location rules and paths of managed storage; the tables.1 are the
 //! store's migration `catalog_store`. The sample data's tables and their first snapshot are [`samples`].
 
+pub mod api;
 pub mod fold_version;
 pub mod iceberg;
 pub mod location;
