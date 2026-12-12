@@ -54,6 +54,7 @@ krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
 krishiv-platform-compute-docker = 3
+krishiv-platform-compute-kubernetes = 3
 platformd = 4
 # A program of its own (router.md section 8); never Postgres, never a key (walls below).
 krishiv-router = 4
