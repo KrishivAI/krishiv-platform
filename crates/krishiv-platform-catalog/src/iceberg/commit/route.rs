@@ -35,7 +35,7 @@ use uuid::Uuid;
 use crate::iceberg::address::namespace_from_path;
 use crate::iceberg::cap::Cap;
 use crate::iceberg::commit::admission::admit;
-use crate::iceberg::commit::check::{Files, MAX_FILE, ReadError, check};
+use crate::iceberg::commit::check::{Files, MAX_COMMIT_READ, MAX_FILE, ReadError, check};
 use crate::iceberg::commit::create;
 use crate::iceberg::commit::hooks::{self, HookInput, TableFacts, Writer};
 use crate::iceberg::commit::location::TableLocation;
@@ -73,6 +73,9 @@ pub struct CommitLimits {
     pub write_within: Duration,
     /// The new metadata file's size in bytes ([`MAX_METADATA`]).
     pub max_metadata: usize,
+    /// The bytes of manifest lists and manifests step 5 reads for one commit ([`MAX_COMMIT_READ`]). A commit that
+    /// rewrites every manifest of a table cannot be split, so an install with a larger table raises it.
+    pub max_read: u64,
     /// The turns of steps 3 to 5 ([`CHECKS_AT_ONCE`]), shared by every commit of the state.
     pub checks: Arc<tokio::sync::Semaphore>,
 }
@@ -83,6 +86,7 @@ impl Default for CommitLimits {
             check_within: CHECK_WITHIN,
             write_within: WRITE_WITHIN,
             max_metadata: MAX_METADATA,
+            max_read: MAX_COMMIT_READ,
             checks: Arc::new(tokio::sync::Semaphore::new(CHECKS_AT_ONCE)),
         }
     }
@@ -274,7 +278,7 @@ pub(crate) async fn run(
             Some(base) => with_log(&start, new, base),
             None => create::finish(new)?,
         };
-        let bytes = check(&*files, &location, old.as_ref(), &new).await?;
+        let bytes = check(&*files, &location, old.as_ref(), &new, limits.max_read).await?;
         Ok((start, Some((new, bytes, now_ms))))
     };
     let (old, changed) = tokio::time::timeout(limits.check_within, read)

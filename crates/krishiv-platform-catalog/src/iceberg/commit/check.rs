@@ -103,21 +103,12 @@ impl From<ManifestError> for Entry {
 
 /// Checks every path `new` brings against `location` and returns the bytes the commit changes, the new metadata file
 /// itself left out (the caller writes it and knows its size). `old` is the stored metadata, `None` for a create or a
-/// register: then every snapshot is new.
+/// register: then every snapshot is new. `limit` bounds the bytes of all lists and manifests it reads
+/// ([`MAX_COMMIT_READ`] by default).
 ///
 /// # Errors
 /// [`CheckError`], the first one met.
 pub async fn check(
-    files: &dyn Files,
-    location: &TableLocation,
-    old: Option<&TableMetadata>,
-    new: &TableMetadata,
-) -> Result<CommitBytes, CheckError> {
-    check_within(files, location, old, new, MAX_COMMIT_READ).await
-}
-
-/// [`check`] with the bound on the commit's reads.
-async fn check_within(
     files: &dyn Files,
     location: &TableLocation,
     old: Option<&TableMetadata>,
@@ -483,7 +474,7 @@ mod tests {
         new: &TableMetadata,
     ) -> Result<CommitBytes, CheckError> {
         let location = TableLocation::parse("s3://b/t").expect("location");
-        check(files, &location, old, new).await
+        check(files, &location, old, new, MAX_COMMIT_READ).await
     }
 
     fn outside(path: &str) -> CheckError {
@@ -738,19 +729,19 @@ mod tests {
         let location = TableLocation::parse("s3://b/t").expect("location");
         // The parent's list counts; `m1`, which it holds, is not read and does not.
         let all = l1 + l2 + m2 + m3;
-        let within = check_within(&files, &location, Some(&old), &new, all).await;
+        let within = check(&files, &location, Some(&old), &new, all).await;
         assert_eq!(within.expect("exactly the bound").added, l2 + m2 + m3 + 2);
 
         // Every file is far under the bound of one file; only their sum is over.
         for limit in [all - 1, l1 + l2 + m2, l1 + l2, l1, 0] {
             assert_eq!(
-                check_within(&files, &location, Some(&old), &new, limit).await,
+                check(&files, &location, Some(&old), &new, limit).await,
                 Err(CheckError::TooMuch { limit })
             );
         }
         // A refusal stops the reads: `m3` is not asked for once `m2` is over.
         files.reads();
-        let over = check_within(&files, &location, Some(&old), &new, l1 + l2 + m2 - 1).await;
+        let over = check(&files, &location, Some(&old), &new, l1 + l2 + m2 - 1).await;
         assert!(over.is_err());
         assert_eq!(files.reads(), ["l1", "l2", "m2"]);
     }

@@ -122,7 +122,7 @@ impl Recheck for Memory {
 }
 
 impl Files for Memory {
-    fn read<'a>(&'a self, path: &'a str, _: u64) -> ReadFuture<'a> {
+    fn read<'a>(&'a self, path: &'a str, max: u64) -> ReadFuture<'a> {
         Box::pin(async move {
             if let Some(error) = &self.read_error {
                 return Err(error.clone());
@@ -134,7 +134,12 @@ impl Files for Memory {
                 .files
                 .lock()
                 .map_err(|e| ReadError::Store(e.to_string()))?;
-            files.get(path).cloned().ok_or(ReadError::Missing)
+            let file = files.get(path).cloned().ok_or(ReadError::Missing)?;
+            if u64::try_from(file.len()).is_ok_and(|len| len <= max) {
+                Ok(file)
+            } else {
+                Err(ReadError::TooLarge)
+            }
         })
     }
 }
@@ -974,6 +979,56 @@ async fn a_namespace_lives_through_the_routes() -> TestResult {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (status, _) = call(&app, Method::GET, &format!("{base}/sales"), None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// `catalog.md` section 3.3: the `409` of a taken name, or of a schema that is not empty, goes only to a caller with
+/// the right to create or drop there. One without it gets the `403` a free name gets, word for word.
+#[tokio::test]
+async fn a_taken_name_is_told_only_to_a_caller_with_the_right() -> TestResult {
+    let w = Ws::new().await?;
+    let app = w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    for ns in ["taken", "other"] {
+        call(&app, Method::POST, &base, Some(json!({"namespace": [ns]}))).await?;
+    }
+    w.table("taken", "orders").await?;
+    w.table("other", "mine").await?;
+    let rename = format!("/iceberg/v1/{}/tables/rename", w.prefix());
+    let named = |name: &str| {
+        [
+            (base.clone(), json!({"namespace": [name]})),
+            (
+                format!("{base}/taken/tables"),
+                json!({"name": name, "schema": {"type": "struct", "schema-id": 0, "fields": []}}),
+            ),
+            (
+                rename.clone(),
+                json!({"source": {"namespace": ["other"], "name": "mine"},
+                       "destination": {"namespace": ["taken"], "name": name}}),
+            ),
+        ]
+    };
+    for verbs in [vec![], vec![Verb::Manage]] {
+        let without = w.app(Fixed {
+            verbs,
+            ..Fixed::default()
+        });
+        for taken in ["taken", "orders"] {
+            for ((uri, used), (_, free)) in named(taken).into_iter().zip(named("free")) {
+                let (status, used) = call(&without, Method::POST, &uri, Some(used)).await?;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {used}");
+                let (_, free) = call(&without, Method::POST, &uri, Some(free)).await?;
+                assert_eq!(shape(&used, taken), shape(&free, "free"), "{uri}");
+            }
+        }
+    }
+    let without = w.app(Fixed::default());
+    let (status, body) = call(&without, Method::DELETE, &format!("{base}/taken"), None).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     Ok(())
 }
 
@@ -2255,6 +2310,45 @@ async fn a_commit_sent_with_a_revoked_token_is_refused() -> TestResult {
     );
     assert_eq!(t.rows().await?.0, pointer);
     Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_whose_manifests_are_above_the_read_bound_is_refused() -> TestResult {
+    let mut t = Table::new().await?;
+    let list = format!("{}/metadata/snap-1.avro", t.location);
+    t.memory
+        .files
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(list.clone(), b"list".to_vec());
+    let now = i64::try_from(std::time::UNIX_EPOCH.elapsed()?.as_millis())?;
+    let body = json!({"requirements": [], "updates": [{"action": "add-snapshot", "snapshot": {
+        "snapshot-id": 1, "sequence-number": 1, "timestamp-ms": now, "manifest-list": list,
+        "schema-id": 0, "summary": {"operation": "append"}}}]});
+    let message = async |t: &Table| -> Result<String, Box<dyn Error>> {
+        let gate = Fixed {
+            verbs: all_verbs(),
+            ..Fixed::default()
+        };
+        let (status, body, _) = t.commit(gate, body.clone()).await?;
+        assert_eq!(
+            (status, kind(&body)),
+            (StatusCode::BAD_REQUEST, "BadRequestException"),
+            "{body}"
+        );
+        Ok(body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned())
+    };
+    // The four bytes fit: the list is read, and is no Avro file.
+    t.limits.max_read = 4;
+    let read = message(&t).await?;
+    assert!(!read.contains("in total"), "{read}");
+    t.limits.max_read = 3;
+    let refused = message(&t).await?;
+    assert!(refused.contains("over 3 bytes in total"), "{refused}");
+    t.unchanged(&[]).await
 }
 
 #[tokio::test]

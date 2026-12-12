@@ -10,6 +10,8 @@
 //! **Not here yet:** registering in an external catalog, where every snapshot of the registered metadata passes
 //! step 5's check, manifests included, before the row is written. It needs external tables (a location inside
 //! an external location), which nothing creates yet; until then such a catalog answers `501`.
+//! A history cannot be registered in parts, so that check needs its own read bound and message, not a commit's
+//! (`CommitLimits::max_read`, "commit fewer snapshots or files at a time").
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
