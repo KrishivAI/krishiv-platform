@@ -41,6 +41,28 @@ mod tests {
     use krishiv_platform_api::{RouteTable, frame_entries};
 
     use super::entries;
+    use super::routes::{DROPPED_KINDS, KINDS, LOOKUP_KINDS};
+    use super::wire::SecurableKind;
+    use crate::trash::HARD_KINDS;
+
+    /// Each list of kinds a query takes is the wire enum's, less what its route never answers.
+    #[test]
+    fn the_kind_lists_are_the_enum() -> Result<(), serde_json::Error> {
+        for kind in LOOKUP_KINDS {
+            let read: SecurableKind = serde_json::from_value((*kind).into())?;
+            assert_eq!(serde_json::to_value(read)?, *kind);
+        }
+        let objects: Vec<&str> = LOOKUP_KINDS[2..].to_vec();
+        assert_eq!(LOOKUP_KINDS[..2], ["catalog", "schema"]);
+        assert_eq!(KINDS, objects);
+        let soft: Vec<&str> = LOOKUP_KINDS
+            .iter()
+            .copied()
+            .filter(|k| !HARD_KINDS.contains(k))
+            .collect();
+        assert_eq!(DROPPED_KINDS, soft);
+        Ok(())
+    }
 
     #[test]
     fn the_entries_make_a_route_table_with_the_frame() -> Result<(), String> {

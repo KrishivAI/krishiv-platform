@@ -13,17 +13,28 @@ fn not_built(what: &str) -> Outcome {
     Err(format!("C1 not built yet: {what}").into())
 }
 
-/// Step 1: `DROP TABLE` (SQL, Iceberg REST `dropTable`) and `DROP SCHEMA ... CASCADE` are soft: the rows stay with
-/// one `deleted_at` and `deleted_by` for the tree, the names are free at once, the files are untouched.
-#[test]
-#[ignore = "C1 draft: deleted_by on the drops not built"]
-fn j17_1_drop_table_and_schema_soft() -> Outcome {
-    not_built("Trash::drop_* stamping deleted_by; the Iceberg drops passing the caller")
+/// An ignored test of a step that is not built, with its reason.
+macro_rules! step {
+    ($(#[$doc:meta])* $name:ident, $what:literal) => {
+        $(#[$doc])*
+        #[test]
+        #[ignore = $what]
+        fn $name() -> Outcome {
+            not_built($what)
+        }
+    };
 }
 
+step!(
+    /// Step 1: `DROP TABLE` (SQL, Iceberg REST `dropTable`) and `DROP SCHEMA ... CASCADE` are soft: the rows stay
+    /// with one `deleted_at` and `deleted_by` for the tree, the names are free at once, the files are untouched.
+    j17_1_drop_table_and_schema_soft,
+    "C1 draft: deleted_by on the drops, the Iceberg drops passing the caller"
+);
+
 /// Step 2: `GET /dropped` lists the schema (with `children`) and the table dropped alone, newest first, with
-/// `dropped_by`, `purge_after` and `grants`; `?within=<schema>` lists the schema's tree; another member who is
-/// neither owner nor admin sees neither (hidden means absent).
+/// `dropped_by`, `purge_after` and `grants`; a member who is none of owner, admin and dropper sees neither, and gets
+/// the same `404` on `:undrop` and `:purge` as for an id that does not exist.
 #[test]
 #[ignore = "C1 draft: GET /dropped not built"]
 fn j17_2_recently_deleted_lists_them() -> Outcome {
@@ -33,9 +44,19 @@ fn j17_2_recently_deleted_lists_them() -> Outcome {
     not_built("the dropped list over catalogs, schemas and objects")
 }
 
-/// Step 3: `POST /schemas/{sch}:undrop` brings the tree back with its grants as they were (same ids, so the same
-/// `grants` rows); a grantee reads the table again; a name reused meanwhile answers `409` and the retry with
-/// `as_name` succeeds.
+step!(
+    /// `within=<catalog>` lists the schemas and their objects (every level), each with the catalog as `within`;
+    /// `kind=table&parent=<schema>` finds the tables a `CASCADE` took and those dropped alone, the schema live or
+    /// dropped; `name=` finds each drop of a reused name, newest first; a table dropped alone before its schema is a
+    /// root with `parent_dropped`.
+    j17_2_the_list_filters,
+    "C1 draft: the filters of GET /dropped"
+);
+
+/// Step 3: `POST /schemas/{sch}:undrop` brings the tree back with its grants as they were: `granted_by`,
+/// `granted_at` and the `grant_versions` value are unchanged; the grantee is refused between the drop and the
+/// undrop and reads the table after it; a name reused meanwhile answers `409 conflict` and the retry with `as_name`
+/// succeeds; a table whose schema is in the trash answers `409 not_ready`.
 #[test]
 #[ignore = "C1 draft: :undrop routes not built"]
 fn j17_3_undrop_restores_grants() -> Outcome {
@@ -44,26 +65,84 @@ fn j17_3_undrop_restores_grants() -> Outcome {
     not_built("the :undrop handlers over Trash::undrop_*")
 }
 
-/// Step 4: `POST /objects/{id}:purge` by the owner deletes the table's rows, its `grants` and `grant_versions` rows
-/// (identity's purge hook) and its files (folder purge); a later `:undrop` is `404`; a non-owner gets `403`.
-#[test]
-#[ignore = "C1 draft: :purge routes and the grants purge hook not built"]
-fn j17_4_purge_one() -> Outcome {
-    not_built("the :purge handlers and the grants PurgeHook")
-}
+step!(
+    /// No grant is written on a securable in the trash, through any writer of `grant_write` (identity's `POST` and
+    /// `DELETE /grants`, the catalog's `PUT`, an access request's `:approve`): each answers `404`, so nothing new
+    /// comes back with the undrop.
+    j17_3_no_grant_is_written_in_the_trash,
+    "C1 draft: grant_write refusing a securable in the trash"
+);
 
-/// Step 5: the audit log holds one record each for the drop (`object.drop`, `schema.drop`), the undrop
-/// (`schema.undrop`) and the purge (`object.purge`), with the caller and the securable.
-#[test]
-#[ignore = "C1 draft: audit records of drops, undrops and purges not built"]
-fn j17_5_every_step_audited() -> Outcome {
-    not_built("the audit writer on the drop, undrop and purge paths")
-}
+step!(
+    /// An owner whose create right on the schema was revoked gets `403` on `:undrop`, with and without `as_name`;
+    /// an admin does it.
+    j17_3_undrop_needs_the_create_right,
+    "C1 draft: the create right of :undrop"
+);
 
-/// Step 6: the sweeper (`catalog.trash_purge`, run by `platformd`'s housekeeping) leaves a row dropped 6 days ago
-/// and purges one dropped 7 days and 1 hour ago (`PURGE_MARGIN`), by the movable clock.
-#[test]
-#[ignore = "C1 draft: the trash purge is not wired in platformd"]
-fn j17_6_sweeper_keeps_seven_days() -> Outcome {
-    not_built("platformd serve registering Trash::purge_work with the grants hook")
-}
+step!(
+    /// `as_name` follows a rename's rules: reserved, `__`, id-shaped, empty and over-long names answer `400`.
+    j17_3_undrop_as_name_follows_the_name_rules,
+    "C1 draft: as_name through Name::new"
+);
+
+step!(
+    /// An undrop that would pass the objects per schema or the schemas per catalog answers `403 quota_exceeded` and
+    /// restores nothing.
+    j17_3_undrop_keeps_the_limits,
+    "C1 draft: the limits of :undrop"
+);
+
+step!(
+    /// Step 4: a workspace admin's `POST /objects/{id}:purge` answers `202`; the row is out of `GET /dropped` and
+    /// its `:undrop` is `404` at once; after a sweeper run no `objects`, `grants`, `grant_versions` or (for a
+    /// volume) `volume_path` row and no file is left.
+    j17_4_purge_one,
+    "C1 draft: the :purge handlers and the grants PurgeHook"
+);
+
+step!(
+    /// `:purge` of a table whose folder purge answers `false` after deleting some files: `:undrop` is `404` from the
+    /// answer on, on a node an hour behind too, the row is held, and the next sweeper run finishes it.
+    j17_4_a_half_done_purge_is_never_undropped,
+    "C1 draft: :purge expiring the row in its own commit"
+);
+
+step!(
+    /// `:purge` of a schema also takes a table dropped on its own before it, by another owner: the answer, the audit
+    /// record and `purge_rows` count it, and no row under the schema is left after the sweeper.
+    j17_4_purge_takes_the_whole_subtree,
+    "C1 draft: :purge over the subtree"
+);
+
+step!(
+    /// The owner of a dropped table, and of a schema holding one, gets `403` on `:purge`; the owner of a dropped
+    /// view purges it; a member who does not see the row gets `404`.
+    j17_4_files_are_an_admins_to_purge,
+    "C1 draft: the rights of :purge"
+);
+
+step!(
+    /// A `:purge` of 51 tables answers `409` and leaves every row undroppable as before; two `:purge`s at once that
+    /// pass the stop only together: one answers `409`. 50 tables waiting for one workspace's purge do not hold the
+    /// timed run of another organization.
+    j17_4_the_safety_stop_is_per_workspace,
+    "C1 draft: the safety stop of :purge"
+);
+
+step!(
+    /// Step 5: one audit record each for the drop (`object.drop`, `schema.drop`), the undrop (`schema.undrop`) and
+    /// the purge (`object.purge`), with the caller, the securable and the tree's counts; and in the same transaction
+    /// one outbox event per root (`object.dropped`, `object.undropped`, `object.purged`). A refused call writes no
+    /// event.
+    j17_5_every_step_audited_and_evented,
+    "C1 draft: audit records and events of drops, undrops and purges"
+);
+
+step!(
+    /// Step 6: the sweeper (`catalog.trash_purge`, run by `platformd`'s housekeeping) leaves a row dropped 6 days
+    /// ago; keeps one dropped 7 days and 30 minutes ago (inside `PURGE_MARGIN`), whose `:undrop` is `404`; and
+    /// purges one dropped 7 days and 2 hours ago, by the movable clock.
+    j17_6_sweeper_keeps_seven_days,
+    "C1 draft: platformd serve registering Trash::purge_work with the grants hook"
+);

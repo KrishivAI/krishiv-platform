@@ -819,3 +819,22 @@ async fn a_cascade_drop_keeps_seven_days_for_the_fixed_period_kinds() -> TestRes
     tx.commit().await?;
     Ok(())
 }
+
+/// The kinds the API lists are the kinds the `objects` table takes, read from its `CHECK` in the migrated database.
+#[tokio::test]
+async fn the_api_names_every_kind_of_the_table() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.organization(Uuid::new_v4()).await?;
+    let check: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint \
+         WHERE conrelid = 'objects'::regclass AND conname = 'objects_kind_check'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut table: Vec<&str> = check.split('\'').skip(1).step_by(2).collect();
+    let mut api = krishiv_platform_catalog::api::routes::KINDS.to_vec();
+    table.sort_unstable();
+    api.sort_unstable();
+    assert_eq!(api, table, "{check}");
+    Ok(())
+}
