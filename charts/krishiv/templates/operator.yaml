@@ -1,0 +1,118 @@
+{{/*
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright 2026 Krishiv authors
+
+The KrishivCompute operator (computes §5.2, #190 K1.2): one Pod (restart Never) and one Service per object.
+RBAC: the operator owns only its kind (OD2). It has no right on Secrets (F4: the kubelet mounts the Secrets a Pod
+names) and names no Kueue kind (TA2.10). crates/krishiv-platform-compute-kubernetes/tests/chart.rs checks both.
+*/}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-operator
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-operator
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+rules:
+  # operator-rules-begin
+  - apiGroups: ["compute.krishiv.ai"]
+    resources: ["krishivcomputes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["compute.krishiv.ai"]
+    resources: ["krishivcomputes/status"]
+    verbs: ["get", "patch", "update"]
+  # The Pod's owner reference blocks the object's deletion (OwnerReferencesPermissionEnforcement).
+  - apiGroups: ["compute.krishiv.ai"]
+    resources: ["krishivcomputes/finalizers"]
+    verbs: ["update"]
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: ["", "events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  # operator-rules-end
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-operator
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-operator
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-operator
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-operator
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+data:
+  operator.toml: |
+    [operator]
+    install_id = {{ include "krishiv.installId" . | quote }}
+    image_prefixes = [{{ range $i, $p := .Values.operator.imagePrefixes }}{{ if $i }}, {{ end }}{{ $p | quote }}{{ end }}]
+    fetch_image = {{ .Values.operator.fetchImage | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-operator
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+    app.kubernetes.io/component: operator
+spec:
+  # One copy until the operator takes a Lease (K1.2); `Recreate` never runs two at once.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: operator
+  template:
+    metadata:
+      labels:
+        {{- include "krishiv.labels" . | nindent 8 }}
+        app.kubernetes.io/component: operator
+      annotations:
+        checksum/config: {{ .Values.operator | toJson | sha256sum }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-operator
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: {{ .Values.operator.image | quote }}
+          args: ["--config", "/etc/krishiv/operator.toml"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.operator.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/krishiv
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}-operator

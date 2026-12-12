@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+#
+# Skeleton values (#190, K1 step 1). Images are pinned by digest in a release; the tags here are placeholders.
+
+# This install's id (TA4.11). The operator watches only KrishivCompute objects labelled
+# `krishiv.ai/install=<installId>`, so two installs in one namespace never reconcile each other's objects (F11).
+# Required: the chart refuses an empty value.
+installId: ""
+
+platformd:
+  image: ghcr.io/krishiv-ai/platformd:0.1.0-dev
+  # The Secret holding the database URL files (keys: database_app_url, database_xorg_url, database_position_url,
+  # database_housekeeping_url, database_owner_url). Made by the operator of the cluster, never by the chart.
+  databaseSecret: krishiv-database
+  # The console's origin, as the browser sends it in `Origin` (KRISHIV_CONSOLE_URL).
+  consoleUrl: ""
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 1Gi}
+
+operator:
+  image: ghcr.io/krishiv-ai/krishiv-operator:0.1.0-dev
+  # Registry prefixes a KrishivCompute's `spec.image` must start with (F11). An object naming another image gets
+  # `SpecAccepted=False`, phase `Refused`, and no Pod.
+  imagePrefixes:
+    - ghcr.io/krishiv-ai/
+  # The image of the operator's own environment-fetch init container (used when `spec.environmentRef` is set).
+  fetchImage: ghcr.io/krishiv-ai/krishiv-fetch:0.1.0-dev
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+# The router (router.md §8) comes in K1.3: it reaches platformd over `platformd_socket`, a unix socket, so two
+# router copies apart from platformd's pod need a decision first (#190, chart open points).
