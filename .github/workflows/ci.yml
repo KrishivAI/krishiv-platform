@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv authors
-# The PR gate. Runs on vps2, the self-hosted runner, for pushes, the merge queue and pull requests from branches of this repository; a pull
-# request from a fork runs every job on a GitHub-hosted runner (go-public, vps2 only for trusted branches; `workflow-lint` refuses an
-# unguarded vps2 job here). The fork's own workflow file is what runs, so the boundary against a hostile fork is GitHub's "require approval
-# for all external contributors" (owner setting at go-public). `gates-ready` is the one check the ruleset names: it fails when any job failed,
+# The PR gate. Every job runs on a GitHub-hosted runner, whatever started it: pushes, the merge queue and pull requests, from a fork or not
+# (`workflow-lint` refuses a self-hosted runner here without a guard). A fork's own workflow file is what runs, and GitHub's "require approval
+# for all external contributors" keeps it waiting for a maintainer. `gates-ready` is the one check the ruleset names: it fails when any job failed,
 # or was skipped other than by the path filter of `changes`. Branch protection on `main` requires `gates-ready` alone, never the single jobs:
 # GitHub counts a skipped job as a passed required check (a failed `changes` leaves `security-review` skipped), and `gates-ready` reads the
 # results and refuses that. Checks that need code not written yet (migrations, rls, isolation, audit-coverage, authz-generated,
@@ -51,11 +50,10 @@ jobs:
     # run, and the heavy work (the database and compute tests, sqlx, rust-docs, openapi, generated, semgrep, osv,
     # security-review) is skipped. `gates-ready` stays red on a draft, so a draft never looks merge-ready;
     # `ready_for_review`, and every push to a ready pull request, run the whole gate (owner rule "Draft first").
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    # 30, not 10: on a miss of the cached xtask (xtask.sh) the build waits for a slot in the runner's build queue
-    # (a run was cancelled at 10 minutes while queued).
+    # xtask is built here from nothing.
     timeout-minutes: 30
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
@@ -121,30 +119,40 @@ jobs:
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    # 45, not 30: on a loaded runner a cold build plus the tests can pass 30, and a cancel at the cap costs the full
-    # time plus a requeue (12-10).
-    timeout-minutes: 45
+    # Every run is a cold build on a small machine: clippy, then the test build, then the tests.
+    timeout-minutes: 120
     env:
       RUSTFLAGS: -D warnings
       # The sqlx macros read `.sqlx/` only, never a live database (security CI 0.1); the `sqlx prepare --check`
       # step below fails a stale `.sqlx/`.
       SQLX_OFFLINE: "true"
+      # No later build reads the incremental files, and they fill the disk.
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: room for the build
+        # The hosted image's own toolchains that nothing here uses; the target folder alone is above 10 GB.
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h / "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/setup
+      - name: cargo-nextest
+        run: | # zizmor: ignore[github-env]
+          nextest=$(.github/scripts/ci-tool.sh cargo-nextest)
+          dirname "$nextest" >> "$GITHUB_PATH"
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Postgres for the database tests (TN0-1, PF0-8)
         if: needs.changes.outputs.heavy == 'true'
-        # A missing Postgres fails the tests, never skips them (testkit). vps2's runner user has rootless Docker;
+        # A missing Postgres fails the tests, never skips them (testkit). The runner has Docker;
         # the container is this run's own, on a loopback port, and is removed in the last step.
         run: |
           if ! docker info >/dev/null 2>&1 && [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock" ]; then
@@ -153,7 +161,7 @@ jobs:
             echo "DOCKER_HOST=$DOCKER_HOST" >> "$GITHUB_ENV"
           fi
           if ! docker info >/dev/null 2>&1; then
-            echo "::error::no Docker for the runner user on vps2: the store tests need a real Postgres"
+            echo "::error::no Docker for the runner user: the store tests need a real Postgres"
             exit 1
           fi
           # A cancelled run skips the last step and leaves its container and image: remove this job's leftovers older
@@ -318,10 +326,10 @@ jobs:
     # min; `full` above): gates-ready requires it there. Not on a draft.
     needs: changes
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       RUSTFLAGS: -D warnings
       SQLX_OFFLINE: "true"
@@ -337,10 +345,8 @@ jobs:
         run: .github/scripts/xtask.sh precheck
       - name: cargo-deny
         run: |
-          # Pinned: a new cargo-deny release changes the gate only through a commit; an older binary is replaced.
-          want="cargo-deny 0.22.2"
-          [ "$(cargo deny --version 2>/dev/null)" = "$want" ] || cargo install cargo-deny --version 0.22.2 --locked --force
-          cargo deny check
+          # Pinned in ci-tool.sh: a new cargo-deny release changes the gate only through a commit.
+          "$(.github/scripts/ci-tool.sh cargo-deny)" check
 
   openapi:
     # The v1 breaking-change check against every released document. Until the first release there is none and
@@ -348,10 +354,10 @@ jobs:
     # (essential PR checks), and the queue.
     needs: changes
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -387,7 +393,7 @@ jobs:
     # PR checks), and the queue.
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -410,7 +416,7 @@ jobs:
   machete:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -426,10 +432,11 @@ jobs:
     needs: changes
     # Path-scoped on a pull request: `text` from `changes`; always outside one.
     if: needs.changes.outputs.text == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 10
+    # taplo has no published digest, so it is built here in every run (ci-tool.sh).
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -471,19 +478,26 @@ jobs:
     needs: changes
     # Path-scoped on a pull request: `.github/` or `xtask/` changed; always outside one.
     if: needs.changes.outputs.workflows == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: our rules (refused trigger, pins, vps2)
+      - name: uvx
+        # `uvx` is `uv tool run`; ci-tool.sh unpacks `uv` alone.
+        run: | # zizmor: ignore[github-env]
+          uv=$(.github/scripts/ci-tool.sh uv)
+          printf '#!/bin/sh\nexec "%s" tool run "$@"\n' "$uv" > "$(dirname "$uv")/uvx"
+          chmod 755 "$(dirname "$uv")/uvx"
+          dirname "$uv" >> "$GITHUB_PATH"
+      - name: our rules (refused trigger, pins, runners)
         run: .github/scripts/xtask.sh workflow-lint
       - name: zizmor
-        # Offline: no token, so no online audits on vps2; the weekly run in security.yml has them.
+        # Offline: no token, so no online audits; the weekly run in security.yml has them.
         # renovate: datasource=pypi depName=zizmor
         run: uvx zizmor@1.33.1 --offline --min-severity low --config .github/zizmor.yml .github/workflows .github/actions
 
@@ -491,7 +505,7 @@ jobs:
     needs: changes
     # Every pull request (essential PR checks), and the queue.
     if: needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -500,6 +514,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - name: uvx
+        # `uvx` is `uv tool run`; ci-tool.sh unpacks `uv` alone.
+        run: | # zizmor: ignore[github-env]
+          uv=$(.github/scripts/ci-tool.sh uv)
+          printf '#!/bin/sh\nexec "%s" tool run "$@"\n' "$uv" > "$(dirname "$uv")/uvx"
+          chmod 755 "$(dirname "$uv")/uvx"
+          dirname "$uv" >> "$GITHUB_PATH"
       - name: semgrep (OSS rules, Rust + TS/JS)
         # Fails on any finding; an accepted one gets `# nosemgrep: <rule-id>` with a reason on the line above. The
         # rules are p/rust, p/typescript and p/javascript at the semgrep-rules commit pinned, file by file with its
@@ -518,7 +539,7 @@ jobs:
   secrets:
     needs: changes
     if: github.event_name == 'pull_request'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 10
@@ -544,14 +565,13 @@ jobs:
     # still run). A fork's PR never gets the secret, so the job refuses it until a maintainer has searched its head
     # (status `private-terms/owner-run`, set by github-actions on that sha only). The merge queue, a push to main and
     # nightly search the whole history instead.
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       statuses: read
     timeout-minutes: 10
     steps:
       - name: Harden the runner (audit egress)
-        # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
         if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -627,7 +647,7 @@ jobs:
     # request the base commit's copy of the script runs, so a PR that edits it does not change the check its own
     # tree gets (the PR's own copy only when the base has none).
     if: github.event.repository.visibility == 'public'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 10
@@ -671,7 +691,7 @@ jobs:
     # fails every merge group: the platform lead clears it (a fix, or an ignore with its reason and date in
     # osv-scanner.toml), as for any red run. Not on a draft (`heavy`).
     if: needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 10
@@ -706,7 +726,7 @@ jobs:
 
   pr-policy:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     # 30: the xtask steps below may wait for a build slot on a cache miss (xtask.sh).
@@ -767,16 +787,15 @@ jobs:
     # the whole release diff (RELEASING.md "Before a tag"). The checkout is the base commit; the changed paths, the review records and each
     # author's permission come from the API; the base's own xtask and paths file decide. Until the base has the check (the PR that adds it,
     # or a PR to any branch without it) the PR's copy runs. After the review comment is posted, rerun the failed jobs of the run. What this
-    # job cannot guard (findings 4 and 5): (1) a `pull_request` run takes this workflow file from the PR, so a PR that edits ci.yml can
+    # job cannot guard: a `pull_request` run takes this workflow file from the PR, so a PR that edits ci.yml can
     # change or drop this job for itself; the backstop is the code-owner review of /.github/ (CODEOWNERS) once the main ruleset requires it
-    # (needs-owner). (2) vps2 runs other jobs' PR code as the same user, which can rewrite ~/.cargo, ~/.rustup and the runner, so this
-    # verdict is only as trustworthy as vps2 for the authors' own PRs; a fork's PR runs it on a GitHub-hosted runner (the guard below,
-    # needs-owner line 11). Not on a draft (`heavy`): a draft is never merge-ready, and the review is of the head that becomes ready. Keep
+    # (a setting of the repository).
+    # Not on a draft (`heavy`): a draft is never merge-ready, and the review is of the head that becomes ready. Keep
     # this condition in step with `RELEASE_PR` in `gates-ready`, which then requires this job to pass.
     if: >-
       github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true' &&
       (startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'release'))
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
@@ -871,7 +890,7 @@ jobs:
   gates-ready:
     needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy, security-review, ui]
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     permissions: {}
     timeout-minutes: 5
     steps:

@@ -4,13 +4,9 @@
 # of .github/scripts/cla.sh, read the commit authors through the API and the signed accounts from the branch
 # `cla-signatures`, and post the commit status `cla` with the krishiv-cla app's token, never GITHUB_TOKEN (the
 # required check `cla` is pinned to that app as its source). The app's key is a secret of the environment `cla`,
-# deployable from the default branch only. Runner: while the repository is private, vps2 for a run started by this
-# repository's own PR (workflow_run) or by a member's comment, GitHub-hosted for a fork's PR or a stranger's comment.
-# Once it is public (GitHub-hosted minutes are free), GitHub-hosted for every run: on vps2 the app token would be
-# minted under the runner's OS user, whose ~/.cargo/bin and runner files a PR build can change (platform 0.1 security
-# review, C-2). Its own Cargo target in the workspace, never a vps2 runner's (PR builds write those) and its own
-# CARGO_HOME in the job's temp folder (no registry source a PR build unpacked), so the xtask the app token is used
-# with is built here from the default branch.
+# deployable from the default branch only. Runner: GitHub-hosted for every run, so the app
+# token is never minted on a machine that ran a PR's build. The xtask the app token is used with is built here from
+# the default branch.
 name: cla
 on:
   # After a PR's ci run is requested (its own output counts for nothing).
@@ -32,7 +28,7 @@ jobs:
       (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
        (github.event.comment.body == 'I have read the Krishiv Contributor License Agreement and I sign it.' ||
         github.event.comment.body == 'recheck cla'))
-    runs-on: ${{ github.event.repository.private && ((github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'issue_comment' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))) && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     environment: cla
     permissions:
       contents: read
@@ -43,7 +39,6 @@ jobs:
       XTASK: target/debug/xtask
     steps:
       - name: Harden the runner (audit egress)
-        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit there).
         if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -53,16 +48,12 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-      # The runner user's rustup on PATH (vps2; on a hosted runner the image's). Not ./.github/actions/setup: it
-      # points CARGO_TARGET_DIR at the runner's target folder PR builds write.
       - name: cargo on PATH
         run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH" # zizmor: ignore[github-env] a fixed folder, nothing from an event
       # Built before the app token exists, so no build script or proc-macro of xtask's runs with it.
       - name: build xtask
         env:
           CARGO_TARGET_DIR: target
-          # Its own registry and git cache too: every vps2 PR build writes the runner user's ~/.cargo/registry, and
-          # cargo does not check an unpacked crate's source again.
           CARGO_HOME: ${{ runner.temp }}/cargo-home
         run: cargo build -p xtask --locked
       - name: krishiv-cla token

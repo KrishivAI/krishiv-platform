@@ -2,8 +2,7 @@
 # Copyright 2026 Krishiv authors
 # Scheduled security checks on main. Nightly: `cargo deny check advisories`, opening (or commenting on) one
 # issue when it fails. Weekly: osv-scanner on every lock file, gitleaks and the private-terms search over the
-# whole history, zizmor with its online audits. Schedule and manual runs only, so vps2 is never started by a
-# stranger.
+# whole history, zizmor with its online audits. Schedule and manual runs only, on GitHub-hosted runners.
 name: security
 on:
   schedule:
@@ -16,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   advisories:
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
@@ -30,8 +29,7 @@ jobs:
         id: deny
         run: |
           set -o pipefail
-          command -v cargo-deny >/dev/null || cargo install cargo-deny --locked
-          cargo deny check advisories 2>&1 | tee "$RUNNER_TEMP/deny.txt"
+          "$(.github/scripts/ci-tool.sh cargo-deny)" check advisories 2>&1 | tee "$RUNNER_TEMP/deny.txt"
       - name: open or update the advisories issue
         if: failure() && steps.deny.outcome == 'failure'
         env:
@@ -50,7 +48,7 @@ jobs:
 
   osv:
     if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -64,7 +62,7 @@ jobs:
 
   history:
     if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
@@ -80,13 +78,12 @@ jobs:
   history-terms:
     # It holds the secret PRIVATE_TERMS; only schedule and dispatch start it, never a PR. A missing list warns.
     if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
     timeout-minutes: 15
     steps:
       - name: Harden the runner (audit egress)
-        # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
         if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
         with:
@@ -109,7 +106,7 @@ jobs:
 
   zizmor:
     if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
@@ -119,6 +116,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+      - name: uvx
+        # `uvx` is `uv tool run`; ci-tool.sh unpacks `uv` alone.
+        run: | # zizmor: ignore[github-env]
+          uv=$(.github/scripts/ci-tool.sh uv)
+          printf '#!/bin/sh\nexec "%s" tool run "$@"\n' "$uv" > "$(dirname "$uv")/uvx"
+          chmod 755 "$(dirname "$uv")/uvx"
+          dirname "$uv" >> "$GITHUB_PATH"
       - name: zizmor with online audits
         env:
           GH_TOKEN: ${{ github.token }}

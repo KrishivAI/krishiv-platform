@@ -203,11 +203,8 @@ and `gates-ready` does not ask for it; their review is the normal one. The list 
   ASCII case ignored), broad on purpose. When code lands in a new sensitive area, its PR adds the pattern.
 - **What the check cannot guard:** a `pull_request` run takes `.github/workflows/ci.yml` from the PR itself, so a
   PR that edits the workflow can change or drop the job for itself. The backstop is the code owner's review of
-  `/.github/` (`.github/CODEOWNERS`), which holds only once the `main` ruleset requires code-owner review. And the job
-  runs on a self-hosted runner, where other jobs run PR code as the same user, so its verdict is only as trustworthy as
-  that runner until the job moves to a GitHub-hosted one. The same holds for `private-terms` and the weekly
-  `history-terms`, which run on that runner with the `PRIVATE_TERMS` secret while the private repository has no Actions
-  budget; a fork's pull request still runs on a GitHub-hosted runner without it.
+  `/.github/` (`.github/CODEOWNERS`), which holds only once the `main` ruleset requires code-owner review. The job runs
+  on a GitHub-hosted runner of its own, as every job but the release's does. A fork's pull request gets no secret.
 - **Locally:** `cargo xtask security-review --paths .github/security-paths --changed <file of paths> --head <sha>
   --evidence <JSON lines of {body, user, permission, at}>`.
 

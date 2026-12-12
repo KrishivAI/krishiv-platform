@@ -5,9 +5,8 @@
 # format, unit tests, the generated files, two reproducible builds, the built-file scan and budgets on the runner (job
 # `ui`); the Playwright run (policy, U6 page gates, screenshots) in the pinned Playwright image, with no network, in
 # jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `full`: the merge queue, push to main,
-# nightly and a pull request labelled `run-full-ci`; `e2e-timing` on a schedule and a push to main only. vps2 only for
-# this repository's own branches; a fork's pull request runs on a GitHub-hosted runner. No concurrency group of its
-# own: ci.yml's governs the run that calls this one.
+# nightly and a pull request labelled `run-full-ci`; `e2e-timing` on a schedule and a push to main only. Every job
+# runs on a GitHub-hosted runner. No concurrency group of its own: ci.yml's governs the run that calls this one.
 name: ui
 
 on:
@@ -27,7 +26,7 @@ permissions:
 
 jobs:
   ui:
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -45,8 +44,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ui/.node-version
-          # No GitHub cache: on vps2 pnpm's store stays on the runner's disk (as the Rust jobs' target does), and
-          # the cache upload in the post step hung past the job's time limit (run 46302238361).
+          # No GitHub cache: its upload in the post step hung past the job's time limit.
       - name: Install (lock file frozen)
         run: pnpm install --frozen-lockfile
       - name: npm licences (TA6.19)
@@ -69,13 +67,12 @@ jobs:
 
   e2e:
     # The whole suite in one job outgrew the 30 min limit: 865 tests were cancelled at ~460 (run 47765714839).
-    # Three shards, each with its own limit; label `vps2` matches all three platform runners (the release one too),
-    # so a UI push to main fills them for about 10 min, as the one job could take any of them before. `--fully-parallel`
+    # Three shards, each with its own limit and machine. `--fully-parallel`
     # lets a shard split a spec file (u6.spec.ts alone is a third of the suite); every test opens its own page and
     # stubs, so the order is free.
     needs: ui
     if: inputs.full
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -124,7 +121,7 @@ jobs:
     needs: e2e
     # Timing on a loaded queue runner is noise: a schedule (nightly) and a push to main only.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:

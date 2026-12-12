@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv authors
-# The runner set-up every vps2 job shares: the runner user's rustup and Node on PATH, one Cargo target folder per
+# The runner set-up every job shares. On a self-hosted runner: the runner user's rustup and Node on PATH, one Cargo target folder per
 # runner outside the checkout (actions/checkout cleans the work tree, so a target inside it is rebuilt every run; it
 # sits beside the runner's tool cache, on the disk of the runner's work folder, so a full home disk does not stop
 # builds), and the runner user's rootless Docker when there is one. A runner runs one job at a time, so no two jobs
 # build in one target folder: when two branches' jobs shared one, cargo took the other branch's newer artifact of a
 # workspace crate as fresh (path crates hash the same on every branch; `rust`, run 48582075327, failed on a
 # type its own head defines), and a light job's build waited silently behind another job's lock. target-cap.sh keeps
-# each folder under a cap without clearing it under a running job. On a GitHub-hosted runner (a fork's pull request,
-# ci.yml) the image's own rustup, Node and Docker are used and the target folder stays in the workspace.
+# each folder under a cap without clearing it under a running job. On a GitHub-hosted runner (every CI
+# job) the image's own rustup, Node and Docker are used and the target folder stays in the workspace.
 name: setup
-description: runner set-up (PATH, the runner's own target folder and Docker host on vps2)
+description: runner set-up (PATH, the runner's own target folder and Docker host on a self-hosted one)
 runs:
   using: composite
   steps:
