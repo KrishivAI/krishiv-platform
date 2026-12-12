@@ -18,6 +18,9 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// A renewal record: program and server certificate, whether it has the new and the previous end.
+type Renewal = (Option<String>, Option<String>, bool, bool);
+
 const DAY: Duration = Duration::from_secs(24 * 3600);
 
 /// An install with a recorded authority whose issuing certificates have `left` days to go (negative: ended).
@@ -77,11 +80,11 @@ impl Install {
         )
     }
 
-    /// The renewal records: the certificate named, and whether the new and the previous end are there.
-    async fn records(&self) -> Result<Vec<(Option<String>, bool, bool)>, Box<dyn Error>> {
+    /// The renewal records: the two certificates named, and whether the new and the previous end are there.
+    async fn records(&self) -> Result<Vec<Renewal>, Box<dyn Error>> {
         let mut admin = self.db.connect_admin().await?;
         Ok(sqlx::query_as(
-            "SELECT details->>'program_ca_sha256', details ? 'not_after', details ? 'previous_not_after' \
+            "SELECT details->>'program_ca_sha256', details->>'server_ca_sha256', details ? 'not_after', details ? 'previous_not_after' \
              FROM install_audit_records WHERE action = 'install_authority.renew' AND object_id = $1 ORDER BY at, id",
         )
         .bind(&self.id)
@@ -124,7 +127,12 @@ async fn a_renewal_reaches_every_holder_and_process_with_one_record() -> TestRes
             renewed.program_ca_pem()
         );
     }
-    let named = vec![(Some(renewed.program_ca_sha256()?), true, true)];
+    let named = vec![(
+        Some(renewed.program_ca_sha256()?),
+        Some(renewed.server_ca_sha256()?),
+        true,
+        true,
+    )];
     assert_eq!(install.records().await?, named);
 
     // The next hour's run: not due, recorded already.
@@ -174,7 +182,12 @@ async fn another_processs_renewal_is_read_and_a_lost_record_is_written_at_the_ne
     process.renew(LOCK_WAIT).await?;
     assert_eq!(
         install.records().await?,
-        vec![(Some(renewed.program_ca_sha256()?), true, false)]
+        vec![(
+            Some(renewed.program_ca_sha256()?),
+            Some(renewed.server_ca_sha256()?),
+            true,
+            false
+        )]
     );
     Ok(())
 }

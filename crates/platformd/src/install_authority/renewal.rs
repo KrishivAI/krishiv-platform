@@ -13,7 +13,9 @@
 //! trust version changed and rewrites its files.
 //!
 //! **The record** ([`RENEW_ACTION`]) is written from the state, not from "this call renewed": whenever the
-//! directory's program issuing certificate is a renewed one that no record names. A stop between the rename and the
+//! directory's program issuing certificate is a renewed one that no record names. A renewed one is valid from later
+//! than the root: the first ones are signed with it, so neither a new install nor one upgraded to this release writes
+//! a record at its first run. A stop between the rename and the
 //! record is repaired at the next run, and two runs at once write one.
 //!
 //! **A failure** is counted and logged at its first run, with the date until which everything still works. An
@@ -248,6 +250,7 @@ impl InstallAuthority {
         previous: Option<SystemTime>,
     ) -> Result<(), ServeError> {
         let program = authority.program_ca_sha256()?;
+        let server = authority.server_ca_sha256()?;
         let time = |at: SystemTime| {
             Timestamp::try_from(at)
                 .map(|at| at.to_string())
@@ -258,6 +261,7 @@ impl InstallAuthority {
         let mut details = vec![
             ("root_sha256", root),
             ("program_ca_sha256", program.as_str()),
+            ("server_ca_sha256", server.as_str()),
             ("not_after", not_after.as_str()),
         ];
         if let Some(previous) = &previous {
