@@ -30,15 +30,18 @@ pub enum MetricKind {
     Counter,
     /// A distribution over [`BUCKETS`].
     Histogram,
+    /// A value as it is now.
+    Gauge,
 }
 
 impl MetricKind {
-    /// `counter` or `histogram`.
+    /// `counter`, `histogram` or `gauge`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Counter => "counter",
             Self::Histogram => "histogram",
+            Self::Gauge => "gauge",
         }
     }
 }
@@ -114,8 +117,32 @@ pub static HTTP_REQUEST_DURATION: MetricDef = MetricDef {
     help: "Seconds from a request's arrival to its answer. Labels as for the requests counted.",
 };
 
+/// Failed runs of the install authority's renewal.
+pub static INSTALL_AUTHORITY_RENEWAL_FAILURES: MetricDef = MetricDef {
+    name: "krishiv_platform_install_authority_renewal_failures_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Result],
+    help: "Hourly runs of the install authority's renewal that failed; `result` is why (`lock_timeout`, `io`, \
+           `unreadable`, `missing`, `mismatch`, `expired`, `not_yet_valid`, `build`, `store`, `internal`). \
+           Everything works until the issuing certificates end.",
+};
+
+/// When the install authority's issuing certificates end.
+pub static INSTALL_AUTHORITY_NOT_AFTER: MetricDef = MetricDef {
+    name: "krishiv_platform_install_authority_issuers_not_after_seconds",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "When the first of the install authority's certificates this process holds ends, in seconds since the \
+           epoch. Renewal starts 30 days before; past it no compute member starts.",
+};
+
 /// Every metric, in the order the text and the reference show them.
-pub static CATALOGUE: &[&MetricDef] = &[&HTTP_REQUESTS, &HTTP_REQUEST_DURATION];
+pub static CATALOGUE: &[&MetricDef] = &[
+    &HTTP_REQUESTS,
+    &HTTP_REQUEST_DURATION,
+    &INSTALL_AUTHORITY_RENEWAL_FAILURES,
+    &INSTALL_AUTHORITY_NOT_AFTER,
+];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
 /// path with ids): the values of [`REQUEST_LABELS`].
@@ -138,6 +165,14 @@ type Requests = BTreeMap<String, BTreeMap<MethodCode, Distribution>>;
 #[derive(Debug, Default)]
 pub struct Metrics {
     requests: Mutex<Requests>,
+    authority: Mutex<InstallAuthority>,
+}
+
+/// The install authority's series.
+#[derive(Debug, Clone, Default)]
+struct InstallAuthority {
+    failures: BTreeMap<&'static str, u64>,
+    not_after: Option<u64>,
 }
 
 impl Metrics {
@@ -149,6 +184,22 @@ impl Metrics {
 
     fn requests(&self) -> MutexGuard<'_, Requests> {
         self.requests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn authority(&self) -> MutexGuard<'_, InstallAuthority> {
+        self.authority
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts a failed renewal of the install authority, by why it failed.
+    pub fn install_authority_renewal_failed(&self, result: &'static str) {
+        *self.authority().failures.entry(result).or_default() += 1;
+    }
+
+    /// Sets when the install authority's certificates end, in seconds since the epoch.
+    pub fn install_authority_not_after(&self, unix_seconds: u64) {
+        self.authority().not_after = Some(unix_seconds);
     }
 
     /// Counts one answered request: its route template, method and code, and how long it took.
@@ -176,12 +227,31 @@ impl Metrics {
     /// The Prometheus text of every metric that has a series.
     #[must_use]
     pub fn render(&self) -> String {
-        let requests = self.requests().clone();
         let mut out = String::new();
-        if requests.is_empty() {
-            return out;
+        self.render_requests(&mut out);
+        let authority = self.authority().clone();
+        if !authority.failures.is_empty() {
+            let def = &INSTALL_AUTHORITY_RENEWAL_FAILURES;
+            header(&mut out, def);
+            for (result, count) in &authority.failures {
+                let labels = label_text(def.labels, &[result]);
+                line(&mut out, def.name, &labels, &count.to_string());
+            }
         }
-        header(&mut out, &HTTP_REQUESTS);
+        if let Some(end) = authority.not_after {
+            let def = &INSTALL_AUTHORITY_NOT_AFTER;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {end}", def.name);
+        }
+        out
+    }
+
+    fn render_requests(&self, out: &mut String) {
+        let requests = self.requests().clone();
+        if requests.is_empty() {
+            return;
+        }
+        header(out, &HTTP_REQUESTS);
         let series_of = || {
             requests.iter().flat_map(|(route, by_route)| {
                 by_route
@@ -191,15 +261,10 @@ impl Metrics {
         };
         for (key, series) in series_of() {
             let labels = label_text(HTTP_REQUESTS.labels, &key);
-            line(
-                &mut out,
-                HTTP_REQUESTS.name,
-                &labels,
-                &series.count.to_string(),
-            );
+            line(out, HTTP_REQUESTS.name, &labels, &series.count.to_string());
         }
         let name = HTTP_REQUEST_DURATION.name;
-        header(&mut out, &HTTP_REQUEST_DURATION);
+        header(out, &HTTP_REQUEST_DURATION);
         for (key, series) in series_of() {
             let labels = label_text(HTTP_REQUEST_DURATION.labels, &key);
             let bucket = format!("{name}_bucket");
@@ -207,24 +272,23 @@ impl Metrics {
             for (bound, count) in BUCKETS.iter().zip(series.buckets) {
                 below += count;
                 let with_bound = format!("{labels},le=\"{bound}\"");
-                line(&mut out, &bucket, &with_bound, &below.to_string());
+                line(out, &bucket, &with_bound, &below.to_string());
             }
             let all = format!("{labels},le=\"+Inf\"");
-            line(&mut out, &bucket, &all, &series.count.to_string());
+            line(out, &bucket, &all, &series.count.to_string());
             line(
-                &mut out,
+                out,
                 &format!("{name}_sum"),
                 &labels,
                 &series.sum.to_string(),
             );
             line(
-                &mut out,
+                out,
                 &format!("{name}_count"),
                 &labels,
                 &series.count.to_string(),
             );
         }
-        out
     }
 }
 
@@ -306,7 +370,7 @@ mod tests {
             );
             let unit = match def.kind {
                 MetricKind::Counter => "_total",
-                MetricKind::Histogram => "_seconds",
+                MetricKind::Histogram | MetricKind::Gauge => "_seconds",
             };
             assert!(def.name.ends_with(unit), "{}", def.name);
             assert!(
@@ -407,5 +471,23 @@ mod tests {
             "{}",
             metrics.render()
         );
+    }
+
+    #[test]
+    fn the_install_authority_series_render_without_any_request() {
+        let metrics = Metrics::new();
+        assert_eq!(metrics.render(), "");
+        metrics.install_authority_not_after(1_800_000_000);
+        metrics.install_authority_renewal_failed("io");
+        metrics.install_authority_renewal_failed("io");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_install_authority_renewal_failures_total counter",
+            "krishiv_platform_install_authority_renewal_failures_total{result=\"io\"} 2",
+            "# TYPE krishiv_platform_install_authority_issuers_not_after_seconds gauge",
+            "krishiv_platform_install_authority_issuers_not_after_seconds 1800000000",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
     }
 }

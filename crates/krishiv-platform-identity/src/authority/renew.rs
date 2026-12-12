@@ -21,6 +21,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
+use x509_cert::Certificate;
 use x509_cert::der::asn1::ObjectIdentifier;
 use x509_cert::der::oid::db::rfc5280::{ID_KP_CLIENT_AUTH, ID_KP_SERVER_AUTH};
 
@@ -98,6 +99,27 @@ impl Authority {
         sha256(&self.program.cert)
     }
 
+    /// The SHA-256 of the server-certificate CA's DER, lower-case hex: the member leaves issued before a renewal
+    /// carry the old one in their chain.
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the certificate does not encode.
+    pub fn server_ca_sha256(&self) -> Result<String, AuthorityError> {
+        sha256(&self.server.cert)
+    }
+
+    /// Whether the program issuing certificate is a renewed one: the first is valid from the root's own start.
+    #[must_use]
+    pub fn is_renewed(&self) -> bool {
+        let start = |cert: &Certificate| {
+            cert.tbs_certificate()
+                .validity()
+                .not_before
+                .to_system_time()
+        };
+        start(&self.program.cert) > start(&self.root.cert)
+    }
+
     /// Whether [`Authority::renew`] would renew at `now`: less than [`ISSUER_RENEW_LEFT`] is left on an issuing
     /// certificate (or it has ended) and a new one would end later (the root's own end caps it).
     #[must_use]
@@ -151,28 +173,44 @@ impl Authority {
         })
     }
 
-    /// The authority in `dir`, renewed there first when [due](Authority::renewal_due); `true` with it when this
-    /// call renewed it. Unlike [`Authority::open`], an issuing certificate that has ended is no refusal here (the
+    /// The authority in `dir`, renewed there first when [due](Authority::renewal_due); with it, when this call
+    /// renewed it, the end the replaced issuing certificates had. `root_sha256` is the install's own root
+    /// fingerprint: another authority is refused before anything is written. Unlike [`Authority::open`], an issuing certificate that has ended is no refusal here (the
     /// root renews it); a root that has ended is. Never makes an authority. Waits at most `wait` for another
     /// renewal, so it must not run on an async thread.
     ///
     /// # Errors
-    /// As [`Authority::open`] (but for an ended issuing certificate); [`AuthorityError::Io`] when the lock, the new
+    /// As [`Authority::open`] (but for an ended issuing certificate); [`AuthorityError::OtherRoot`] when the file is
+    /// not `root_sha256`'s; [`AuthorityError::Io`] when the lock, the new
     /// file or its rename fails (the old file is then still in place), or when the rename cannot be synced (the new
     /// one is in place, and the next call finds it).
     pub fn renew(
         dir: &Path,
         install: &str,
+        root_sha256: &str,
         now: SystemTime,
         wait: Duration,
-    ) -> Result<(Self, bool), AuthorityError> {
-        let found = Self::open_with(dir, install, now, false)?;
+    ) -> Result<(Self, Option<SystemTime>), AuthorityError> {
+        let open = || {
+            let found = Self::open_with(dir, install, now, false)?;
+            let root = found.root_sha256()?;
+            if root == root_sha256 {
+                Ok(found)
+            } else {
+                Err(AuthorityError::OtherRoot {
+                    path: dir.join(KEYS_FILE),
+                    expected: root_sha256.to_owned(),
+                    found: root,
+                })
+            }
+        };
+        let found = open()?;
         if !found.renewal_due(now) {
             return found.unrenewed(now);
         }
         let _lock = DirLock::take(dir, wait)?;
         // Read again under the lock: another process may have renewed it while this one waited.
-        let found = Self::open_with(dir, install, now, false)?;
+        let found = open()?;
         if !found.renewal_due(now) {
             return found.unrenewed(now);
         }
@@ -186,23 +224,26 @@ impl Authority {
             return Err(AuthorityError::Io { path: file, source });
         }
         sync_dir_and_parent(dir)?;
-        Ok((renewed, true))
+        Ok((renewed, Some(found.issuing_not_after())))
     }
 
     /// The authority as found, refused when an issuing certificate has ended (as [`Authority::open`] does).
-    fn unrenewed(self, now: SystemTime) -> Result<(Self, bool), AuthorityError> {
+    fn unrenewed(self, now: SystemTime) -> Result<(Self, Option<SystemTime>), AuthorityError> {
         unexpired(&self.program.cert, self.program.what, now)?;
         unexpired(&self.server.cert, self.server.what, now)?;
-        Ok((self, false))
+        Ok((self, None))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     use super::super::tests::{INSTALL, member_takes, platformd_takes, scratch};
-    use super::super::{Authority, AuthorityError, ISSUER_LIFE, KEYS_FILE, ROOT_LIFE, not_after};
+    use super::super::{
+        Authority, AuthorityError, ISSUER_LIFE, KEYS_FILE, ProgramCertificate, ROOT_LIFE, not_after,
+    };
     use super::{DirLock, ISSUER_RENEW_LEFT, LOCK_FILE, LOCK_WAIT};
 
     type Res = Result<(), Box<dyn std::error::Error>>;
@@ -214,6 +255,7 @@ mod tests {
         let (_held, dir) = scratch("renew")?;
         let start = SystemTime::now();
         let (old, made) = Authority::load_or_create(&dir, INSTALL, start)?;
+        let root = old.root_sha256()?;
         assert!(made);
         // A member started before the renewal keeps its anchor and its server leaf.
         let anchor = old.member_trust("statements")?.program_ca_pem;
@@ -223,8 +265,10 @@ mod tests {
 
         assert!(!old.renewal_due(start));
         assert!(old.renewal_due(near));
-        let (renewed, did) = Authority::renew(&dir, INSTALL, near, LOCK_WAIT)?;
-        assert!(did);
+        let (renewed, did) = Authority::renew(&dir, INSTALL, &root, near, LOCK_WAIT)?;
+        assert_eq!(did, Some(old.issuing_not_after()));
+        assert!(renewed.is_renewed() && !old.is_renewed());
+        assert_ne!(renewed.server_ca_sha256()?, old.server_ca_sha256()?);
         assert_eq!(
             renewed.root_sha256()?,
             old.root_sha256()?,
@@ -269,8 +313,8 @@ mod tests {
         // The file holds the renewed authority; a second call is not due and changes nothing.
         let read = Authority::open(&dir, INSTALL, after_old_end)?;
         assert_eq!(read.program_ca_pem(), renewed.program_ca_pem());
-        let (again, did) = Authority::renew(&dir, INSTALL, after_old_end, LOCK_WAIT)?;
-        assert!(!did);
+        let (again, did) = Authority::renew(&dir, INSTALL, &root, after_old_end, LOCK_WAIT)?;
+        assert!(did.is_none());
         assert_eq!(again.program_ca_pem(), renewed.program_ca_pem());
         Ok(())
     }
@@ -280,13 +324,14 @@ mod tests {
         let (_held, dir) = scratch("ended")?;
         let start = SystemTime::now();
         let (old, _) = Authority::load_or_create(&dir, INSTALL, start)?;
+        let root = old.root_sha256()?;
         let later = start + ISSUER_LIFE + 40 * DAY;
         assert!(matches!(
             Authority::open(&dir, INSTALL, later),
             Err(AuthorityError::Expired { .. })
         ));
-        let (renewed, did) = Authority::renew(&dir, INSTALL, later, LOCK_WAIT)?;
-        assert!(did);
+        let (renewed, did) = Authority::renew(&dir, INSTALL, &root, later, LOCK_WAIT)?;
+        assert!(did.is_some());
         assert_eq!(renewed.root_sha256()?, old.root_sha256()?);
         let read = Authority::open(&dir, INSTALL, later)?;
         assert!(read.issuers_not_after() > later + 300 * DAY);
@@ -314,19 +359,22 @@ mod tests {
     fn renew_never_makes_an_authority_and_leaves_no_temp_on_success() -> Res {
         let (_held, dir) = scratch("none")?;
         assert!(matches!(
-            Authority::renew(&dir, INSTALL, SystemTime::now(), LOCK_WAIT),
+            Authority::renew(&dir, INSTALL, "none", SystemTime::now(), LOCK_WAIT),
             Err(AuthorityError::Missing { .. })
         ));
         assert!(!dir.exists());
         let start = SystemTime::now();
-        let _made = Authority::load_or_create(&dir, INSTALL, start)?;
+        let root = Authority::load_or_create(&dir, INSTALL, start)?
+            .0
+            .root_sha256()?;
         let (_renewed, did) = Authority::renew(
             &dir,
             INSTALL,
+            &root,
             start + ISSUER_LIFE - ISSUER_RENEW_LEFT / 2,
             LOCK_WAIT,
         )?;
-        assert!(did);
+        assert!(did.is_some());
         let mut names: Vec<String> = std::fs::read_dir(&dir)?
             .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
             .collect::<Result<_, _>>()?;
@@ -339,7 +387,9 @@ mod tests {
     fn two_renewals_at_once_make_one() -> Res {
         let (_held, dir) = scratch("twice")?;
         let start = SystemTime::now();
-        let _made = Authority::load_or_create(&dir, INSTALL, start)?;
+        let root = Authority::load_or_create(&dir, INSTALL, start)?
+            .0
+            .root_sha256()?;
         let near = start + ISSUER_LIFE - DAY;
         let gate = std::sync::Barrier::new(4);
         let runs = std::thread::scope(|scope| {
@@ -347,7 +397,8 @@ mod tests {
                 .map(|_| {
                     scope.spawn(|| {
                         gate.wait();
-                        let (authority, did) = Authority::renew(&dir, INSTALL, near, LOCK_WAIT)?;
+                        let (authority, did) =
+                            Authority::renew(&dir, INSTALL, &root, near, LOCK_WAIT)?;
                         Ok::<_, AuthorityError>((authority.program_ca_sha256()?, did))
                     })
                 })
@@ -357,7 +408,7 @@ mod tests {
                 .collect::<Result<Vec<_>, _>>()
         })?;
         let runs = runs.into_iter().collect::<Result<Vec<_>, _>>()?;
-        assert_eq!(runs.iter().filter(|(_, did)| *did).count(), 1);
+        assert_eq!(runs.iter().filter(|(_, did)| did.is_some()).count(), 1);
         let kept = Authority::open(&dir, INSTALL, near)?.program_ca_sha256()?;
         assert!(runs.iter().all(|(sha, _)| *sha == kept), "{runs:?}");
         Ok(())
@@ -368,9 +419,10 @@ mod tests {
         let (_held, dir) = scratch("held")?;
         let start = SystemTime::now();
         let (old, _) = Authority::load_or_create(&dir, INSTALL, start)?;
+        let root = old.root_sha256()?;
         let near = start + ISSUER_LIFE - DAY;
         let lock = DirLock::take(&dir, Duration::ZERO)?;
-        let refused = Authority::renew(&dir, INSTALL, near, Duration::from_millis(120));
+        let refused = Authority::renew(&dir, INSTALL, &root, near, Duration::from_millis(120));
         assert!(
             matches!(&refused, Err(AuthorityError::Io { source, .. }) if source.kind() == std::io::ErrorKind::TimedOut),
             "{refused:?}"
@@ -380,7 +432,11 @@ mod tests {
             old.program_ca_pem()
         );
         drop(lock);
-        assert!(Authority::renew(&dir, INSTALL, near, Duration::ZERO)?.1);
+        assert!(
+            Authority::renew(&dir, INSTALL, &root, near, Duration::ZERO)?
+                .1
+                .is_some()
+        );
         Ok(())
     }
 
@@ -388,14 +444,69 @@ mod tests {
     fn a_directory_that_takes_no_lock_fails_only_when_a_renewal_is_due() -> Res {
         let (_held, dir) = scratch("no-lock")?;
         let start = SystemTime::now();
-        let _made = Authority::load_or_create(&dir, INSTALL, start)?;
+        let root = Authority::load_or_create(&dir, INSTALL, start)?
+            .0
+            .root_sha256()?;
         // Stands in for a read-only mount (the tests may run as root, which no mode stops).
         std::fs::create_dir(dir.join(LOCK_FILE))?;
-        assert!(!Authority::renew(&dir, INSTALL, start, LOCK_WAIT)?.1);
+        assert!(
+            Authority::renew(&dir, INSTALL, &root, start, LOCK_WAIT)?
+                .1
+                .is_none()
+        );
         assert!(matches!(
-            Authority::renew(&dir, INSTALL, start + ISSUER_LIFE - DAY, LOCK_WAIT),
+            Authority::renew(&dir, INSTALL, &root, start + ISSUER_LIFE - DAY, LOCK_WAIT),
             Err(AuthorityError::Io { .. })
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn another_authority_in_the_directory_is_refused_and_not_written() -> Res {
+        let (_held, dir) = scratch("other-root")?;
+        let start = SystemTime::now();
+        let _made = Authority::load_or_create(&dir, INSTALL, start)?;
+        let before = std::fs::read(dir.join(KEYS_FILE))?;
+        let expected = Authority::create(INSTALL, start)?.root_sha256()?;
+        let refused = Authority::renew(
+            &dir,
+            INSTALL,
+            &expected,
+            start + ISSUER_LIFE - DAY,
+            LOCK_WAIT,
+        );
+        assert!(
+            matches!(&refused, Err(AuthorityError::OtherRoot { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(std::fs::read(dir.join(KEYS_FILE))?, before);
+        assert!(!dir.join(LOCK_FILE).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_held_program_certificate_takes_the_renewed_authority() -> Res {
+        let start = SystemTime::now();
+        let old = Arc::new(Authority::create(INSTALL, start)?);
+        let anchor = old.member_trust("statements")?.program_ca_pem;
+        let near = start + ISSUER_LIFE - DAY;
+        let held = ProgramCertificate::new(Arc::clone(&old), "statements", near)?;
+        let renewed = Arc::new(old.recertified(near)?);
+        held.adopt(Arc::clone(&renewed), near)?;
+        assert!(Arc::ptr_eq(&held.authority(), &renewed));
+        // The pair is the renewed issuer's at once, and the old issuer's end no longer stops it.
+        assert!(
+            held.current(near)?
+                .chain_pem
+                .contains(renewed.program_ca_pem())
+        );
+        let after = start + ISSUER_LIFE + DAY;
+        assert!(member_takes(&anchor, &held.current(after)?, after)?);
+
+        // An authority that issues nothing now leaves the held one.
+        let ended = Arc::new(Authority::create(INSTALL, start)?);
+        assert!(held.adopt(ended, after).is_err());
+        assert!(Arc::ptr_eq(&held.authority(), &renewed));
         Ok(())
     }
 }

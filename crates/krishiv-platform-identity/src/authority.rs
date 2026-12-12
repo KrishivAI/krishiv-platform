@@ -147,9 +147,27 @@ pub enum AuthorityError {
         /// Its `notBefore`, seconds since the epoch.
         not_before: u64,
     },
+    /// The directory holds another authority than the caller expects ([`Authority::renew`]); nothing was written.
+    #[error("{UNREADABLE}: {path}: root {found}, expected {expected}")]
+    OtherRoot {
+        /// The file.
+        path: PathBuf,
+        /// The root fingerprint the caller expects.
+        expected: String,
+        /// The file's root fingerprint.
+        found: String,
+    },
     /// A name, a key or a certificate could not be built.
     #[error("{BUILD}: {0}")]
     Build(String),
+}
+
+impl AuthorityError {
+    /// Whether [`Authority::renew`] mends it: an issuing certificate has ended (the root has not).
+    #[must_use]
+    pub fn is_ended_issuer(&self) -> bool {
+        matches!(self, Self::Expired { what, .. } if *what != "root")
+    }
 }
 
 fn build_err(e: impl std::fmt::Display) -> AuthorityError {
@@ -1024,11 +1042,17 @@ pub(crate) fn owner_only(path: &Path, meta: &fs::Metadata) -> Result<(), Authori
 }
 
 /// `platformd`'s current program certificate for one role, renewed at the first read with less than
-/// [`PROGRAM_RENEW_LEFT`] left. A renewed pair is presented from the next channel on.
+/// [`PROGRAM_RENEW_LEFT`] left. A renewed pair is presented from the next channel on. Every holder shares one, so an
+/// authority with renewed issuing certificates reaches them all through [`ProgramCertificate::adopt`].
 pub struct ProgramCertificate {
-    authority: Arc<Authority>,
     role: String,
-    current: RwLock<Issued>,
+    current: RwLock<Current>,
+}
+
+/// The authority and the pair it issued, changed together.
+struct Current {
+    authority: Arc<Authority>,
+    issued: Issued,
 }
 
 impl std::fmt::Debug for ProgramCertificate {
@@ -1049,18 +1073,41 @@ impl ProgramCertificate {
         role: &str,
         now: SystemTime,
     ) -> Result<Self, AuthorityError> {
-        let current = authority.issue_program(role, now)?;
+        let issued = authority.issue_program(role, now)?;
         Ok(Self {
-            authority,
             role: role.to_owned(),
-            current: RwLock::new(current),
+            current: RwLock::new(Current { authority, issued }),
         })
     }
 
-    /// The authority.
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Current> {
+        self.current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Current> {
+        self.current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The authority as of now; a later call may give a renewed one.
     #[must_use]
-    pub fn authority(&self) -> &Authority {
-        &self.authority
+    pub fn authority(&self) -> Arc<Authority> {
+        Arc::clone(&self.read().authority)
+    }
+
+    /// Takes `authority` (the same install's, its issuing certificates renewed) and a pair issued from it, for this
+    /// and every later read. On an error the held authority and pair stay. Does not check that the root is the same:
+    /// the caller compares it with the install's.
+    ///
+    /// # Errors
+    /// As [`Authority::issue_program`].
+    pub fn adopt(&self, authority: Arc<Authority>, now: SystemTime) -> Result<(), AuthorityError> {
+        let issued = authority.issue_program(&self.role, now)?;
+        *self.write() = Current { authority, issued };
+        Ok(())
     }
 
     /// The pair to present at `now`, renewed first when due. A failed renewal keeps the current pair while it is
@@ -1072,36 +1119,31 @@ impl ProgramCertificate {
         // A leaf already cut to its issuer's `notAfter` is not due while it is still valid: a new one would end at
         // the same time, so the issuer's last hours would issue a key at every read. Once it has ended it is due, and
         // the renewal's error (the issuer has ended too) is the answer.
-        let issuer_end = not_after(&self.authority.program.cert);
-        let due = |issued: &Issued| {
+        let due = |held: &Current| {
+            let issued = &held.issued;
             issued
                 .not_after
                 .duration_since(now)
                 .map_or(true, |left| left < PROGRAM_RENEW_LEFT)
                 && (now > issued.not_after
-                    || issued.not_after + Duration::from_secs(1) < issuer_end)
+                    || issued.not_after + Duration::from_secs(1)
+                        < not_after(&held.authority.program.cert))
         };
         {
-            let read = self
-                .current
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let read = self.read();
             if !due(&read) {
-                return Ok(read.clone());
+                return Ok(read.issued.clone());
             }
         }
-        let mut write = self
-            .current
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut write = self.write();
         if due(&write) {
-            match self.authority.issue_program(&self.role, now) {
-                Ok(fresh) => *write = fresh,
-                Err(e) if now > write.not_after => return Err(e),
+            match write.authority.issue_program(&self.role, now) {
+                Ok(fresh) => write.issued = fresh,
+                Err(e) if now > write.issued.not_after => return Err(e),
                 Err(_) => {}
             }
         }
-        Ok(write.clone())
+        Ok(write.issued.clone())
     }
 }
 

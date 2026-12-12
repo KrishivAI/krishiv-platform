@@ -341,6 +341,40 @@ impl Store {
         Ok(kept)
     }
 
+    /// Writes `record`, an install record whose `details.program_ca_sha256` is `program_ca_sha256`, unless a record of
+    /// its action names that certificate already. Returns whether it was written. Two callers at once (two processes
+    /// of one install) write one: the check and the insert are under one advisory lock, held to the commit.
+    ///
+    /// # Errors
+    /// The record's checks refused it, or the database refused the lock, the read, the insert or the commit (nothing
+    /// is kept).
+    pub async fn record_install_renewal(
+        &self,
+        program_ca_sha256: &str,
+        record: &crate::records::audit::AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.app.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('install_authority.renew', 0))")
+            .execute(&mut *tx)
+            .await?;
+        // The application role inserts install records and reads none; the cross-organization role reads them. Each
+        // statement sees what committed before it, so a record of the lock's last holder is seen here.
+        let there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM install_audit_records \
+             WHERE action = $1 AND details->>'program_ca_sha256' = $2)",
+        )
+        .bind(record.action)
+        .bind(program_ca_sha256)
+        .fetch_one(&self.cross_org)
+        .await?;
+        if there {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        crate::records::audit::write_install(tx, record).await?;
+        Ok(true)
+    }
+
     /// The `details.root_sha256` of the newest `install_audit_records` row with action `action` (the install
     /// authority's fingerprint, `computes.md` section 6.8), read as the cross-organization role. `None` when there is
     /// no such row (or retention dropped it), `Some(None)` when the newest has no fingerprint.
