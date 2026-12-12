@@ -363,12 +363,7 @@ async fn a_running_member_takes_renewed_certificates_and_keeps_its_session() -> 
     let old_leaf = old.issue_program(ROLE_STATEMENTS, now)?;
     let open = engine(&old, &old_leaf);
     let session = submission(&server, "").target;
-    run(
-        &open,
-        &session,
-        "CREATE OR REPLACE TEMPORARY VIEW kept AS SELECT 1 AS x",
-    )
-    .await?;
+    run(&open, &session, "SELECT 'before the renewal' AS mark").await?;
 
     let (renewed, did) =
         Authority::renew(&keys, "install-test", &old.root_sha256()?, now, LOCK_WAIT)?;
@@ -415,17 +410,20 @@ async fn a_running_member_takes_renewed_certificates_and_keeps_its_session() -> 
     }
     assert!(shown == chain, "the member serves the renewed chain");
     assert_eq!(handshake(&old, &old_leaf, server.address)?.0, None);
-    run(
-        &open,
-        &session,
-        "SELECT assert_true(count(*) = 1) FROM kept",
-    )
-    .await?;
-    run(
-        &engine(&renewed, &new_leaf),
-        &session,
-        "SELECT assert_true(count(*) = 1) FROM kept",
-    )
-    .await?;
+    // A read-only session keeps no view to find again. The engine gives each session it makes an id of its own, and
+    // `system.queries` shows a person all of theirs, the running one too: one id means it is still the first session.
+    let one_session = "SELECT assert_true(count(DISTINCT session_id) = 1 \
+         AND count_if(query_text = 'SELECT \\'before the renewal\\' AS mark') = 1) FROM system.queries";
+    run(&open, &session, one_session).await?;
+    run(&engine(&renewed, &new_leaf), &session, one_session).await?;
+    // The check can fail: the same person's second session has another id.
+    let mut second = session.clone();
+    second.session_id = Uuid::new_v4();
+    let seen = run(&engine(&renewed, &new_leaf), &second, one_session).await;
+    assert!(
+        seen.as_ref()
+            .is_err_and(|e| e.to_string().contains("USER_RAISED_EXCEPTION")),
+        "a second session is not told from the first: {seen:?}"
+    );
     Ok(())
 }
