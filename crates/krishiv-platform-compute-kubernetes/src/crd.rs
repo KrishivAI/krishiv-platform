@@ -21,6 +21,12 @@ pub const GROUP: &str = "compute.krishiv.ai";
 pub const VERSION: &str = "v1alpha1";
 /// The field manager of `platformd`'s server-side applies (TA2.4 rule 1).
 pub const FIELD_MANAGER: &str = "platformd";
+/// The CRD's annotation with its [`CRD_REVISION`]; the CRD chart refuses to replace a CRD with one of a lower
+/// revision, so two installs on different releases share the newest (TA2.6 additive rule; #190, F11).
+pub const CRD_REVISION_ANNOTATION: &str = "krishiv.ai/crd-revision";
+/// The schema's revision: raised by one with every change to the generated CRD (the committed file's diff shows
+/// both). Inside `v1alpha1` every revision only adds to the one before (TA2.6).
+pub const CRD_REVISION: u32 = 1;
 
 /// What `platformd` asks for one member. Every field is a projection of Postgres (TA2.4 rule 1).
 #[derive(CustomResource, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
@@ -57,9 +63,9 @@ pub struct KrishivComputeSpec {
     pub engine_config_ref: String,
     /// The Secrets of the member's trust material, by container (§6.8; review F3).
     pub trust: TrustRefs,
-    /// The Python environment's lock hash (§8.4; review F8); absent for none.
+    /// The Python environment (§8.4; review F8, delta D4); absent for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub environment_ref: Option<String>,
+    pub environment_ref: Option<EnvironmentRef>,
     /// The grace the operator gives the Pod's delete once `suspend` is set (review F12).
     #[schemars(range(min = 1, max = 86_400))]
     pub drain_grace_seconds: u32,
@@ -87,6 +93,19 @@ pub struct Size {
     /// Ephemeral storage in bytes, from the size's `local_disk_bytes`: also the spill volume's size limit.
     #[schemars(range(min = 1))]
     pub ephemeral_storage_bytes: u64,
+}
+
+/// A built Python environment, as `platformd`'s `environments` row records it (delta D4 a, D3).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentRef {
+    /// The environment id: sha-256 of `uv.lock`, interpreter and platform.
+    pub lock_hash: String,
+    /// The archive's sha-256: the fetch checks the archive against this value, never one stored beside it.
+    pub archive_sha256: String,
+    /// The unpacked size; the `env` volume's size limit is this plus 10%.
+    #[schemars(range(min = 1))]
+    pub unpacked_bytes: u64,
 }
 
 /// The three Secrets of §6.8 on `kubernetes`, named so each container mounts only its own (review F3).
@@ -234,6 +253,16 @@ pub mod reason {
     pub const ENGINE_EXITED: &str = "EngineExited";
     /// The image is not on the operator's allow-list (TA2.4 rule 3).
     pub const IMAGE_NOT_ALLOWED: &str = "ImageNotAllowed";
+    /// A Pod security level, an admission policy or validation refused the Pod's create (delta D1 b).
+    pub const POD_REJECTED: &str = "PodRejected";
+    /// A Pod of the object's name with another owner exists (delta D1 b).
+    pub const POD_NAME_TAKEN: &str = "PodNameTaken";
+    /// The create's answer was lost and no Pod is there; never created again (delta D1 b).
+    pub const POD_CREATE_LOST: &str = "PodCreateLost";
+    /// A Pod with a queue label came back without Kueue's admission gate (delta D6).
+    pub const QUEUE_NOT_MANAGED: &str = "QueueNotManaged";
+    /// The fetched environment archive did not match `archiveSha256` (delta D4).
+    pub const ENVIRONMENT_MISMATCH: &str = "EnvironmentMismatch";
 }
 
 #[cfg(test)]

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+#
+# The cluster-wide custom kinds of Krishiv (TA2.5, TA2.6): applied before the `krishiv` chart and upgraded first.
+# The CRD is a template (not in `crds/`, which `helm upgrade` never touches) kept on uninstall, and it refuses
+# to replace a CRD of a higher revision, so two installs of different releases share the newest one.
+apiVersion: v2
+name: krishiv-crds
+description: The KrishivCompute custom resource definition (compute.krishiv.ai/v1alpha1).
+type: application
+version: 0.1.0-dev
+kubeVersion: ">=1.33.0-0"
