@@ -27,6 +27,8 @@ operator:
     - ghcr.io/krishiv-ai/
   # The image of the operator's own environment-fetch init container (used when `spec.environmentRef` is set).
   fetchImage: ghcr.io/krishiv-ai/krishiv-fetch:0.1.0-dev
+  # The image of the collector sidecar in every member Pod (computes §6.8); it must be under imagePrefixes.
+  collectorImage: ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 256Mi}

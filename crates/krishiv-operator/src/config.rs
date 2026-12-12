@@ -9,6 +9,7 @@
 //! install_id = "inst-1"                         # the krishiv.ai/install label value it watches (F11)
 //! image_prefixes = ["ghcr.io/krishiv-ai/"]      # registry prefixes a spec.image must start with (F11)
 //! fetch_image = "ghcr.io/krishiv-ai/fetch:1"    # its environment-fetch init container (F8, D4)
+//! collector_image = "ghcr.io/krishiv-ai/collector:1"  # the member Pod's collector sidecar (§6.8)
 //! ```
 
 use std::path::Path;
@@ -40,6 +41,7 @@ pub struct OperatorConfig {
     install_id: String,
     image_prefixes: Vec<String>,
     fetch_image: String,
+    collector_image: String,
 }
 
 #[derive(Deserialize)]
@@ -54,6 +56,7 @@ struct Table {
     install_id: String,
     image_prefixes: Vec<String>,
     fetch_image: String,
+    collector_image: String,
 }
 
 impl OperatorConfig {
@@ -73,7 +76,7 @@ impl OperatorConfig {
     ///
     /// # Errors
     /// Not TOML, an unknown or missing key, an empty `install_id`, no prefix, a prefix that does not end at a
-    /// path boundary (`/`), or a `fetch_image` off the list.
+    /// path boundary (`/`), or a `fetch_image` or `collector_image` off the list.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let File { operator: t } = toml::from_str(text)?;
         if t.install_id.trim().is_empty() {
@@ -98,12 +101,17 @@ impl OperatorConfig {
             install_id: t.install_id,
             image_prefixes: t.image_prefixes,
             fetch_image: t.fetch_image,
+            collector_image: t.collector_image,
         };
-        if !config.image_allowed(&config.fetch_image) {
-            return Err(ConfigError::Invalid(format!(
-                "fetch_image {:?} is not under image_prefixes",
-                config.fetch_image
-            )));
+        for (key, image) in [
+            ("fetch_image", &config.fetch_image),
+            ("collector_image", &config.collector_image),
+        ] {
+            if !config.image_allowed(image) {
+                return Err(ConfigError::Invalid(format!(
+                    "{key} {image:?} is not under image_prefixes"
+                )));
+            }
         }
         Ok(config)
     }
@@ -118,6 +126,12 @@ impl OperatorConfig {
     #[must_use]
     pub fn fetch_image(&self) -> &str {
         &self.fetch_image
+    }
+
+    /// The image of the member Pod's collector sidecar.
+    #[must_use]
+    pub fn collector_image(&self) -> &str {
+        &self.collector_image
     }
 
     /// Whether `image` starts with one of the configured prefixes and names something after it.
@@ -138,6 +152,7 @@ mod tests {
 install_id = "inst-1"
 image_prefixes = ["ghcr.io/krishiv-ai/", "registry.example/"]
 fetch_image = "ghcr.io/krishiv-ai/fetch:1"
+collector_image = "ghcr.io/krishiv-ai/collector:1"
 "#;
 
     fn refused(text: &str) -> String {
@@ -179,7 +194,11 @@ fetch_image = "ghcr.io/krishiv-ai/fetch:1"
         );
         assert!(
             refused(&GOOD.replace("ghcr.io/krishiv-ai/fetch:1", "docker.io/fetch:1"))
-                .contains("not under image_prefixes")
+                .contains("fetch_image \"docker.io/fetch:1\" is not under image_prefixes")
+        );
+        assert!(
+            refused(&GOOD.replace("ghcr.io/krishiv-ai/collector:1", "docker.io/c:1"))
+                .contains("collector_image \"docker.io/c:1\" is not under image_prefixes")
         );
         assert!(refused(&format!("{GOOD}extra = 1\n")).contains("not an operator configuration"));
         assert!(

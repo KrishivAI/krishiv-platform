@@ -59,7 +59,8 @@ mod tests {
     fn config() -> Result<OperatorConfig, String> {
         OperatorConfig::parse(
             "[operator]\ninstall_id = \"inst-1\"\nimage_prefixes = [\"registry.example/\"]\n\
-             fetch_image = \"registry.example/fetch:1\"\n",
+             fetch_image = \"registry.example/fetch:1\"\n\
+             collector_image = \"registry.example/collector:1\"\n",
         )
         .map_err(|e| e.to_string())
     }

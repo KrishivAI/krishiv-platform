@@ -67,6 +67,7 @@ data:
     install_id = {{ include "krishiv.installId" . | quote }}
     image_prefixes = [{{ range $i, $p := .Values.operator.imagePrefixes }}{{ if $i }}, {{ end }}{{ $p | quote }}{{ end }}]
     fetch_image = {{ .Values.operator.fetchImage | quote }}
+    collector_image = {{ .Values.operator.collectorImage | quote }}
 ---
 apiVersion: apps/v1
 kind: Deployment
