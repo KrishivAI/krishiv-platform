@@ -198,6 +198,21 @@ async fn state(
     sqlx::query_as(sql).bind(id).fetch_optional(conn).await
 }
 
+/// Who dropped the rows `ids`, objects and schemas and catalogs, in no order.
+async fn dropped_by(
+    conn: &mut PgConnection,
+    ids: &[Uuid],
+) -> Result<Vec<Option<Uuid>>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT deleted_by FROM objects WHERE id = ANY($1) \
+         UNION ALL SELECT deleted_by FROM schemas WHERE id = ANY($1) \
+         UNION ALL SELECT deleted_by FROM catalogs WHERE id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(conn)
+    .await
+}
+
 fn micros(t: Timestamp) -> i64 {
     t.as_microsecond()
 }
@@ -265,7 +280,7 @@ async fn drops_are_soft_or_hard_by_kind_and_the_period_is_fixed_at_the_drop() ->
     let external = object(&mut tx, &w, w.schema, "external_table", "e").await?;
     let model = object(&mut tx, &w, w.schema, "model", "m").await?;
     for id in [table, view, external, model] {
-        trash.drop_object(&mut tx, id, now, plan).await?;
+        trash.drop_object(&mut tx, id, w.owner, now, plan).await?;
     }
     // A managed table keeps the plan's period; a view always 7 days.
     let t = state(&mut tx, "objects", table).await?;
@@ -289,7 +304,7 @@ async fn drops_are_soft_or_hard_by_kind_and_the_period_is_fixed_at_the_drop() ->
     // A second drop finds no live row; the period fixed at the first drop stays.
     let later = now.checked_add(DAY)?;
     assert!(matches!(
-        trash.drop_object(&mut tx, table, later, DAY).await,
+        trash.drop_object(&mut tx, table, w.owner, later, DAY).await,
         Err(TrashError::NotFound)
     ));
     assert_eq!(state(&mut tx, "objects", table).await?, t);
@@ -307,7 +322,9 @@ async fn undrop_restores_within_the_period_and_refuses_a_reused_name() -> TestRe
     let trash = Trash::default();
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     let table = object(&mut tx, &w, w.schema, "table", "t").await?;
-    trash.drop_object(&mut tx, table, now, DAY * 7).await?;
+    trash
+        .drop_object(&mut tx, table, w.owner, now, DAY * 7)
+        .await?;
     let reused = object(&mut tx, &w, w.schema, "table", "t").await?;
     tx.commit().await?;
 
@@ -356,7 +373,7 @@ async fn undrop_past_purge_after_is_not_found_before_the_purge_runs() -> TestRes
     let trash = Trash::default();
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     let view = object(&mut tx, &w, w.schema, "view", "v").await?;
-    trash.drop_object(&mut tx, view, now, DAY).await?;
+    trash.drop_object(&mut tx, view, w.owner, now, DAY).await?;
     let past = now.checked_add(OPEN_EDITION_PERIOD)?;
     assert!(matches!(
         trash.undrop_object(&mut tx, view, None, past).await,
@@ -376,9 +393,10 @@ async fn a_cascade_drop_stamps_one_time_and_undrop_restores_only_what_went_with_
     let now = earlier.checked_add(SignedDuration::from_mins(5))?;
     let trash = Trash::default();
     let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let dropper = Uuid::now_v7();
     let dropped_before = object(&mut tx, &w, w.schema, "table", "old").await?;
     trash
-        .drop_object(&mut tx, dropped_before, earlier, DAY * 7)
+        .drop_object(&mut tx, dropped_before, w.owner, earlier, DAY * 7)
         .await?;
     let table = object(&mut tx, &w, w.schema, "table", "t").await?;
     let view = object(&mut tx, &w, w.schema, "view", "v").await?;
@@ -386,12 +404,12 @@ async fn a_cascade_drop_stamps_one_time_and_undrop_restores_only_what_went_with_
     let secret = object(&mut tx, &w, w.schema, "secret", "s").await?;
     assert!(matches!(
         trash
-            .drop_schema(&mut tx, w.schema, false, now, DAY * 7)
+            .drop_schema(&mut tx, w.schema, false, w.owner, now, DAY * 7)
             .await,
         Err(TrashError::NotEmpty("schema"))
     ));
     trash
-        .drop_schema(&mut tx, w.schema, true, now, DAY * 7)
+        .drop_schema(&mut tx, w.schema, true, dropper, now, DAY * 7)
         .await?;
     // One stamp for the schema and every child it took; the secret is gone; the earlier drop keeps its own.
     let stamps: Vec<Option<i64>> = sqlx::query_scalar(
@@ -403,6 +421,12 @@ async fn a_cascade_drop_stamps_one_time_and_undrop_restores_only_what_went_with_
     .fetch_all(&mut *tx)
     .await?;
     assert_eq!(stamps, vec![Some(micros(now)); 4]);
+    let tree = [w.schema, table, view, function];
+    assert_eq!(dropped_by(&mut tx, &tree).await?, vec![Some(dropper); 4]);
+    assert_eq!(
+        dropped_by(&mut tx, &[dropped_before]).await?,
+        [Some(w.owner)]
+    );
     assert_eq!(state(&mut tx, "objects", secret).await?, None);
     // An object cannot come back while its schema is in the trash.
     assert!(matches!(
@@ -410,6 +434,7 @@ async fn a_cascade_drop_stamps_one_time_and_undrop_restores_only_what_went_with_
         Err(TrashError::Conflict(_))
     ));
     trash.undrop_schema(&mut tx, w.schema, None, now).await?;
+    assert_eq!(dropped_by(&mut tx, &tree).await?, vec![None; 4]);
     for id in [table, view, function] {
         assert_eq!(
             state(&mut tx, "objects", id).await?.map(|s| s.0),
@@ -436,12 +461,12 @@ async fn a_catalog_cascade_drop_and_undrop_and_a_foreign_catalog_is_hard() -> Te
     let table = object(&mut tx, &w, w.schema, "table", "t").await?;
     assert!(matches!(
         trash
-            .drop_catalog(&mut tx, w.catalog, false, now, DAY)
+            .drop_catalog(&mut tx, w.catalog, false, w.owner, now, DAY)
             .await,
         Err(TrashError::NotEmpty("catalog"))
     ));
     trash
-        .drop_catalog(&mut tx, w.catalog, true, now, DAY)
+        .drop_catalog(&mut tx, w.catalog, true, w.owner, now, DAY)
         .await?;
     assert_eq!(
         state(&mut tx, "catalogs", w.catalog)
@@ -453,7 +478,10 @@ async fn a_catalog_cascade_drop_and_undrop_and_a_foreign_catalog_is_hard() -> Te
         trash.undrop_schema(&mut tx, w.schema, None, now).await,
         Err(TrashError::Conflict(_))
     ));
+    let tree = [w.catalog, w.schema, table];
+    assert_eq!(dropped_by(&mut tx, &tree).await?, vec![Some(w.owner); 3]);
     trash.undrop_catalog(&mut tx, w.catalog, None, now).await?;
+    assert_eq!(dropped_by(&mut tx, &tree).await?, vec![None; 3]);
     for (table_name, id) in [
         ("catalogs", w.catalog),
         ("schemas", w.schema),
@@ -468,7 +496,9 @@ async fn a_catalog_cascade_drop_and_undrop_and_a_foreign_catalog_is_hard() -> Te
     let foreign = catalog(&mut tx, w.org, w.ws, w.owner, "f", "foreign").await?;
     let fs = schema(&mut tx, w.org, w.ws, foreign, w.owner, "s").await?;
     let ft = object(&mut tx, &w, fs, "external_table", "t").await?;
-    trash.drop_catalog(&mut tx, foreign, true, now, DAY).await?;
+    trash
+        .drop_catalog(&mut tx, foreign, true, w.owner, now, DAY)
+        .await?;
     assert_eq!(state(&mut tx, "catalogs", foreign).await?, None);
     assert_eq!(state(&mut tx, "schemas", fs).await?, None);
     assert_eq!(state(&mut tx, "objects", ft).await?, None);
@@ -492,10 +522,12 @@ async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> Tes
         let table = object(&mut tx, w, w.schema, "table", "t").await?;
         let fresh = object(&mut tx, w, w.schema, "view", "fresh").await?;
         for id in [view, function, table] {
-            trash.drop_object(&mut tx, id, now, DAY).await?;
+            trash.drop_object(&mut tx, id, a.owner, now, DAY).await?;
         }
         let later = now.checked_add(DAY * 6)?;
-        trash.drop_object(&mut tx, fresh, later, DAY).await?;
+        trash
+            .drop_object(&mut tx, fresh, a.owner, later, DAY)
+            .await?;
         tx.commit().await?;
         ids.push((view, function, table, fresh));
     }
@@ -550,14 +582,14 @@ async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> Tes
     // With a folder purge the table goes, then its schema and catalog once they are due and empty.
     let mut tx = db.store.workspace(a.org, a.ws).await?;
     trash
-        .drop_object(&mut tx, fresh, now, DAY)
+        .drop_object(&mut tx, fresh, a.owner, now, DAY)
         .await
         .or_else(|e| match e {
             TrashError::NotFound => Ok(()),
             e => Err(e),
         })?;
     trash
-        .drop_catalog(&mut tx, a.catalog, true, now, DAY)
+        .drop_catalog(&mut tx, a.catalog, true, a.owner, now, DAY)
         .await?;
     tx.commit().await?;
     let with_folders = trash.with_folder_purge(Arc::new(Folders(true)));
@@ -585,7 +617,7 @@ async fn the_safety_stop_holds_a_run_over_fifty_tables_and_a_kept_folder_keeps_i
     let mut tables = Vec::new();
     for i in 0..51 {
         let id = object(&mut tx, &w, w.schema, "table", &format!("t{i}")).await?;
-        trash.drop_object(&mut tx, id, now, DAY).await?;
+        trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
         tables.push(id);
     }
     tx.commit().await?;
@@ -664,9 +696,11 @@ async fn the_purge_never_purges_the_folder_of_a_row_undropped_after_its_read() -
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     let first = object(&mut tx, &w, w.schema, "table", "a").await?;
     let second = object(&mut tx, &w, w.schema, "table", "b").await?;
-    trash.drop_object(&mut tx, first, now, DAY).await?;
+    trash.drop_object(&mut tx, first, w.owner, now, DAY).await?;
     let later = now.checked_add(SignedDuration::from_secs(1))?;
-    trash.drop_object(&mut tx, second, later, DAY).await?;
+    trash
+        .drop_object(&mut tx, second, w.owner, later, DAY)
+        .await?;
     tx.commit().await?;
     // The loop's clock has passed both rows' `purge_after` and the margin; the API node's clock is behind the second
     // one's, further than the margin allows for: the lock and the check under it hold there too.
@@ -708,7 +742,7 @@ async fn held_rows_do_not_keep_the_purge_from_the_due_rows_behind_them() -> Test
     let mut tables = Vec::new();
     for name in ["t1", "t2"] {
         let id = object(&mut tx, &w, w.schema, "table", name).await?;
-        trash.drop_object(&mut tx, id, now, DAY).await?;
+        trash.drop_object(&mut tx, id, w.owner, now, DAY).await?;
         tables.push(id);
     }
     // Strictly after the two tables' `now + 1 day`: a view always gets 7 days, so `now + 1 day + 1 hour`.
@@ -717,6 +751,7 @@ async fn held_rows_do_not_keep_the_purge_from_the_due_rows_behind_them() -> Test
         .drop_object(
             &mut tx,
             view,
+            w.owner,
             now.checked_sub(DAY * 6)?
                 .checked_add(SignedDuration::from_hours(1))?,
             DAY,
@@ -744,7 +779,7 @@ async fn a_row_due_by_less_than_the_margin_is_not_purged() -> TestResult {
     let table = object(&mut tx, &w, w.schema, "table", "t").await?;
     let view = object(&mut tx, &w, w.schema, "view", "v").await?;
     trash
-        .drop_catalog(&mut tx, w.catalog, true, now, OPEN_EDITION_PERIOD)
+        .drop_catalog(&mut tx, w.catalog, true, w.owner, now, OPEN_EDITION_PERIOD)
         .await?;
     tx.commit().await?;
     let purge_after = now.checked_add(OPEN_EDITION_PERIOD)?;
@@ -787,7 +822,7 @@ async fn a_cascade_drop_keeps_seven_days_for_the_fixed_period_kinds() -> TestRes
     let view = object(&mut tx, &w, w.schema, "view", "v").await?;
     let function = object(&mut tx, &w, w.schema, "function", "f").await?;
     trash
-        .drop_schema(&mut tx, w.schema, true, now, plan)
+        .drop_schema(&mut tx, w.schema, true, w.owner, now, plan)
         .await?;
     let week = micros(now.checked_add(OPEN_EDITION_PERIOD)?);
     let month = micros(now.checked_add(plan)?);

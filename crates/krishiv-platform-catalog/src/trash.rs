@@ -2,13 +2,13 @@
 // Copyright 2026 Krishiv AI
 //! The trash and `UNDROP` (CT-T9).
 //!
-//! A drop is soft or hard by kind. A soft drop stamps `deleted_at` and `purge_after` once, from the caller's `now`
-//! and period, on the row and, for a `CASCADE` drop, on every live child: **one `deleted_at` for the whole tree**,
-//! so an `UNDROP` of the parent restores exactly the children dropped with it, never one dropped earlier.
-//! `purge_after` follows each row's kind: the fixed-period kinds keep 7 days inside a cascade too, and an undrop of
-//! the parent past such a child's `purge_after` restores the parent without it. `purge_after` is fixed at the drop;
-//! a later plan change never moves it. Past `purge_after` an object is gone (`404`), whether or not the purge has
-//! run.
+//! A drop is soft or hard by kind. A soft drop stamps `deleted_at`, `deleted_by` and `purge_after` once, from the
+//! caller's `now` and period, on the row and, for a `CASCADE` drop, on every live child: **one `deleted_at` and
+//! `deleted_by` for the whole tree**, so an `UNDROP` of the parent restores exactly the children dropped with it, never one dropped
+//! earlier. `purge_after` follows each row's kind: the fixed-period kinds keep 7 days inside a cascade too, and an
+//! undrop of the parent past such a child's `purge_after` restores the parent without it.
+//! `purge_after` is fixed at the drop; a later plan change never moves it. Past `purge_after` an object is gone
+//! (`404`), whether or not the purge has run.
 //!
 //! The purge ([`TrashPurge`], housekeeping work `catalog.trash_purge`) deletes the due rows one organization and
 //! workspace at a time under that workspace's settings, through the tables' `tenancy` policy. Rows without files
@@ -157,13 +157,14 @@ macro_rules! at {
     };
 }
 
-/// A drop's stamp of `$table`'s rows matching `$cond` (`$1` now, `$2` the period in microseconds, `$3` ids).
+/// A drop's stamp of `$table`'s rows matching `$cond` (`$1` now, `$2` the period in microseconds, `$3` ids, `$4` who
+/// dropped them).
 macro_rules! stamp_sql {
     ($table:literal, $cond:literal) => {
         concat!(
             "UPDATE ",
             $table,
-            " SET deleted_at = ",
+            " SET deleted_by = $4, deleted_at = ",
             at!(),
             ", purge_after = ",
             at!(),
@@ -181,7 +182,7 @@ macro_rules! restore_sql {
         concat!(
             "UPDATE ",
             $table,
-            " SET deleted_at = NULL, purge_after = NULL, updated_at = ",
+            " SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ",
             at!(),
             ", version = version + 1 WHERE ",
             $cond
@@ -275,7 +276,8 @@ impl Trash {
 
     /// `DROP` of a live object, in the caller's transaction of its workspace. A hard kind and an external table
     /// are deleted (their kind row with them); every other kind goes to the trash until `now + period`, or
-    /// [`OPEN_EDITION_PERIOD`] for [`FIXED_PERIOD_KINDS`]. `period` is the plan's (billing's lookup).
+    /// [`OPEN_EDITION_PERIOD`] for [`FIXED_PERIOD_KINDS`]. `by` is the caller's principal (`deleted_by`), `period` the plan's
+    /// (billing's lookup).
     ///
     /// # Errors
     /// [`TrashError::NotFound`] when no live object has this id; the store.
@@ -283,6 +285,7 @@ impl Trash {
         &self,
         conn: &mut PgConnection,
         id: Uuid,
+        by: Uuid,
         now: Timestamp,
         period: SignedDuration,
     ) -> Result<(), TrashError> {
@@ -315,6 +318,7 @@ impl Trash {
             conn,
             stamp_sql!("objects", "id = ANY($3)"),
             &[id],
+            by,
             now,
             period,
         )
@@ -333,6 +337,7 @@ impl Trash {
         conn: &mut PgConnection,
         id: Uuid,
         cascade: bool,
+        by: Uuid,
         now: Timestamp,
         period: SignedDuration,
     ) -> Result<(), TrashError> {
@@ -345,12 +350,13 @@ impl Trash {
         let Some((org, ws)) = row else {
             return Err(TrashError::NotFound);
         };
-        self.drop_tree(conn, org, ws, &[id], cascade, "schema", now, period)
+        self.drop_tree(conn, org, ws, &[id], cascade, "schema", by, now, period)
             .await?;
         stamp(
             conn,
             stamp_sql!("schemas", "id = ANY($3)"),
             &[id],
+            by,
             now,
             period,
         )
@@ -367,6 +373,7 @@ impl Trash {
         conn: &mut PgConnection,
         id: Uuid,
         cascade: bool,
+        by: Uuid,
         now: Timestamp,
         period: SignedDuration,
     ) -> Result<(), TrashError> {
@@ -416,12 +423,13 @@ impl Trash {
                 .await?;
             return Ok(());
         }
-        self.drop_tree(conn, org, ws, &live, true, "catalog", now, period)
+        self.drop_tree(conn, org, ws, &live, true, "catalog", by, now, period)
             .await?;
         stamp(
             conn,
             stamp_sql!("schemas", "id = ANY($3)"),
             &live,
+            by,
             now,
             period,
         )
@@ -430,6 +438,7 @@ impl Trash {
             conn,
             stamp_sql!("catalogs", "id = ANY($3)"),
             &[id],
+            by,
             now,
             period,
         )
@@ -450,6 +459,7 @@ impl Trash {
         schemas: &[Uuid],
         cascade: bool,
         level: &'static str,
+        by: Uuid,
         now: Timestamp,
         period: SignedDuration,
     ) -> Result<(), TrashError> {
@@ -476,6 +486,7 @@ impl Trash {
                  AND kind IN ('view', 'function', 'metric_view', 'registered_model')"
             ),
             schemas,
+            by,
             now,
             OPEN_EDITION_PERIOD,
         )
@@ -484,6 +495,7 @@ impl Trash {
             conn,
             stamp_sql!("objects", "schema_id = ANY($3) AND deleted_at IS NULL"),
             schemas,
+            by,
             now,
             period,
         )
@@ -622,7 +634,7 @@ impl Trash {
         restore(
             conn,
             concat!(
-                "UPDATE objects SET deleted_at = NULL, purge_after = NULL, updated_at = ",
+                "UPDATE objects SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ",
                 at!(),
                 ", version = version + 1 WHERE deleted_at = ",
                 catalog_stamp!(),
@@ -639,7 +651,7 @@ impl Trash {
         restore(
             conn,
             concat!(
-                "UPDATE schemas SET deleted_at = NULL, purge_after = NULL, updated_at = ",
+                "UPDATE schemas SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ",
                 at!(),
                 ", version = version + 1 WHERE catalog_id = $2 AND deleted_at = ",
                 catalog_stamp!()
@@ -670,6 +682,7 @@ async fn stamp(
     conn: &mut PgConnection,
     sql: &'static str,
     ids: &[Uuid],
+    by: Uuid,
     now: Timestamp,
     period: SignedDuration,
 ) -> Result<(), TrashError> {
@@ -677,6 +690,7 @@ async fn stamp(
         .bind(now.as_microsecond())
         .bind(micros(period)?)
         .bind(ids)
+        .bind(by)
         .execute(&mut *conn)
         .await?;
     Ok(())

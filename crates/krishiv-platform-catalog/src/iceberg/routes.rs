@@ -756,7 +756,14 @@ async fn drop_namespace(
             },
             "dropping this namespace",
         )?;
-        store::drop_schema(&mut scope.tx, &scope.catalog, &schema, state.trash_micros).await?;
+        store::drop_schema(
+            &mut scope.tx,
+            scope.writer,
+            &scope.catalog,
+            &schema,
+            state.trash_micros,
+        )
+        .await?;
         scope.tx.commit().await?;
         Ok(no_content())
     }
@@ -884,7 +891,14 @@ async fn drop_table(
             },
             "dropping this table",
         )?;
-        store::drop_table(&mut scope.tx, &scope.catalog, &table, state.trash_micros).await?;
+        store::drop_table(
+            &mut scope.tx,
+            scope.writer,
+            &scope.catalog,
+            &table,
+            state.trash_micros,
+        )
+        .await?;
         scope.tx.commit().await?;
         Ok(no_content())
     }

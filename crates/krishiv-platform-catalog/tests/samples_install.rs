@@ -609,7 +609,7 @@ async fn removal_keeps_a_table_a_person_added_and_so_the_schema_and_catalog() ->
     let mut partial = made.clone();
     let kept = partial.table_ids.remove(0);
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let removed = remove(&mut tx, &partial, 1).await?;
+    let removed = remove(&mut tx, &partial, w.caller.principal_id, 1).await?;
     tx.commit().await?;
     assert_eq!(
         removed,
@@ -628,7 +628,7 @@ async fn removal_keeps_a_table_a_person_added_and_so_the_schema_and_catalog() ->
 
     // Its own table dropped too, the whole of what it made goes.
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let removed = remove(&mut tx, &made, 1).await?;
+    let removed = remove(&mut tx, &made, w.caller.principal_id, 1).await?;
     tx.commit().await?;
     assert_eq!(
         removed,
@@ -1052,9 +1052,10 @@ async fn the_removal_waits_for_a_create_in_the_schema_and_then_keeps_it() -> Tes
     let create = person_stages(&w, made.catalog_id, "mine").await?;
     let store = w.db.store.clone();
     let (org, ws, ids) = (w.org, w.ws, made.clone());
+    let by = w.caller.principal_id;
     let removal = tokio::spawn(async move {
         let mut tx = store.workspace(org, ws).await?;
-        let removed = remove(&mut tx, &ids, 1).await?;
+        let removed = remove(&mut tx, &ids, by, 1).await?;
         tx.commit().await?;
         Ok::<_, Box<dyn Error + Send + Sync>>(removed)
     });

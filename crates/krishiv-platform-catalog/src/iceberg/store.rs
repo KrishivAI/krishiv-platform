@@ -494,7 +494,7 @@ pub struct Writer {
     pub org_id: Uuid,
     /// The workspace.
     pub workspace_id: Uuid,
-    /// The principal: owner and creator of what it makes.
+    /// The principal: owner and creator of what it makes, `deleted_by` of what it drops.
     pub principal: Uuid,
 }
 
@@ -623,6 +623,7 @@ pub async fn update_schema_properties(
 /// this until a stage expires; [`IcebergError::NoSuchNamespace`] when it went meanwhile; the store failed.
 pub async fn drop_schema(
     conn: &mut PgConnection,
+    writer: Writer,
     catalog: &CatalogRow,
     schema: &SchemaRow,
     trash_micros: i64,
@@ -651,11 +652,12 @@ pub async fn drop_schema(
         return Err(IcebergError::NamespaceNotEmpty(schema.name.clone()));
     }
     sqlx::query(
-        "UPDATE schemas SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+        "UPDATE schemas SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
          updated_at = now(), version = version + 1 WHERE id = $1",
     )
     .bind(schema.id)
     .bind(trash_micros)
+    .bind(writer.principal)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -975,6 +977,7 @@ pub async fn unstage(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Er
 /// failed.
 pub async fn drop_table(
     conn: &mut PgConnection,
+    writer: Writer,
     catalog: &CatalogRow,
     table: &TableRow,
     trash_micros: i64,
@@ -984,11 +987,12 @@ pub async fn drop_table(
     }
     let done = if table.managed {
         sqlx::query(
-            "UPDATE objects SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+            "UPDATE objects SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
              updated_at = now(), version = version + 1 WHERE id = $1 AND deleted_at IS NULL",
         )
         .bind(table.id)
         .bind(trash_micros)
+        .bind(writer.principal)
         .execute(&mut *conn)
         .await?
     } else {

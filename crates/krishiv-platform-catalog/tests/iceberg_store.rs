@@ -321,7 +321,7 @@ async fn a_namespace_lives_and_drops_by_the_iceberg_rules() -> TestResult {
     tx.commit().await?;
     let t = table(&w, now.id, "orders", "iceberg", true, "live").await?;
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let refused = store::drop_schema(&mut tx, &catalog, &now, WEEK_MICROS).await;
+    let refused = store::drop_schema(&mut tx, w.writer(), &catalog, &now, WEEK_MICROS).await;
     assert!(
         matches!(refused, Err(IcebergError::NamespaceNotEmpty(_))),
         "{refused:?}"
@@ -330,20 +330,24 @@ async fn a_namespace_lives_and_drops_by_the_iceberg_rules() -> TestResult {
         .bind(t)
         .execute(&mut *tx)
         .await?;
-    store::drop_schema(&mut tx, &catalog, &now, WEEK_MICROS).await?;
+    store::drop_schema(&mut tx, w.writer(), &catalog, &now, WEEK_MICROS).await?;
     assert!(
         store::find_schema(&mut tx, catalog.id, "sales")
             .await?
             .is_none()
     );
     let trash: bool = sqlx::query_scalar(
-        "SELECT purge_after - deleted_at = interval '7 days' FROM schemas WHERE id = $1",
+        "SELECT purge_after - deleted_at = interval '7 days' AND deleted_by = $2 FROM schemas WHERE id = $1",
     )
     .bind(now.id)
+    .bind(w.writer().principal)
     .fetch_one(&mut *tx)
     .await?;
-    assert!(trash, "purge_after is fixed at the drop");
-    let gone = store::drop_schema(&mut tx, &catalog, &now, WEEK_MICROS).await;
+    assert!(
+        trash,
+        "purge_after and who dropped it are fixed at the drop"
+    );
+    let gone = store::drop_schema(&mut tx, w.writer(), &catalog, &now, WEEK_MICROS).await;
     assert!(
         matches!(gone, Err(IcebergError::NoSuchNamespace(_))),
         "{gone:?}"
@@ -531,22 +535,25 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
     assert_eq!((moved.id, moved.name.as_str()), (managed, "Orders2"));
 
     // A managed table goes to the trash; an external one's rows go, files untouched.
-    store::drop_table(&mut tx, &catalog, &moved, WEEK_MICROS).await?;
-    let soft: bool = sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1")
-        .bind(managed)
-        .fetch_one(&mut *tx)
-        .await?;
+    store::drop_table(&mut tx, w.writer(), &catalog, &moved, WEEK_MICROS).await?;
+    let soft: bool = sqlx::query_scalar(
+        "SELECT deleted_at IS NOT NULL AND deleted_by = $2 FROM objects WHERE id = $1",
+    )
+    .bind(managed)
+    .bind(w.writer().principal)
+    .fetch_one(&mut *tx)
+    .await?;
     assert!(soft);
     let ext = store::find_table(&mut tx, sales.id, "ext")
         .await?
         .ok_or("ext")?;
-    store::drop_table(&mut tx, &catalog, &ext, WEEK_MICROS).await?;
+    store::drop_table(&mut tx, w.writer(), &catalog, &ext, WEEK_MICROS).await?;
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM tables WHERE object_id = $1")
         .bind(external)
         .fetch_one(&mut *tx)
         .await?;
     assert_eq!(rows, 0);
-    let again = store::drop_table(&mut tx, &catalog, &ext, WEEK_MICROS).await;
+    let again = store::drop_table(&mut tx, w.writer(), &catalog, &ext, WEEK_MICROS).await;
     assert!(
         matches!(again, Err(IcebergError::NoSuchTable(_))),
         "{again:?}"
@@ -573,7 +580,7 @@ async fn a_rename_into_a_schema_dropped_meanwhile_is_refused() -> TestResult {
         .ok_or("target")?;
     assert_eq!(seen.id, target.id);
     let mut b = w.db.store.workspace(w.org, w.ws).await?;
-    store::drop_schema(&mut b, &catalog, &target, WEEK_MICROS).await?;
+    store::drop_schema(&mut b, w.writer(), &catalog, &target, WEEK_MICROS).await?;
     b.commit().await?;
     let refused = store::rename_table(&mut a, &catalog, &orders, &seen, "orders").await;
     assert!(

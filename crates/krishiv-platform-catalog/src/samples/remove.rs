@@ -30,21 +30,23 @@ pub struct Removed {
     pub catalog: bool,
 }
 
-/// Drops `made` in the caller's transaction, `trash_micros` the trash period.
+/// Drops `made` in the caller's transaction for the principal `by` (`deleted_by`), `trash_micros` the trash period.
 ///
 /// # Errors
 /// The store failed.
 pub async fn remove(
     conn: &mut PgConnection,
     made: &Installed,
+    by: Uuid,
     trash_micros: i64,
 ) -> Result<Removed, sqlx::Error> {
     let tables = sqlx::query(
-        "UPDATE objects SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+        "UPDATE objects SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
          updated_at = now(), version = version + 1 WHERE id = ANY($1) AND deleted_at IS NULL",
     )
     .bind(&made.table_ids)
     .bind(trash_micros)
+    .bind(by)
     .execute(&mut *conn)
     .await?
     .rows_affected();
@@ -52,9 +54,10 @@ pub async fn remove(
         conn,
         "SELECT id FROM schemas WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
         "SELECT EXISTS (SELECT 1 FROM objects WHERE schema_id = $1 AND deleted_at IS NULL)",
-        "UPDATE schemas SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+        "UPDATE schemas SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
          updated_at = now(), version = version + 1 WHERE id = $1",
         made.schema_id,
+        by,
         trash_micros,
     )
     .await?;
@@ -62,9 +65,10 @@ pub async fn remove(
         conn,
         "SELECT id FROM catalogs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
         "SELECT EXISTS (SELECT 1 FROM schemas WHERE catalog_id = $1 AND deleted_at IS NULL)",
-        "UPDATE catalogs SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+        "UPDATE catalogs SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
          updated_at = now(), version = version + 1 WHERE id = $1",
         made.catalog_id,
+        by,
         trash_micros,
     )
     .await?;
@@ -83,6 +87,7 @@ async fn drop_if_empty(
     occupied: &'static str,
     drop: &'static str,
     id: Uuid,
+    by: Uuid,
     trash_micros: i64,
 ) -> Result<bool, sqlx::Error> {
     let live: Option<Uuid> = sqlx::query_scalar(lock)
@@ -102,6 +107,7 @@ async fn drop_if_empty(
     sqlx::query(drop)
         .bind(id)
         .bind(trash_micros)
+        .bind(by)
         .execute(&mut *conn)
         .await?;
     Ok(true)
