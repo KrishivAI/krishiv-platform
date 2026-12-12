@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `grant_write` (ID1-6) against a real database: the adds and removes, the two versions, the records and
-//! events of a change, nothing for a call that changes nothing, the `If-Match` compare, rule 8's grant-time
-//! half over every verb and kind, and two writers of one object.
+//! `grant_write` (ID1-6) against a real database: the adds and
+//! removes, the two versions, the records and events of a change, nothing for a call that changes nothing, the
+//! `If-Match` compare, adds and removes on a securable in the trash, rule 8's grant-time half over every verb and kind, and two writers of one object.
 
 use std::error::Error;
 use std::time::Duration;
@@ -314,6 +314,142 @@ async fn if_match_compares_after_the_lock() -> TestResult {
     stale.if_match = Some(1);
     assert!(write(&w, &stale).await?.changed);
     assert_eq!(left(&w, "t2").await?.rows, 0);
+    Ok(())
+}
+
+/// A catalog, a schema in it and a view in that, live.
+async fn securables(w: &World) -> Result<[(Kind, Uuid, &'static str); 3], Box<dyn Error>> {
+    let mut tx = tx(w).await?;
+    let (catalog, schema, view) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $3, 'c', 'c', 'managed', $4, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(catalog)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(schema)
+    .bind(catalog)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         VALUES ($1, $2, $3, $4, 'view', 'relation', 'v', 'v', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(view)
+    .bind(schema)
+    .bind(w.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok([
+        (
+            Kind::View,
+            view,
+            "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+        (
+            Kind::Schema,
+            schema,
+            "UPDATE schemas SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+        (
+            Kind::Catalog,
+            catalog,
+            "UPDATE catalogs SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        ),
+    ])
+}
+
+/// `catalog.md` section 10: on a securable in the trash an add is refused, alone or with a remove, and writes
+/// nothing; a remove is taken, with its record and event, so the `UNDROP` does not give the access back.
+#[tokio::test]
+async fn in_the_trash_an_add_is_refused_and_a_remove_is_taken() -> TestResult {
+    let w = world().await?;
+    let (manage, usage) = (
+        Entry {
+            verb: Verb::Manage,
+            grantee: w.person,
+        },
+        Entry {
+            verb: Verb::Use,
+            grantee: w.person,
+        },
+    );
+    for (kind, id, drop) in securables(&w).await? {
+        let id_text = id.to_string();
+        assert!(
+            write(&w, &call(&w, kind, &id_text, &[manage], &[]))
+                .await?
+                .changed
+        );
+        let mut dropping = tx(&w).await?;
+        let dropped = sqlx::query(drop).bind(id).execute(&mut *dropping).await?;
+        assert_eq!(dropped.rows_affected(), 1);
+        dropping.commit().await?;
+        let before = left(&w, &id_text).await?;
+
+        for removes in [&[][..], &[manage][..]] {
+            let mut tx = tx(&w).await?;
+            let refused = grant_write(&mut tx, &call(&w, kind, &id_text, &[usage], removes)).await;
+            assert!(
+                matches!(&refused, Err(WriteError::InTrash { kind: k, object_id }) if *k == kind && *object_id == id_text),
+                "{refused:?}"
+            );
+            tx.commit().await?;
+            assert_eq!(left(&w, &id_text).await?, before, "{kind:?}");
+        }
+
+        let written = write(&w, &call(&w, kind, &id_text, &[], &[manage])).await?;
+        assert_eq!(written.removed, [manage], "{kind:?}");
+        let after = left(&w, &id_text).await?;
+        assert_eq!((after.rows, after.version), (0, Some(2)), "{kind:?}");
+        assert_eq!(
+            (after.deletes, after.revoked),
+            (before.deletes + 1, before.revoked + 1),
+            "{kind:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A drop waits for an add that has passed the trash check, so no grant lands on a row already in the trash.
+#[tokio::test]
+async fn a_drop_waits_for_an_add_under_way() -> TestResult {
+    let w = world().await?;
+    let [(kind, id, drop), ..] = securables(&w).await?;
+    let id_text = id.to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let mut adding = tx(&w).await?;
+    grant_write(&mut adding, &call(&w, kind, &id_text, &read, &[])).await?;
+    let mut dropping = tx(&w).await?;
+    sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+        .execute(&mut *dropping)
+        .await?;
+    let blocked = sqlx::query(drop).bind(id).execute(&mut *dropping).await;
+    let code = match &blocked {
+        Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+        _ => None,
+    };
+    assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+    dropping.rollback().await?;
+    adding.commit().await?;
     Ok(())
 }
 

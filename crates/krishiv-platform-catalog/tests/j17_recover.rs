@@ -66,11 +66,26 @@ fn j17_3_undrop_restores_grants() -> Outcome {
 }
 
 step!(
-    /// No grant is written on a securable in the trash, through any writer of `grant_write` (identity's `POST` and
-    /// `DELETE /grants`, the catalog's `PUT`, an access request's `:approve`): each answers `404`, so nothing new
-    /// comes back with the undrop.
-    j17_3_no_grant_is_written_in_the_trash,
-    "C1 draft: grant_write refusing a securable in the trash"
+    /// No grant is added on a securable in the trash, through any writer of `grant_write` (identity's `POST /grants`,
+    /// the catalog's `PUT`, SQL, an access request's `:approve`): each answers `404`, so nothing new comes back with
+    /// the undrop. (`grant_write` itself: `krishiv-platform-access`, `tests/write.rs`.)
+    j17_3_no_grant_is_added_in_the_trash,
+    "C1 draft: the grants routes over a securable in the trash"
+);
+
+step!(
+    /// A grant is revoked on a table in the trash by its owner, by an admin, and by an admin's removal of everything
+    /// the grantee holds: the record is `grant.delete`, `DroppedObject.grants` is one lower, and after the undrop
+    /// the grantee is still refused. A caller who does not see the row gets `404` and the grant stays.
+    j17_3_a_revoke_in_the_trash_stays_after_the_undrop,
+    "C1 draft: the grants routes over a securable in the trash"
+);
+
+step!(
+    /// A `:purge` of a catalog, an `:undrop` of a schema in it, a drop of a table in that and a sweeper run, at once
+    /// and 100 times: none ends in a deadlock, and a lock wait past its limit answers the retryable `503`.
+    j17_4_the_trash_takes_its_locks_in_one_order,
+    "C1 draft: the lock order of :undrop, :purge and the sweeper"
 );
 
 step!(
@@ -125,7 +140,8 @@ step!(
 step!(
     /// A `:purge` of 51 tables answers `409` and leaves every row undroppable as before; two `:purge`s at once that
     /// pass the stop only together: one answers `409`. 50 tables waiting for one workspace's purge do not hold the
-    /// timed run of another organization.
+    /// timed run of another organization. Purges the sweeper holds show in the housekeeping status with their
+    /// workspace and counts.
     j17_4_the_safety_stop_is_per_workspace,
     "C1 draft: the safety stop of :purge"
 );

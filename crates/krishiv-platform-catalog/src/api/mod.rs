@@ -45,13 +45,48 @@ mod tests {
     use super::wire::SecurableKind;
     use crate::trash::HARD_KINDS;
 
+    /// The kind after `kind` in the enum's order. The match is exhaustive, so a new value of the enum does not
+    /// compile until it has its place here, and then fails the test below until [`LOOKUP_KINDS`] has it.
+    const fn next(kind: SecurableKind) -> Option<SecurableKind> {
+        use SecurableKind as K;
+        Some(match kind {
+            K::Catalog => K::Schema,
+            K::Schema => K::Table,
+            K::Table => K::View,
+            K::View => K::MetricView,
+            K::MetricView => K::MaterializedView,
+            K::MaterializedView => K::StreamingTable,
+            K::StreamingTable => K::Function,
+            K::Function => K::Volume,
+            K::Volume => K::RegisteredModel,
+            K::RegisteredModel => K::Index,
+            K::Index => K::Model,
+            K::Model => K::McpService,
+            K::McpService => K::Space,
+            K::Space => K::Secret,
+            K::Secret => return None,
+        })
+    }
+
+    /// Every value of the enum as the wire writes it.
+    fn words() -> impl Iterator<Item = String> {
+        std::iter::successors(Some(SecurableKind::Catalog), |k| next(*k)).map(|k| {
+            serde_json::to_value(k)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        })
+    }
+
     /// Each list of kinds a query takes is the wire enum's, less what its route never answers.
     #[test]
     fn the_kind_lists_are_the_enum() -> Result<(), serde_json::Error> {
-        for kind in LOOKUP_KINDS {
-            let read: SecurableKind = serde_json::from_value((*kind).into())?;
-            assert_eq!(serde_json::to_value(read)?, *kind);
+        for (listed, word) in LOOKUP_KINDS.iter().zip(words()) {
+            assert_eq!(*listed, word);
+            let read: SecurableKind = serde_json::from_value(word.as_str().into())?;
+            assert_eq!(serde_json::to_value(read)?, word);
         }
+        assert_eq!(LOOKUP_KINDS.len(), words().count());
         let objects: Vec<&str> = LOOKUP_KINDS[2..].to_vec();
         assert_eq!(LOOKUP_KINDS[..2], ["catalog", "schema"]);
         assert_eq!(KINDS, objects);
