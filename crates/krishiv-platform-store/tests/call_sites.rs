@@ -315,14 +315,24 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 
 /// The tables of the access decision that have one writer ("One writer"; the permission version), each with the
 /// files that may write it. A new writer fails [`access_tables_have_their_listed_writers_only`] until it is added
-/// here, so it is seen in review. The purge and a principal's removal, the spec's two other writers of `grants`, add
-/// their lines when they are built.
+/// here, so it is seen in review. A principal's removal, the spec's third writer of `grants`, adds its line when it
+/// is built.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
-    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version.
-    ("grants", &["crates/krishiv-platform-access/src/write.rs"]),
+    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version;
+    // `purge_grants` deletes both with a purged securable's row.
+    (
+        "grants",
+        &[
+            "crates/krishiv-platform-access/src/purge.rs",
+            "crates/krishiv-platform-access/src/write.rs",
+        ],
+    ),
     (
         "grant_versions",
-        &["crates/krishiv-platform-access/src/write.rs"],
+        &[
+            "crates/krishiv-platform-access/src/purge.rs",
+            "crates/krishiv-platform-access/src/write.rs",
+        ],
     ),
     // The role-binding routes, setup's first organization admin (ID1-1: the install's one admin binding), and
     // the `workspace.create` runner's creator binding (`admin`, only while the workspace is `creating`).

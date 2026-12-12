@@ -20,7 +20,7 @@
 //! and checks it is still due before the folder purge, and passes over the rows a folder purge holds (asking again
 //! for each in a later step; the safety stop bounds them). With a [`FolderPurge`] the run keeps the purge safety
 //! stop of `storage.md` . Each purged or hard-deleted object id is given to every [`PurgeHook`] in the same
-//! transaction (identity's grant rows register one).
+//! transaction (`platformd` registers the one that deletes the grants).
 
 use std::fmt;
 use std::sync::Arc;
@@ -230,7 +230,8 @@ impl Trash {
         }
     }
 
-    async fn run_hooks(
+    /// Tells every hook that the securables `ids` are deleted, in the transaction that deletes them.
+    pub(crate) async fn run_hooks(
         &self,
         conn: &mut PgConnection,
         org: Uuid,

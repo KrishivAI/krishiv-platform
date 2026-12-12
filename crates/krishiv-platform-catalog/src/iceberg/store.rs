@@ -28,6 +28,7 @@ use crate::iceberg::address::{CatalogRef, PageToken};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::wire::UpdateNamespacePropertiesResponse;
 use crate::names::{Name, NameLevel};
+use crate::trash::{Level, Trash};
 
 /// The namespace property kept in `schemas.comment`, not in `properties` (Spark's `COMMENT ON NAMESPACE`).
 pub const COMMENT_PROPERTY: &str = "comment";
@@ -968,7 +969,7 @@ pub async fn unstage(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Er
 }
 
 /// Drops a table (Iceberg `dropTable`): a managed one to the trash with `purge_after` fixed now; an external
-/// one's rows only, its files never touched. `purgeRequested` changes neither: the trash purges a managed table's
+/// one's rows only, with `trash`'s hooks (its grants go too), its files never touched. `purgeRequested` changes neither: the trash purges a managed table's
 /// files after its period, and an external table's files are not ours (the SK3 finding 2: a plain drop never
 /// purges).
 ///
@@ -977,6 +978,7 @@ pub async fn unstage(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Er
 /// failed.
 pub async fn drop_table(
     conn: &mut PgConnection,
+    trash: &Trash,
     writer: Writer,
     catalog: &CatalogRow,
     table: &TableRow,
@@ -1003,6 +1005,17 @@ pub async fn drop_table(
     };
     if done.rows_affected() == 0 {
         return Err(IcebergError::NoSuchTable(table.name.clone()));
+    }
+    if !table.managed {
+        trash
+            .run_hooks(
+                conn,
+                writer.org_id,
+                writer.workspace_id,
+                Level::Object,
+                &[table.id],
+            )
+            .await?;
     }
     Ok(())
 }

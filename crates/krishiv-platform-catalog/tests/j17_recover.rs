@@ -113,7 +113,7 @@ step!(
     /// its `:undrop` is `404` at once; after a sweeper run no `objects`, `grants`, `grant_versions` or (for a
     /// volume) `volume_path` row and no file is left.
     j17_4_purge_one,
-    "C1 draft: the :purge handlers and the grants PurgeHook"
+    "C1 draft: the :purge handlers"
 );
 
 step!(
@@ -160,5 +160,5 @@ step!(
     /// ago; keeps one dropped 7 days and 30 minutes ago (inside `PURGE_MARGIN`), whose `:undrop` is `404`; and
     /// purges one dropped 7 days and 2 hours ago, by the movable clock.
     j17_6_sweeper_keeps_seven_days,
-    "C1 draft: platformd serve registering Trash::purge_work with the grants hook"
+    "C1 draft: the :undrop handlers"
 );

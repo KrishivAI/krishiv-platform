@@ -70,6 +70,7 @@ use crate::iceberg::wire::{
     CreateNamespaceRequest, ErrorModel, ErrorResponse, ListNamespacesResponse, ListTablesResponse,
     NamespaceResponse, RenameTableRequest, TableIdentifier, UpdateNamespacePropertiesRequest,
 };
+use crate::trash::Trash;
 
 /// The protocol's root on `platformd`'s host.
 pub const ROOT: &str = "/iceberg";
@@ -147,6 +148,8 @@ pub struct IcebergState {
     pub commits: Arc<dyn Commits>,
     /// How long a dropped namespace or managed table stays in the trash, in microseconds.
     pub trash_micros: i64,
+    /// The trash, whose hooks run when an external table is deleted.
+    pub trash: Trash,
     /// Where a `5xx`'s cause goes (the answer never carries it).
     pub failures: FailureLog,
     /// Lists that ended at the rounds' bound with no visible row. The request metrics read it when they come
@@ -170,6 +173,13 @@ impl std::fmt::Debug for IcebergState {
 }
 
 impl IcebergState {
+    /// With the program's trash, its hooks registered.
+    #[must_use]
+    pub fn with_trash(mut self, trash: Trash) -> Self {
+        self.trash = trash;
+        self
+    }
+
     /// The state with the open edition's trash period, failures and notices in the program's log
     /// ([`frame_failure_log`], [`event_notice_log`]) and a new counter.
     #[must_use]
@@ -179,6 +189,7 @@ impl IcebergState {
             gate,
             commits,
             trash_micros: OPEN_TRASH_MICROS,
+            trash: Trash::default(),
             failures: frame_failure_log(),
             truncated_lists: Arc::new(AtomicU64::new(0)),
             notices: event_notice_log(),
@@ -893,6 +904,7 @@ async fn drop_table(
         )?;
         store::drop_table(
             &mut scope.tx,
+            &state.trash,
             scope.writer,
             &scope.catalog,
             &table,
