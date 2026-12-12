@@ -14,9 +14,10 @@
 //! 2. **The trash** (`catalog.md` section 10): an add on a catalog securable that is in the trash refuses the whole
 //!    call ([`WriteError::InTrash`]), so an `UNDROP` brings back no grant its drop did not leave. A remove is
 //!    taken there as anywhere: it only takes access away, and refusing it would lose the revoke and give the
-//!    access back with the `UNDROP`. The securable's row is share-locked, so a drop cannot commit between this
-//!    check and the write. Locks go in one order: the workspace's permission lock (the caller's), the
-//!    securable's row, its `grant_versions` row.
+//!    access back with the `UNDROP`. The securable's row is share-locked by an add and by a remove, so no drop and no
+//!    purge commits between this check and the write; a row that is gone refuses both ([`WriteError::Gone`]), or
+//!    the write would leave a `grant_versions` row of nothing behind the purge. Locks go in one order: the
+//!    workspace's permission lock (the caller's), the securable's row, its `grant_versions` row.
 //! 3. **The object's lock**: `INSERT … ON CONFLICT DO UPDATE … RETURNING version` on `grant_versions`, which
 //!    makes the version-0 row of a never-granted object and locks the row either way; only then the `If-Match`
 //!    compare ([`WriteError::Stale`]) and the read of the object's direct rows, so two writers of one object never
@@ -119,6 +120,14 @@ pub enum WriteError {
         /// The object's id.
         object_id: String,
     },
+    /// The catalog securable has no row, purged or deleted since the caller resolved it: `404`. Nothing was written.
+    #[error("the {} {object_id} does not exist", kind.word())]
+    Gone {
+        /// The object's kind.
+        kind: Kind,
+        /// The object's id.
+        object_id: String,
+    },
     /// `If-Match` names another version than the object's. The lock row is made and held; nothing else written.
     #[error("the object's grants version is {current}, not {expected}")]
     Stale {
@@ -141,8 +150,8 @@ impl From<sqlx::Error> for WriteError {
 /// Writes `call`'s adds and removes of one object's grants (module doc).
 ///
 /// # Errors
-/// [`WriteError::Agent`], [`WriteError::NoGrantee`], [`WriteError::Both`] and [`WriteError::InTrash`] before any
-/// statement that writes;
+/// [`WriteError::Agent`], [`WriteError::NoGrantee`], [`WriteError::Both`], [`WriteError::InTrash`] and
+/// [`WriteError::Gone`] before any statement that writes;
 /// [`WriteError::Stale`] after the lock; [`WriteError::Store`] when the database fails.
 pub async fn grant_write(tx: &mut TenantTx, call: &GrantWrite<'_>) -> Result<Written, WriteError> {
     let adds: BTreeSet<Entry> = call.adds.iter().copied().collect();
@@ -151,11 +160,20 @@ pub async fn grant_write(tx: &mut TenantTx, call: &GrantWrite<'_>) -> Result<Wri
         return Err(WriteError::Both(*both));
     }
     refuse_agents(tx, call.kind, &adds, &removes).await?;
-    if !adds.is_empty() && in_trash(tx, call.kind, call.object_id).await? {
-        return Err(WriteError::InTrash {
-            kind: call.kind,
-            object_id: call.object_id.to_owned(),
-        });
+    match lock_securable(tx, call.kind, call.object_id).await? {
+        Securable::Gone => {
+            return Err(WriteError::Gone {
+                kind: call.kind,
+                object_id: call.object_id.to_owned(),
+            });
+        }
+        Securable::InTrash if !adds.is_empty() => {
+            return Err(WriteError::InTrash {
+                kind: call.kind,
+                object_id: call.object_id.to_owned(),
+            });
+        }
+        Securable::InTrash | Securable::Live | Securable::NoTrash => {}
     }
 
     let object_type = call.kind.word();
@@ -320,9 +338,26 @@ async fn refuse_agents(
     }
 }
 
-/// Step 2: whether the catalog securable `object_id` is in the trash, its row locked to the caller's commit against
-/// a drop. `false` for a kind that has no trash and for an id no row has.
-async fn in_trash(tx: &mut TenantTx, kind: Kind, object_id: &str) -> Result<bool, WriteError> {
+/// What [`lock_securable`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Securable {
+    /// A kind without a trash, or the id of a path, which has no row of its own.
+    NoTrash,
+    /// A live row, locked.
+    Live,
+    /// A row in the trash, locked.
+    InTrash,
+    /// No row has the id.
+    Gone,
+}
+
+/// Step 2: the catalog securable `object_id`, its row share-locked to the caller's commit against a drop and the
+/// purge.
+async fn lock_securable(
+    tx: &mut TenantTx,
+    kind: Kind,
+    object_id: &str,
+) -> Result<Securable, WriteError> {
     let sql = match kind {
         Kind::Catalog | Kind::ForeignCatalog => {
             "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 FOR SHARE"
@@ -345,16 +380,20 @@ async fn in_trash(tx: &mut TenantTx, kind: Kind, object_id: &str) -> Result<bool
         | Kind::Pipeline
         | Kind::Deployment
         | Kind::Alert
-        | Kind::App => return Ok(false),
+        | Kind::App => return Ok(Securable::NoTrash),
     };
     let Ok(id) = Uuid::parse_str(object_id) else {
-        return Ok(false);
+        return Ok(Securable::NoTrash);
     };
     let dropped: Option<bool> = sqlx::query_scalar(sql)
         .bind(id)
         .fetch_optional(&mut **tx)
         .await?;
-    Ok(dropped.unwrap_or(false))
+    Ok(match dropped {
+        None => Securable::Gone,
+        Some(true) => Securable::InTrash,
+        Some(false) => Securable::Live,
+    })
 }
 
 /// The object's direct rows, by entry, with their ids. A row whose verb or kind is none [`Verb::columns`] writes

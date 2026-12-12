@@ -873,3 +873,184 @@ async fn the_api_names_every_kind_of_the_table() -> TestResult {
     assert_eq!(api, table, "{check}");
     Ok(())
 }
+
+/// The purge waits for no other transaction: it passes over an object, a schema or a catalog that one holds, deletes
+/// nothing of it (no hook is called), and takes it in a later run.
+#[tokio::test]
+async fn the_purge_passes_over_a_row_another_transaction_holds() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let hook = Arc::new(Hook::default());
+    let trash = Trash::default().with_hook(hook.clone());
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let view = object(&mut tx, &w, w.schema, "view", "v").await?;
+    trash
+        .drop_catalog(&mut tx, w.catalog, true, w.owner, now, DAY)
+        .await?;
+    tx.commit().await?;
+    let due = now.checked_add(DAY * 8)?;
+    let rows = [
+        (
+            Level::Object,
+            view,
+            "SELECT id FROM objects WHERE id = $1 FOR SHARE",
+        ),
+        (
+            Level::Schema,
+            w.schema,
+            "SELECT id FROM schemas WHERE id = $1 FOR SHARE",
+        ),
+        (
+            Level::Catalog,
+            w.catalog,
+            "SELECT id FROM catalogs WHERE id = $1 FOR SHARE",
+        ),
+    ];
+    for (i, (_, id, lock)) in rows.into_iter().enumerate() {
+        let mut holder = db.store.workspace(w.org, w.ws).await?;
+        let held: Uuid = sqlx::query_scalar(lock)
+            .bind(id)
+            .fetch_one(&mut *holder)
+            .await?;
+        assert_eq!(held, id);
+        tokio::time::timeout(std::time::Duration::from_secs(20), purge(&db, &trash, due)).await??;
+        holder.commit().await?;
+        // Everything below the held row is gone, the held row and its parents are not.
+        let purged = hook.0.lock().map_err(|_| "poisoned")?.clone();
+        let expected: Vec<(Level, Uuid)> = rows.iter().take(i).map(|r| (r.0, r.1)).collect();
+        assert_eq!(purged, expected);
+    }
+    purge(&db, &trash, due).await?;
+    let purged = hook.0.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(purged, rows.map(|r| (r.0, r.1)));
+    Ok(())
+}
+
+/// The database's error code of a refused undrop.
+fn code(refused: &Result<(), TrashError>) -> Option<String> {
+    match refused {
+        Err(TrashError::Store(StoreError::Database(sqlx::Error::Database(e)))) => {
+            e.code().map(std::borrow::Cow::into_owned)
+        }
+        _ => None,
+    }
+}
+
+/// An undrop waits for a drop of its parent under way, so it never leaves a live row under a parent in the trash.
+#[tokio::test]
+async fn an_undrop_waits_for_a_drop_of_its_parent() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let view = object(&mut tx, &w, w.schema, "view", "v").await?;
+    trash.drop_object(&mut tx, view, w.owner, now, DAY).await?;
+    let gone = schema(&mut tx, w.org, w.ws, w.catalog, w.owner, "gone").await?;
+    trash
+        .drop_schema(&mut tx, gone, false, w.owner, now, DAY)
+        .await?;
+    tx.commit().await?;
+
+    let mut dropping = db.store.workspace(w.org, w.ws).await?;
+    trash
+        .drop_catalog(&mut dropping, w.catalog, true, w.owner, now, DAY)
+        .await?;
+    for object in [true, false] {
+        let mut tx = db.store.workspace(w.org, w.ws).await?;
+        sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+            .execute(&mut *tx)
+            .await?;
+        let refused = if object {
+            trash.undrop_object(&mut tx, view, None, now).await
+        } else {
+            trash.undrop_schema(&mut tx, gone, None, now).await
+        };
+        assert_eq!(code(&refused).as_deref(), Some("55P03"), "{refused:?}");
+        tx.rollback().await?;
+    }
+    dropping.commit().await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    for refused in [
+        trash.undrop_object(&mut tx, view, None, now).await,
+        trash.undrop_schema(&mut tx, gone, None, now).await,
+    ] {
+        assert!(
+            matches!(refused, Err(TrashError::Conflict(_))),
+            "{refused:?}"
+        );
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// At every call, how many objects of the workspace another transaction could still lock.
+struct Lockable {
+    db_store: krishiv_platform_store::Store,
+    free: Mutex<Vec<usize>>,
+}
+
+impl PurgeHook for Lockable {
+    fn purged<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        org_id: Uuid,
+        workspace_id: Uuid,
+        _level: Level,
+        _id: Uuid,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            let mut tx = self.db_store.workspace(org_id, workspace_id).await?;
+            let free: Vec<Uuid> =
+                sqlx::query_scalar("SELECT id FROM objects FOR UPDATE SKIP LOCKED")
+                    .fetch_all(&mut *tx)
+                    .await?;
+            tx.rollback().await?;
+            self.free
+                .lock()
+                .map_err(|_| StoreError::Refused("poisoned".into()))?
+                .push(free.len());
+            Ok(())
+        })
+    }
+}
+
+/// A cascade drop holds every object before the first hook runs: a hook locks `grant_versions`, which come last in
+/// the lock order.
+#[tokio::test]
+async fn a_cascade_drop_locks_its_objects_before_its_hooks_run() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let hook = Arc::new(Lockable {
+        db_store: db.store.clone(),
+        free: Mutex::new(Vec::new()),
+    });
+    let trash = Trash::default().with_hook(hook.clone());
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    for (kind, name) in [("external_table", "x"), ("view", "v"), ("table", "t")] {
+        object(&mut tx, &w, w.schema, kind, name).await?;
+    }
+    let foreign = catalog(&mut tx, w.org, w.ws, w.owner, "f", "foreign").await?;
+    let in_foreign = schema(&mut tx, w.org, w.ws, foreign, w.owner, "fs").await?;
+    object(&mut tx, &w, in_foreign, "external_table", "fx").await?;
+    tx.commit().await?;
+
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    trash
+        .drop_schema(&mut tx, w.schema, true, w.owner, now, DAY)
+        .await?;
+    tx.commit().await?;
+    // The foreign catalog's one object is free here; the schema's three are held.
+    assert_eq!(*hook.free.lock().map_err(|_| "poisoned")?, [1]);
+
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    trash
+        .drop_catalog(&mut tx, foreign, true, w.owner, now, DAY)
+        .await?;
+    tx.commit().await?;
+    // The schema's two objects in the trash are free; the foreign catalog's one is held through its three hooks.
+    assert_eq!(*hook.free.lock().map_err(|_| "poisoned")?, [1, 2, 2, 2]);
+    Ok(())
+}

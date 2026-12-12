@@ -426,9 +426,37 @@ async fn in_the_trash_an_add_is_refused_and_a_remove_is_taken() -> TestResult {
     Ok(())
 }
 
-/// A drop waits for an add that has passed the trash check, so no grant lands on a row already in the trash.
+/// On a securable whose row is gone (purged, or deleted at the drop) an add and a remove are both refused and write
+/// nothing, so no `grant_versions` row is left behind a purge.
 #[tokio::test]
-async fn a_drop_waits_for_an_add_under_way() -> TestResult {
+async fn on_a_securable_without_a_row_nothing_is_written() -> TestResult {
+    let w = world().await?;
+    let id_text = Uuid::new_v4().to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let before = left(&w, &id_text).await?;
+    assert_eq!(before.version, None);
+    for kind in [Kind::View, Kind::Schema, Kind::Catalog] {
+        for (adds, removes) in [(&read[..], &[][..]), (&[][..], &read[..])] {
+            let mut tx = tx(&w).await?;
+            let refused = grant_write(&mut tx, &call(&w, kind, &id_text, adds, removes)).await;
+            assert!(
+                matches!(&refused, Err(WriteError::Gone { kind: k, object_id }) if *k == kind && *object_id == id_text),
+                "{refused:?}"
+            );
+            tx.commit().await?;
+            assert_eq!(left(&w, &id_text).await?, before, "{kind:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A drop waits for an add that has passed the trash check, so no grant lands on a row already in the trash; it
+/// waits for a remove too, so a purge passes over the row while its `grant_versions` row is being written.
+#[tokio::test]
+async fn a_drop_waits_for_a_write_under_way() -> TestResult {
     let w = world().await?;
     let [(kind, id, drop), ..] = securables(&w).await?;
     let id_text = id.to_string();
@@ -436,20 +464,22 @@ async fn a_drop_waits_for_an_add_under_way() -> TestResult {
         verb: Verb::Read,
         grantee: w.person,
     }];
-    let mut adding = tx(&w).await?;
-    grant_write(&mut adding, &call(&w, kind, &id_text, &read, &[])).await?;
-    let mut dropping = tx(&w).await?;
-    sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
-        .execute(&mut *dropping)
-        .await?;
-    let blocked = sqlx::query(drop).bind(id).execute(&mut *dropping).await;
-    let code = match &blocked {
-        Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
-        _ => None,
-    };
-    assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
-    dropping.rollback().await?;
-    adding.commit().await?;
+    for (adds, removes) in [(&read[..], &[][..]), (&[][..], &read[..])] {
+        let mut writing = tx(&w).await?;
+        grant_write(&mut writing, &call(&w, kind, &id_text, adds, removes)).await?;
+        let mut dropping = tx(&w).await?;
+        sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+            .execute(&mut *dropping)
+            .await?;
+        let blocked = sqlx::query(drop).bind(id).execute(&mut *dropping).await;
+        let code = match &blocked {
+            Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+            _ => None,
+        };
+        assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+        dropping.rollback().await?;
+        writing.commit().await?;
+    }
     Ok(())
 }
 

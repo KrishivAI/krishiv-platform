@@ -9,6 +9,7 @@
 //! The schema and the catalog are each locked `FOR UPDATE` before they are checked for content, as
 //! `store::drop_schema` does: a create in them holds their row `FOR SHARE` while it inserts, so the check runs after
 //! that create committed and counts it (a single `UPDATE … WHERE NOT EXISTS` would keep its older snapshot).
+//! All locks are taken first, in the trash's order (`crate::trash`): the catalog, the schema, the tables by id.
 //!
 //! A table still `staged` (an install stopped between its stage and its first commit, or by a stopped `platformd`)
 //! goes to the trash as it is: its files are only under its own folder, and the purge at `purge_after`, or
@@ -30,6 +31,10 @@ pub struct Removed {
     pub catalog: bool,
 }
 
+const LOCK_CATALOG: &str =
+    "SELECT id FROM catalogs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE";
+const LOCK_SCHEMA: &str = "SELECT id FROM schemas WHERE id = $1 AND deleted_at IS NULL FOR UPDATE";
+
 /// Drops `made` in the caller's transaction for the principal `by` (`deleted_by`), `trash_micros` the trash period.
 ///
 /// # Errors
@@ -40,6 +45,18 @@ pub async fn remove(
     by: Uuid,
     trash_micros: i64,
 ) -> Result<Removed, sqlx::Error> {
+    for (lock, id) in [
+        (LOCK_CATALOG, made.catalog_id),
+        (LOCK_SCHEMA, made.schema_id),
+    ] {
+        sqlx::query(lock).bind(id).execute(&mut *conn).await?;
+    }
+    sqlx::query(
+        "SELECT id FROM objects WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+    )
+    .bind(&made.table_ids)
+    .execute(&mut *conn)
+    .await?;
     let tables = sqlx::query(
         "UPDATE objects SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
          updated_at = now(), version = version + 1 WHERE id = ANY($1) AND deleted_at IS NULL",
@@ -52,7 +69,7 @@ pub async fn remove(
     .rows_affected();
     let schema = drop_if_empty(
         conn,
-        "SELECT id FROM schemas WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        LOCK_SCHEMA,
         "SELECT EXISTS (SELECT 1 FROM objects WHERE schema_id = $1 AND deleted_at IS NULL)",
         "UPDATE schemas SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
          updated_at = now(), version = version + 1 WHERE id = $1",
@@ -63,7 +80,7 @@ pub async fn remove(
     .await?;
     let catalog = drop_if_empty(
         conn,
-        "SELECT id FROM catalogs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        LOCK_CATALOG,
         "SELECT EXISTS (SELECT 1 FROM schemas WHERE catalog_id = $1 AND deleted_at IS NULL)",
         "UPDATE catalogs SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
          updated_at = now(), version = version + 1 WHERE id = $1",

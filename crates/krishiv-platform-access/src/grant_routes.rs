@@ -471,7 +471,9 @@ impl GrantRoutes {
                     vec![problem("grantee", "no such principal")],
                 ));
             }
-            Err(WriteError::InTrash { .. }) => return Err(ApiError::not_found()),
+            Err(WriteError::InTrash { .. } | WriteError::Gone { .. }) => {
+                return Err(ApiError::not_found());
+            }
             Err(WriteError::Both(_)) => return Err(unkeyed("a row is both added and removed")),
             Err(WriteError::Stale { .. }) => {
                 return Err(unkeyed(

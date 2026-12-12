@@ -2,7 +2,11 @@
   `:undrop` and `:purge` (not mounted yet), and the journey J17 recover tests (ignored until built).
 - Upgrade: the migrations `20261212110000_catalog_dropped_by` to `20261212110400` add the nullable columns `deleted_by`
   to `catalogs`, `schemas` and `objects` and `purge_requested_at` to `objects`, with an index of dropped rows on each
-  table, built while the previous version reads and writes; nothing to do.
+  table, built while the previous version reads and writes; `20261212110500_catalog_trash_parent_locks` lets the purge
+  lock the rows of `schemas` and `catalogs`. Nothing to do.
+- Drops, undrops, grants and the purge of the trash take their locks in one order, so none of them deadlocks with
+  another; an undrop can no longer restore an object under a schema, or a schema under a catalog, that is being
+  dropped at the same time.
 - A grant can no longer be added on a catalog, schema or object that is in the trash (`404`); one can still be revoked
   there, and stays revoked after an `UNDROP`.
 - `platformd` runs the purge of the trash (`catalog.trash_purge`), and the grants on a purged or hard-deleted catalog,

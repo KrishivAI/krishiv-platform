@@ -10,6 +10,12 @@
 //! `purge_after` is fixed at the drop; a later plan change never moves it. Past `purge_after` an object is gone
 //! (`404`), whether or not the purge has run.
 //!
+//! **Locks go in one order** in every drop and undrop: the catalog, the schemas by id, the objects by id, then the
+//! hooks' rows (`grant_versions`, `grants`). An undrop reads its row's parent without a lock, locks the parent
+//! (`FOR SHARE`: it cannot be dropped before the undrop commits), then the row, and checks the row again. The purge
+//! takes each row with `SKIP LOCKED` just before it deletes it, so it waits for no drop, undrop or grant and is in
+//! no deadlock with one; a row it passes over is taken by a later run.
+//!
 //! The purge ([`TrashPurge`], housekeeping work `catalog.trash_purge`) deletes the due rows one organization and
 //! workspace at a time under that workspace's settings, through the tables' `tenancy` policy. Rows without files
 //! (views, metric views, functions) go at once; rows with files (managed tables, volumes, registered models and the
@@ -186,6 +192,51 @@ macro_rules! restore_sql {
             at!(),
             ", version = version + 1 WHERE ",
             $cond
+        )
+    };
+}
+
+/// [`lock_for_undrop`]'s statements for a row of `$table` under `$parents` by `$key`: the parent's id (`$1` now,
+/// `$2` the row), the parent's lock (`$1` the parent), the row's lock (`$1` now, `$2` the row, `$3` the parent).
+macro_rules! undrop_locks {
+    ($table:literal, $key:literal, $parents:literal) => {
+        [
+            concat!(
+                "SELECT ",
+                $key,
+                " FROM ",
+                $table,
+                " WHERE id = $2 AND deleted_at IS NOT NULL AND purge_after > ",
+                at!()
+            ),
+            concat!(
+                "SELECT deleted_at IS NOT NULL FROM ",
+                $parents,
+                " WHERE id = $1 FOR SHARE"
+            ),
+            concat!(
+                "SELECT id FROM ",
+                $table,
+                " WHERE id = $2 AND deleted_at IS NOT NULL AND purge_after > ",
+                at!(),
+                " AND ",
+                $key,
+                " = $3 FOR UPDATE"
+            ),
+        ]
+    };
+}
+
+/// [`TrashPurge::take`]'s statement for `$table`: the row `$2` while it is still in the trash and due at `$1`, unless
+/// another transaction holds it.
+macro_rules! take_sql {
+    ($table:literal) => {
+        concat!(
+            "SELECT id FROM ",
+            $table,
+            " WHERE id = $2 AND deleted_at IS NOT NULL AND purge_after <= ",
+            at!(),
+            " FOR UPDATE SKIP LOCKED"
         )
     };
 }
@@ -397,15 +448,18 @@ impl Trash {
             return Err(TrashError::NotEmpty("catalog"));
         }
         if kind == "foreign" {
-            let all: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM schemas WHERE catalog_id = $1")
-                .bind(id)
-                .fetch_all(&mut *conn)
-                .await?;
-            let objects: Vec<Uuid> =
-                sqlx::query_scalar("SELECT id FROM objects WHERE schema_id = ANY($1) ORDER BY id")
-                    .bind(&all)
-                    .fetch_all(&mut *conn)
-                    .await?;
+            let all: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM schemas WHERE catalog_id = $1 ORDER BY id FOR UPDATE",
+            )
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await?;
+            let objects: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM objects WHERE schema_id = ANY($1) ORDER BY id FOR UPDATE",
+            )
+            .bind(&all)
+            .fetch_all(&mut *conn)
+            .await?;
             self.run_hooks(conn, org, ws, Level::Object, &objects)
                 .await?;
             self.run_hooks(conn, org, ws, Level::Schema, &all).await?;
@@ -476,6 +530,14 @@ impl Trash {
             }
             return Ok(());
         }
+        // Every live object by id before the first hook takes a lock of its own. The caller holds the schemas, so no
+        // object is added after this.
+        sqlx::query(
+            "SELECT id FROM objects WHERE schema_id = ANY($1) AND deleted_at IS NULL ORDER BY id FOR UPDATE",
+        )
+        .bind(schemas)
+        .execute(&mut *conn)
+        .await?;
         self.delete_hard_children(conn, org, ws, schemas).await?;
         // The same `deleted_at` on the whole tree; `purge_after` by kind: the fixed-period kinds first, so the
         // second statement takes only the rest.
@@ -517,20 +579,13 @@ impl Trash {
         new_name: Option<&Name>,
         now: Timestamp,
     ) -> Result<(), TrashError> {
-        let row: Option<(bool,)> = sqlx::query_as(concat!(
-            "SELECT s.deleted_at IS NOT NULL FROM objects o JOIN schemas s \
-               ON s.org_id = o.org_id AND s.workspace_id = o.workspace_id AND s.id = o.schema_id \
-             WHERE o.id = $2 AND o.deleted_at IS NOT NULL AND o.purge_after > ",
-            at!(),
-            " FOR UPDATE OF o"
-        ))
-        .bind(now.as_microsecond())
-        .bind(id)
-        .fetch_optional(&mut *conn)
+        let parent_dropped = lock_for_undrop(
+            conn,
+            undrop_locks!("objects", "schema_id", "schemas"),
+            id,
+            now,
+        )
         .await?;
-        let Some((parent_dropped,)) = row else {
-            return Err(TrashError::NotFound);
-        };
         if parent_dropped {
             return Err(TrashError::Conflict(
                 "the object's schema is in the trash; UNDROP the schema first".into(),
@@ -560,20 +615,13 @@ impl Trash {
         new_name: Option<&Name>,
         now: Timestamp,
     ) -> Result<(), TrashError> {
-        let row: Option<(bool,)> = sqlx::query_as(concat!(
-            "SELECT c.deleted_at IS NOT NULL FROM schemas s JOIN catalogs c \
-               ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.catalog_id \
-             WHERE s.id = $2 AND s.deleted_at IS NOT NULL AND s.purge_after > ",
-            at!(),
-            " FOR UPDATE OF s"
-        ))
-        .bind(now.as_microsecond())
-        .bind(id)
-        .fetch_optional(&mut *conn)
+        let parent_dropped = lock_for_undrop(
+            conn,
+            undrop_locks!("schemas", "catalog_id", "catalogs"),
+            id,
+            now,
+        )
         .await?;
-        let Some((parent_dropped,)) = row else {
-            return Err(TrashError::NotFound);
-        };
         if parent_dropped {
             return Err(TrashError::Conflict(
                 "the schema's catalog is in the trash; UNDROP the catalog first".into(),
@@ -587,6 +635,7 @@ impl Trash {
                 .execute(&mut *conn)
                 .await?;
         }
+        lock_trashed_objects(conn, &[id]).await?;
         restore(
             conn,
             restore_sql!(
@@ -632,6 +681,13 @@ impl Trash {
                 .execute(&mut *conn)
                 .await?;
         }
+        let schemas: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM schemas WHERE catalog_id = $1 AND deleted_at IS NOT NULL ORDER BY id FOR UPDATE",
+        )
+        .bind(id)
+        .fetch_all(&mut *conn)
+        .await?;
+        lock_trashed_objects(conn, &schemas).await?;
         restore(
             conn,
             concat!(
@@ -676,6 +732,47 @@ impl Trash {
 fn micros(d: SignedDuration) -> Result<i64, TrashError> {
     i64::try_from(d.as_micros())
         .map_err(|_| TrashError::Store(StoreError::Refused("trash: period overflows".into())))
+}
+
+/// Takes the locks of an undrop of `id`, from the top: finds its parent without a lock, locks the parent
+/// (`FOR SHARE`), then the row itself, still in the trash, before its `purge_after` and under the same parent.
+/// Answers whether the parent is in the trash. `sql` is [`undrop_locks!`]'s.
+async fn lock_for_undrop(
+    conn: &mut PgConnection,
+    [find, parent, lock]: [&'static str; 3],
+    id: Uuid,
+    now: Timestamp,
+) -> Result<bool, TrashError> {
+    let parent_id: Uuid = sqlx::query_scalar(find)
+        .bind(now.as_microsecond())
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(TrashError::NotFound)?;
+    let parent_dropped: bool = sqlx::query_scalar(parent)
+        .bind(parent_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(TrashError::NotFound)?;
+    sqlx::query_scalar::<_, Uuid>(lock)
+        .bind(now.as_microsecond())
+        .bind(id)
+        .bind(parent_id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(TrashError::NotFound)?;
+    Ok(parent_dropped)
+}
+
+/// Locks the objects in the trash of `schemas`, by id, before an undrop restores those dropped with their schema.
+async fn lock_trashed_objects(conn: &mut PgConnection, schemas: &[Uuid]) -> Result<(), TrashError> {
+    sqlx::query(
+        "SELECT id FROM objects WHERE schema_id = ANY($1) AND deleted_at IS NOT NULL ORDER BY id FOR UPDATE",
+    )
+    .bind(schemas)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 /// Runs a [`stamp_sql!`] statement (`$3` = `ids`): one `deleted_at` and `purge_after` for every row it takes.
@@ -798,14 +895,16 @@ impl TrashPurge {
                 )
             };
         }
-        for (due_sql, delete_sql, level) in [
+        for (due_sql, take_sql, delete_sql, level) in [
             (
                 due_sql!("schemas", "objects", "schema_id"),
+                take_sql!("schemas"),
                 "DELETE FROM schemas WHERE id = $1 AND deleted_at IS NOT NULL",
                 Level::Schema,
             ),
             (
                 due_sql!("catalogs", "schemas", "catalog_id"),
+                take_sql!("catalogs"),
                 "DELETE FROM catalogs WHERE id = $1 AND deleted_at IS NOT NULL",
                 Level::Catalog,
             ),
@@ -817,6 +916,9 @@ impl TrashPurge {
                 .await?;
             for (org, ws, id) in rows {
                 Self::settings(tx, Some((org, ws))).await?;
+                if !Self::take(tx, take_sql, id, due).await? {
+                    continue;
+                }
                 self.trash.run_hooks(tx, org, ws, level, &[id]).await?;
                 Self::delete_one(tx, delete_sql, org, id).await?;
             }
@@ -825,19 +927,22 @@ impl TrashPurge {
         Ok(())
     }
 
-    /// Locks object `id` under the settings already made and answers whether it is still in the trash and due
-    /// (`FOR UPDATE`: the cross-organization role's `UPDATE (updated_at)` grant on `objects`).
-    async fn lock_due(tx: &mut CrossOrgTx, id: Uuid, due: Timestamp) -> Result<bool, StoreError> {
-        Ok(sqlx::query_scalar::<_, i32>(concat!(
-            "SELECT 1 FROM objects WHERE id = $2 AND deleted_at IS NOT NULL AND purge_after <= ",
-            at!(),
-            " FOR UPDATE"
-        ))
-        .bind(due.as_microsecond())
-        .bind(id)
-        .fetch_optional(&mut **tx)
-        .await?
-        .is_some())
+    /// Locks the row `id` of [`take_sql!`]'s table under the settings already made, and answers whether the purge has
+    /// it: `false` when it is no longer in the trash and due, or when another transaction holds it (a later run takes
+    /// it). It never waits, so the purge is in no deadlock. `FOR UPDATE` needs the cross-organization role's
+    /// `UPDATE (updated_at)` grant on the three tables.
+    async fn take(
+        tx: &mut CrossOrgTx,
+        sql: &'static str,
+        id: Uuid,
+        due: Timestamp,
+    ) -> Result<bool, StoreError> {
+        Ok(sqlx::query_scalar::<_, Uuid>(sql)
+            .bind(due.as_microsecond())
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .is_some())
     }
 
     /// Deletes one row in the trash under the settings already made. A policy or grant that refuses the delete
@@ -913,16 +1018,16 @@ impl Work for TrashPurge {
                     let (org, ws, id) = (*org, *ws, *id);
                     after = Some((*at, id));
                     Self::settings(tx, Some((org, ws))).await?;
+                    // Take the row and check it is still due under its holder's settings before any file or grant
+                    // goes: an `UNDROP` on another node (another clock) may have restored it since the read. The
+                    // lock holds to commit, so an undrop waits for this step's outcome.
+                    if !Self::take(tx, take_sql!("objects"), id, due).await? {
+                        continue;
+                    }
                     if !ROWS_ONLY_KINDS.contains(&kind.as_str()) {
                         let Some(folders) = &self.trash.folders else {
                             continue;
                         };
-                        // Lock the row and check it is still due under its holder's settings before any file
-                        // goes: an `UNDROP` on another node (another clock) may have restored it since the read.
-                        // The lock holds to commit, so an undrop waits for this step's outcome.
-                        if !Self::lock_due(tx, id, due).await? {
-                            continue;
-                        }
                         if !folders.purge(tx, org, ws, id).await? {
                             continue;
                         }
