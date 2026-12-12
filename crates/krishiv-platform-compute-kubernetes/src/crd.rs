@@ -54,7 +54,7 @@ pub struct KrishivComputeSpec {
     /// The Spark version the member serves (`MemberSpec::spark_version`; review F1).
     pub spark_version: String,
     /// Worker members beside this one: `0` until engine P5 (review F1).
-    #[schemars(range(max = 0))]
+    #[schemars(range(max = 0), extend("format" = "int64"))]
     pub workers: u32,
     /// Reserved for K10; never set by this release (review F1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -70,7 +70,7 @@ pub struct KrishivComputeSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_ref: Option<EnvironmentRef>,
     /// The grace the operator gives the Pod's delete once `suspend` is set (review F12).
-    #[schemars(range(min = 1, max = 86_400))]
+    #[schemars(range(min = 1, max = 86_400), extend("format" = "int64"))]
     pub drain_grace_seconds: u32,
     /// The member is to end (K6); never cleared again: the next start is a new object (§3.1).
     #[serde(default)]
@@ -88,13 +88,13 @@ pub struct KrishivComputeSpec {
 #[serde(rename_all = "camelCase")]
 pub struct Size {
     /// CPU in thousandths of a core.
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1), extend("format" = "int64"))]
     pub cpu_millis: u32,
     /// Memory in bytes.
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1), extend("format" = "int64"))]
     pub memory_bytes: u64,
     /// Ephemeral storage in bytes, from the size's `local_disk_bytes`: also the spill volume's size limit.
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1), extend("format" = "int64"))]
     pub ephemeral_storage_bytes: u64,
 }
 
@@ -107,7 +107,7 @@ pub struct EnvironmentRef {
     /// The archive's sha-256: the fetch checks the archive against this value, never one stored beside it.
     pub archive_sha256: String,
     /// The unpacked size; the `env` volume's size limit is this plus 10%.
-    #[schemars(range(min = 1))]
+    #[schemars(range(min = 1), extend("format" = "int64"))]
     pub unpacked_bytes: u64,
 }
 

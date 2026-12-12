@@ -66,3 +66,31 @@ fn the_committed_crd_is_current() -> Result<(), String> {
         ))
     }
 }
+
+/// Kubernetes knows `int32` and `int64` for integers; schemars' `uint32` / `uint64` draw an "unrecognized format"
+/// warning on every apply (seen on the SK8 cluster), so unsigned fields say `int64` and keep their `minimum`.
+#[test]
+fn the_crd_uses_only_formats_kubernetes_knows() -> Result<(), String> {
+    fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::Object(o) => {
+                if let Some(serde_json::Value::String(f)) = o.get("format") {
+                    out.push(f.clone());
+                }
+                o.values().for_each(|c| walk(c, out));
+            }
+            serde_json::Value::Array(a) => a.iter().for_each(|c| walk(c, out)),
+            _ => {}
+        }
+    }
+    let v = serde_json::to_value(KrishivCompute::crd()).map_err(|e| e.to_string())?;
+    let mut formats = Vec::new();
+    walk(&v, &mut formats);
+    assert!(!formats.is_empty());
+    let unknown: Vec<&String> = formats
+        .iter()
+        .filter(|f| !["int32", "int64", "date-time"].contains(&f.as_str()))
+        .collect();
+    assert!(unknown.is_empty(), "{unknown:?}");
+    Ok(())
+}

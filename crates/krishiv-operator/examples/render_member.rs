@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Prints a sample `KrishivCompute` object, then the Pod and Service [`krishiv_operator::pod::build`] makes for it,
+//! as one JSON `List`: the cluster smoke test applies the object and server-side dry-runs the other two
+//! (`kubectl apply -f - --dry-run=server`) in a namespace enforcing Pod Security `restricted`.
+//!
+//! `cargo run -p krishiv-operator --example render_member -- <namespace> [<unpacked env bytes>]`
+
+use std::collections::BTreeMap;
+
+use krishiv_operator::config::OperatorConfig;
+use krishiv_operator::pod::{MEMBER_LABEL, build};
+use krishiv_platform_compute_kubernetes::crd::{
+    EnvironmentRef, INSTALL_LABEL, KrishivCompute, KrishivComputeSpec, Size, TrustRefs,
+};
+
+const CONFIG: &str = r#"
+[operator]
+install_id = "sk8"
+image_prefixes = ["ghcr.io/krishiv-ai/"]
+fetch_image = "ghcr.io/krishiv-ai/krishiv-fetch:0.1.0-dev"
+collector_image = "ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev"
+"#;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let namespace = args
+        .next()
+        .ok_or("usage: render_member <namespace> [<unpacked env bytes>]")?;
+    let env = args.next().map(|b| b.parse::<u64>()).transpose()?;
+    let mut obj = KrishivCompute::new(
+        "m-smoke",
+        KrishivComputeSpec {
+            member_id: "mem_smoke".to_owned(),
+            image: "ghcr.io/krishiv-ai/krishiv:0.3.2".to_owned(),
+            spark_version: "4.2".to_owned(),
+            workers: 0,
+            managed_by: None,
+            size: Size {
+                cpu_millis: 1000,
+                memory_bytes: 2 << 30,
+                ephemeral_storage_bytes: 4 << 30,
+            },
+            engine_config_ref: "m-smoke-cfg".to_owned(),
+            trust: TrustRefs {
+                material_ref: "m-smoke-trust".to_owned(),
+                member_token_ref: "m-smoke-tok".to_owned(),
+                collector_token_ref: "m-smoke-coltok".to_owned(),
+            },
+            environment_ref: env.map(|unpacked_bytes| EnvironmentRef {
+                lock_hash: "0".repeat(64),
+                archive_sha256: "0".repeat(64),
+                unpacked_bytes,
+            }),
+            drain_grace_seconds: 30,
+            suspend: false,
+            suspend_reason: None,
+            queue_name: None,
+        },
+    );
+    obj.metadata.namespace = Some(namespace);
+    obj.metadata.labels = Some(BTreeMap::from([
+        (INSTALL_LABEL.to_owned(), "sk8".to_owned()),
+        (MEMBER_LABEL.to_owned(), "mem_smoke".to_owned()),
+    ]));
+    // The API server gives the uid; a dry run needs one only for the owner reference's shape.
+    obj.metadata.uid = Some(
+        std::env::var("KRISHIV_SMOKE_UID")
+            .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000000".to_owned()),
+    );
+    let member = build(&obj, &OperatorConfig::parse(CONFIG)?)?;
+    obj.metadata.uid = None;
+    let list = serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "List",
+        "items": [obj, member.pod, member.service],
+    });
+    println!("{}", serde_json::to_string_pretty(&list)?);
+    Ok(())
+}

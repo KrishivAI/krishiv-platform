@@ -51,7 +51,7 @@
                 "properties": {
                   "drainGraceSeconds": {
                     "description": "The grace the operator gives the Pod's delete once `suspend` is set (review F12).",
-                    "format": "uint32",
+                    "format": "int64",
                     "maximum": 86400.0,
                     "minimum": 1.0,
                     "type": "integer"
@@ -74,7 +74,7 @@
                       },
                       "unpackedBytes": {
                         "description": "The unpacked size; the `env` volume's size limit is this plus 10%.",
-                        "format": "uint64",
+                        "format": "int64",
                         "minimum": 1.0,
                         "type": "integer"
                       }
@@ -110,19 +110,19 @@
                     "properties": {
                       "cpuMillis": {
                         "description": "CPU in thousandths of a core.",
-                        "format": "uint32",
+                        "format": "int64",
                         "minimum": 1.0,
                         "type": "integer"
                       },
                       "ephemeralStorageBytes": {
                         "description": "Ephemeral storage in bytes, from the size's `local_disk_bytes`: also the spill volume's size limit.",
-                        "format": "uint64",
+                        "format": "int64",
                         "minimum": 1.0,
                         "type": "integer"
                       },
                       "memoryBytes": {
                         "description": "Memory in bytes.",
-                        "format": "uint64",
+                        "format": "int64",
                         "minimum": 1.0,
                         "type": "integer"
                       }
@@ -173,7 +173,7 @@
                   },
                   "workers": {
                     "description": "Worker members beside this one: `0` until engine P5 (review F1).",
-                    "format": "uint32",
+                    "format": "int64",
                     "maximum": 0.0,
                     "minimum": 0.0,
                     "type": "integer"
