@@ -1,0 +1,5 @@
+{
+  "seconds": "{value} s",
+  "milliseconds": "{value} ms",
+  "minutes": "{minutes} min {seconds} s"
+}

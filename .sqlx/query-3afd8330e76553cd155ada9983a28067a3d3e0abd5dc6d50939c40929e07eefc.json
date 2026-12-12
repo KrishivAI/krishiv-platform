@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce((SELECT region FROM organizations WHERE id = $1), (SELECT value FROM install_settings WHERE key = 'region'), 'local') AS \"region!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "region!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3afd8330e76553cd155ada9983a28067a3d3e0abd5dc6d50939c40929e07eefc"
+}

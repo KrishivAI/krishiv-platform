@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+name: Trademark request
+description: Permission to use the Krishiv name or logo where TRADEMARKS.md asks you to ask. This issue is public.
+title: "trademark: "
+labels: ["trademark"]
+body:
+  - type: textarea
+    id: use
+    attributes:
+      label: What you want to do
+      description: The name, logo or domain you want to use, where, and for what (see TRADEMARKS.md).
+    validations:
+      required: true
+  - type: textarea
+    id: who
+    attributes:
+      label: Who you are
+      description: The person, project or company asking.
+    validations:
+      required: true

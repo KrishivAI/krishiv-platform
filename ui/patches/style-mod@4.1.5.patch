@@ -1,0 +1,47 @@
+diff --git a/src/style-mod.js b/src/style-mod.js
+index 6e94ce619fcf14114bd881aa2f08968a8f3287d7..7c586b1c286bfe52411e261f6cfa5bef7ab681d9 100644
+--- a/src/style-mod.js
++++ b/src/style-mod.js
+@@ -116,14 +116,13 @@ let adoptedSet = new Map //<Document, StyleSet>
+ class StyleSet {
+   constructor(root, nonce) {
+     let doc = root.ownerDocument || root, win = doc.defaultView
+-    if (!root.head && root.adoptedStyleSheets && win.CSSStyleSheet) {
++    // Krishiv console patch (ESM entry, the one the console bundles): a constructed sheet for every root that takes one (a Document too), and never an element
++    // made at run time, which the page's style-src 'self' refuses. A root without constructed sheets stays unstyled.
++    if (root.adoptedStyleSheets && win.CSSStyleSheet) {
+       let adopted = adoptedSet.get(doc)
+       if (adopted) return root[SET] = adopted
+       this.sheet = new win.CSSStyleSheet
+       adoptedSet.set(doc, this)
+-    } else {
+-      this.styleTag = doc.createElement("style")
+-      if (nonce) this.styleTag.setAttribute("nonce", nonce)
+     }
+     this.modules = []
+     root[SET] = this
+@@ -156,23 +155,10 @@ class StyleSet {
+     if (sheet) {
+       if (root.adoptedStyleSheets.indexOf(this.sheet) < 0)
+         root.adoptedStyleSheets = [this.sheet, ...root.adoptedStyleSheets]
+-    } else {
+-      if (changed) {
+-        let text = ""
+-        for (let i = 0; i < this.modules.length; i++)
+-          text += this.modules[i].getRules() + "\n"
+-        this.styleTag.textContent = text
+-      }
+-      let target = root.head || root
+-      if (this.styleTag.parentNode != target)
+-        target.insertBefore(this.styleTag, target.firstChild)
+     }
+   }
+ 
+-  setNonce(nonce) {
+-    if (this.styleTag && this.styleTag.getAttribute("nonce") != nonce)
+-      this.styleTag.setAttribute("nonce", nonce)
+-  }
++  setNonce(nonce) {}
+ }
+ 
+ // Style::Object<union<Style,string>>

@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT reason, set_by, (extract(epoch FROM set_at) * 1000000)::bigint AS \"set_at!\",\n                  (extract(epoch FROM lifted_at) * 1000000)::bigint AS lifted_at\n           FROM legal_holds WHERE org_id = $1::text::uuid AND id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "legal_holds",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "set_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "legal_holds",
+            "name": "set_by"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "set_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "lifted_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "1312b319e044fe4e72d3dc8c7512070138a71196a1ef0ab26d5da988f0ad884f"
+}

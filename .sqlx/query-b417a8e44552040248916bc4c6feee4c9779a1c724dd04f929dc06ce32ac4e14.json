@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT insert_order FROM query_history WHERE position IS NULL AND ended_at >= to_timestamp($2::bigint / 1000000.0) AND ended_at < to_timestamp($3::bigint / 1000000.0) ORDER BY insert_order LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "insert_order",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "query_history",
+            "name": "insert_order"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b417a8e44552040248916bc4c6feee4c9779a1c724dd04f929dc06ce32ac4e14"
+}

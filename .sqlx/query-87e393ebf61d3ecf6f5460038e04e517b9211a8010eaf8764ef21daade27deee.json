@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p AS \"p!\" FROM (SELECT nextval('org_audit_records_position') AS p FROM generate_series(1, $1::bigint)) s ORDER BY p",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "p!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "87e393ebf61d3ecf6f5460038e04e517b9211a8010eaf8764ef21daade27deee"
+}

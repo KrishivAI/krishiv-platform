@@ -1,0 +1,158 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+#
+# The host CLI of the compose form (I4, I5, I9). install.sh writes it to
+# <dir>/krishiv; it finds its install folder from its own path. The single-binary form's <dir>/krishiv is a
+# link to platformd, which answers `status --json`, `setup --open | --print` and `admin init` (and `init`) of the
+# commands below, with the same answers, and its own `serve`, `migrate` and `probe --ready`; `start`
+# and `stop` are this script's only (ux K1d).
+#
+#   krishiv status --json      the I5 line; exit 0 when ready, 1 when not
+#   krishiv setup --open       open the setup page in this machine's browser (I4: one of four lines)
+#   krishiv setup --print      print the setup link, for the person's own terminal; use it on a machine other people
+#                              use, where they can read the opener's and the browser's arguments, the link included
+#   krishiv admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>]
+#                              platformd init in its container: a new setup link (ux K1b; same flags)
+#   krishiv start | stop
+set -u
+
+here=$(cd "$(dirname "$0")" && pwd) || exit 1
+PROJECT=krishiv
+dc() { docker compose --project-directory "$here" -p "$PROJECT" -f "$here/compose.yml" "$@"; }
+# platformd inside its container; stdin from /dev/null so nothing here ever waits on a terminal.
+pd() { dc exec -T platformd platformd "$@" </dev/null; }
+
+usage() {
+  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | start | stop' >&2
+  exit 64
+}
+
+marker_version() { sed -n 's/.*"version":"\([^"]*\)".*/\1/p' "$here/.install.json" 2>/dev/null | head -n 1; }
+
+# I5. platformd answers ready (its /readyz), reasons and setup; the host adds what platformd cannot see: the
+# publish lines. A publish line that is not loopback makes ready false with public_port_not_loopback.
+status_json() {
+  host_reason=
+  for p in 8470 8471; do
+    line=$(dc port platformd "$p" 2>/dev/null | head -n 1) || line=
+    [ -n "$line" ] || continue
+    case ${line%:*} in
+      127.0.0.1 | '[::1]' | ::1) ;;
+      *) host_reason=public_port_not_loopback ;;
+    esac
+  done
+  out=$(pd status --json --form compose ${host_reason:+--host-reason "$host_reason"} 2>/dev/null | tail -n 1) || out=
+  case $out in
+    '{'*'}') ;;
+    *)
+      printf '{"version":"%s","form":"compose","ready":false,"reasons":["platformd_unreachable"],"setup":"unknown","console":"http://localhost:8470","mcp":null,"telemetry":"off"}\n' \
+        "$(marker_version)"
+      return 1
+      ;;
+  esac
+  printf '%s\n' "$out"
+  case $out in *'"ready":true'*) return 0 ;; *) return 1 ;; esac
+}
+
+# `setup` from the I5 line: done, pending, or empty when it cannot be read.
+setup_state() {
+  s=$(status_json) || true
+  case $s in
+    *'"setup":"done"'*) echo 'done' ;;
+    *'"setup":"pending"'*) echo pending ;;
+    *) echo ;;
+  esac
+}
+
+# I4: a browser here? Decided before any opener is called, and before init makes a link.
+opener() {
+  [ -z "${SSH_CONNECTION:-}" ] && [ -z "${SSH_TTY:-}" ] || return 1
+  case $(uname -s) in
+    Darwin) command -v open >/dev/null 2>&1 && echo open ;;
+    *)
+      [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || return 1
+      command -v xdg-open >/dev/null 2>&1 && echo xdg-open
+      ;;
+  esac
+}
+
+# After setup a link would only be init's refusal (it names `--recover`, which `setup --print` does not take):
+# the same answer as `setup --open`. Else the link, from init's stdout to the terminal.
+setup_print() {
+  if [ "$(setup_state)" = "done" ]; then
+    echo 'setup already done'
+    return 0
+  fi
+  pd init --print-link
+}
+
+setup_open() {
+  case $(setup_state) in
+    done) echo 'setup already done'; return 0 ;;
+    pending) ;;
+    *) echo 'setup failed'; return 1 ;;
+  esac
+  o=$(opener) || o=
+  if [ -z "$o" ]; then
+    echo 'no browser found'
+    return 4
+  fi
+  # The link goes from init's stdout to the opener's argv and nowhere else.
+  link=$(pd init --print-link 2>/dev/null) || link=
+  if [ -z "$link" ]; then
+    case $(setup_state) in
+      done) echo 'setup already done'; return 0 ;;
+      *) echo 'setup failed'; return 1 ;;
+    esac
+  fi
+  wrap=
+  if [ "$(uname -s)" != Darwin ] && setsid --wait true >/dev/null 2>&1; then
+    wrap='setsid --wait'
+  fi
+  # BROWSER unset, stdin /dev/null, its output discarded (xdg-open and gio print errors holding the URL).
+  # shellcheck disable=SC2086
+  (unset BROWSER; exec $wrap "$o" "$link") </dev/null >/dev/null 2>&1 &
+  pid=$!
+  unset link
+  i=0
+  while [ "$i" -lt 10 ]; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      if wait "$pid"; then
+        echo 'opened setup page'
+        return 0
+      fi
+      echo 'no browser found'
+      return 4
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  # Still running after 10 s: a browser in the foreground of xdg-open. It is never killed.
+  echo 'opened setup page'
+  return 0
+}
+
+[ $# -ge 1 ] || usage
+case $1 in
+  status)
+    [ "${2:-}" = --json ] || usage
+    status_json
+    ;;
+  setup)
+    case ${2:-} in
+      --open) setup_open ;;
+      --print) setup_print ;;
+      *) usage ;;
+    esac
+    ;;
+  admin)
+    # `admin init` only, passed on as typed: platformd checks init's flags, and its usage line and errors
+    # then name `krishiv admin init` (ux K1c).
+    [ "${2:-}" = init ] || usage
+    pd "$@"
+    ;;
+  start) dc up -d --wait --quiet-pull >/dev/null && echo started ;;
+  stop) dc stop >/dev/null && echo stopped ;;
+  *) usage ;;
+esac

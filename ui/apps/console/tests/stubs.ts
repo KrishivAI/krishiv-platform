@@ -1,0 +1,1448 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
+// capability report, the version, recent objects, search, the onboarding steps (all done, so Home stays Home) and
+// the stream. The stream is held open and sends nothing, as a quiet live stream does, so the frame shows no stale
+// line; a page with it open never reaches `networkidle`, so `settled` waits for the frame's reads and `idle` for
+// the API to go quiet instead.
+import { expect, type Page, type Request, type Route } from "@playwright/test";
+import type { components } from "../src/lib/api/schema.gen";
+
+export const ME = {
+  id: "m-1",
+  name: "Asha Rao",
+  email: "asha@example.com",
+  theme: "system",
+  organization_admin: true,
+  max_token_lifetime_days: 365,
+  version: 1,
+};
+
+export const WORKSPACES = {
+  items: [
+    { id: "w-1", name: "acme" },
+    { id: "w-2", name: "beta" },
+  ],
+};
+
+export const WORKSPACE = {
+  id: "w-1",
+  name: "acme",
+  endpoint_label: "acme-7f3k",
+  state: "active",
+  version: 3,
+  created_at: "2026-11-01T09:00:00Z",
+};
+
+/** Each workspace setting the settings page edits: the defaults of tenancy section 5, two of them set. */
+export const SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
+  Object.fromEntries(
+    [
+      { key: "compute.default", value: "cmp-1", version: 2 },
+      { key: "statement.read_threshold_bytes", value: 10_000_000_000, version: 0 },
+      { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
+      { key: "results.download_max_rows", value: 500_000, version: 4 },
+    ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
+  );
+
+/** Each organization setting the sign-in page edits: the defaults of identity section 6a, one of them set. */
+export const ORG_SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
+  Object.fromEntries(
+    [
+      { key: "sign_in.methods", value: "password_and_second_step", version: 0 },
+      { key: "session.idle_minutes", value: 720, version: 0 },
+      { key: "token.max_days", value: 90, version: 3 },
+    ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
+  );
+
+/** The organization's identity providers (`OidcProvider`): one on, one off. */
+export const PROVIDERS = {
+  items: [
+    {
+      id: "idp_01jde6x3rgf8xsrbaebxn7q36a",
+      name: "Okta",
+      issuer: "https://acme.okta.com",
+      client_id: "0oa1b2c3",
+      client_secret_ref: "org/okta-client-secret",
+      owns_email_domains: true,
+      enabled: true,
+      version: 4,
+    },
+    {
+      id: "idp_01jde6x3rgf8xsrbaebxn7q36b",
+      name: "Google",
+      issuer: "https://accounts.google.com",
+      client_id: "acme.apps.example",
+      client_secret_ref: "org/google-client-secret",
+      owns_email_domains: false,
+      enabled: false,
+      version: 1,
+    },
+  ],
+};
+
+export const CAPABILITIES = {
+  menu: ["home", "catalog", "sql", "files", "jobs", "pipelines", "computes", "queries", "access", "settings"],
+  create: ["query", "notebook", "table"],
+};
+
+export const VERSION = { platform: "0.1.0", api: "1" };
+
+export const RECENT = {
+  items: [
+    { type: "table", id: "t-1", name: "orders", context: "main.sales", path: "/w/acme/catalog/main/sales/orders" },
+  ],
+};
+
+export const SEARCH = {
+  items: [{ type: "file", id: "f-1", name: "orders report", context: "Files", path: "/w/acme/files/f-1" }],
+};
+
+/** `GET /api/v1/auth/methods` (`SignInMethods`): no person's name or host on a public route. */
+export const AUTH_METHODS = {
+  password: true,
+  passkey: false,
+  oidc: [{ id: "okta", name: "Okta" }],
+  device: true,
+};
+
+/** The setup link `krishiv admin init` printed: 41 minutes left when the page reads it. */
+export const setupLink = () => ({
+  kind: "setup",
+  host: "krishiv.internal.example.com",
+  version: "0.1.0",
+  expires_at: new Date(Date.now() + 40.5 * 60_000).toISOString(),
+});
+
+/** `GET /api/v1/auth/invitations/{code}` (`Invitation`): the methods the invitee may accept with. */
+export const INVITATION = {
+  organization: "Acme",
+  inviter: "Dana Ito",
+  email: "m***@example.com",
+  expires_at: "2026-12-01T12:00:00Z",
+  methods: AUTH_METHODS,
+};
+
+/** A CLI's request, ten minutes to run. */
+export const deviceRequest = () => ({
+  host: "priya-mbp",
+  address: "203.0.113.24",
+  place: "Pune, India",
+  requested_at: "2026-11-28T18:21:00Z",
+  expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+});
+
+/** The computes pages' clock: the stubs' times are written against it (`page.clock.setFixedTime(NOW)`). */
+export const NOW = "2026-11-28T17:41:00Z";
+
+const GIB = 1024 ** 3;
+export const SIZES = {
+  items: [
+    { name: "XS", cpu: 4, memory_bytes: 16 * GIB, local_disk_bytes: 100 * GIB, machines: 1, available: true },
+    { name: "S", cpu: 8, memory_bytes: 32 * GIB, local_disk_bytes: 200 * GIB, machines: 1, available: true },
+    { name: "M", cpu: 16, memory_bytes: 64 * GIB, local_disk_bytes: 400 * GIB, machines: 1, available: true },
+  ],
+};
+
+const endpoints = (label: string) => ({
+  spark_connect: `${label}.w7k2q.local.krishiv.example.com`,
+  flight_sql: `${label}-f.w7k2q.local.krishiv.example.com`,
+  port: 443,
+  tls_root: "public",
+});
+const ASHA = { id: "p-1", kind: "person", name: "Asha Rao" };
+const ALL = ["USE", "RUN", "MANAGE"];
+
+/** Three computes of the wireframe (computes.html): etl-m and default running, bi stopped; the caller has MANAGE. */
+export const COMPUTES = {
+  items: [
+    {
+      id: "cmp-1",
+      name: "etl-m",
+      kind: "shared",
+      state: "running",
+      start_refusal: null,
+      size: "M",
+      backend: "local",
+      engine_setting: "stable",
+      engine_version: "0.4.0",
+      idle_timeout: 900,
+      limits: {
+        concurrency: 8,
+        memory_per_query_bytes: null,
+        time_limit_seconds: null,
+        scan_bytes: null,
+        result_bytes: null,
+      },
+      running_queries: 1,
+      queued_queries: 1,
+      running_since: "2026-11-28T14:02:00Z",
+      idle_stop_at: null,
+      endpoints: endpoints("c3xq7"),
+      privileges: ALL,
+      generation: 7,
+      wake: "on_connect",
+      spark_version: "4.2.0",
+      profile: null,
+      workload: null,
+      owner_principal: ASHA,
+      created_at: "2026-11-27T09:30:00Z",
+    },
+    {
+      id: "cmp-2",
+      name: "default",
+      kind: "shared",
+      state: "running",
+      start_refusal: null,
+      size: "XS",
+      backend: "docker",
+      engine_setting: "stable",
+      engine_version: "0.4.0",
+      idle_timeout: 1800,
+      limits: {
+        concurrency: null,
+        memory_per_query_bytes: null,
+        time_limit_seconds: null,
+        scan_bytes: null,
+        result_bytes: null,
+      },
+      running_queries: 0,
+      queued_queries: 0,
+      running_since: "2026-11-28T17:11:00Z",
+      idle_stop_at: "2026-11-28T18:03:00Z",
+      endpoints: endpoints("d9m2a"),
+      privileges: ALL,
+      generation: 2,
+      wake: "on_connect",
+      spark_version: "4.2.0",
+      profile: null,
+      workload: null,
+      owner_principal: ASHA,
+      created_at: "2026-11-27T09:30:00Z",
+    },
+    {
+      id: "cmp-3",
+      name: "bi",
+      kind: "shared",
+      state: "stopped",
+      start_refusal: "stopped_by_user",
+      size: "S",
+      backend: "local",
+      engine_setting: "0.4",
+      engine_version: null,
+      idle_timeout: 1800,
+      limits: {
+        concurrency: null,
+        memory_per_query_bytes: null,
+        time_limit_seconds: null,
+        scan_bytes: null,
+        result_bytes: null,
+      },
+      running_queries: null,
+      queued_queries: null,
+      running_since: null,
+      idle_stop_at: null,
+      endpoints: null, // no member takes sessions
+      privileges: ALL,
+      generation: 4,
+      wake: "on_connect",
+      spark_version: "4.2.0",
+      profile: null,
+      workload: null,
+      owner_principal: ASHA,
+      created_at: "2026-11-27T09:30:00Z",
+    },
+  ],
+};
+
+const group = (group_id: string, parent_id: string, more: Record<string, unknown>) => ({
+  group_id,
+  parent_id,
+  state: "active",
+  scheduling_policy: "weighted_fair",
+  scheduling_weight: 1,
+  priority: 0,
+  workload_class: "batch",
+  hard_concurrency_limit: 8,
+  max_queued: 20,
+  soft_memory_limit_bytes: null,
+  per_query_memory_limit_bytes: null,
+  scan_quota_bytes: null,
+  scan_quota_period_s: null,
+  running: 0,
+  queued: 0,
+  memory_reserved_bytes: 0,
+  scan_bytes_in_window: null,
+  scan_window_resets_at: null,
+  ...more,
+});
+
+/** etl-m's resource groups (admin.v1 ListResourceGroups): root, etl at its running limit with one waiting, and
+ * adhoc with a scan quota; root's counters hidden (no Monitor on an ancestor). */
+export const WORKLOAD = {
+  items: [
+    group("root", "", { running: null, queued: null, memory_reserved_bytes: null, soft_memory_limit_bytes: 48 * GIB }),
+    group("root.etl", "root", {
+      workload_class: "etl",
+      scheduling_weight: 3,
+      hard_concurrency_limit: 1,
+      running: 1,
+      queued: 1,
+      memory_reserved_bytes: 6 * GIB,
+      soft_memory_limit_bytes: 32 * GIB,
+      per_query_memory_limit_bytes: 16 * GIB,
+    }),
+    group("root.adhoc", "root", {
+      workload_class: "interactive",
+      scheduling_policy: "query_priority",
+      priority: 5,
+      max_queued: 0,
+      scan_quota_bytes: 100 * GIB,
+      scan_quota_period_s: 3600,
+      scan_bytes_in_window: 12 * GIB,
+      scan_window_resets_at: "2026-11-28T18:00:00Z",
+    }),
+  ],
+};
+
+const advised = (rank: number, column_name: string, column_queries: number, partitions: number, pruned: number) => ({
+  rank,
+  column_name,
+  column_queries,
+  partitions,
+  pruned_fraction: pruned,
+});
+
+/** etl-m's partition advice (system.partition_advice): one table with two candidates, one with one. */
+export const ADVICE = {
+  items: [
+    {
+      table_name: "lake.sales.orders",
+      table_queries: 120,
+      columns: [advised(2, "region", 40, 12, 0.31), advised(1, "order_date", 96, 365, 0.78)],
+    },
+    { table_name: "lake.fleet.readings", table_queries: 44, columns: [advised(1, "device_id", 30, 9000, 0.0004)] },
+  ],
+  truncated: false,
+};
+
+export const SESSIONS = {
+  items: [
+    {
+      id: "s-1",
+      opened_at: "2026-11-28T14:05:00Z",
+      principal: { id: "sp-9", kind: "service_principal", name: "nightly-stats", agent: false },
+      job_run_id: "run-41",
+      client: "job",
+      client_detail: null,
+      catalog: "main.ops",
+      running: true,
+      idle_since: null,
+      closable: true,
+    },
+    {
+      id: "s-2",
+      opened_at: "2026-11-28T16:50:00Z",
+      principal: { id: "p-2", kind: "person", name: "Arjun Rao", agent: false },
+      job_run_id: null,
+      client: "pyspark",
+      client_detail: "PySpark 4.0",
+      catalog: "main",
+      running: false,
+      idle_since: "2026-11-28T17:37:00Z",
+      closable: true,
+    },
+    {
+      id: "s-3",
+      opened_at: "2026-11-28T17:02:00Z",
+      principal: { id: "sp-3", kind: "service_principal", name: "fleet-bot", agent: true },
+      job_run_id: null,
+      client: "mcp",
+      client_detail: "MCP",
+      catalog: "samples",
+      running: false,
+      idle_since: "2026-11-28T17:29:00Z",
+      closable: true,
+    },
+  ],
+  next_page_token: null,
+};
+
+export const EVENTS = {
+  items: [
+    {
+      seq: 2,
+      reason: "Started",
+      message: "Member running on engine 0.4.0.",
+      actor: ASHA,
+      at: "2026-11-28T14:02:00Z",
+    },
+    { seq: 1, reason: "Created", message: "Size M, idle stop 15 min.", actor: ASHA, at: "2026-11-27T09:30:00Z" },
+  ],
+  next_page_token: null,
+};
+
+/** The capability report with `compute` among what the caller may create. */
+/** The person's tokens (wireframe tokens.html): one used and far off, one expiring in 4 days, one unused. */
+export const TOKENS = {
+  items: [
+    {
+      id: "tok_01jde6x3rgf8xsrbaebxn7q34a",
+      name: "airflow-nightly",
+      kind: "personal",
+      scope: "run",
+      prefix: "kpat_9a1c",
+      workspaces: ["w-1"],
+      created_at: "2026-09-01T09:00:00Z",
+      last_used_at: "2026-11-28T02:00:00Z",
+      last_used_client: "Airflow 3.1",
+      expires_at: "2026-12-02T18:00:00Z",
+    },
+    {
+      id: "tok_01jde6x3rgf8xsrbaebxn7q34b",
+      name: "old-notebook",
+      kind: "personal",
+      scope: "write",
+      prefix: "kpat_77de",
+      workspaces: [],
+      created_at: "2026-10-15T09:00:00Z",
+      last_used_at: "2026-10-18T10:30:00Z",
+      expires_at: "2027-01-12T09:00:00Z",
+    },
+    {
+      id: "tok_01jde6x3rgf8xsrbaebxn7q34c",
+      name: "laptop",
+      kind: "cli",
+      scope: "write",
+      prefix: "kr_cli_0b2f",
+      workspaces: [],
+      created_at: "2026-11-20T09:00:00Z",
+      expires_at: "2027-02-18T09:00:00Z",
+    },
+  ],
+};
+
+/** The organization's service principals (`ServicePrincipal`), by name; `ci-deploy` is data-eng's. */
+export const SERVICE_PRINCIPALS = {
+  items: [
+    {
+      id: "sp_01jde6x3rgf8xsrbaebxn7q3aa",
+      name: "ci-deploy",
+      deactivated: false,
+      version: 3,
+      created_at: "2026-09-15T09:00:00Z",
+    },
+    {
+      id: "sp_01jde6x3rgf8xsrbaebxn7q3ab",
+      name: "legacy-export",
+      deactivated: true,
+      version: 2,
+      created_at: "2026-09-02T09:00:00Z",
+    },
+    {
+      id: "sp_01jde6x3rgf8xsrbaebxn7q3ac",
+      name: "superset",
+      deactivated: false,
+      version: 1,
+      created_at: "2026-11-20T09:00:00Z",
+    },
+  ],
+};
+
+/** `ci-deploy`'s tokens: one used, one never used that ends soon. */
+export const SERVICE_TOKENS = {
+  items: [
+    {
+      id: "tok_01jde6x3rgf8xsrbaebxn7q3bc",
+      name: "github-actions",
+      kind: "service",
+      scope: "run",
+      prefix: "ksat_5be0",
+      workspaces: ["w-1"],
+      created_at: "2026-09-15T09:05:00Z",
+      last_used_at: "2026-11-28T02:00:00Z",
+      last_used_client: "krishiv CLI 0.3",
+      expires_at: "2027-01-12T09:00:00Z",
+    },
+    {
+      id: "tok_01jde6x3rgf8xsrbaebxn7q3bb",
+      name: "staging",
+      kind: "service",
+      scope: "read",
+      prefix: "ksat_c41d",
+      workspaces: [],
+      created_at: "2026-10-15T09:00:00Z",
+      expires_at: "2026-12-02T18:00:00Z",
+    },
+  ],
+};
+
+/** The person's credentials: a password, an authenticator app, two passkeys, eight recovery codes left. */
+export const CREDENTIALS = {
+  items: [
+    { id: "cred_01jde6x3rgf8xsrbaebxn7q34a", kind: "password", created_at: "2026-09-01T09:00:00Z" },
+    {
+      id: "cred_01jde6x3rgf8xsrbaebxn7q34b",
+      kind: "passkey",
+      name: "MacBook Touch ID",
+      created_at: "2026-09-01T09:05:00Z",
+      last_used_at: "2026-11-28T08:12:00Z",
+    },
+    { id: "cred_01jde6x3rgf8xsrbaebxn7q34c", kind: "passkey", name: "YubiKey 5C", created_at: "2026-10-02T10:00:00Z" },
+    { id: "cred_01jde6x3rgf8xsrbaebxn7q34d", kind: "totp", created_at: "2026-09-01T09:06:00Z" },
+    { id: "cred_01jde6x3rgf8xsrbaebxn7q34e", kind: "recovery", remaining: 8, created_at: "2026-09-01T09:05:00Z" },
+  ],
+};
+
+/** The person's sessions: this browser, a phone, and the laptop's krishiv login. */
+export const MY_SESSIONS = {
+  items: [
+    {
+      id: "ses_01jde6x3rgf8xsrbaebxn7q34a",
+      current: false,
+      client: "krishiv CLI 0.3",
+      address: "10.20.0.14",
+      created_at: "2026-11-20T09:00:00Z",
+      last_seen_at: "2026-11-27T22:10:00Z",
+      expires_at: "2026-12-20T09:00:00Z",
+    },
+    {
+      id: "ses_01jde6x3rgf8xsrbaebxn7q34b",
+      current: true,
+      client: "Chrome on macOS",
+      address: "10.20.0.7",
+      created_at: "2026-11-28T08:12:00Z",
+      last_seen_at: "2026-11-28T17:40:00Z",
+      expires_at: "2026-12-28T08:12:00Z",
+    },
+    {
+      id: "ses_01jde6x3rgf8xsrbaebxn7q34c",
+      current: false,
+      client: "Safari on iPhone",
+      address: "192.0.2.44",
+      created_at: "2026-11-25T19:00:00Z",
+      last_seen_at: "2026-11-26T07:30:00Z",
+      expires_at: "2026-12-25T19:00:00Z",
+    },
+  ],
+};
+
+/** The organization's people (`Person`), by name: the signed-in admin (`m-1`, as `ME`),
+ * one invited, one suspended, one who needs a new sign-in; teams, direct workspace roles and last sign-in. */
+export const PEOPLE = {
+  items: [
+    {
+      id: "m-1",
+      name: "Asha Rao",
+      email: "asha@example.com",
+      state: "active",
+      needs_reset: false,
+      version: 3,
+      created_at: "2026-09-01T09:00:00Z",
+      last_sign_in_at: "2026-11-28T08:10:00Z",
+      teams: [{ id: "team_01jde6x3rgf8xsrbaebxn7q36a", name: "platform" }],
+      workspaces: [
+        { id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "samples", role: "member" },
+        { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", role: "admin" },
+      ],
+    },
+    {
+      id: "usr_01jde6x3rgf8xsrbaebxn7q35b",
+      name: "Lena Fischer",
+      email: "lena.fischer@example.com",
+      state: "deactivated",
+      needs_reset: false,
+      version: 5,
+      created_at: "2026-09-12T09:00:00Z",
+      last_sign_in_at: "2026-11-12T16:00:00Z",
+      teams: [{ id: "team_01jde6x3rgf8xsrbaebxn7q36b", name: "data-eng" }],
+      workspaces: [{ id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", role: "operator" }],
+    },
+    {
+      id: "usr_01jde6x3rgf8xsrbaebxn7q35c",
+      name: "Meera Kapoor",
+      email: "meera.kapoor@example.com",
+      state: "pending",
+      needs_reset: false,
+      version: 1,
+      created_at: "2026-11-25T09:00:00Z",
+      teams: [{ id: "team_01jde6x3rgf8xsrbaebxn7q36c", name: "analytics" }],
+      workspaces: [{ id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", role: "viewer" }],
+    },
+    {
+      id: "usr_01jde6x3rgf8xsrbaebxn7q35d",
+      name: "Priya Shah",
+      email: "priya.shah@example.com",
+      state: "active",
+      needs_reset: true,
+      version: 2,
+      created_at: "2026-10-03T09:00:00Z",
+      last_sign_in_at: "2026-11-27T21:30:00Z",
+      teams: [
+        { id: "team_01jde6x3rgf8xsrbaebxn7q36c", name: "analytics" },
+        { id: "team_01jde6x3rgf8xsrbaebxn7q36b", name: "data-eng" },
+      ],
+      workspaces: [],
+    },
+  ],
+};
+
+/** What Priya Shah owns (`GET /api/v1/org/people/{person}/owned`): a job and a compute in acme, a job in a
+ * workspace the switcher does not hold; nobody else owns anything. */
+export const OWNED = {
+  items: [
+    { id: "job_01jde6x3rgf8xsrbaebxn7q38a", kind: "job", name: "nightly-stats", workspace: "w-1" },
+    { id: "cmp_01jde6x3rgf8xsrbaebxn7q38b", kind: "compute", name: "etl-m", workspace: "w-1" },
+    { id: "job_01jde6x3rgf8xsrbaebxn7q38c", kind: "job", name: "archive", workspace: "ws_01jde6x3rgf8xsrbaebxn7q39z" },
+  ],
+};
+
+/** The organization's teams (`Team`), by name; the members of each match the people's `teams`. */
+export const TEAMS = {
+  items: [
+    {
+      id: "team_01jde6x3rgf8xsrbaebxn7q36c",
+      name: "analytics",
+      member_count: 2,
+      workspaces: [{ id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", role: "viewer" }],
+      version: 2,
+      created_at: "2026-10-01T09:00:00Z",
+    },
+    {
+      id: "team_01jde6x3rgf8xsrbaebxn7q36b",
+      name: "data-eng",
+      member_count: 3,
+      workspaces: [
+        { id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "samples", role: "admin" },
+        { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", role: "operator" },
+      ],
+      version: 4,
+      created_at: "2026-09-15T09:00:00Z",
+    },
+    {
+      id: "team_01jde6x3rgf8xsrbaebxn7q36d",
+      name: "on-call",
+      member_count: 0,
+      workspaces: [],
+      version: 1,
+      created_at: "2026-11-20T09:00:00Z",
+    },
+    {
+      id: "team_01jde6x3rgf8xsrbaebxn7q36a",
+      name: "platform",
+      member_count: 1,
+      workspaces: [{ id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme", role: "admin" }],
+      version: 1,
+      created_at: "2026-09-01T09:00:00Z",
+    },
+  ],
+};
+
+const teamMember = (p: { id: string; name: string; email: string }, added_at: string) => ({
+  id: p.id,
+  principal: { id: p.id, kind: "person", name: p.name },
+  name: p.name,
+  email: p.email,
+  added_at,
+});
+const person = (name: string) => {
+  const p = PEOPLE.items.find((x) => x.name === name);
+  if (!p) throw new Error(`no stub person ${name}`);
+  return p;
+};
+
+/** Each team's members (`GET …/teams/{team}/members`, the server's order: name, id); data-eng has a service
+ * principal beside its people. */
+type TeamMember = Omit<ReturnType<typeof teamMember>, "email"> & { email?: string };
+export const TEAM_MEMBERS: Record<string, { items: TeamMember[] }> = {
+  team_01jde6x3rgf8xsrbaebxn7q36a: { items: [teamMember(person("Asha Rao"), "2026-09-01T09:00:00Z")] },
+  team_01jde6x3rgf8xsrbaebxn7q36b: {
+    items: [
+      {
+        id: "sp_01jde6x3rgf8xsrbaebxn7q3aa",
+        principal: { id: "sp_01jde6x3rgf8xsrbaebxn7q3aa", kind: "service_principal", name: "ci-deploy" },
+        name: "ci-deploy",
+        added_at: "2026-10-10T09:00:00Z",
+      },
+      teamMember(person("Lena Fischer"), "2026-09-15T09:00:00Z"),
+      teamMember(person("Priya Shah"), "2026-10-03T09:00:00Z"),
+    ],
+  },
+  team_01jde6x3rgf8xsrbaebxn7q36c: {
+    items: [
+      teamMember(person("Meera Kapoor"), "2026-11-25T09:00:00Z"),
+      teamMember(person("Priya Shah"), "2026-10-03T09:00:00Z"),
+    ],
+  },
+};
+
+/** Who is in acme (`GET /api/v1/w/acme/members`): three people, two teams and a service principal. */
+export const WS_MEMBERS = {
+  items: [
+    teamMember(person("Asha Rao"), "2026-09-01T09:00:00Z"),
+    ...["analytics", "data-eng"].map((name) => {
+      const t = TEAMS.items.find((x) => x.name === name);
+      if (!t) throw new Error(`no stub team ${name}`);
+      return { id: t.id, principal: { id: t.id, kind: "team", name }, name, added_at: "2026-10-01T09:00:00Z" };
+    }),
+    {
+      id: "sp_01jde6x3rgf8xsrbaebxn7q3aa",
+      principal: { id: "sp_01jde6x3rgf8xsrbaebxn7q3aa", kind: "service_principal", name: "ci-deploy" },
+      name: "ci-deploy",
+      added_at: "2026-10-10T09:00:00Z",
+    },
+    teamMember(person("Lena Fischer"), "2026-09-15T09:00:00Z"),
+    teamMember(person("Meera Kapoor"), "2026-11-25T09:00:00Z"),
+  ],
+};
+
+/** A service principal that is not a member of acme. */
+export const NIGHTLY = { id: "sp_01jde6x3rgf8xsrbaebxn7q3ad", kind: "service_principal", name: "nightly-load" };
+/** The principal picker over the organization (`GET /api/v1/w/acme/principals`): the active people, the teams with an
+ * active person and the service principals whose name or address starts with `q`, at most 20. */
+function found(query: URLSearchParams): { items: { id: string; kind: string; name: string; email?: string }[] } {
+  if (query.get("scope") !== "organization") return { items: [] };
+  const q = (query.get("q") ?? "").toLowerCase();
+  const all: { id: string; kind: string; name: string; email?: string }[] = [
+    ...PEOPLE.items
+      .filter((p) => p.state === "active")
+      .map((p) => ({ id: p.id, kind: "person", name: p.name, email: p.email })),
+    ...TEAMS.items.filter((t) => t.member_count > 0).map((t) => ({ id: t.id, kind: "team", name: t.name })),
+    { id: "sp_01jde6x3rgf8xsrbaebxn7q3aa", kind: "service_principal", name: "ci-deploy" },
+    NIGHTLY,
+  ];
+  const starts = (text: string | undefined) => text?.toLowerCase().startsWith(q) ?? false;
+  return { items: all.filter((p) => starts(p.name) || starts(p.email)).slice(0, 20) };
+}
+
+const bound = (name: string, roles: string[]) => {
+  const mb = WS_MEMBERS.items.find((x) => x.name === name);
+  if (!mb) throw new Error(`no stub member ${name}`);
+  return { id: mb.id, principal: mb.principal, name, roles };
+};
+/** The roles bound in acme; Dana Ito is an organization admin without a membership. */
+export const WS_ROLES = {
+  items: [
+    bound("Asha Rao", ["admin"]),
+    bound("analytics", ["viewer"]),
+    bound("data-eng", ["operator"]),
+    bound("Meera Kapoor", ["viewer"]),
+    {
+      id: "usr_01jde6x3rgf8xsrbaebxn7q35e",
+      principal: { id: "usr_01jde6x3rgf8xsrbaebxn7q35e", kind: "person", name: "Dana Ito" },
+      name: "Dana Ito",
+      roles: ["org_admin"],
+    },
+  ],
+};
+
+/** `GET /api/v1/w/acme/grants?object=table/main.ops.readings`: a direct, an inherited and a role row, one warning. */
+export const GRANTS = {
+  owner: WS_MEMBERS.items[0]?.principal,
+  items: [
+    { grantee: bound("data-eng", []).principal, verb: "WRITE", kind: "", source: "direct" },
+    {
+      grantee: bound("analytics", []).principal,
+      verb: "READ",
+      kind: "",
+      source: { inherited_from: "schema/main.ops" },
+    },
+    { grantee: bound("Asha Rao", []).principal, verb: "MANAGE", kind: "", source: { role: "admin" } },
+  ],
+  warnings: [{ code: "parent_not_visible", grantee: bound("data-eng", []).principal }],
+};
+
+/** `access:explain`'s answer: a member holding the admin or operator role may, a viewer holds READ only. */
+export const explained = (sent: { principal: string; verb: string; object: string }) => {
+  const link = { object: "schema/main.ops", verb: "READ", held_by: "team", through: "analytics" };
+  return sent.verb === "READ"
+    ? { allowed: true, chain: [link] }
+    : { allowed: false, chain: [link, { object: sent.object, verb: sent.verb, held_by: "missing" }] };
+};
+
+/** `:reset-credentials`' answer: the reset link, shown once, good 7 days. */
+export const RESET_CODE = {
+  code: "rst-priya",
+  url: "https://console.example.com/invite/rst-priya",
+  expires_at: "2026-12-08T09:00:00Z",
+};
+
+/** `POST /api/v1/org/people`'s answer for a `NewPerson`: the pending person and their invitation (7 days on). */
+export const addedPerson = (sent: { name: string; email: string }) => ({
+  person: {
+    id: `usr_${sent.email.replace(/\W/g, "")}`,
+    name: sent.name,
+    email: sent.email,
+    state: "pending",
+    needs_reset: false,
+    version: 1,
+    created_at: NOW,
+    teams: [],
+    workspaces: [],
+  },
+  invitation: {
+    code: `inv-${sent.email}`,
+    url: `https://console.example.com/invite/inv-${sent.email.replace(/\W/g, "")}`,
+    expires_at: "2026-12-05T17:41:00Z",
+  },
+});
+
+// The catalog tree: two catalogs; main has two schemas; sales holds a table named with a reserved word
+// (inserted quoted), a view and a function (a leaf).
+export const CATALOGS = {
+  items: [
+    { id: "cat_main", name: "main", kind: "managed", role: "workspace", comment: null },
+    { id: "cat_samples", name: "samples", kind: "system", role: "system", comment: null },
+  ],
+};
+export const SCHEMAS: Record<string, unknown> = {
+  cat_main: {
+    items: [
+      { id: "sch_sales", catalog: "cat_main", name: "sales", personal_of: null, comment: null },
+      { id: "sch_ops", catalog: "cat_main", name: "ops", personal_of: null, comment: null },
+    ],
+  },
+  cat_samples: { items: [] },
+};
+export const OBJECTS: Record<string, unknown> = {
+  sch_sales: {
+    items: [
+      { id: "tbl_order", schema: "sch_sales", kind: "table", name: "order", format: "iceberg", version: '"1"' },
+      { id: "vw_daily", schema: "sch_sales", kind: "view", name: "daily totals", version: '"1"' },
+      { id: "fun_tax", schema: "sch_sales", kind: "function", name: "tax", version: '"1"' },
+    ],
+  },
+  sch_ops: { items: [] },
+};
+export const OBJECT_ORDER = {
+  id: "tbl_order",
+  schema: "sch_sales",
+  kind: "table",
+  name: "order",
+  format: "iceberg",
+  version: '"1"',
+  columns: [
+    { name: "order_id", type: "bigint", nullable: false },
+    { name: "amount", type: "decimal(12,2)", nullable: true },
+  ],
+};
+
+// The Queries pages against the served `GET …/queries` (`QueryRecord`): two live and five ended, Asha's own
+// and Priya's on etl-m (seen with Monitor there). `GET …/queries` filters them by the call's parameters as the
+// server does: `person` and `compute` are ids, `status` one state or none (live first).
+type QueryRecord = components["schemas"]["QueryRecord"];
+const ASHA_ID = ME.id;
+const PRIYA = "usr_01jde6x3rgf8xsrbaebxn7q3pr";
+const LIVE = ["queued", "running"];
+/** One served `QueryRecord` with the stub's defaults (Asha's, on cmp-2): `phase` follows `state`, `id` the key. */
+export const queryRow = (
+  over: Partial<QueryRecord> & Pick<QueryRecord, "query_id" | "state" | "statement_text" | "submitted_at">,
+): QueryRecord => {
+  const r: QueryRecord = {
+    id: "",
+    phase: LIVE.includes(over.state) ? "live" : "history",
+    compute_id: "cmp-2",
+    session_id: "s-1",
+    member_id: "mem-1",
+    source: "sql_editor",
+    principal_id: ASHA_ID,
+    principal_kind: "person",
+    principal_name: "Asha Rao",
+    started_at: null,
+    ended_at: null,
+    wall_ns: null,
+    rows_read: null,
+    bytes_scanned: null,
+    error_class: null,
+    ...over,
+  };
+  return { ...r, id: [r.compute_id, r.session_id, r.query_id].join("/") };
+};
+const q = queryRow;
+const MS = 1_000_000;
+export const QUERIES = [
+  q({
+    query_id: "q_run1",
+    state: "running",
+    compute_id: "cmp-1",
+    session_id: "s-9",
+    statement_text:
+      "INSERT INTO main.ops.daily_device_stats SELECT date(taken_at), device_id FROM samples.fleet.readings",
+    source: "job_run",
+    principal_id: PRIYA,
+    principal_name: "Priya Shah",
+    submitted_at: "2026-11-28T17:40:00Z",
+    started_at: "2026-11-28T17:40:18Z",
+  }),
+  q({
+    query_id: "q_wait1",
+    state: "queued",
+    compute_id: "cmp-1",
+    // The API tags a live row only as job run, agent or other (no tags yet): what a person sees while a statement runs.
+    source: "other",
+    statement_text: "SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
+    submitted_at: "2026-11-28T17:40:40Z",
+  }),
+  q({
+    query_id: "q_7f3a91",
+    state: "finished",
+    statement_text: "-- Which devices reported late yesterday?\nSELECT d.device_id FROM samples.fleet.readings r",
+    submitted_at: "2026-11-28T17:41:08Z",
+    started_at: "2026-11-28T17:41:08Z",
+    ended_at: "2026-11-28T17:41:09Z",
+    wall_ns: 1420 * MS,
+    rows_read: 24,
+    bytes_scanned: 312 * 1024 * 1024,
+  }),
+  q({
+    query_id: "q_fail1",
+    state: "failed",
+    statement_text: "SELECT * FROM main.ops.device_stats WHERE day = current_date()",
+    submitted_at: "2026-11-28T17:38:51Z",
+    started_at: "2026-11-28T17:38:51Z",
+    ended_at: "2026-11-28T17:38:51Z",
+    wall_ns: 100 * MS,
+    rows_read: 0,
+    bytes_scanned: 0,
+    error_class: "TABLE_OR_VIEW_NOT_FOUND",
+  }),
+  q({
+    query_id: "q_agent1",
+    state: "finished",
+    statement_text: "SELECT avg(battery_pct) FROM samples.fleet.readings",
+    source: "agent",
+    actor_kind: "agent",
+    actor_name: "MCP",
+    submitted_at: "2026-11-28T16:55:47Z",
+    started_at: "2026-11-28T16:55:47Z",
+    ended_at: "2026-11-28T16:55:48Z",
+    wall_ns: 900 * MS,
+    rows_read: 1,
+    bytes_scanned: 96 * 1024 * 1024,
+  }),
+  q({
+    query_id: "q_cx1",
+    state: "cancelled",
+    compute_id: "cmp-1",
+    statement_text: "SELECT * FROM samples.orders_10gb.lineitem l JOIN samples.orders_10gb.orders o USING (orderkey)",
+    submitted_at: "2026-11-28T15:02:11Z",
+    started_at: "2026-11-28T15:02:11Z",
+    ended_at: "2026-11-28T15:04:21Z",
+    wall_ns: 130_000 * MS,
+    bytes_scanned: 8.4 * 1024 * 1024 * 1024,
+  }),
+  q({
+    query_id: "q_pr1",
+    state: "failed",
+    compute_id: "cmp-1",
+    statement_text: "SELECT region, sum(temp_c) / count(DISTINCT device_id) FROM samples.fleet.readings",
+    source: "bi_tool",
+    actor_kind: "service",
+    actor_name: "JDBC",
+    principal_id: PRIYA,
+    principal_name: "Priya Shah",
+    submitted_at: "2026-11-28T14:44:19Z",
+    started_at: "2026-11-28T14:44:19Z",
+    ended_at: "2026-11-28T14:44:21Z",
+    wall_ns: 2200 * MS,
+    rows_read: 0,
+    bytes_scanned: 410 * 1024 * 1024,
+    error_class: "DIVIDE_BY_ZERO",
+  }),
+];
+
+/**
+ * What `GET /api/v1/w/acme/queries` answers for its parameters, as the API's list does: no `status` holds both phases,
+ * live first; `from` bounds a live row's `submitted_at` and an ended row's `ended_at`; `page_size` rows a page (50
+ * by default) and a `next_page_token` while more are left. No `person`: every query the stub's caller may see (own
+ * and etl-m's, with Monitor there). `rows` replaces the stub's records.
+ */
+export function queryList(
+  params: URLSearchParams,
+  rows: readonly QueryRecord[] = QUERIES,
+): { items: QueryRecord[]; next_page_token?: string } {
+  const status = params.get("status");
+  const from = params.get("from");
+  const at = (r: QueryRecord) => Date.parse((r.phase === "live" ? r.submitted_at : r.ended_at) ?? "");
+  const all = rows
+    .filter(
+      (r) =>
+        (!params.get("person") || r.principal_id === params.get("person") || r.actor_id === params.get("person")) &&
+        (!status || r.state === status) &&
+        (!params.get("compute") || r.compute_id === params.get("compute")) &&
+        (!params.get("source") || r.source === params.get("source")) &&
+        (!from || at(r) >= Date.parse(from)),
+    )
+    .sort((a, b) => Number(b.phase === "live") - Number(a.phase === "live"));
+  const size = Number(params.get("page_size") ?? 50);
+  const start = Number(params.get("page_token")?.slice(1) ?? 0);
+  const items = all.slice(start, start + size);
+  return start + size < all.length ? { items, next_page_token: `o${start + size}` } : { items };
+}
+
+/** The Query page's record of q_7f3a91 (`GET …/queries/q_7f3a91`, served shape). */
+export const QUERY_RECORD: QueryRecord = {
+  ...(QUERIES.find((r) => r.query_id === "q_7f3a91") as QueryRecord),
+  statement_text:
+    "-- Which devices reported late yesterday?\nSELECT d.device_id FROM samples.fleet.readings r JOIN samples.fleet.devices d USING (device_id)",
+  compute_name: "default",
+  cpu_ns: 9800 * MS,
+  peak_memory_bytes: 412 * 1024 * 1024,
+  spill_bytes: 0,
+  statement_class: "query",
+};
+
+export const CAPABILITIES_CREATE_COMPUTE = { ...CAPABILITIES, create: [...CAPABILITIES.create, "compute"] };
+
+const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
+
+/** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default. */
+export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
+  workspace_id: "w-1",
+  steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
+  sample: { state: extra.sample ?? "absent", operation: null },
+  dismissed: extra.dismissed ?? false,
+});
+
+/** Every request to the API, in order, for the tests that check what was sent. */
+export type Sent = { method: string; path: string; request: Request };
+
+export type Stubs = {
+  sent: Sent[];
+  /** The frame's reads have been answered (me, workspaces, version; in a workspace also its capabilities and the
+   * compute picker's list), and the fonts loaded. */
+  settled: () => Promise<void>;
+  /** No API request (the stream aside) has been open for 500 ms, no loading skeleton (`aria-busy`) is on the page,
+   * and the fonts loaded: `networkidle` without it. */
+  idle: () => Promise<void>;
+};
+
+/** Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204). */
+export type Overrides = Record<string, { status?: number; json?: unknown }>;
+
+/** Holds the live streams open, as `stubApi` does, until `send` answers those of `path` (`/api/v1/org/events`) with one
+ * event, waiting first for one to be open; each stream then ends and the console opens a new one, held again. Call it after `stubApi`, whose stream
+ * route it then takes over (the streams it holds are not in `sent`). */
+export async function liveEvents(page: Page) {
+  const held: Route[] = [];
+  await page.route(/\/api\/v1\/(w\/[^/]+|org|me)\/events(\?|$)/, (route) => {
+    held.push(route);
+  });
+  return {
+    send: async (path: string, event: { type: string; subject: { type: string; id: string } }) => {
+      const of = () => held.filter((r) => new URL(r.request().url()).pathname === path);
+      // `settled()` waits for the frame's reads only: the page opens its stream after them, so wait for it here.
+      await expect.poll(() => of().length, { message: `a stream of ${path} is open` }).toBeGreaterThan(0);
+      const mine = of();
+      held.splice(0, held.length, ...held.filter((r) => !mine.includes(r)));
+      const body = `id: 1\ndata: ${JSON.stringify({ id: "1", ...event })}\n\n`;
+      // A stream the console has since closed refuses the answer: only the open one reads it.
+      await Promise.allSettled(
+        mine.map((r) => r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body })),
+      );
+    },
+  };
+}
+
+const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
+/** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
+const WORKSPACE_READS = ["/api/v1/w/acme/me/capabilities", "/api/v1/w/acme/computes?usable=1"];
+const PICKER_READ = WORKSPACE_READS[1];
+
+/** Stubs the signed-in API; `overrides` answers a path (`GET /api/v1/me`) with its own status and body. */
+export async function stubApi(page: Page, overrides: Overrides = {}): Promise<Stubs> {
+  const sent: Sent[] = [];
+  let open = 0;
+  let quietSince = Date.now();
+  const answered = new Set<string>();
+  const waiters: (() => void)[] = [];
+  const onWorkspacePage = () => new URL(page.url()).pathname.startsWith("/w/acme");
+  const ready = () =>
+    FRAME_READS.every((p) => answered.has(p)) && (!onWorkspacePage() || WORKSPACE_READS.every((p) => answered.has(p)));
+  const answer = (url: URL) => {
+    answered.add(url.pathname);
+    if (url.searchParams.get("usable") === "1") answered.add(PICKER_READ);
+    if (ready()) for (const w of waiters.splice(0)) w();
+  };
+
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const method = request.method();
+    sent.push({ method, path: url.pathname, request });
+    if (/^\/api\/v1\/(w\/[^/]+|org|me)\/events$/.test(url.pathname)) return; // a stream: held open, quiet
+    open++;
+    try {
+      await reply(route, method, url);
+    } finally {
+      open--;
+      quietSince = Date.now();
+    }
+  });
+
+  async function reply(route: Route, method: string, url: URL) {
+    const override = overrides[`${method} ${url.pathname}`];
+    if (override) {
+      await (override.json === undefined
+        ? route.fulfill({ status: override.status ?? 200 })
+        : route.fulfill({ status: override.status ?? 200, json: override.json }));
+      answer(url);
+      return;
+    }
+    if (method === "DELETE" && /^\/api\/v1\/me\/(tokens|credentials|sessions)\/[^/]+$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    // A password change: a current password starting with `wrong` is `400 wrong_password`, any other a 204.
+    if (method === "POST" && url.pathname === "/api/v1/me/credentials/password:change") {
+      const { current } = route.request().postDataJSON() as { current: string };
+      await (current.startsWith("wrong")
+        ? route.fulfill({
+            status: 400,
+            json: { error: { code: "wrong_password", message: "wrong password", support_id: "stub-400" } },
+          })
+        : route.fulfill({ status: 204 }));
+      answer(url);
+      return;
+    }
+    if (method === "POST" && /^\/api\/v1\/org\/people\/[^/]+\/sessions:revoke-all$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    // A team: deleting it or a member is a 204; a name another team has (any case), or a person already in it, a 409.
+    if (method === "DELETE" && /^\/api\/v1\/org\/teams\/[^/]+(\/members\/[^/]+)?$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    // A service principal and its tokens: a delete is a 204; a name another has (any case) is a 409.
+    if (method === "DELETE" && /^\/api\/v1\/org\/service-principals\/[^/]+(\/tokens\/[^/]+)?$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    if (method === "DELETE" && /^\/api\/v1\/org\/oidc-providers\/[^/]+$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    if (method === "DELETE" && /^\/api\/v1\/w\/acme\/(members\/[^/]+|grants)$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    if (
+      teamConflict(method, url.pathname, route.request()) ||
+      servicePrincipalConflict(method, url.pathname, route.request())
+    ) {
+      await route.fulfill({
+        status: 409,
+        json: { error: { code: "conflict", message: "already exists", support_id: "stub-409" } },
+      });
+      answer(url);
+      return;
+    }
+    // An address already in the organization (any that starts with `taken`) is refused alone.
+    if (method === "POST" && url.pathname === "/api/v1/org/people") {
+      const sent = route.request().postDataJSON() as { email: string };
+      if (sent.email.startsWith("taken")) {
+        await route.fulfill({
+          status: 409,
+          json: { error: { code: "conflict", message: "that address is already a person", support_id: "stub-409" } },
+        });
+        answer(url);
+        return;
+      }
+    }
+    const json = answerFor(method, url, route.request());
+    if (json === undefined) {
+      await route.fulfill({
+        status: 404,
+        json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found", support_id: "stub-404" } },
+      });
+    } else {
+      await route.fulfill({ json });
+    }
+    answer(url);
+  }
+
+  const fonts = () => page.evaluate(() => document.fonts.ready.then(() => undefined));
+  return {
+    sent,
+    settled: () =>
+      new Promise<void>((resolve) => {
+        if (ready()) resolve();
+        else waiters.push(resolve);
+      }).then(fonts),
+    idle: async () => {
+      // A panel that mounts once an earlier answer renders asks only then: under load that render can outlast the
+      // quiet window, so a loading skeleton still on the page means the page is not idle yet.
+      await expect
+        .poll(
+          async () =>
+            open === 0 && Date.now() - quietSince >= 500 && (await page.locator('[aria-busy="true"]').count()) === 0,
+          { intervals: [100] },
+        )
+        .toBe(true);
+      await fonts();
+    },
+  };
+}
+
+/** A name another service principal has, in any case. */
+function servicePrincipalConflict(method: string, path: string, request: Request): boolean {
+  const match = /^\/api\/v1\/org\/service-principals(?:\/([^/]+))?$/.exec(path);
+  if (!match || (method !== "POST" && method !== "PATCH")) return false;
+  const name = (request.postDataJSON() as { name: string }).name.toLowerCase();
+  return SERVICE_PRINCIPALS.items.some((s) => s.id !== match[1] && s.name.toLowerCase() === name);
+}
+
+function answerFor(method: string, url: URL, request: Request): unknown {
+  const path = url.pathname;
+  if (method === "GET") {
+    switch (path) {
+      case "/api/v1/me":
+        return ME;
+      case "/api/v1/org/workspaces":
+        return WORKSPACES;
+      case "/api/v1/version":
+        return VERSION;
+      case "/api/v1/me/recent":
+        return RECENT;
+      case "/api/v1/auth/methods":
+        return AUTH_METHODS;
+      case "/api/v1/auth/setup/c0de":
+        return setupLink();
+      case "/api/v1/auth/invitations/c0de":
+        return INVITATION;
+      case "/api/v1/me/device-requests/WDJB-MJHT":
+        return deviceRequest();
+      case "/api/v1/w/acme/me/capabilities":
+      case "/api/v1/w/beta/me/capabilities":
+        return CAPABILITIES;
+      case "/api/v1/w/acme/onboarding":
+      case "/api/v1/w/beta/onboarding":
+        return onboarding();
+      case "/api/v1/w/acme/search":
+        return url.searchParams.get("q") === "orders" ? SEARCH : { items: [] };
+      case "/api/v1/w/acme/computes":
+        return COMPUTES;
+      case "/api/v1/w/acme/compute-sizes":
+        return SIZES;
+      case "/api/v1/me/tokens":
+        return TOKENS;
+      case "/api/v1/me/credentials":
+        return CREDENTIALS;
+      case "/api/v1/me/sessions":
+        return MY_SESSIONS;
+      case "/api/v1/org/people":
+        return PEOPLE;
+      case "/api/v1/org/teams":
+        return TEAMS;
+      case "/api/v1/org/service-principals":
+        return SERVICE_PRINCIPALS;
+      case "/api/v1/w/acme/catalogs":
+        return CATALOGS;
+      case "/api/v1/w/acme/objects/tbl_order":
+        return OBJECT_ORDER;
+      case "/api/v1/w/acme/queries":
+        return queryList(url.searchParams);
+      case "/api/v1/w/acme/queries/q_7f3a91":
+        return QUERY_RECORD;
+    }
+    // Any other query by the engine's id, as the list holds it (Run again reads the text there).
+    const record = /^\/api\/v1\/w\/acme\/queries\/([^/:]+)$/.exec(path);
+    const found = record && QUERIES.find((r) => r.query_id === decodeURIComponent(record[1] ?? ""));
+    if (found) return found;
+    const schemas = /^\/api\/v1\/w\/acme\/catalogs\/([^/]+)\/schemas$/.exec(path);
+    if (schemas) return SCHEMAS[schemas[1] ?? ""];
+    const objects = /^\/api\/v1\/w\/acme\/schemas\/([^/]+)\/objects$/.exec(path);
+    if (objects) return OBJECTS[objects[1] ?? ""];
+    const one = /^\/api\/v1\/w\/acme\/computes\/([^/:]+)(\/[a-z]+)?$/.exec(path);
+    const compute = one && COMPUTES.items.find((c) => c.name === one[1]);
+    if (compute) {
+      switch (one[2]) {
+        case undefined:
+          return compute;
+        case "/sessions":
+          return SESSIONS;
+        case "/events":
+          return EVENTS;
+        case "/workload":
+          return WORKLOAD;
+        case "/advice":
+          return ADVICE;
+        case "/capabilities":
+          return {
+            views: { sessions: { available: true }, workload: { available: true }, advisor: { available: true } },
+          };
+      }
+    }
+  }
+  if (method === "POST" && /^\/api\/v1\/w\/acme\/computes\/[^/]+(:start|:stop|\/sessions\/[^/]+:close)$/.test(path))
+    return { id: "op-1", kind: "compute.start", state: "pending", created_at: NOW, finished_at: null };
+  if (method === "POST" && path === "/api/v1/me/tokens")
+    return {
+      token: {
+        ...TOKENS.items[1],
+        id: "tok_01jde6x3rgf8xsrbaebxn7q34d",
+        name: "superset-prod",
+        last_used_at: undefined,
+      },
+      secret: "kpat_org_example_example_example",
+    };
+  if (method === "POST" && path === "/api/v1/org/people") return addedPerson(request.postDataJSON());
+  const reinvite = /^\/api\/v1\/org\/people\/([^/:]+):reinvite$/.exec(path);
+  const invited = reinvite && PEOPLE.items.find((p) => p.id === reinvite[1]);
+  if (invited)
+    return {
+      ...addedPerson(invited).invitation,
+      code: "inv-again",
+      url: "https://console.example.com/invite/inv-again",
+    };
+  const change = /^\/api\/v1\/org\/people\/([^/:]+):(deactivate|reactivate)$/.exec(path);
+  const changed = change && PEOPLE.items.find((p) => p.id === change[1]);
+  if (changed)
+    return {
+      ...changed,
+      state: change[2] === "deactivate" ? "deactivated" : "active",
+      version: changed.version + 1,
+    };
+  const one = /^\/api\/v1\/org\/people\/([^/:]+)(\/owned|:reset-credentials)?$/.exec(path);
+  const person = one && PEOPLE.items.find((p) => p.id === one[1]);
+  if (person && method === "GET" && one[2] === undefined) return person;
+  if (person && method === "GET" && one[2] === "/owned") return person.name === "Priya Shah" ? OWNED : { items: [] };
+  if (person && method === "PATCH" && one[2] === undefined)
+    return { ...person, ...request.postDataJSON(), version: person.version + 1 };
+  if (person && method === "POST" && one[2] === ":reset-credentials") return RESET_CODE;
+  if (method === "POST" && path === "/api/v1/org/teams") {
+    const sent = request.postDataJSON() as { name: string };
+    return {
+      id: "team_01jde6x3rgf8xsrbaebxn7q36z",
+      name: sent.name,
+      member_count: 0,
+      workspaces: [],
+      version: 1,
+      created_at: NOW,
+    };
+  }
+  if (method === "POST" && path === "/api/v1/org/service-principals")
+    return {
+      id: "sp_01jde6x3rgf8xsrbaebxn7q3az",
+      name: (request.postDataJSON() as { name: string }).name,
+      deactivated: false,
+      version: 1,
+      created_at: NOW,
+    };
+  const spPath = /^\/api\/v1\/org\/service-principals\/([^/]+)(\/tokens)?$/.exec(path);
+  const sp = spPath && SERVICE_PRINCIPALS.items.find((x) => x.id === spPath[1]);
+  if (sp && spPath[2] === undefined && method === "GET") return sp;
+  if (sp && spPath[2] === undefined && method === "PATCH")
+    return { ...sp, ...request.postDataJSON(), version: sp.version + 1 };
+  if (sp && spPath[2] === "/tokens" && method === "GET")
+    return sp.name === "ci-deploy" ? SERVICE_TOKENS : { items: [] };
+  if (sp && spPath[2] === "/tokens" && method === "POST")
+    return {
+      token: {
+        ...SERVICE_TOKENS.items[1],
+        id: "tok_01jde6x3rgf8xsrbaebxn7q3bz",
+        name: (request.postDataJSON() as { name: string }).name,
+      },
+      // Not shaped like a real token: the secret scan reads test files too.
+      secret: "ksat_example_example_example",
+    };
+  const teamPath = /^\/api\/v1\/org\/teams\/([^/]+)(\/members)?$/.exec(path);
+  const team = teamPath && TEAMS.items.find((t) => t.id === teamPath[1]);
+  if (team && teamPath[2] === undefined && method === "GET") return team;
+  if (team && teamPath[2] === undefined && method === "PATCH")
+    return { ...team, ...request.postDataJSON(), version: team.version + 1 };
+  if (team && teamPath[2] === "/members" && method === "GET") return TEAM_MEMBERS[team.id] ?? { items: [] };
+  if (team && teamPath[2] === "/members" && method === "POST") {
+    const p = PEOPLE.items.find((x) => x.id === (request.postDataJSON() as { principal: string }).principal);
+    return p ? teamMember(p, NOW) : undefined;
+  }
+  if (path === "/api/v1/w/acme/members") {
+    if (method === "GET") return WS_MEMBERS;
+    const sent = (request.postDataJSON() as { principal: string }).principal;
+    const p = PEOPLE.items.find((x) => x.id === sent);
+    const t = TEAMS.items.find((x) => x.id === sent);
+    if (p) return teamMember(p, NOW);
+    if (sent === NIGHTLY.id) return { id: sent, principal: { ...NIGHTLY }, name: NIGHTLY.name, added_at: NOW };
+    return t && { id: t.id, principal: { id: t.id, kind: "team", name: t.name }, name: t.name, added_at: NOW };
+  }
+  if (method === "GET" && path === "/api/v1/w/acme/principals") return found(url.searchParams);
+  if (method === "GET" && path === "/api/v1/w/acme/role-bindings") return WS_ROLES;
+  const binding = /^\/api\/v1\/w\/acme\/role-bindings\/([^/]+)$/.exec(path);
+  if (method === "PUT" && binding) {
+    const { roles } = request.postDataJSON() as { roles: string[] };
+    return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
+  }
+  const setting = SETTINGS[/^\/api\/v1\/w\/acme\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
+  if (setting && method === "GET") return setting;
+  if (setting && method === "PUT")
+    return { ...setting, value: (request.postDataJSON() as { value: unknown }).value, version: setting.version + 1 };
+  const orgSetting = ORG_SETTINGS[/^\/api\/v1\/org\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
+  if (orgSetting && method === "GET") return orgSetting;
+  if (orgSetting && method === "PUT")
+    return {
+      ...orgSetting,
+      value: (request.postDataJSON() as { value: unknown }).value,
+      version: orgSetting.version + 1,
+    };
+  if (path === "/api/v1/org/oidc-providers")
+    return method === "GET"
+      ? PROVIDERS
+      : { ...request.postDataJSON(), id: "idp_01jde6x3rgf8xsrbaebxn7q36z", enabled: false, version: 1 };
+  const providerPath = /^\/api\/v1\/org\/oidc-providers\/([^/:]+)(:test)?$/.exec(path);
+  const provider = providerPath && PROVIDERS.items.find((p) => p.id === providerPath[1]);
+  if (provider && method === "PATCH") return { ...provider, ...request.postDataJSON(), version: provider.version + 1 };
+  if (provider && method === "POST" && providerPath[2])
+    return {
+      checks: [
+        { check: "discovery", outcome: "ok" },
+        { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
+      ],
+    };
+  if (path === "/api/v1/org/workspaces/acme" && method === "GET") return WORKSPACE;
+  if (path === "/api/v1/org/workspaces/acme" && method === "PATCH")
+    return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
+  if (path === "/api/v1/w/acme/grants")
+    return method === "POST" || url.searchParams.get("object") === "table/main.ops.readings" ? GRANTS : undefined;
+  if (method === "POST" && path === "/api/v1/w/acme/access:explain") return explained(request.postDataJSON());
+  if (method === "PATCH" && path === "/api/v1/me") return { ...ME, ...request.postDataJSON(), version: 2 };
+  if (method === "POST" && path === "/api/v1/me/credentials/totp:begin")
+    return {
+      challenge_id: "ch-totp",
+      secret: "JBSWY3DPEHPK3PXP",
+      uri: "otpauth://totp/krishiv:asha?secret=JBSWY3DPEHPK3PXP",
+    };
+  if (method === "POST" && path === "/api/v1/me/credentials/totp:finish")
+    return { credential: { id: "cred_01jde6x3rgf8xsrbaebxn7q34f", kind: "totp", created_at: NOW }, recovery_codes: [] };
+
+  // The SQL editor's completion and parse-error call (a page test answers it itself): nothing to offer, no error.
+  if (method === "POST" && path === "/api/v1/w/acme/statements:complete")
+    return { from: 0, items: [], parse_error: null };
+  if (method === "POST" && (path === "/api/v1/auth/sign-out" || path === "/api/v1/me/sessions:revoke-all")) return {};
+  return undefined;
+}
+
+/** A team POST or rename the server refuses with 409: a name another team has (by its folded form), or a person
+ * already a member. */
+function teamConflict(method: string, path: string, request: Request): boolean {
+  const named =
+    (method === "POST" && path === "/api/v1/org/teams") ||
+    (method === "PATCH" && /^\/api\/v1\/org\/teams\/[^/]+$/.test(path));
+  if (named) {
+    const name = (request.postDataJSON() as { name: string }).name.toLocaleLowerCase();
+    const self = path.split("/")[5];
+    return TEAMS.items.some((t) => t.name.toLocaleLowerCase() === name && t.id !== self);
+  }
+  const members = /^\/api\/v1\/org\/teams\/([^/]+)\/members$/.exec(path);
+  if (method === "POST" && members) {
+    const principal = (request.postDataJSON() as { principal: string }).principal;
+    return (TEAM_MEMBERS[members[1] ?? ""]?.items ?? []).some((mb) => mb.id === principal);
+  }
+  return false;
+}

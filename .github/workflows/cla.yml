@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# The CLA check. No code from a PR decides its verdict: both triggers run the default branch's copy of this file and
+# of .github/scripts/cla.sh, read the commit authors through the API and the signed accounts from the branch
+# `cla-signatures`, and post the commit status `cla` with the krishiv-cla app's token, never GITHUB_TOKEN (the
+# required check `cla` is pinned to that app as its source). The app's key is a secret of the environment `cla`,
+# deployable from the default branch only. Runner: while the repository is private, vps2 for a run started by this
+# repository's own PR (workflow_run) or by a member's comment, GitHub-hosted for a fork's PR or a stranger's comment.
+# Once it is public (GitHub-hosted minutes are free), GitHub-hosted for every run: on vps2 the app token would be
+# minted under the runner's OS user, whose ~/.cargo/bin and runner files a PR build can change (platform 0.1 security
+# review, C-2). Its own Cargo target in the workspace, never a vps2 runner's (PR builds write those) and its own
+# CARGO_HOME in the job's temp folder (no registry source a PR build unpacked), so the xtask the app token is used
+# with is built here from the default branch.
+name: cla
+on:
+  # After a PR's ci run is requested (its own output counts for nothing).
+  workflow_run: # zizmor: ignore[dangerous-triggers] section 5.2's design: default-branch code only, no PR checkout or artefact
+    workflows: [ci]
+    types: [requested]
+  # A signature: the author comments the sentence of CONTRIBUTING.md on the PR.
+  issue_comment: # zizmor: ignore[dangerous-triggers] section 5.2's signature comment; the comment body is never run
+    types: [created]
+permissions: {}
+# No concurrency group: GitHub keeps one pending run per group and cancels the older one, which would drop a
+# signature. cla.sh makes concurrent runs safe instead: the list rewrite is guarded by its blob sha and retried,
+# and a `failure` is checked again against a fresh read of the list.
+jobs:
+  cla:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'merge_group')) ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request &&
+       (github.event.comment.body == 'I have read the Krishiv Contributor License Agreement and I sign it.' ||
+        github.event.comment.body == 'recheck cla'))
+    runs-on: ${{ github.event.repository.private && ((github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository) || (github.event_name == 'issue_comment' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))) && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    environment: cla
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      REPO: ${{ github.repository }}
+      SIGNATURES_REPO: ${{ github.repository_owner }}/krishiv-cla-signatures
+      XTASK: target/debug/xtask
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit there).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      # The default branch, whatever the event: never the PR's head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      # The runner user's rustup on PATH (vps2; on a hosted runner the image's). Not ./.github/actions/setup: it
+      # points CARGO_TARGET_DIR at the runner's target folder PR builds write.
+      - name: cargo on PATH
+        run: echo "$HOME/.cargo/bin" >> "$GITHUB_PATH" # zizmor: ignore[github-env] a fixed folder, nothing from an event
+      # Built before the app token exists, so no build script or proc-macro of xtask's runs with it.
+      - name: build xtask
+        env:
+          CARGO_TARGET_DIR: target
+          # Its own registry and git cache too: every vps2 PR build writes the runner user's ~/.cargo/registry, and
+          # cargo does not check an unpacked crate's source again.
+          CARGO_HOME: ${{ runner.temp }}/cargo-home
+        run: cargo build -p xtask --locked
+      - name: krishiv-cla token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.CLA_APP_ID }}
+          private-key: ${{ secrets.CLA_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: krishiv-platform,krishiv-cla-signatures
+          # Commit statuses on this repository; contents for the signature record and the list branch.
+          permission-statuses: write
+          permission-contents: write
+          permission-pull-requests: read
+      - name: the PR
+        id: pr
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          EVENT: ${{ github.event_name }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
+          ISSUE: ${{ github.event.issue.number }}
+        # The event's pull_requests list first (same-repository PRs), then the commit's PRs, then the open PRs by
+        # head commit (a fork), retried for about a minute; no PR found fails the run. A merge group's branch is
+        # gh-readonly-queue/<base>/pr-<number>-<base sha>: the status goes on the group's commit.
+        run: |
+          target=""
+          if [ "$EVENT" = issue_comment ]; then
+            pr="$ISSUE"
+          elif [ "$RUN_EVENT" = merge_group ]; then
+            if [[ "$HEAD_BRANCH" =~ ^gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]{40}$ ]]; then
+              pr="${BASH_REMATCH[1]}"
+              target="$HEAD_SHA"
+            else
+              echo "::error::merge group branch $HEAD_BRANCH names no PR"; exit 1
+            fi
+          else
+            pr=$(jq -r --arg sha "$HEAD_SHA" '[.[]? | select(.head.sha == $sha) | .number][0] // empty' <<<"$RUN_PRS")
+            for wait in 0 10 20 30; do
+              [ -z "$pr" ] || break
+              sleep "$wait"
+              pr=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
+                --jq '[.[] | select(.state == "open" and .head.sha == env.HEAD_SHA) | .number][0] // empty' || true)
+              [ -n "$pr" ] || pr=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" \
+                --jq '.[] | select(.head.sha == env.HEAD_SHA) | .number' | head -n1 || true)
+            done
+            [ -n "$pr" ] || { echo "::error::no open PR has the head $HEAD_SHA"; exit 1; }
+          fi
+          { echo "number=$pr"; echo "target=$target"; } >> "$GITHUB_OUTPUT"
+      - name: sign
+        if: github.event_name == 'issue_comment' && github.event.comment.body != 'recheck cla'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          LOGIN: ${{ github.event.comment.user.login }}
+          # The commenter's account id from the event itself, not looked up from the login afterwards.
+          USER_ID: ${{ github.event.comment.user.id }}
+          URL: ${{ github.event.comment.html_url }}
+        run: .github/scripts/cla.sh sign "$PR" "$LOGIN" "$USER_ID" "$URL"
+      - name: status
+        if: github.event_name == 'workflow_run' || github.event.comment.body == 'recheck cla'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          TARGET: ${{ steps.pr.outputs.target }}
+        run: .github/scripts/cla.sh status "$PR" "$TARGET"

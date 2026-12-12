@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# Dependency review from go-public (security CI 0.1): a pull request that adds a dependency version with a known
+# vulnerability of moderate or higher severity fails. It reads GitHub's dependency graph, which a private repository
+# of this plan does not have, so the job is skipped while the repository is private (as codeql.yml). Licences stay
+# with `cargo deny check` and the npm licence check, which already gate every pull request.
+name: dependency-review
+on:
+  pull_request:
+permissions: {}
+jobs:
+  review:
+    # Fail closed: an event without `repository` (or a private one) gives no 'public' and skips the run.
+    if: ${{ github.event.repository.visibility == 'public' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: never

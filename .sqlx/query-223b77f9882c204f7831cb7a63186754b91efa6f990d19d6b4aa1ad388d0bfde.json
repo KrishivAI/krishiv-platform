@@ -1,0 +1,60 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT newest.compute_id AS \"compute_id!\", newest.state_reason, e.message AS \"message?\", (extract(epoch FROM coalesce(e.at, newest.updated_at)) * 1000000)::bigint AS \"at_us!\" FROM ( SELECT DISTINCT ON (compute_id) compute_id, id, state, state_reason, updated_at FROM compute_members WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND compute_id = ANY($2::uuid[]) AND state IN ('stopped', 'failed') ORDER BY compute_id, updated_at DESC, id DESC) newest LEFT JOIN LATERAL ( SELECT message, at FROM compute_events WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND compute_id = newest.compute_id AND member_id = newest.id AND reason IN ('MemberFailed', 'MemberCrashed', 'compute.log_writer_lost') ORDER BY seq DESC LIMIT 1) e ON true WHERE newest.state = 'failed'",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "compute_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "compute_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "state_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "state_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "message?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_events",
+            "name": "message"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "at_us!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "223b77f9882c204f7831cb7a63186754b91efa6f990d19d6b4aa1ad388d0bfde"
+}

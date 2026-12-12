@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_members SET trust_version = $4, token_minted_at = COALESCE(to_timestamp($5::bigint / 1000000.0), token_minted_at) WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('pending', 'queued', 'starting', 'running', 'draining')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fab4be420046438bc7ce50e76734af8819f9b33306f2bc80225dad980bd2187"
+}

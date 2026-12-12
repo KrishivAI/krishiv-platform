@@ -1,0 +1,350 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv authors */
+/* The SQL editor's layout (wireframe sql-editor.html; its pages.css `.sqlx` names; the wireframe's file tabs are
+   `.sqlx-ftab` here, `.sqlx-tab` being the result tabs). `.sqlx-side` is the catalog tree. */
+.sqlx {
+  display: flex;
+  min-width: 0;
+}
+.sqlx-side {
+  flex: none;
+  width: 260px;
+  max-height: calc(100dvh - var(--topbar-h));
+  overflow: auto;
+  border-right: 1px solid var(--border);
+  padding: 4px 4px 12px;
+}
+.sqlx-side-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 4px 0 8px;
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: 13px;
+}
+/* A phone: the open side stacks above the editor, full width, at most 45% of the screen, and scrolls. */
+@media (max-width: 767px) {
+  .sqlx {
+    flex-direction: column;
+  }
+  .sqlx-side {
+    width: auto;
+    max-height: 45dvh;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+}
+.sqlx-work {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: calc(100dvh - var(--topbar-h));
+}
+.sqlx-ftabs {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  overflow-x: auto;
+}
+.sqlx-ftabs > .k-btn {
+  align-self: center;
+  margin: 0 4px;
+}
+.sqlx-ftablist {
+  display: flex;
+  min-width: 0;
+}
+.sqlx-ftab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  max-width: 240px;
+  padding: 0 8px 0 14px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sqlx-ftab .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sqlx-ftab[aria-selected="true"] {
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.sqlx-ftab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.sqlx-ftab .x {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 4px;
+  opacity: 0.7;
+}
+.sqlx-ftab .x:hover {
+  opacity: 1;
+  background: var(--surface-2);
+}
+.sqlx-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.sqlx-bar .cost {
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sqlx-split {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.sqlx-ed {
+  height: clamp(160px, 38dvh, 420px);
+  border-bottom: 1px solid var(--border);
+}
+.sqlx-res {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.sqlx-res > .k-empty,
+.sqlx-res > .k-error,
+.sqlx-failed {
+  margin: 16px;
+}
+.sqlx-ok,
+.sqlx-note,
+.sqlx-progress p {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+.sqlx-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 8px;
+}
+.sqlx-ok .k-badge,
+.sqlx-progress .k-badge {
+  flex: none;
+}
+.sqlx-progress progress {
+  display: block;
+  width: calc(100% - 24px);
+  height: 4px;
+  margin: 0 12px 12px;
+  accent-color: var(--accent);
+}
+.sqlx-at {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.sqlx-gridwrap {
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  flex: 1;
+  min-height: 200px;
+  max-height: max(240px, calc(100dvh - var(--topbar-h) - 38dvh - 120px));
+}
+.sqlx-grid {
+  table-layout: fixed;
+  width: auto;
+  font-size: 13px;
+}
+.sqlx-grid tbody td {
+  height: 33px;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+}
+.sqlx-grid td.num,
+.sqlx-grid th.num {
+  text-align: right;
+}
+.sqlx-grid th .nm {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+.sqlx-grid .pad,
+.sqlx-grid tr.pad td {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+@media (max-width: 767px) {
+  .sqlx-ed {
+    height: 260px;
+  }
+}
+
+/* UI8: the estimate past the read threshold asks once, in place of the results. */
+.sqlx-ask {
+  margin: 16px;
+  padding: 16px;
+  max-width: 56ch;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius-md);
+  background: var(--warn-bg);
+}
+.sqlx-ask p {
+  margin: 0;
+}
+.sqlx-ask .sqlx-ask-t {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.sqlx-ask-a {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.sqlx-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sqlx-saved span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sqlx-saved .bad {
+  color: var(--err);
+}
+.sqlx-conflict {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--warn-bg);
+}
+.sqlx-conflict p {
+  margin: 0 0 6px;
+}
+
+/* Result tabs: a tablist over the result, the gallery's underline tab. */
+.sqlx-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.sqlx-tablist {
+  display: flex;
+  gap: 4px;
+}
+.sqlx-tab {
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.sqlx-tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.sqlx-tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.sqlx-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.sqlx-plan,
+.sqlx-msgs {
+  margin: 0;
+  padding: 12px 16px;
+  list-style: none;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 22px;
+}
+.sqlx-msgs li {
+  display: flex;
+  gap: 12px;
+}
+.sqlx-msgs time {
+  min-width: 9ch;
+}
+.sqlx-plan-d0 {
+  padding-left: 0ch;
+}
+.sqlx-plan-d1 {
+  padding-left: 2ch;
+}
+.sqlx-plan-d2 {
+  padding-left: 4ch;
+}
+.sqlx-plan-d3 {
+  padding-left: 6ch;
+}
+.sqlx-plan-d4 {
+  padding-left: 8ch;
+}
+.sqlx-plan-d5 {
+  padding-left: 10ch;
+}
+.sqlx-plan-d6 {
+  padding-left: 12ch;
+}
+.sqlx-plan-d7 {
+  padding-left: 14ch;
+}
+.sqlx-plan-d8 {
+  padding-left: 16ch;
+}
+.sqlx-plan-d9 {
+  padding-left: 18ch;
+}
+.sqlx-plan-d10 {
+  padding-left: 20ch;
+}
+.sqlx-plan-d11 {
+  padding-left: 22ch;
+}
+.sqlx-plan-d12 {
+  padding-left: 24ch;
+}

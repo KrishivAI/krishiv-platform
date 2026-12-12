@@ -1,0 +1,124 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- The catalog tree: catalogs > schemas > objects > a table's columns, each level read
+     the first time its parent opens and paged with "Show more". Enter or a double click hands the row's quoted name
+     to `onInsert` (the SQL editor inserts it at the cursor; the Catalog explorer, UI1-8, reuses the tree).
+     Keyboard: the WAI-ARIA tree view (treenav.ts) with a roving tabindex over the visible rows. -->
+<script lang="ts">
+  import { tick } from "svelte";
+  import * as m from "#lib/i18n/gen/sql.ts";
+  import type { IconName } from "#lib/ui/icons.ts";
+  import { qualified } from "./names.ts";
+  import {
+    catalogsQuery,
+    objectsQuery,
+    schemasQuery,
+    type CatalogObject,
+    type CatalogSummary,
+    type SchemaSummary,
+  } from "./queries.ts";
+  import TreeColumns from "./TreeColumns.svelte";
+  import TreeLevel from "./TreeLevel.svelte";
+  import TreeRow from "./TreeRow.svelte";
+  import { treeAction } from "./treenav.ts";
+  import { setTree, TreeState } from "./treestate.svelte.ts";
+
+  let { ws, onInsert }: { ws: string; onInsert: (text: string) => void } = $props();
+
+  const tree = setTree(new TreeState());
+  let root = $state<HTMLUListElement>();
+
+  /** Objects with columns open to them; other kinds are leaves. */
+  const WITH_COLUMNS = new Set(["table", "view"]);
+  const objectIcon = (kind: string): IconName => (WITH_COLUMNS.has(kind) ? "table" : "file");
+
+  function visible(): HTMLElement[] {
+    return root ? [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')] : [];
+  }
+
+  // Until a row is chosen, or when the chosen row closes away, the first row takes Tab focus. `tree.rows` re-runs
+  // this when a level's rows arrive or go.
+  $effect(() => {
+    void tree.rows;
+    if (tree.active === undefined || !root?.querySelector(`[data-key="${CSS.escape(tree.active)}"]`)) {
+      const first = visible()[0]?.dataset.key;
+      if (first !== undefined && first !== tree.active) tree.active = first;
+    }
+  });
+
+  async function onkeydown(e: KeyboardEvent): Promise<void> {
+    // A button inside a row ("Show more", "Retry") keeps its own Enter and Space.
+    if ((e.key === "Enter" || e.key === " ") && (e.target as Element).closest("button")) return;
+    const items = visible();
+    const at = items.findIndex((li) => li === (e.target as Element).closest('[role="treeitem"]'));
+    const rows = items.map((li) => {
+      const exp = li.getAttribute("aria-expanded");
+      return { level: Number(li.getAttribute("aria-level")), expanded: exp === null ? null : exp === "true" };
+    });
+    const action = treeAction(rows, at, e.key);
+    const li = action ? items[action.index] : undefined;
+    const key = li?.dataset.key;
+    if (!action || !li || key === undefined) return;
+    e.preventDefault();
+    if (action.kind === "expand") tree.expanded.add(key);
+    else if (action.kind === "collapse") tree.expanded.delete(key);
+    else if (action.kind === "insert") onInsert(li.dataset.insert ?? "");
+    tree.active = key;
+    await tick();
+    root?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  }
+</script>
+
+{#snippet objectRow(cat: CatalogSummary, sch: SchemaSummary, o: CatalogObject)}
+  {#if WITH_COLUMNS.has(o.kind)}
+    <TreeRow
+      key={`o:${o.id}`}
+      level={3}
+      name={o.name}
+      icon={objectIcon(o.kind)}
+      insert={qualified(cat.name, sch.name, o.name)}
+      type={o.kind}
+      {onInsert}
+    >
+      <TreeColumns {ws} id={o.id} {onInsert} />
+    </TreeRow>
+  {:else}
+    <TreeRow
+      key={`o:${o.id}`}
+      level={3}
+      name={o.name}
+      icon={objectIcon(o.kind)}
+      insert={qualified(cat.name, sch.name, o.name)}
+      type={o.kind}
+      {onInsert}
+    />
+  {/if}
+{/snippet}
+
+{#snippet schemaRow(cat: CatalogSummary, sch: SchemaSummary)}
+  <TreeRow
+    key={`s:${sch.id}`}
+    level={2}
+    name={sch.name}
+    icon="layers"
+    insert={qualified(cat.name, sch.name)}
+    {onInsert}
+  >
+    <TreeLevel query={() => objectsQuery(ws, sch.id)}>
+      {#snippet item(o: CatalogObject)}{@render objectRow(cat, sch, o)}{/snippet}
+    </TreeLevel>
+  </TreeRow>
+{/snippet}
+
+<!-- A tree takes its keys on the container (WAI-ARIA); role=tree is interactive, so no a11y ignore is needed. -->
+<ul class="k-tree" role="tree" aria-label={m.catalogTreeLabel()} bind:this={root} {onkeydown}>
+  <TreeLevel query={() => catalogsQuery(ws)}>
+    {#snippet item(cat: CatalogSummary)}
+      <TreeRow key={`k:${cat.id}`} level={1} name={cat.name} icon="db" insert={qualified(cat.name)} {onInsert}>
+        <TreeLevel query={() => schemasQuery(ws, cat.id)}>
+          {#snippet item(sch: SchemaSummary)}{@render schemaRow(cat, sch)}{/snippet}
+        </TreeLevel>
+      </TreeRow>
+    {/snippet}
+  </TreeLevel>
+</ul>

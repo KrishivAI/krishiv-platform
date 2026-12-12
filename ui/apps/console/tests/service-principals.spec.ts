@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// Service principals: the list with the search; New opens the one made, a name another has is refused in the page's
+// words; the page with Rename and Delete on If-Match and a 412 said; its tokens, made with the secret shown once
+// and revoked after asking; another one's page never shows that secret; an unknown id; no access for a member who
+// is not an admin.
+import { expect, test, type Page } from "@playwright/test";
+import { ERROR } from "./auth-helpers";
+import { liveEvents, NOW, SERVICE_PRINCIPALS, stubApi, type Overrides } from "./stubs";
+
+const LIST = "/api/v1/org/service-principals";
+const CI = SERVICE_PRINCIPALS.items[0]!.id;
+const PAGE = `/org/service-principals/${CI}`;
+const SUPERSET = SERVICE_PRINCIPALS.items[2]!.id;
+
+async function open(page: Page, path: string, overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+  return stubs;
+}
+
+const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
+  stubs.sent.filter((s) => s.method === method && s.path === path);
+
+const topics = (stubs: Awaited<ReturnType<typeof open>>) =>
+  sentTo(stubs, "GET", "/api/v1/org/events").map((s) => new URL(s.request.url()).searchParams.get("topics"));
+
+test("the list shows each one's state and when it was made, by name, and watches their events", async ({ page }) => {
+  const stubs = await open(page, "/org/service-principals");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Service principals");
+  await expect(page.getByText("3 service principals in the organization.")).toBeVisible();
+  const rows = page.getByRole("region", { name: "Service principals" }).getByRole("row");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(1).getByRole("cell")).toHaveText(["ci-deploy", "Active", "Sep 15, 2026"]);
+  await expect(rows.nth(2).getByRole("cell")).toHaveText(["legacy-export", "Deactivated", "Sep 2, 2026"]);
+  await expect(rows.nth(1).getByRole("link")).toHaveAttribute("href", PAGE);
+  await expect
+    .poll(() => topics(stubs))
+    .toEqual(["service_principal.create,service_principal.delete,service_principal.update"]);
+});
+
+test("the search keeps the names that hold the text, and says when none does", async ({ page }) => {
+  await open(page, "/org/service-principals");
+  const search = page.getByRole("searchbox", { name: "Find a service principal" });
+  await search.fill("SUPER");
+  await expect(page.getByRole("region", { name: "Service principals" }).getByRole("link")).toHaveText(["superset"]);
+  await search.fill("nobody");
+  await expect(page.getByText("No service principal matches")).toBeVisible();
+});
+
+test("New checks the name, sends it once with an Idempotency-Key and opens the one made", async ({ page }) => {
+  const made = { ...SERVICE_PRINCIPALS.items[2], id: "sp_01jde6x3rgf8xsrbaebxn7q3az", name: "finance" };
+  const stubs = await open(page, "/org/service-principals", {
+    [`GET ${LIST}/${made.id}`]: { json: made },
+    [`GET ${LIST}/${made.id}/tokens`]: { json: { items: [] } },
+  });
+  await page.getByRole("button", { name: "New service principal" }).click();
+  const name = page.getByRole("textbox", { name: "Name" });
+  await expect(name).toBeFocused();
+  await page.getByRole("button", { name: "Make service principal" }).click();
+  await expect(page.getByText("Give the service principal a name.")).toBeVisible();
+  await expect(name).toBeFocused();
+  expect(sentTo(stubs, "POST", LIST)).toHaveLength(0);
+  await name.fill("  finance  ");
+  await page.getByRole("button", { name: "Make service principal" }).click();
+  await expect(page).toHaveURL(`/org/service-principals/${made.id}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("finance");
+  await expect(page.getByText("Make one for the program that signs in as this service principal.")).toBeVisible();
+  const sent = sentTo(stubs, "POST", LIST);
+  expect(sent.map((s) => s.request.postDataJSON())).toEqual([{ name: "finance" }]);
+  expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+});
+
+test("a name another has, in any case, is refused in the page's words and stays in the box", async ({ page }) => {
+  await open(page, "/org/service-principals");
+  await page.getByRole("button", { name: "New service principal" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Superset");
+  await page.getByRole("button", { name: "Make service principal" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "There is already a service principal named Superset. Pick another name.",
+  );
+  await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Superset");
+});
+
+test("none yet is said; a member who is not an admin is told who manages them", async ({ page }) => {
+  const overrides: Overrides = { [`GET ${LIST}`]: { json: { items: [] } } };
+  await open(page, "/org/service-principals", overrides);
+  await expect(page.getByText("No service principals yet")).toBeVisible();
+  overrides[`GET ${LIST}`] = { status: 403, json: ERROR("forbidden") };
+  overrides[`GET ${LIST}/${CI}`] = { status: 403, json: ERROR("forbidden") };
+  await page.reload();
+  await expect(page.getByText("Only organization admins manage service principals")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New service principal" })).toHaveCount(0);
+  await page.goto(PAGE);
+  await expect(page.getByText("Only organization admins manage service principals")).toBeVisible();
+});
+
+test("an unknown id is said, with the way back", async ({ page }) => {
+  await open(page, "/org/service-principals/sp_gone");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("No such service principal");
+  await expect(page.getByRole("link", { name: "All service principals" })).toHaveAttribute(
+    "href",
+    "/org/service-principals",
+  );
+});
+
+test("Rename sends the name with If-Match and says it is done", async ({ page }) => {
+  const stubs = await open(page, PAGE);
+  await page.getByRole("button", { name: "Rename" }).click();
+  const name = page.getByRole("textbox", { name: "New name" });
+  await name.fill("SUPERSET");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "There is already a service principal named SUPERSET. Pick another name.",
+  );
+  await name.fill("ci-release");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Renamed to ci-release.")).toBeVisible();
+  const sent = sentTo(stubs, "PATCH", `${LIST}/${CI}`).at(-1);
+  expect(sent?.request.postDataJSON()).toEqual({ name: "ci-release" });
+  expect(sent?.request.headers()["if-match"]).toBe('"3"');
+});
+
+test("a rename or a delete of one changed since it was read says so", async ({ page }) => {
+  await open(page, PAGE, {
+    [`PATCH ${LIST}/${CI}`]: { status: 412, json: ERROR("precondition_failed") },
+    [`DELETE ${LIST}/${CI}`]: { status: 412, json: ERROR("precondition_failed") },
+  });
+  await page.getByRole("button", { name: "Rename" }).click();
+  await page.getByRole("textbox", { name: "New name" }).fill("ci-release");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed ci-deploy while you were renaming it.");
+  await expect(page.getByRole("textbox", { name: "New name" })).toHaveValue("ci-release");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed ci-deploy since you opened it.");
+});
+
+test("after a stale rename the next save sends the version read again, with the typed name", async ({ page }) => {
+  const key = `PATCH ${LIST}/${CI}`;
+  const overrides: Overrides = { [key]: { status: 412, json: ERROR("precondition_failed") } };
+  const stubs = await open(page, PAGE, overrides);
+  await page.getByRole("button", { name: "Rename" }).click();
+  await page.getByRole("textbox", { name: "New name" }).fill("ci-release");
+  overrides[`GET ${LIST}/${CI}`] = { json: { ...SERVICE_PRINCIPALS.items[0], version: 9 } };
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed ci-deploy");
+  delete overrides[key];
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Renamed to ci-release.")).toBeVisible();
+  const sent = sentTo(stubs, "PATCH", `${LIST}/${CI}`);
+  expect(sent.map((x) => x.request.headers()["if-match"])).toEqual(['"3"', '"9"']);
+});
+
+test("a rename sends the version read when the form opened, though a background read moved it since", async ({
+  page,
+}) => {
+  const key = `PATCH ${LIST}/${CI}`;
+  const overrides: Overrides = {};
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  const live = await liveEvents(page);
+  await page.goto(PAGE);
+  await stubs.settled();
+  await page.getByRole("button", { name: "Rename" }).click();
+  await page.getByRole("textbox", { name: "New name" }).fill("ci-release");
+  // Another admin renames it: the event reads it again at version 9 under the open form.
+  overrides[`GET ${LIST}/${CI}`] = { json: { ...SERVICE_PRINCIPALS.items[0], name: "ci-prod", version: 9 } };
+  overrides[key] = { status: 412, json: ERROR("precondition_failed") };
+  await live.send("/api/v1/org/events", {
+    type: "service_principal.update",
+    subject: { type: "service_principal", id: CI },
+  });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("ci-prod");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("Someone else changed ci-prod");
+  await expect(page.getByRole("textbox", { name: "New name" })).toHaveValue("ci-release");
+  expect(sentTo(stubs, "PATCH", `${LIST}/${CI}`).map((x) => x.request.headers()["if-match"])).toEqual(['"3"']);
+});
+
+test("a delete that ends after its page was left removes that one and stays on the page now open", async ({ page }) => {
+  const stubs = await open(page, `/org/service-principals/${SUPERSET}`);
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(`**${LIST}/${CI}`, async (route) => {
+    if (route.request().method() !== "DELETE") return route.fallback();
+    await held;
+    await route.fallback();
+  });
+  await page.getByRole("link", { name: "Service principals" }).first().click();
+  await page.getByRole("region", { name: "Service principals" }).getByRole("link", { name: "ci-deploy" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("ci-deploy");
+  await page.getByRole("button", { name: "Delete" }).click();
+  const deleting = page.waitForRequest((r) => r.method() === "DELETE");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await deleting;
+  await page.evaluate(() => history.go(-2));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+  const reads = sentTo(stubs, "GET", `${LIST}/${CI}`).length;
+  const lists = sentTo(stubs, "GET", LIST).length;
+  release();
+  await expect.poll(() => sentTo(stubs, "DELETE", `${LIST}/${CI}`).length).toBe(1);
+  await stubs.settled();
+  await expect(page).toHaveURL(`/org/service-principals/${SUPERSET}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+  // The deleted one's page and the list are read again when next shown, not taken from the cache.
+  await page.getByRole("link", { name: "Service principals" }).first().click();
+  await expect.poll(() => sentTo(stubs, "GET", LIST).length).toBe(lists + 1);
+  await page.getByRole("region", { name: "Service principals" }).getByRole("link", { name: "ci-deploy" }).click();
+  await expect.poll(() => sentTo(stubs, "GET", `${LIST}/${CI}`).length).toBe(reads + 1);
+});
+
+test("Delete asks once, naming it and what goes with it, then returns to the list", async ({ page }) => {
+  const stubs = await open(page, PAGE);
+  await page.getByRole("button", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete the service principal ci-deploy?" });
+  await expect(dialog).toContainText("Its tokens stop working at once, and its roles and grants go with it.");
+  expect(sentTo(stubs, "DELETE", `${LIST}/${CI}`)).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(page).toHaveURL("/org/service-principals");
+  const sent = sentTo(stubs, "DELETE", `${LIST}/${CI}`);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]?.request.headers()["if-match"]).toBe('"3"');
+});
+
+test("its tokens are listed, and the stream carries the token events too", async ({ page }) => {
+  const stubs = await open(page, PAGE);
+  const rows = page.getByRole("region", { name: "Tokens of ci-deploy" }).getByRole("row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(1).getByRole("cell")).toHaveText([
+    "github-actions ksat_5be0…",
+    "Read and run jobs, acme",
+    /^Nov 28, 2026, .*, krishiv CLI 0\.3$/,
+    "Jan 12, 2027",
+    "Revoke",
+  ]);
+  await expect
+    .poll(() => topics(stubs))
+    .toEqual(["service_principal.create,service_principal.delete,service_principal.update,token.create,token.delete"]);
+});
+
+test("New token is made for this one with an Idempotency-Key; its secret is shown once, here only", async ({
+  page,
+}) => {
+  const stubs = await open(page, PAGE);
+  await page.getByRole("button", { name: "New token" }).click();
+  await expect(page.getByLabel("Name")).toBeFocused();
+  await expect(page.getByText("Never more than the service principal may do itself.")).toBeVisible();
+  await expect(page.getByLabel("Workspace", { exact: true }).getByRole("option").first()).toHaveText(
+    "Every workspace it can use",
+  );
+  await page.getByLabel("Name").fill("release");
+  await page.getByRole("button", { name: "Create token" }).click();
+  const secret = page.getByLabel("The token's secret");
+  await expect(secret).toHaveValue("ksat_example_example_example");
+  const sent = sentTo(stubs, "POST", `${LIST}/${CI}/tokens`);
+  expect(sent.map((s) => s.request.postDataJSON())).toEqual([
+    { name: "release", scope: "read", expires_at: new Date(Date.parse(NOW) + 90 * 86_400_000).toISOString() },
+  ]);
+  expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  // The list is read again, and the person's own tokens are not touched.
+  await expect.poll(() => sentTo(stubs, "GET", `${LIST}/${CI}/tokens`).length).toBe(2);
+  expect(stubs.sent.some((s) => s.path === "/api/v1/me/tokens")).toBe(false);
+  // Leaving drops the secret: another service principal's page does not have it, nor this one's on the way back.
+  await page.getByRole("link", { name: "Service principals" }).first().click();
+  await page.getByRole("region", { name: "Service principals" }).getByRole("link", { name: "superset" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+  await expect(secret).toHaveCount(0);
+  await page.goBack();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("ci-deploy");
+  await expect(secret).toHaveCount(0);
+});
+
+test("a secret on the page outlives a later read of the service principal that fails", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, PAGE, overrides);
+  await page.getByRole("button", { name: "New token" }).click();
+  await page.getByLabel("Name").fill("release");
+  await page.getByRole("button", { name: "Create token" }).click();
+  const secret = page.getByLabel("The token's secret");
+  await expect(secret).toHaveValue("ksat_example_example_example");
+  overrides[`GET ${LIST}/${CI}`] = { status: 503, json: ERROR("unavailable") };
+  const reads = () => sentTo(stubs, "GET", `${LIST}/${CI}`).length;
+  const before = reads();
+  await page.getByRole("button", { name: "Rename" }).click();
+  await page.getByLabel("New name").fill("ci-deploy-2");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible({ timeout: 10_000 });
+  expect(reads()).toBeGreaterThan(before);
+  await expect(secret).toHaveValue("ksat_example_example_example");
+  delete overrides[`GET ${LIST}/${CI}`];
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(secret).toHaveValue("ksat_example_example_example");
+});
+
+test("a page that goes to another service principal shows nothing a rename or a delete of the first answered", async ({
+  page,
+}) => {
+  await open(page, `/org/service-principals/${SUPERSET}`, {
+    [`DELETE ${LIST}/${CI}`]: { status: 412, json: ERROR("precondition_failed") },
+  });
+  await page.getByRole("link", { name: "Service principals" }).first().click();
+  await page.getByRole("region", { name: "Service principals" }).getByRole("link", { name: "ci-deploy" }).click();
+  await page.getByRole("button", { name: "Rename" }).click();
+  await page.getByRole("textbox", { name: "New name" }).fill("ci-release");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Renamed to ci-release.")).toBeVisible();
+  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByRole("alert")).toContainText("since you opened it");
+  // Straight to the other's page, which is cached: the same page instance, without the list between.
+  await page.evaluate(() => history.go(-2));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByText("Renamed to ci-release.")).toHaveCount(0);
+});
+
+test("a page that goes from one service principal to another shows no secret of the first", async ({ page }) => {
+  await open(page, `/org/service-principals/${SUPERSET}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+  await page.getByRole("link", { name: "Service principals" }).first().click();
+  await page.getByRole("region", { name: "Service principals" }).getByRole("link", { name: "ci-deploy" }).click();
+  await page.getByRole("button", { name: "New token" }).click();
+  await page.getByLabel("Name").fill("release");
+  await page.getByRole("button", { name: "Create token" }).click();
+  const secret = page.getByLabel("The token's secret");
+  await expect(secret).toHaveValue("ksat_example_example_example");
+  // Straight to the other's page, which is cached: the same page instance, without the list between.
+  await page.evaluate(() => history.go(-2));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+  await expect(secret).toHaveCount(0);
+});
+
+test("Revoke asks once, naming the token, then sends the DELETE; a refusal is said", async ({ page }) => {
+  const stubs = await open(page, PAGE, {
+    [`DELETE ${LIST}/${CI}/tokens/tok_01jde6x3rgf8xsrbaebxn7q3bb`]: { status: 500, json: ERROR("internal") },
+  });
+  await page.getByRole("button", { name: "Revoke github-actions" }).click();
+  const dialog = page.getByRole("dialog", { name: "Revoke github-actions?" });
+  await dialog.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByText("github-actions is revoked.")).toBeVisible();
+  expect(sentTo(stubs, "DELETE", `${LIST}/${CI}/tokens/tok_01jde6x3rgf8xsrbaebxn7q3bc`)).toHaveLength(1);
+  await page.getByRole("button", { name: "Revoke staging" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByText(/^staging was not revoked:/)).toBeVisible();
+});
+
+test("a team's service principal links to its page", async ({ page }) => {
+  await open(page, "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b");
+  await expect(page.getByRole("link", { name: "ci-deploy" })).toHaveAttribute("href", PAGE);
+});
+
+test("a rename that answers after its form was closed and opened again leaves the new form open", async ({ page }) => {
+  const stubs = await open(page, `/org/service-principals/${SUPERSET}`);
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(`**${LIST}/${CI}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await held;
+    await route.fallback();
+  });
+  await page.getByRole("link", { name: "Service principals" }).first().click();
+  await page.getByRole("region", { name: "Service principals" }).getByRole("link", { name: "ci-deploy" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("ci-deploy");
+  await page.getByRole("button", { name: "Rename" }).click();
+  await page.getByRole("textbox", { name: "New name" }).fill("ci-release");
+  const renaming = page.waitForRequest((r) => r.method() === "PATCH");
+  await page.getByRole("button", { name: "Save" }).click();
+  await renaming;
+  // To the other one's page and back (the same page instance), then Rename again.
+  await page.evaluate(() => history.go(-2));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+  await page.evaluate(() => history.go(2));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("ci-deploy");
+  await page.getByRole("button", { name: "Rename" }).click();
+  const name = page.getByRole("textbox", { name: "New name" });
+  await name.fill("ci-main");
+  release();
+  await expect.poll(() => sentTo(stubs, "PATCH", `${LIST}/${CI}`).length).toBe(1);
+  await stubs.settled();
+  await expect(page.getByText("Renamed to ci-release.")).toBeVisible();
+  await expect(name).toHaveValue("ci-main");
+  // The reopened form saves on top of the first save's answer (version 4), not of the read before it.
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect.poll(() => sentTo(stubs, "PATCH", `${LIST}/${CI}`).length).toBe(2);
+  expect(sentTo(stubs, "PATCH", `${LIST}/${CI}`)[1]?.request.headers()["if-match"]).toBe('"4"');
+});

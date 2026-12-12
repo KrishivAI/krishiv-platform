@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE console_statements SET state = $4, error_class = $5, error = $6, finished_at = to_timestamp($7::bigint / 1000000.0), updated_at = to_timestamp($7::bigint / 1000000.0), expires_at = greatest(expires_at, to_timestamp($8::bigint / 1000000.0)) WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'pending' AND member_id IS NOT DISTINCT FROM $9",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Int8",
+        "Int8",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f9b25bfce3e057005dc67b96d8b28d5988890308d04ccb9ed93fb2642d748b87"
+}

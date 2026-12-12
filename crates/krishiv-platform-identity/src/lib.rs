@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Krishiv Platform identity module (O3). Today its route table and the request and answer types (SH1-1: shapes
+//! before handlers): sign-in and sign-out ([`auth`]), the caller's own ([`me`]), the organization admin's
+//! ([`org`]), a workspace's members, picker, tokens and tickets ([`workspace`]), and the tenancy routes of
+//! phase 1 ([`tenancy`], `tenancy.md` section 7). The handlers come with ID1-1 to ID1-5 and TN1-1; each mounts
+//! by its entry here.
+
+mod common;
+
+pub mod auth;
+pub mod authn;
+pub mod authority;
+pub mod credential;
+pub mod device;
+pub mod device_routes;
+pub mod jose;
+pub mod me;
+pub mod oidc_callback;
+pub mod oidc_client;
+pub mod oidc_provider;
+pub mod oidc_provider_routes;
+pub mod oidc_sign_in;
+pub mod opaque;
+pub mod org;
+pub mod own;
+pub mod passkey_routes;
+pub mod password_change;
+pub mod people;
+pub mod picker;
+pub mod profile;
+pub mod routes;
+pub mod secret_ref;
+pub mod session;
+pub mod setup;
+pub mod sign_in;
+pub mod signer;
+pub mod tenancy;
+pub mod throttle;
+pub mod token;
+pub mod verifier;
+pub mod workspace;
+
+pub use common::{
+    ANSWER_NOT_STORED, CreatedToken, NewToken, PUBLIC_SECRET_ANSWERS, Presented, PrincipalKind,
+    PrincipalRef, REQUEST_NOT_HASHED, Setting, SettingValue, Token, TokenKind, TokenScope,
+};
+use krishiv_platform_api::RouteEntry;
+
+/// The module's route entries, which `platformd` adds to the frame's.
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    let mut entries = Vec::new();
+    entries.extend(auth::entries());
+    entries.extend(me::entries());
+    entries.extend(org::entries());
+    entries.extend(workspace::entries());
+    entries.extend(tenancy::entries());
+    entries
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_api::{Method, Stage};
+
+    /// Section 6a rule 2's list in one place: the routes a restricted session reaches are `GET /me` and the four
+    /// enrolment steps, and no other entry of the module (or of the caller's own routes) says `.enrol()`.
+    #[test]
+    fn the_enrol_stage_entries_are_rule_twos_five() {
+        let mut enrol: Vec<(Method, &str)> = super::entries()
+            .into_iter()
+            .chain(super::own::entries())
+            .filter(|entry| entry.stage == Stage::Enrol)
+            .map(|entry| (entry.method, entry.path))
+            .collect();
+        enrol.sort_unstable_by_key(|&(method, path)| (path, method));
+        enrol.dedup();
+        assert_eq!(
+            enrol,
+            [
+                (Method::Get, "/api/v1/me"),
+                (Method::Post, "/api/v1/me/credentials/passkey:begin"),
+                (Method::Post, "/api/v1/me/credentials/passkey:finish"),
+                (Method::Post, "/api/v1/me/credentials/totp:begin"),
+                (Method::Post, "/api/v1/me/credentials/totp:finish"),
+            ]
+        );
+    }
+}

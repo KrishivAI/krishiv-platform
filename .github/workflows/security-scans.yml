@@ -1,0 +1,379 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# The nightly and per-release security scans (the 0.1 security CI row, owner approved 2026-11-28 06:05):
+# Schemathesis against the running platform from the committed openapi.json and the OWASP ZAP baseline against the
+# console and the API (`live`); Trivy on the tree, the images and the Helm charts, hadolint, kube-linter
+# (`artifacts`); OpenSSF Scorecard once the repository is public (`scorecard`). cargo-deny, osv-scanner, gitleaks
+# and zizmor are security.yml's; cargo-fuzz comes with the first parser of outside input. Nightly and manual runs
+# report a missing target (`scan-targets.sh`) and pass over it; the release calls this file with `require: true`,
+# where a missing target or a skipped job fails, so no release is signed off by a scan that had nothing to scan.
+# Under `require` the API scan must also be authenticated (an unauthenticated Schemathesis run only meets the `401`
+# front door), and `scorecard` must run, so every release tag fails with "did not run: scorecard" while the
+# repository is private (until go-public, 12-05): intended, not a bug in a dry run. `live` (Schemathesis, ZAP)
+# needs a rendered bundle, which only a caller passes (release.yml `scans`): nightly and manual runs skip it, so
+# DAST findings are first seen on a release run (the H2 rehearsal tag is the first). Schedule, manual and
+# release-tag runs only: nothing a stranger can start reaches vps2.
+name: security-scans
+on:
+  schedule:
+    - cron: "29 2 * * *" # nightly, before security.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      require:
+        description: every target must exist and every job must run (a release)
+        type: boolean
+        default: false
+      bundle:
+        description: the artifact holding a rendered compose.yml and install.sh (release.yml `render`); `live` runs on it
+        type: string
+        default: ""
+      bundle_files:
+        description: the SHA-256 list of the `bundle` artifact (release.yml `render` job output); `live` refuses other files
+        type: string
+        default: ""
+      runner:
+        description: 'the runner of the jobs, as JSON (a label or a list); empty = vps2 (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
+        type: string
+        default: ""
+permissions: {}
+concurrency:
+  group: security-scans-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  targets:
+    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    outputs:
+      compose: ${{ steps.t.outputs.compose }}
+      openapi: ${{ steps.t.outputs.openapi }}
+      charts: ${{ steps.t.outputs.charts }}
+      chart_dirs: ${{ steps.t.outputs.chart_dirs }}
+      dockerfiles: ${{ steps.t.outputs.dockerfiles }}
+      dockerfile_list: ${{ steps.t.outputs.dockerfile_list }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: which targets this tree has
+        id: t
+        env:
+          REQUIRE: ${{ inputs.require || false }}
+        run: .github/scripts/scan-targets.sh >> "$GITHUB_OUTPUT"
+
+  live:
+    # The release's own bundle installed the way a person installs it (install.sh, compose form, the compose file from
+    # the `bundle` artifact instead of its release URL, checked against install.sh's manifest all the same), then
+    # Schemathesis and ZAP against it. Only on a rendered bundle (every image by digest; the template names
+    # placeholders): nightly runs have none and skip it, the release passes `bundle` (release.yml `scans`, after
+    # `render`). install.sh's compose project is always `krishiv` on ports 8470/8471, so the job refuses to start
+    # where a `krishiv` project exists, and removes the one it made, with its volumes, whatever happened. vps2 runs
+    # one job at a time.
+    needs: targets
+    if: inputs.bundle != '' && needs.targets.outputs.openapi == 'true'
+    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 60
+    env:
+      PROJECT: krishiv
+      BASE: http://127.0.0.1:8470
+      # renovate: datasource=docker depName=ghcr.io/zaproxy/zaproxy
+      ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.bundle }}
+          path: ${{ runner.temp }}/bundle
+      - name: the bundle is the one `render` uploaded (digests, before any other step)
+        env:
+          EXPECTED: ${{ inputs.bundle_files }}
+        run: .github/scripts/artifact-digests.sh verify "$RUNNER_TEMP/bundle" "$EXPECTED"
+      - uses: ./.github/actions/setup
+      - name: no krishiv compose project on this runner
+        # The teardown below removes project `krishiv`: it runs only when this step found none, so it never
+        # deletes an install this job did not make.
+        id: free
+        run: |
+          objs="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")"
+          objs="$objs$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")"
+          if [ -n "$objs" ]; then
+            echo "::error::compose project $PROJECT already has containers or volumes on this runner; the scan does not start"
+            exit 1
+          fi
+      - name: registry login (the release's images are private until the repository is public)
+        # A Docker config of this job's own in $RUNNER_TEMP, removed at the end; never the runner user's. Two things
+        # the runner user's ~/.docker may hold are carried over first: the daemon address of the current context (a
+        # rootless install selects a `rootless` context there), exported as DOCKER_HOST, and a per-user compose
+        # plugin (~/.docker/cli-plugins), linked into the new folder. Then the daemon and compose are checked under
+        # the new config, so a runner without them fails here in one line.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cfg="$RUNNER_TEMP/docker"
+          mkdir -p "$cfg"
+          if [ -z "${DOCKER_HOST:-}" ]; then
+            host="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)"
+            if [ -z "$host" ]; then
+              sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+              if [ -S "$sock" ]; then host="unix://$sock"; fi
+            fi
+            if [ -n "$host" ]; then
+              export DOCKER_HOST="$host"
+              echo "DOCKER_HOST=$host" >> "$GITHUB_ENV"
+            fi
+          fi
+          plugins="${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins"
+          if [ -d "$plugins" ]; then ln -s "$plugins" "$cfg/cli-plugins"; fi
+          export DOCKER_CONFIG="$cfg"
+          echo "DOCKER_CONFIG=$cfg" >> "$GITHUB_ENV"
+          docker info > /dev/null 2>&1 || { echo "::error::no Docker daemon under the job's Docker config (DOCKER_HOST=${DOCKER_HOST:-unset})"; exit 1; }
+          docker compose version > /dev/null 2>&1 || { echo "::error::no docker compose plugin under the job's Docker config (looked in $plugins and the system folders)"; exit 1; }
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: install the bundle (install.sh)
+        run: |
+          KRISHIV_INSTALL_COMPOSE_FILE="$RUNNER_TEMP/bundle/compose.yml" \
+            sh "$RUNNER_TEMP/bundle/install.sh" --dir "$RUNNER_TEMP/krishiv" --form compose
+      - name: an admin token for the scan
+        # deploy/compose/scan-token.sh sets the fresh install up (its setup link, a first admin, a passkey) and
+        # prints a personal token of that admin. Under `require` it must work, and the token must too: one read
+        # through the access check (the organization's workspaces) must answer 200, so a stale token or an error
+        # string is no scan.
+        # Without `require` (a call that passes a bundle but not `require`) a failure falls back to an
+        # unauthenticated Schemathesis run.
+        id: token
+        env:
+          REQUIRE: ${{ inputs.require || false }}
+        run: |
+          token="$(deploy/compose/scan-token.sh "$RUNNER_TEMP/krishiv" "$PROJECT")" || token=""
+          if [ -z "$token" ]; then
+            if [ "$REQUIRE" = true ]; then echo "::error::release scans need an authenticated Schemathesis run"; exit 1; fi
+            echo "::notice::no scan token (deploy/compose/scan-token.sh): Schemathesis runs unauthenticated"
+          else
+            echo "::add-mask::$token"
+            code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$BASE/api/v1/org/workspaces" || true)
+            if [ "$code" != 200 ]; then
+              if [ "$REQUIRE" = true ]; then
+                echo "::error::release scans need an authenticated Schemathesis run: the scan token was refused ($code)"; exit 1
+              fi
+              echo "::warning::the scan token was refused ($code): Schemathesis runs unauthenticated"
+              token=""
+            fi
+          fi
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+      - name: the default compute runs a query on the sample data (journey J6)
+        # The install above, with nothing set by hand: its own default compute must start and answer. Before the API
+        # scan, which changes and deletes things. Without a token (only without `require`) there is nobody to ask as.
+        if: steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/compute-check.sh
+      - name: Schemathesis against openapi.json
+        # Every check, a fixed seed so a failure replays; as the scan admin when there is a token.
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+          # renovate: datasource=pypi depName=schemathesis
+          SCHEMATHESIS_VERSION: 4.34.4
+        # --python: the runner's default interpreter may be free-threaded; pin the one ci.yml's semgrep uses.
+        run: |
+          auth=()
+          if [ -n "$TOKEN" ]; then auth=(--header "Authorization: Bearer $TOKEN"); fi
+          uvx --python 3.13 "schemathesis@$SCHEMATHESIS_VERSION" run openapi.json --url "$BASE" --checks all --seed 20261128 \
+            --max-examples 50 --report junit --report-dir "$RUNNER_TEMP/schemathesis" "${auth[@]}"
+      - name: ZAP baseline against the console and the API
+        if: ${{ !cancelled() }}
+        # Exit 1 (FAIL) and 2 (WARN) both fail: every alert is fixed or listed with its reason in .zap/rules.tsv.
+        run: |
+          # Both targets are scanned (and both reports written) before the step fails.
+          mkdir -p "$RUNNER_TEMP/zap" && chmod 777 "$RUNNER_TEMP/zap"
+          rc=0
+          for target in "$BASE/" "$BASE/api/v1/"; do
+            name=$(echo "$target" | tr -c 'a-z0-9\n' '_')
+            docker run --rm --network host -v "$PWD/.zap:/zap/wrk/rules:ro" -v "$RUNNER_TEMP/zap:/zap/wrk/out" \
+              "$ZAP_IMAGE" zap-baseline.py -t "$target" -c rules/rules.tsv -r "out/$name.html" -J "out/$name.json" \
+              || rc=1
+          done
+          exit "$rc"
+      - name: logs of the compose form
+        if: failure() && steps.free.outcome == 'success'
+        run: |
+          if [ -f "$RUNNER_TEMP/krishiv/compose.yml" ]; then
+            docker compose --project-directory "$RUNNER_TEMP/krishiv" -p "$PROJECT" -f "$RUNNER_TEMP/krishiv/compose.yml" \
+              logs --no-color --tail 400
+          fi
+      - name: remove the install
+        if: always() && steps.free.outcome == 'success'
+        run: |
+          if [ -f "$RUNNER_TEMP/krishiv/compose.yml" ]; then
+            f="$RUNNER_TEMP/krishiv/compose.yml"
+            docker compose --project-directory "$RUNNER_TEMP/krishiv" -p "$PROJECT" -f "$f" down --volumes --remove-orphans
+            # The release's own images (platformd, compute) are not kept in vps2's image store; the third-party
+            # pins are, as CI's suites use the same digests.
+            docker compose --project-directory "$RUNNER_TEMP/krishiv" -p "$PROJECT" -f "$f" config --images \
+              | { grep '^ghcr\.io/krishivai/' || true; } | while read -r image; do docker image rm "$image" > /dev/null || true; done
+          else
+            (cd / && docker compose -p "$PROJECT" down --volumes --remove-orphans)
+          fi
+          rm -rf -- "$RUNNER_TEMP/krishiv"
+      - name: registry logout
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/docker"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: live-scan-reports
+          path: |
+            ${{ runner.temp }}/schemathesis
+            ${{ runner.temp }}/zap
+          if-no-files-found: ignore
+
+  artifacts:
+    # Trivy over the tree (vulnerabilities in every lock file, secrets, misconfiguration), each Dockerfile through
+    # hadolint, each chart through Trivy and kube-linter. The compose form's images are scanned by digest in
+    # release.yml's `images` job (the template here names placeholders, not images).
+    # HIGH and CRITICAL with a fix fail; .trivyignore holds exceptions, each with its reason and review date.
+    needs: targets
+    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      TRIVY_CACHE_DIR: ${{ github.workspace }}/../.cache/trivy
+      TRIVY_SEVERITY: HIGH,CRITICAL
+      TRIVY_IGNORE_UNFIXED: "true"
+      TRIVY_EXIT_CODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Trivy over the tree
+        run: '"$(.github/scripts/ci-tool.sh trivy)" fs --scanners vuln,secret,misconfig .'
+      - name: hadolint
+        if: needs.targets.outputs.dockerfiles == 'true'
+        env:
+          FILES: ${{ needs.targets.outputs.dockerfile_list }}
+        run: |
+          hadolint="$(.github/scripts/ci-tool.sh hadolint)"
+          for f in $FILES; do "$hadolint" --failure-threshold warning "$f"; done
+      - name: Trivy and kube-linter on the charts
+        if: needs.targets.outputs.charts == 'true'
+        env:
+          CHARTS: ${{ needs.targets.outputs.chart_dirs }}
+        run: |
+          trivy="$(.github/scripts/ci-tool.sh trivy)"
+          kube_linter="$(.github/scripts/ci-tool.sh kube-linter)"
+          for c in $CHARTS; do
+            "$trivy" config "$c"
+            "$kube_linter" lint "$c"
+          done
+
+  scorecard:
+    # OpenSSF Scorecard reads the public repository's settings and history; it has nothing to read while private.
+    # GitHub-hosted: the action publishes the result with the run's OIDC token.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      id-token: write
+      actions: read
+    timeout-minutes: 15
+    outputs:
+      checks: ${{ steps.result.outputs.checks }}
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Nightly and manual runs on the default branch keep the action. It refuses every other ref ("Only the default
+      # branch is supported", scorecard-action options.go at the pinned commit), so on a release tag the command-line
+      # tool runs on the tag's exact commit instead.
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        if: github.ref_type != 'tag'
+        with:
+          results_file: scorecard.sarif
+          results_format: sarif
+          publish_results: ${{ github.ref == 'refs/heads/main' }}
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: github.ref_type != 'tag'
+        with:
+          sarif_file: scorecard.sarif
+      - name: Scorecard command-line tool on the tag's commit
+        if: github.ref_type == 'tag'
+        env:
+          GITHUB_AUTH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          tool="$(.github/scripts/ci-tool.sh scorecard)"
+          "$tool" --repo "github.com/$REPO" --commit "$SHA" --format json --output scorecard.json
+      - name: the result file exists and holds checks (an empty, failed or missing result fails the job and the gate)
+        id: result
+        run: echo "checks=$(.github/scripts/scorecard-result.sh "scorecard.$([ "$GITHUB_REF_TYPE" = tag ] && echo json || echo sarif)")" >> "$GITHUB_OUTPUT"
+
+  gate:
+    # The one result: a failed job fails; under `require` a job that did not run fails too.
+    needs: [targets, live, artifacts, scorecard]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: every job passed
+        id: verdict
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          REQUIRE: ${{ inputs.require || false }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' | tee -a "$GITHUB_STEP_SUMMARY"
+          bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
+          if [ -n "$bad" ]; then echo "::error::failed: $bad"; exit 1; fi
+          if [ "$REQUIRE" = true ]; then
+            skipped=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result == "skipped") | .key')
+            if [ -n "$skipped" ]; then echo "::error::a release needs every scan; did not run: $skipped"; exit 1; fi
+            # The scorecard result file must have held checks (scorecard-result.sh prints their number).
+            n=$(echo "$NEEDS" | jq -r '.scorecard.outputs.checks // ""')
+            case "$n" in ''|*[!0-9]*|0) echo "::error::the scorecard result is empty or missing (checks: '$n')"; exit 1 ;; esac
+          fi
+
+  report:
+    # Only a failed nightly writes an issue, so only this job holds `issues: write`.
+    needs: gate
+    if: failure() && github.event_name == 'schedule'
+    runs-on: [self-hosted, vps2]
+    permissions:
+      issues: write
+    timeout-minutes: 5
+    steps:
+      - name: Harden the runner (audit egress)
+        # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: open or update the scans issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="security scans: failing on main"
+          body="Nightly security-scans failed: $RUN_URL"
+          number=$(gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" -R "$REPO" --body "$body"
+          else
+            gh issue create -R "$REPO" --title "$title" --body "$body"
+          fi

@@ -1,0 +1,1 @@
+- Internal: the catalog check's bulk reads compare oids as `oid[]`, so the catalog indexes are used.

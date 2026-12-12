@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# The third-party images of the compose form, by digest (platform 0.1 checklist R1). release.yml's `render` job
+# copies these two lines into the release file that `cargo xtask install-bundle` renders compose.yml from. They are
+# the images CI's store and object-store suites run against (ci.yml): a bump changes the digest in both places.
+# Both are multi-arch indexes (amd64 and arm64), like the platformd and compute images.
+postgres = "postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
+minio = "cgr.dev/chainguard/minio@sha256:fb893e36fc369d41e92f678b17ec27378fa5bf0576aeef7ac15460c13629ab5a"

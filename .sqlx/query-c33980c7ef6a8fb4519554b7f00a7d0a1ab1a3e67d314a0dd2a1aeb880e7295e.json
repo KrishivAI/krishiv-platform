@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET start_cause = NULL WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c33980c7ef6a8fb4519554b7f00a7d0a1ab1a3e67d314a0dd2a1aeb880e7295e"
+}

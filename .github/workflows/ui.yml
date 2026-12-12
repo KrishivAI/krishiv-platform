@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# The `ui` gate (U6). ci.yml calls it (essential PR checks), so `gates-ready` reads its result, when ui/, openapi.json,
+# this file or licensing.toml (the npm licence list) changed (`changes` output `ui`; nightly always). Types, lint,
+# format, unit tests, the generated files, two reproducible builds, the built-file scan and budgets on the runner (job
+# `ui`); the Playwright run (policy, U6 page gates, screenshots) in the pinned Playwright image, with no network, in
+# jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `full`: the merge queue, push to main,
+# nightly and a pull request labelled `run-full-ci`; `e2e-timing` on a schedule and a push to main only. vps2 only for
+# this repository's own branches; a fork's pull request runs on a GitHub-hosted runner. No concurrency group of its
+# own: ci.yml's governs the run that calls this one.
+name: ui
+
+on:
+  workflow_call:
+    inputs:
+      full:
+        description: run the Playwright e2e shards (the merge queue, main, nightly, `run-full-ci`)
+        type: boolean
+        required: true
+    outputs:
+      e2e:
+        description: the e2e shards' result (`success`, `skipped`, ...); ci.yml's gates-ready requires success with `full`
+        value: ${{ jobs.e2e.result }}
+
+permissions:
+  contents: read
+
+jobs:
+  ui:
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ui/apps/console
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+          # Per job: the default ~/setup-pnpm is shared by every runner on a host, and another job's
+          # install replaces it mid-run (exit 127, pnpm not found; nightly 48510280645, ui 48248936989).
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ui/.node-version
+          # No GitHub cache: on vps2 pnpm's store stays on the runner's disk (as the Rust jobs' target does), and
+          # the cache upload in the post step hung past the job's time limit (run 46302238361).
+      - name: Install (lock file frozen)
+        run: pnpm install --frozen-lockfile
+      - name: npm licences (TA6.19)
+        working-directory: ui
+        run: node scripts/check-licences.js
+      - name: Generated API types are current
+        run: pnpm gen:api && git diff --exit-code -- src/lib/api/schema.gen.ts
+      - name: Format, lint, types, unit tests
+        run: |
+          pnpm exec prettier --check .
+          pnpm lint
+          pnpm check
+          pnpm test:unit
+      - name: Two builds of one commit are identical (TA5.2)
+        run: ./scripts/check-reproducible.sh
+      - name: Build (the files the checks and Playwright read)
+        run: pnpm build
+      - name: Built files and budgets (U5, U6)
+        run: pnpm check:built
+
+  e2e:
+    # The whole suite in one job outgrew the 30 min limit: 865 tests were cancelled at ~460 (run 47765714839).
+    # Three shards, each with its own limit; label `vps2` matches all three platform runners (the release one too),
+    # so a UI push to main fills them for about 10 min, as the one job could take any of them before. `--fully-parallel`
+    # lets a shard split a spec file (u6.spec.ts alone is a third of the suite); every test opens its own page and
+    # stubs, so the order is free.
+    needs: ui
+    if: inputs.full
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    env:
+      E2E_SHARD: ${{ matrix.shard }}
+    defaults:
+      run:
+        working-directory: ui/apps/console
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+          # Per job: the default ~/setup-pnpm is shared by every runner on a host, and another job's
+          # install replaces it mid-run (exit 127, pnpm not found; nightly 48510280645, ui 48248936989).
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ui/.node-version
+      - name: Install (lock file frozen)
+        run: pnpm install --frozen-lockfile
+      - name: Build (the files Playwright reads)
+        run: pnpm build
+      - name: Playwright in the pinned image (policy, U6 pages, screenshots), shard ${{ matrix.shard }} of 3
+        run: ./scripts/e2e-container.sh --project chromium --fully-parallel --shard=${{ matrix.shard }}/3
+      # A cancelled or timed-out job kills the docker client, not the container; stop it before the next job
+      # checks out into this workspace. Only once checkout has put the script here (a failed checkout would add a
+      # second red step).
+      - name: Stop this job's Playwright container
+        if: always() && hashFiles('ui/apps/console/scripts/e2e-container.sh') != ''
+        run: ./scripts/e2e-container.sh --stop
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-${{ matrix.shard }}
+          path: ui/apps/console/playwright-report/
+          retention-days: 7
+
+  e2e-timing:
+    # The U5 timing checks, after the shards (playwright.config.ts: no other test shares the CPU with the page
+    # measured). A sharded run cannot carry them: a project that depends on `chromium` keeps the whole suite in shard 1.
+    needs: e2e
+    # Timing on a loaded queue runner is noise: a schedule (nightly) and a push to main only.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ui/apps/console
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ui/package.json
+          # Per job: the default ~/setup-pnpm is shared by every runner on a host, and another job's
+          # install replaces it mid-run (exit 127, pnpm not found; nightly 48510280645, ui 48248936989).
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ui/.node-version
+      - name: Install (lock file frozen)
+        run: pnpm install --frozen-lockfile
+      - name: Build (the files Playwright reads)
+        run: pnpm build
+      - name: Playwright in the pinned image (U5 timing)
+        run: ./scripts/e2e-container.sh --project timing --no-deps
+      # A cancelled or timed-out job kills the docker client, not the container; stop it before the next job
+      # checks out into this workspace. Only once checkout has put the script here (a failed checkout would add a
+      # second red step).
+      - name: Stop this job's Playwright container
+        if: always() && hashFiles('ui/apps/console/scripts/e2e-container.sh') != ''
+        run: ./scripts/e2e-container.sh --stop
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report-timing
+          path: ui/apps/console/playwright-report/
+          retention-days: 7

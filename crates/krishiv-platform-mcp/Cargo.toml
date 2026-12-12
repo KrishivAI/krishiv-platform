@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+[package]
+name = "krishiv-platform-mcp"
+description = "Krishiv Platform MCP role: streamable HTTP with OAuth sign-in, the 0.x tool vocabulary, server_status, run_query through platformd's internal statement route (layer 3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+axum = { workspace = true }
+krishiv-platform-http = { workspace = true }
+krishiv-platform-mcp-vocabulary = { workspace = true }
+krishiv-platform-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync"] }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+krishiv-platform-api = { workspace = true }
+krishiv-platform-telemetry = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tower = { workspace = true, features = ["util"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

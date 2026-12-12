@@ -1,0 +1,1102 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Managed storage on a folder and the Iceberg commit path over it (J6-E1): [`StorageRoot`], the
+//! `KRISHIV_STORAGE_ROOT` setting (key mode `none`), and `ManagedCommits`, the catalog's [`Commits`]
+//! over `krishiv-platform-ext`'s [`FolderBackend`].
+//!
+//! **The root.** A `file://` folder with an absolute path (`file:///var/lib/krishiv/lake/`), checked at start
+//! ([`StorageRoot::prepare`]): made `0700` when absent, refused when it is a symbolic link or not a folder. An
+//! `s3://` root is refused at start in 0.1: no S3 transport exists in production code yet. A new table of a
+//! workspace goes under `<root>o/<org>/w/<ws>/c/<catalog>/t/<table>/` ([`Commits::managed_root`] is the root; the
+//! catalog's store appends the rest).
+//!
+//! **The files.** Every address a commit reads or writes must lie under the root *and* under the table's own
+//! location (step 5 checked the second already; this is the store's own check, so a table whose location is not
+//! under the root reads and writes nothing here). The folder store opens every component below the root with
+//! `O_NOFOLLOW`, so a symbolic link a compute planted under the root fails the call. A write is create-only.
+//!
+//! **The recheck** ([`Recheck::flags`]) is one statement over rows locked `FOR SHARE`: the caller is suspended when
+//! its principal is gone or not `active`, or its organization is `suspended`; the workspace is frozen
+//! (`offboarding`) when the organization is `deleting`; a schema is frozen when it is the personal schema of a
+//! principal who is not `active` (offboarding's freeze). `unpaid` is the cloud's (MS6) and never set here. A bearer
+//! caller's token ([`CallerToken`]) is rechecked in the same statement, its row locked `FOR KEY SHARE`, once,
+//! before the commit writes: a token revoked or expired by then refuses the commit (`token_revoked`,
+//! `TokenRevoked`), so a revocation that commits first is never followed by a swap under the token. A token that
+//! expires after the check does not stop the commit.
+//!
+//! **The facts** are the open edition's: no quota, no time-travel floor, no sync or pipeline owner, no policy
+//! columns, and every writer through REST is [`Writer::Client`]. The tracking lease is never held (no tracking
+//! service runs).
+
+use std::fmt;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use krishiv_platform_api::{Caller, CallerToken};
+use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, FreezeReason};
+use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
+use krishiv_platform_catalog::iceberg::commit::hooks::{TableFacts, Writer};
+use krishiv_platform_catalog::iceberg::commit::route::{
+    CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
+};
+use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_catalog::samples::bundle::ObjectWrites;
+use krishiv_platform_ext::storage::folder::FolderBackend;
+use krishiv_platform_ext::storage::{
+    AccessMode, Caller as StorageCaller, KeyRequest, Prefix, StorageBackend as _, StorageError,
+};
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_types::PlatformId as _;
+use uuid::Uuid;
+
+/// The managed storage root's variable: a `file://` folder. Unset or empty: no managed storage, and the
+/// commit path refuses every commit.
+pub const STORAGE_ROOT: &str = "KRISHIV_STORAGE_ROOT";
+
+/// The managed storage root: a folder, as `file:///<absolute path>/`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StorageRoot {
+    /// The root as an address, ending in `/`.
+    url: String,
+    /// The folder.
+    folder: PathBuf,
+}
+
+impl fmt::Debug for StorageRoot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.url)
+    }
+}
+
+impl StorageRoot {
+    /// Reads a root address: `file://` and an absolute path with no empty, `.` or `..` segment and no `%`, `?` or
+    /// `#` (the commit path compares literal keys, so the root is one literal folder), nor `,`, `<` or `>` (a
+    /// member's `allowedRoots` names a folder under it). A final `/` is added.
+    ///
+    /// # Errors
+    /// What is wrong with the address, never the address itself (it may carry credentials); an `s3://` root is
+    /// refused in this release.
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        let lower = raw.to_ascii_lowercase();
+        if ["s3://", "s3a://", "s3n://"]
+            .iter()
+            .any(|scheme| lower.starts_with(scheme))
+        {
+            return Err(
+                "an S3 managed root is not supported in this release; give a `file://` folder"
+                    .to_owned(),
+            );
+        }
+        let Some(path) = raw.strip_prefix("file://") else {
+            return Err("not a `file://` address (`file:///var/lib/krishiv/lake/`)".to_owned());
+        };
+        if !path.starts_with('/') {
+            return Err("the folder must be an absolute path".to_owned());
+        }
+        if path.chars().any(char::is_control) {
+            return Err("the folder may not hold a control character".to_owned());
+        }
+        if path.contains(['%', '?', '#', '\\']) {
+            return Err("the folder may not hold `%`, `?`, `#` or `\\`".to_owned());
+        }
+        // A member's `krishiv.io.local.allowedRoots` names a folder under the root: `,` separates that list, and a
+        // compute backend replaces a stand-in (`<member-token>`, `<compute-internal-url>`) in an engine setting.
+        if path.contains([',', '<', '>']) {
+            return Err(
+                "the folder may not hold `,`, `<` or `>` (a member's allowed roots name it)"
+                    .to_owned(),
+            );
+        }
+        let trimmed = path.trim_end_matches('/');
+        if trimmed.is_empty() {
+            return Err("the root may not be `/` itself".to_owned());
+        }
+        if trimmed[1..]
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..")
+        {
+            return Err("the folder may not hold an empty, `.` or `..` segment".to_owned());
+        }
+        Ok(Self {
+            url: format!("file://{trimmed}/"),
+            folder: PathBuf::from(trimmed),
+        })
+    }
+
+    /// The root as an address, ending in `/`.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The folder.
+    #[must_use]
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// Makes the folder (`0700`, its parents as the umask gives) when it is absent; refuses one that is a
+    /// symbolic link, not a folder, or open to its group or other users (any of `0o077`).
+    ///
+    /// # Errors
+    /// What is wrong, naming the folder.
+    pub fn prepare(&self) -> Result<(), String> {
+        let name = self.folder.display();
+        match std::fs::symlink_metadata(&self.folder) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&self.folder)
+                    .map_err(|e| format!("{name}: not made: {e}"))?;
+                // `recursive` applies the mode before the umask; the root itself is `0700` whatever the umask.
+                std::fs::set_permissions(&self.folder, std::fs::Permissions::from_mode(0o700))
+                    .map_err(|e| format!("{name}: mode not set: {e}"))?;
+            }
+            Err(e) => return Err(format!("{name}: {e}")),
+        }
+        let meta = std::fs::symlink_metadata(&self.folder).map_err(|e| format!("{name}: {e}"))?;
+        if meta.file_type().is_symlink() {
+            return Err(format!("{name} is a symbolic link; give the folder itself"));
+        }
+        if !meta.is_dir() {
+            return Err(format!("{name} is not a folder"));
+        }
+        // Key mode `none`: the folder's mode is all that keeps other local users out of the lake.
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!(
+                "{name} has mode {mode:04o}; other users may reach the tables: `chmod 700` it"
+            ));
+        }
+        // An owner-only mode is not enough: a folder of another owner, or `0000`, would pass and fail the first write.
+        rustix::fs::access(
+            &self.folder,
+            rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK,
+        )
+        .map_err(|e| format!("{name}: this service cannot write and search it ({e})"))?;
+        Ok(())
+    }
+}
+
+/// The catalog's commit path over the managed folder.
+#[derive(Clone)]
+pub(crate) struct ManagedCommits {
+    root: Arc<Managed>,
+}
+
+struct Managed {
+    url: String,
+    backend: FolderBackend,
+}
+
+impl fmt::Debug for ManagedCommits {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ManagedCommits")
+            .field("root", &self.root.url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ManagedCommits {
+    /// The commit path over `root` (already [`StorageRoot::prepare`]d).
+    pub(crate) fn new(root: &StorageRoot) -> Self {
+        Self {
+            root: Arc::new(Managed {
+                url: root.url.clone(),
+                backend: FolderBackend::new(root.folder.clone()),
+            }),
+        }
+    }
+}
+
+impl Commits for ManagedCommits {
+    fn recheck(&self, caller: &Caller, token: Option<CallerToken>) -> Arc<dyn Recheck> {
+        Arc::new(ManagedRecheck {
+            caller: *caller,
+            token,
+        })
+    }
+
+    fn facts<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Caller,
+        _: &'a TableRow,
+    ) -> TxFuture<'a, CommitFacts> {
+        Box::pin(async {
+            Ok(CommitFacts {
+                facts: TableFacts::default(),
+                writer: Writer::Client,
+            })
+        })
+    }
+
+    fn files(&self, caller: &Caller, table: &TableRow) -> Arc<dyn TableFiles> {
+        Arc::new(TableFolder::new(Arc::clone(&self.root), caller, table))
+    }
+
+    /// The one root of every workspace: the catalog's store appends `o/<org>/w/<ws>/c/<catalog>/t/<table>`.
+    fn managed_root(&self, _: Uuid, _: Uuid) -> String {
+        self.root.url.clone()
+    }
+}
+
+/// The flags of one caller, read in the commit's transaction.
+#[derive(Debug, Clone, Copy)]
+struct ManagedRecheck {
+    caller: Caller,
+    /// The bearer token the request was sent with; `None` for a session.
+    token: Option<CallerToken>,
+}
+
+/// One statement: the caller's principal and organization locked `FOR SHARE` (no row: the principal is gone), and
+/// whether any of the schemas is the personal schema of a principal who is not `active`. Every owner of a named
+/// personal schema is locked whatever its state (`owners`, read whole by `bool_or`, so `EXISTS` stopping at the
+/// first row cannot leave one unlocked): a deactivation that comes later waits for the commit. `schema_frozen` is
+/// read only from the schemas the commit names (`$3`). For a token (`$4`, null for a session) whether it is gone
+/// (revoked: the revoke deletes its row) or past its `expires_at`; a live
+/// token row is locked `FOR KEY SHARE`, so a revoke's `DELETE` waits for the commit to end while the layer's
+/// `last_used_at` touch of another request does not (the principal and owner locks stay `FOR SHARE`: `state` is not
+/// a key column).
+const FLAGS: &str = "\
+WITH owners AS MATERIALIZED (SELECT q.state FROM schemas s \
+       JOIN principals q ON q.org_id = s.org_id AND q.id = s.personal_of \
+       WHERE s.org_id = $1 AND s.id = ANY($3) ORDER BY q.id FOR SHARE OF q) \
+SELECT p.state AS principal_state, o.state AS org_state, \
+       $4::uuid IS NOT NULL AND NOT EXISTS (SELECT 1 FROM api_tokens t \
+               WHERE t.org_id = $1 AND t.id = $4 AND t.principal_id = $2 \
+                 AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp()) FOR KEY SHARE OF t) AS token_revoked, \
+       (SELECT coalesce(bool_or(state <> 'active'), false) FROM owners) AS schema_frozen \
+FROM principals p JOIN organizations o ON o.id = p.org_id \
+WHERE p.org_id = $1 AND p.id = $2 \
+FOR SHARE OF p, o";
+
+impl Recheck for ManagedRecheck {
+    fn flags<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        schemas: &'a [Uuid],
+    ) -> TxFuture<'a, AdmissionFlags> {
+        Box::pin(async move {
+            let row: Option<(String, String, bool, bool)> = sqlx::query_as(FLAGS)
+                .bind(self.caller.org_id)
+                .bind(self.caller.principal_id)
+                .bind(schemas)
+                .bind(self.token.map(|t| t.0.as_uuid()))
+                .fetch_optional(conn)
+                .await?;
+            let Some((principal, org, token_revoked, schema_frozen)) = row else {
+                return Ok(AdmissionFlags {
+                    caller_suspended: true,
+                    ..AdmissionFlags::default()
+                });
+            };
+            Ok(AdmissionFlags {
+                token_revoked,
+                caller_suspended: principal != "active" || org == "suspended",
+                workspace_frozen: (org == "deleting").then_some(FreezeReason::Offboarding),
+                schema_frozen,
+                table_reconciling: false,
+            })
+        })
+    }
+
+    fn tracking_lease<'a>(&'a self, _: &'a mut sqlx::PgConnection, _: i64) -> TxFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+}
+
+/// One table's files under the managed root.
+struct TableFolder {
+    root: Arc<Managed>,
+    /// The table's folder as a key under the root (ending in `/`); `None` when its location is not under the root.
+    folder: Option<String>,
+    org_id: Uuid,
+    workspace_id: Option<Uuid>,
+    principal_id: Uuid,
+    table_id: Uuid,
+}
+
+const NOT_MANAGED: &str = "the table's location is not under the managed storage root";
+
+impl TableFolder {
+    fn new(root: Arc<Managed>, caller: &Caller, table: &TableRow) -> Self {
+        let folder = table
+            .location
+            .strip_prefix(root.url.as_str())
+            .filter(|key| !key.is_empty())
+            .map(|key| {
+                let mut key = key.to_owned();
+                if !key.ends_with('/') {
+                    key.push('/');
+                }
+                key
+            });
+        let workspace_id = folder
+            .as_deref()
+            .and_then(|key| workspace_of(key, caller.org_id));
+        Self {
+            root,
+            folder,
+            org_id: caller.org_id,
+            workspace_id,
+            principal_id: caller.principal_id,
+            table_id: table.id,
+        }
+    }
+
+    /// The key of `path` under the root, when it lies under the table's folder.
+    fn key(&self, path: &str) -> Result<Prefix, String> {
+        let folder = self.folder.as_deref().ok_or(NOT_MANAGED)?;
+        let key = path
+            .strip_prefix(self.root.url.as_str())
+            .filter(|key| key.starts_with(folder) && key.len() > folder.len())
+            .ok_or_else(|| format!("`{path}` does not lie under the table's folder"))?;
+        Prefix::key(key).map_err(|e| e.to_string())
+    }
+}
+
+/// The workspace of a key `o/<org>/w/<ws>/...` of the caller's organization.
+fn workspace_of(key: &str, org_id: Uuid) -> Option<Uuid> {
+    let mut segments = key.split('/');
+    let org = (segments.next()? == "o")
+        .then(|| segments.next())?
+        .and_then(|s| Uuid::parse_str(s).ok())?;
+    if org != org_id || segments.next()? != "w" {
+        return None;
+    }
+    Uuid::parse_str(segments.next()?).ok()
+}
+
+impl Files for TableFolder {
+    fn read<'a>(&'a self, path: &'a str, max: u64) -> ReadFuture<'a> {
+        Box::pin(async move {
+            let key = self.key(path).map_err(ReadError::Store)?;
+            self.root
+                .backend
+                .read(&key, max)
+                .await
+                .map_err(|e| match e {
+                    StorageError::NotFound { .. } => ReadError::Missing,
+                    StorageError::TooLargeToRead { .. } => ReadError::TooLarge,
+                    other => ReadError::Store(other.to_string()),
+                })
+        })
+    }
+}
+
+impl TableFiles for TableFolder {
+    fn put_new<'a>(&'a self, path: &'a str, bytes: Vec<u8>) -> WriteFuture<'a> {
+        Box::pin(async move {
+            let key = self.key(path).map_err(WriteError::NotWritten)?;
+            let (Some(folder), Some(workspace_id)) = (self.folder.as_deref(), self.workspace_id)
+            else {
+                return Err(WriteError::NotWritten(NOT_MANAGED.to_owned()));
+            };
+            let prefix =
+                Prefix::folder(folder).map_err(|e| WriteError::NotWritten(e.to_string()))?;
+            let request = KeyRequest {
+                org_id: self.org_id.to_string(),
+                workspace_id: workspace_id.to_string(),
+                principal_id: self.principal_id.to_string(),
+                object_id: self.table_id.to_string(),
+                prefix,
+                mode: AccessMode::Commit,
+                caller: StorageCaller::CommitPath,
+                member_id: None,
+                support_id: String::new(),
+            };
+            self.root
+                .backend
+                .put_new(&request, &key, bytes)
+                .await
+                .map_err(|e| match e {
+                    // The name is new, so an object already there is this write's own first try.
+                    StorageError::AlreadyExists { .. } => WriteError::MayExist(e.to_string()),
+                    e if e.write_is_unknown() => WriteError::MayExist(e.to_string()),
+                    e => WriteError::NotWritten(e.to_string()),
+                })
+        })
+    }
+}
+
+/// The sample install's copy of one bundle file into a table's `data/` (J6-E2): [`ObjectWrites`] over the managed
+/// folder. Only an address `<root>o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>` is written (ids as UUIDs, a
+/// plain file name), create-only, through the same folder store as the commit path, so a link below the root fails
+/// the copy (`FolderBackend::put_new_data`, the folder store's one data write, which no client path reaches).
+#[derive(Clone)]
+pub(crate) struct ManagedWrites {
+    root: Arc<Managed>,
+}
+
+impl fmt::Debug for ManagedWrites {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ManagedWrites")
+            .field("root", &self.root.url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ManagedCommits {
+    /// The sample install's writes over the same root.
+    pub(crate) fn writes(&self) -> ManagedWrites {
+        ManagedWrites {
+            root: Arc::clone(&self.root),
+        }
+    }
+}
+
+/// `o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>` under the root, every id a UUID and `name` one plain
+/// segment.
+// The same shape as ext's `check_put_new_data`, which admits any non-empty segment; this layer also wants UUIDs.
+// Change the two together.
+fn data_key(root: &str, path: &str) -> Result<String, String> {
+    let refused = || format!("`{path}` is not a data file of a managed table");
+    let key = path.strip_prefix(root).ok_or_else(refused)?;
+    let segments: Vec<&str> = key.split('/').collect();
+    let [o, org, w, ws, c, catalog, t, table, data, name] = segments.as_slice() else {
+        return Err(refused());
+    };
+    let id = |s: &str| {
+        Uuid::parse_str(s)
+            .ok()
+            .filter(|u| u.hyphenated().to_string() == s)
+    };
+    let plain = !name.is_empty() && !name.starts_with('.');
+    match (
+        (*o, *w, *c, *t, *data) == ("o", "w", "c", "t", "data") && plain,
+        id(org),
+        id(ws),
+        id(catalog),
+        id(table),
+    ) {
+        (true, Some(_), Some(_), Some(_), Some(_)) => Ok(key.to_owned()),
+        _ => Err(refused()),
+    }
+}
+
+impl ObjectWrites for ManagedWrites {
+    fn put_new<'a>(&'a self, path: &'a str, bytes: Vec<u8>) -> WriteFuture<'a> {
+        Box::pin(async move {
+            let key = data_key(&self.root.url, path).map_err(WriteError::NotWritten)?;
+            let key = Prefix::key(&key).map_err(|e| WriteError::NotWritten(e.to_string()))?;
+            self.root
+                .backend
+                .put_new_data(&key, bytes)
+                .await
+                .map_err(|e| match e {
+                    // A new stage's folder: an object already there is this copy's own first try.
+                    StorageError::AlreadyExists { .. } => WriteError::MayExist(e.to_string()),
+                    e if e.write_is_unknown() => WriteError::MayExist(e.to_string()),
+                    e => WriteError::NotWritten(e.to_string()),
+                })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_types::TokenId;
+
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// `expect` without the panic: the value, or the test's error naming what was expected.
+    trait OrFail<T> {
+        fn or_fail(self, what: &str) -> Result<T, String>;
+    }
+
+    impl<T, E: fmt::Debug> OrFail<T> for Result<T, E> {
+        fn or_fail(self, what: &str) -> Result<T, String> {
+            self.map_err(|e| format!("{what}: {e:?}"))
+        }
+    }
+
+    impl<T> OrFail<T> for Option<T> {
+        fn or_fail(self, what: &str) -> Result<T, String> {
+            self.ok_or_else(|| what.to_owned())
+        }
+    }
+
+    #[test]
+    fn a_root_is_a_file_folder_with_an_absolute_literal_path() -> TestResult {
+        let root = StorageRoot::parse("file:///var/lib/krishiv/lake").or_fail("a root")?;
+        assert_eq!(root.url(), "file:///var/lib/krishiv/lake/");
+        assert_eq!(root.folder(), Path::new("/var/lib/krishiv/lake"));
+        assert_eq!(
+            StorageRoot::parse("file:///var/lib/krishiv/lake/").or_fail("a root")?,
+            root
+        );
+        for bad in [
+            "s3://bucket/lake/",
+            "S3A://bucket/",
+            "/var/lib/krishiv/lake/",
+            "file://var/lake/",
+            "file:///",
+            "file:///var//lake/",
+            "file:///var/../lake/",
+            "file:///var/./lake/",
+            "file:///var/la%2Fke/",
+            "file:///var/lake?x/",
+        ] {
+            assert!(StorageRoot::parse(bad).is_err(), "{bad}");
+        }
+        let control = StorageRoot::parse("file:///var/la\nke/")
+            .err()
+            .ok_or("a control character is refused")?;
+        assert!(control.contains("control character"), "{control}");
+        let s3 = StorageRoot::parse("s3://bucket/").err().ok_or("refused")?;
+        assert!(s3.contains("not supported"), "{s3}");
+        // The address may carry credentials: no refusal repeats it.
+        for secret in [
+            "s3://key:hunter2@bucket/",
+            "file://user:hunter2@host/lake/",
+            "https://user:hunter2@host/lake/",
+            "file:///var/hunter2?x/",
+        ] {
+            let refused = StorageRoot::parse(secret).err().ok_or("refused")?;
+            assert!(!refused.contains("hunter2"), "{refused}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn prepare_makes_the_folder_private_and_refuses_an_open_one_a_link_or_a_file() -> TestResult {
+        // A test-only scratch folder with a random name; `prepare` makes it 0700 and refuses a link or an open
+        // folder, and no security decision reads it.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-root-{}", Uuid::new_v4()));
+        let made =
+            StorageRoot::parse(&format!("file://{}/a/lake", dir.display())).or_fail("a root")?;
+        made.prepare().or_fail("made")?;
+        let mode = std::fs::metadata(made.folder())
+            .or_fail("there")?
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        made.prepare()
+            .or_fail("an existing private folder is fine")?;
+        std::fs::set_permissions(made.folder(), std::fs::Permissions::from_mode(0o755))
+            .or_fail("opened")?;
+        let open = made
+            .prepare()
+            .err()
+            .ok_or("a folder others may read is refused")?;
+        assert!(open.contains("mode 0755"), "{open}");
+        std::fs::set_permissions(made.folder(), std::fs::Permissions::from_mode(0o700))
+            .or_fail("closed")?;
+        // Owner-only but unusable: `0000` is refused at the start, not at the first write (root may use any folder).
+        if !rustix::process::geteuid().is_root() {
+            std::fs::set_permissions(made.folder(), std::fs::Permissions::from_mode(0o000))
+                .or_fail("shut")?;
+            let shut = made
+                .prepare()
+                .err()
+                .ok_or("a folder the service cannot use is refused")?;
+            assert!(shut.contains("cannot write and search"), "{shut}");
+            std::fs::set_permissions(made.folder(), std::fs::Permissions::from_mode(0o700))
+                .or_fail("reopened")?;
+        }
+
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(made.folder(), &link).or_fail("a link")?;
+        let linked = StorageRoot::parse(&format!("file://{}", link.display())).or_fail("a root")?;
+        let refused = linked.prepare().err().ok_or("a link is refused")?;
+        assert!(refused.contains("symbolic link"), "{refused}");
+
+        let file = dir.join("file");
+        std::fs::write(&file, b"x").or_fail("a file")?;
+        let file = StorageRoot::parse(&format!("file://{}", file.display())).or_fail("a root")?;
+        assert!(
+            file.prepare()
+                .err()
+                .ok_or("refused")?
+                .contains("not a folder")
+        );
+        std::fs::remove_dir_all(&dir).or_fail("cleaned")?;
+        Ok(())
+    }
+
+    fn table(location: &str) -> TableRow {
+        TableRow {
+            id: Uuid::new_v4(),
+            schema_id: Uuid::new_v4(),
+            name: "t".to_owned(),
+            name_key: "t".to_owned(),
+            owner_id: Uuid::new_v4(),
+            location: location.to_owned(),
+            metadata_location: None,
+            policy_version: 0,
+            managed: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_table_reads_and_writes_only_its_own_folder_create_only() -> TestResult {
+        // A test-only scratch folder with a random name; `prepare` makes it 0700 and refuses a link or an open
+        // folder, and no security decision reads it.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-root-{}", Uuid::new_v4()));
+        let root = StorageRoot::parse(&format!("file://{}", dir.display())).or_fail("a root")?;
+        root.prepare().or_fail("made")?;
+        let commits = ManagedCommits::new(&root);
+        let caller = Caller {
+            org_id: Uuid::new_v4(),
+            principal_id: Uuid::new_v4(),
+        };
+        let ws = Uuid::new_v4();
+        assert_eq!(commits.managed_root(caller.org_id, ws), root.url());
+        let base = format!("{}o/{}/w/{ws}/", root.url(), caller.org_id);
+        let location = format!("{base}c/main/t/x");
+        let files = commits.files(&caller, &table(&location));
+
+        let v1 = format!("{location}/metadata/v1.json");
+        files
+            .put_new(&v1, b"{}".to_vec())
+            .await
+            .or_fail("written")?;
+        assert_eq!(files.read(&v1, 1024).await.or_fail("read")?, b"{}");
+        assert!(matches!(files.read(&v1, 1).await, Err(ReadError::TooLarge)));
+        assert!(matches!(
+            files
+                .read(&format!("{location}/metadata/v9.json"), 1024)
+                .await,
+            Err(ReadError::Missing)
+        ));
+        assert!(matches!(
+            files.put_new(&v1, b"[]".to_vec()).await,
+            Err(WriteError::MayExist(_))
+        ));
+        for outside in [
+            format!("{base}c/main/t/xy/metadata/v1.json"),
+            format!("{base}c/main/t/other/metadata/v1.json"),
+            format!("{location}/"),
+            format!("{location}/data/f.parquet"),
+            "file:///etc/passwd".to_owned(),
+        ] {
+            assert!(
+                matches!(
+                    files.put_new(&outside, Vec::new()).await,
+                    Err(WriteError::NotWritten(_))
+                ),
+                "{outside}"
+            );
+        }
+        assert!(matches!(
+            files.read("file:///etc/passwd", 1024).await,
+            Err(ReadError::Store(_))
+        ));
+
+        // A table whose location is not under the root reads and writes nothing.
+        let elsewhere = commits.files(&caller, &table("s3://b/t"));
+        assert!(matches!(
+            elsewhere
+                .put_new("s3://b/t/metadata/v1.json", Vec::new())
+                .await,
+            Err(WriteError::NotWritten(_))
+        ));
+        // Another organization's folder under the root: no workspace of the caller's, no write.
+        let foreign = format!("{}o/{}/w/{ws}/c/main/t/x", root.url(), Uuid::new_v4());
+        let foreign_files = commits.files(&caller, &table(&foreign));
+        assert!(matches!(
+            foreign_files
+                .put_new(&format!("{foreign}/metadata/v1.json"), Vec::new())
+                .await,
+            Err(WriteError::NotWritten(_))
+        ));
+
+        // A symbolic link a compute planted in place of a table folder is never followed.
+        let real = dir.join("elsewhere");
+        std::fs::create_dir_all(&real).or_fail("made")?;
+        let planted_key = format!("o/{}/w/{ws}/c/main/t/planted", caller.org_id);
+        std::fs::create_dir_all(dir.join(&planted_key).parent().or_fail("a parent")?)
+            .or_fail("made")?;
+        std::os::unix::fs::symlink(&real, dir.join(&planted_key)).or_fail("a link")?;
+        let planted = format!("{}{planted_key}", root.url());
+        let planted_files = commits.files(&caller, &table(&planted));
+        assert!(
+            planted_files
+                .put_new(&format!("{planted}/metadata/v1.json"), b"{}".to_vec())
+                .await
+                .is_err()
+        );
+        assert!(std::fs::read_dir(&real).or_fail("there")?.next().is_none());
+        std::fs::remove_dir_all(&dir).or_fail("cleaned")?;
+        Ok(())
+    }
+
+    /// The recheck over the real tables: a gone or deactivated principal is suspended, a `deleting` organization
+    /// freezes the workspace (`offboarding`), a personal schema of a principal who is not `active` is frozen.
+    #[tokio::test]
+    async fn the_recheck_reads_the_principal_the_organization_and_personal_schemas()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use krishiv_platform_catalog::iceberg::store::{Writer as Owner, create_managed_catalog};
+        use krishiv_platform_identity::setup::{SetupRequest, redeem};
+        use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+        use krishiv_platform_testkit::TestDb;
+
+        let db = TestDb::new().await?;
+        let mut tx = db.store.cross_organization().await?;
+        let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+        let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+        tx.commit().await?;
+        let made = redeem(
+            &db.store,
+            &SetupRequest {
+                code: &link.secret,
+                organization: Some("Acme"),
+                name: "Asha Rao",
+                email: "asha@example.com",
+                password: "a long enough password",
+            },
+        )
+        .await?;
+        let (org, person) = (made.org_id, made.principal_id);
+        let ws = made
+            .workspace_id
+            .or_fail("setup makes the default workspace")?;
+        made.tx.commit().await?;
+        let mut tx = db.store.workspace(org, ws).await?;
+        let owner = Owner {
+            org_id: org,
+            workspace_id: ws,
+            principal: person,
+        };
+        let catalog = create_managed_catalog(&mut tx, owner, "main").await?;
+        let ben = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', 'Ben', 'ben', 'ben@example.com', 'ben@example.com')",
+        )
+        .bind(org)
+        .bind(ben)
+        .execute(&mut *tx)
+        .await?;
+        let (personal, shared) = (Uuid::new_v4(), Uuid::new_v4());
+        for (id, name, of) in [(personal, "ben", Some(ben)), (shared, "sales", None)] {
+            sqlx::query(
+                "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, \
+                 personal_of, created_by) VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $6)",
+            )
+            .bind(org)
+            .bind(ws)
+            .bind(id)
+            .bind(catalog.id)
+            .bind(name)
+            .bind(person)
+            .bind(of)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+
+        let flags_as = |principal: Uuid, token: Option<Uuid>, schemas: Vec<Uuid>| {
+            let store = db.store.clone();
+            async move {
+                let recheck = ManagedRecheck {
+                    caller: Caller {
+                        org_id: org,
+                        principal_id: principal,
+                    },
+                    token: token.map(|t| CallerToken(TokenId::from_uuid(t))),
+                };
+                let mut tx = store.workspace(org, ws).await?;
+                let flags = recheck.flags(&mut tx, &schemas).await?;
+                Ok::<_, Box<dyn std::error::Error>>(flags)
+            }
+        };
+        let set = |sql: &'static str, id: Uuid, state: &'static str| {
+            let store = db.store.clone();
+            async move {
+                let mut tx = store.organization(org).await?;
+                sqlx::query(sql)
+                    .bind(id)
+                    .bind(state)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                Ok::<_, Box<dyn std::error::Error>>(())
+            }
+        };
+        let flags = |principal: Uuid, schemas: Vec<Uuid>| flags_as(principal, None, schemas);
+        const PRINCIPAL: &str = "UPDATE principals SET state = $2 WHERE id = $1";
+        const ORG: &str = "UPDATE organizations SET state = $2 WHERE id = $1";
+
+        assert_eq!(
+            flags(person, vec![shared, personal]).await?,
+            AdmissionFlags::default()
+        );
+
+        // An active owner is locked too: Ben's deactivation waits for a commit whose recheck named his schema.
+        let recheck = ManagedRecheck {
+            caller: Caller {
+                org_id: org,
+                principal_id: person,
+            },
+            token: None,
+        };
+        let mut open = db.store.workspace(org, ws).await?;
+        assert!(!recheck.flags(&mut open, &[personal]).await?.schema_frozen);
+        let deactivate = |timeout: &'static str| {
+            let store = db.store.clone();
+            async move {
+                let mut tx = store.organization(org).await?;
+                sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+                    .bind(timeout)
+                    .execute(&mut *tx)
+                    .await?;
+                let updated = sqlx::query(PRINCIPAL)
+                    .bind(ben)
+                    .bind("deactivated")
+                    .execute(&mut *tx)
+                    .await
+                    .map(|_| ());
+                // Rolled back: the later steps set Ben's state themselves.
+                tx.rollback().await?;
+                Ok::<_, Box<dyn std::error::Error>>(updated)
+            }
+        };
+        let waited = deactivate("300ms")
+            .await?
+            .err()
+            .ok_or("the deactivation waits")?;
+        assert_eq!(
+            waited.as_database_error().and_then(|e| e.code()).as_deref(),
+            Some("55P03"),
+            "{waited}"
+        );
+        open.rollback().await?;
+        deactivate("5s").await??;
+
+        // A token: live, past its end, another principal's, revoked (its row deleted).
+        let (live, ended) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = db.store.organization(org).await?;
+        for (id, ends) in [(live, "1 day"), (ended, "-1 second")] {
+            sqlx::query(
+                "INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, scope, expires_at) \
+                 VALUES ($1, $2, $3, 'kp_x', 'personal', $4, $5, 'write', now() + $6::interval)",
+            )
+            .bind(org)
+            .bind(id)
+            .bind(id.as_bytes().as_slice())
+            .bind(person)
+            .bind(id.to_string())
+            .bind(ends)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        assert_eq!(
+            flags_as(person, Some(live), vec![]).await?,
+            AdmissionFlags::default(),
+            "a live token"
+        );
+
+        // While a commit's recheck holds the live token, its revoke waits; the layer's `last_used_at` touch does not.
+        let holder = ManagedRecheck {
+            caller: Caller {
+                org_id: org,
+                principal_id: person,
+            },
+            token: Some(CallerToken(TokenId::from_uuid(live))),
+        };
+        let mut open = db.store.workspace(org, ws).await?;
+        assert!(!holder.flags(&mut open, &[]).await?.token_revoked);
+        let on_token = |sql: &'static str| {
+            let store = db.store.clone();
+            async move {
+                let mut tx = store.organization(org).await?;
+                sqlx::query("SELECT set_config('lock_timeout', '300ms', true)")
+                    .execute(&mut *tx)
+                    .await?;
+                let done = sqlx::query(sql)
+                    .bind(live)
+                    .execute(&mut *tx)
+                    .await
+                    .map(|_| ());
+                tx.rollback().await?;
+                Ok::<_, Box<dyn std::error::Error>>(done)
+            }
+        };
+        on_token("UPDATE api_tokens SET last_used_at = now() WHERE id = $1").await??;
+        let waited = on_token("DELETE FROM api_tokens WHERE id = $1")
+            .await?
+            .err()
+            .ok_or("the revoke waits")?;
+        assert_eq!(
+            waited.as_database_error().and_then(|e| e.code()).as_deref(),
+            Some("55P03"),
+            "{waited}"
+        );
+        open.rollback().await?;
+        assert!(
+            flags_as(person, Some(ended), vec![]).await?.token_revoked,
+            "a token past its end"
+        );
+        let foreign = flags_as(ben, Some(live), vec![]).await?;
+        assert!(
+            foreign.token_revoked,
+            "another principal's token: {foreign:?}"
+        );
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("DELETE FROM api_tokens WHERE id = $1")
+            .bind(live)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        let revoked = flags_as(person, Some(live), vec![]).await?;
+        assert!(
+            revoked.token_revoked && !revoked.caller_suspended,
+            "a revoked token: {revoked:?}"
+        );
+        assert!(
+            flags(Uuid::new_v4(), vec![]).await?.caller_suspended,
+            "a gone principal"
+        );
+        set(PRINCIPAL, ben, "deactivated").await?;
+        let frozen = flags(person, vec![shared, personal]).await?;
+        assert!(
+            frozen.schema_frozen && !frozen.caller_suspended,
+            "{frozen:?}"
+        );
+        assert!(
+            !flags(person, vec![shared]).await?.schema_frozen,
+            "only the named schemas"
+        );
+        set(PRINCIPAL, person, "deactivated").await?;
+        assert!(flags(person, vec![]).await?.caller_suspended);
+        set(PRINCIPAL, person, "active").await?;
+        set(ORG, org, "suspended").await?;
+        assert!(
+            flags(person, vec![]).await?.caller_suspended,
+            "a suspended organization"
+        );
+        set(ORG, org, "deleting").await?;
+        let deleting = flags(person, vec![]).await?;
+        assert_eq!(deleting.workspace_frozen, Some(FreezeReason::Offboarding));
+        assert!(!deleting.caller_suspended && !deleting.token_revoked);
+        let mut tx = db.store.workspace(org, ws).await?;
+        let recheck = ManagedRecheck {
+            caller: Caller {
+                org_id: org,
+                principal_id: person,
+            },
+            token: None,
+        };
+        assert!(
+            !recheck.tracking_lease(&mut tx, 1).await?,
+            "no tracking service"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_data_key_is_a_plain_file_under_a_managed_tables_data() -> TestResult {
+        let root = "file:///r/";
+        let (org, ws, cat, tbl) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let folder = format!("o/{org}/w/{ws}/c/{cat}/t/{tbl}/");
+        let found =
+            data_key(root, &format!("{root}{folder}data/part-0.parquet")).or_fail("a key")?;
+        assert_eq!(found, format!("{folder}data/part-0.parquet"));
+        for refused in [
+            format!("file:///elsewhere/{folder}data/a.parquet"),
+            format!("{root}{folder}metadata/a.parquet"),
+            format!("{root}{folder}data/"),
+            format!("{root}{folder}data/.hidden"),
+            format!("{root}{folder}data/.."),
+            format!("{root}{folder}data/a/b.parquet"),
+            format!("{root}o/{org}/w/{ws}/users/{cat}/t/{tbl}/data/a.parquet"),
+            format!("{root}o/{org}/w/{ws}/c/main/t/{tbl}/data/a.parquet"),
+            format!(
+                "{root}o/{}/w/{ws}/c/{cat}/t/{tbl}/data/a.parquet",
+                org.simple()
+            ),
+        ] {
+            assert!(data_key(root, &refused).is_err(), "{refused}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_samples_writes_are_create_only_under_the_root() -> TestResult {
+        // A test-only scratch folder with a random name; `prepare` makes it 0700 and refuses a link or an open
+        // folder, and no security decision reads it.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-root-{}", Uuid::new_v4()));
+        let root = StorageRoot::parse(&format!("file://{}", dir.display())).or_fail("a root")?;
+        root.prepare().or_fail("made")?;
+        let writes = ManagedCommits::new(&root).writes();
+        assert!(format!("{writes:?}").contains(root.url()));
+        let (org, ws, cat, tbl) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let file = format!(
+            "{}o/{org}/w/{ws}/c/{cat}/t/{tbl}/data/part-0.parquet",
+            root.url()
+        );
+        writes
+            .put_new(&file, b"PAR1".to_vec())
+            .await
+            .or_fail("written")?;
+        let on_disk = dir.join(format!(
+            "o/{org}/w/{ws}/c/{cat}/t/{tbl}/data/part-0.parquet"
+        ));
+        assert_eq!(std::fs::read(&on_disk).or_fail("on disk")?, b"PAR1");
+        assert!(matches!(
+            writes.put_new(&file, b"other".to_vec()).await,
+            Err(WriteError::MayExist(_))
+        ));
+        assert!(matches!(
+            writes
+                .put_new("file:///tmp/x/data/a.parquet", Vec::new())
+                .await,
+            Err(WriteError::NotWritten(_))
+        ));
+        // A link planted below the root is never followed.
+        let planted = Uuid::new_v4();
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).or_fail("outside")?;
+        let w_dir = dir.join(format!("o/{org}/w"));
+        std::os::unix::fs::symlink(&outside, w_dir.join(planted.to_string())).or_fail("link")?;
+        let through = format!(
+            "{}o/{org}/w/{planted}/c/{cat}/t/{tbl}/data/a.parquet",
+            root.url()
+        );
+        assert!(writes.put_new(&through, b"x".to_vec()).await.is_err());
+        assert!(
+            std::fs::read_dir(&outside)
+                .or_fail("listed")?
+                .next()
+                .is_none()
+        );
+        std::fs::remove_dir_all(&dir).or_fail("removed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn workspace_of_reads_only_the_callers_organization() -> TestResult {
+        let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
+        assert_eq!(workspace_of(&format!("o/{org}/w/{ws}/c/x/"), org), Some(ws));
+        assert_eq!(
+            workspace_of(&format!("o/{org}/w/{ws}/c/x/"), Uuid::new_v4()),
+            None
+        );
+        assert_eq!(workspace_of(&format!("o/{org}/x/{ws}/"), org), None);
+        assert_eq!(workspace_of(&format!("x/{org}/w/{ws}/"), org), None);
+        assert_eq!(workspace_of(&format!("o/{org}/w/nope/"), org), None);
+        Ok(())
+    }
+}

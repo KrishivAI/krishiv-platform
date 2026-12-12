@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! `POST /computes/{compute}:start`, `:stop` and `:restart` (CM-T11 slice 1b): each answers `202` with TA4.8's
+//! operation and its `Location`, the ask, the operation and the request's idempotency answer committed in one
+//! transaction of the workspace ([`crate::start`]'s `*_in` paths lock the claim row first, so the operation
+//! column of [`crate::operations`] is read and written under that lock).
+//!
+//! - `:start` (`RUN`): the start gate first; a refusal is `409` with its class and word and writes nothing. On a
+//!   compute a running member serves, the operation is `succeeded` at once; on one with the same kind in flight
+//!   (it is starting from an earlier `:start`), the answer is that operation (the same id); while a `:restart` is
+//!   in flight, the answer is the restart's operation and its cause stays (Fable b3a6c1fb3, nit 7).
+//! - `:stop` (`MANAGE`): a person's stop; with no live member the operation is `succeeded` at once.
+//! - `:restart` (`MANAGE`): stop then start of a compute that should run; on a stopped one `409`
+//!   `KRISHIV_COMPUTE_STATE_CONFLICT` *(mine: a stopped compute is started with `:start`)*; the gate runs first.
+//!
+//! An ask of one kind while another kind's operation is in flight ends that one `cancelled` (its intent was
+//! replaced). The pass ends a stored operation ([`crate::reconcile`]).
+//!
+//! **Not here yet:** the `engine_not_allowed` cause and its `KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED` answer
+//! (the gate has no engine resolution yet); the `compute.start` / `compute.stop` / `compute.restart` audit records
+//! (AU-T5's one-record-per-change helper, as for `operation.cancel`); `KRISHIV_COMPUTE_STOPPED`'s message
+//! parameter: the platform's `ApiError` carries a class and a SQLSTATE but no message parameters yet, so the word
+//! is only in the message text.
+//!
+//! A `registered` compute refuses all three before any write (`KRISHIV_COMPUTE_NOT_SUPPORTED_BY_BACKEND`): it is
+//! somebody else's server.
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
+use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
+use krishiv_platform_api::operation_routes::no_fields;
+use krishiv_platform_api::{Caller, HttpError};
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, OperationId, PlatformId, WorkspaceId,
+};
+use uuid::Uuid;
+
+use super::wire::Privilege;
+use super::{ComputeApi, Failure, caller, during, internal, invalid};
+use crate::claims::ComputeKey;
+use crate::operations::{self, OperationKind};
+use crate::refusal::GateRefusal;
+use crate::registered;
+use crate::start::{self, AskError, AskedStart};
+
+/// `KRISHIV_COMPUTE_STATE_CONFLICT`: a `:restart` of a stopped compute.
+pub(super) const KRISHIV_COMPUTE_STATE_CONFLICT: &str = "KRISHIV_COMPUTE_STATE_CONFLICT";
+
+/// One of the three actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Start,
+    Stop,
+    Restart,
+}
+
+impl Act {
+    const fn kind(self) -> OperationKind {
+        match self {
+            Self::Start => OperationKind::Start,
+            Self::Stop => OperationKind::Stop,
+            Self::Restart => OperationKind::Restart,
+        }
+    }
+
+    const fn needs(self) -> Privilege {
+        match self {
+            Self::Start => Privilege::Run,
+            Self::Stop | Self::Restart => Privilege::Manage,
+        }
+    }
+}
+
+macro_rules! handler {
+    ($name:ident, $act:expr, $doc:literal) => {
+        #[doc = $doc]
+        pub(super) async fn $name(
+            State(api): State<ComputeApi>,
+            caught: Option<Extension<Caller>>,
+            path: Result<Path<(String, String)>, PathRejection>,
+            IdempotentRequest(reservation): IdempotentRequest,
+            body: Bytes,
+        ) -> Result<Response, HttpError> {
+            act(api, $act, caught, path, reservation, &body).await
+        }
+    };
+}
+
+handler!(start, Act::Start, "`:start`.");
+handler!(stop, Act::Stop, "`:stop`.");
+handler!(restart, Act::Restart, "`:restart`.");
+
+/// The handler: the access check, then the request's own task, so a dropped request cannot split the ask from
+/// its commit.
+async fn act(
+    api: ComputeApi,
+    act: Act,
+    caught: Option<Extension<Caller>>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    reservation: Option<Reservation>,
+    body: &Bytes,
+) -> Result<Response, HttpError> {
+    let caller = caller(caught)?;
+    no_fields(body).map_err(HttpError)?;
+    let Path((ws, name)) = path.map_err(|r| invalid(r.body_text()))?;
+    let workspace_id = ws
+        .parse::<WorkspaceId>()
+        .map(|w| w.as_uuid())
+        .map_err(|e| invalid(e.to_string()))?;
+    let (compute_id, backend) = find_backend(&api, &caller, workspace_id, &name).await?;
+    let rights = api
+        .access
+        .privileges(&caller, workspace_id, compute_id)
+        .await
+        .map_err(HttpError)?;
+    if !rights.contains(&Privilege::Use) {
+        return Err(HttpError(ApiError::not_found()));
+    }
+    if !rights.contains(&act.needs()) {
+        let word = match act.needs() {
+            Privilege::Run => "RUN",
+            _ => "MANAGE",
+        };
+        return Err(HttpError(ApiError::permission_denied(
+            format!("You need {word} on this compute."),
+            serde_json::json!([]),
+        )));
+    }
+    if backend == "registered" {
+        return Err(HttpError(not_ours(act)));
+    }
+    let outside = api.access.outside(&caller).await.map_err(HttpError)?;
+    let key = ComputeKey {
+        org_id: caller.org_id,
+        workspace_id,
+        compute_id,
+    };
+    tokio::spawn(async move { ask(&api, &caller, &key, act, &outside, reservation.as_ref()).await })
+        .await
+        .map_err(|e| internal(during("the action's handler: ", &e)))?
+        .map_err(HttpError)
+}
+
+/// The compute's id by its name's key; `404` when there is none (or it is deleted).
+pub(super) async fn find(
+    api: &ComputeApi,
+    caller: &Caller,
+    workspace_id: Uuid,
+    name: &str,
+) -> Result<Uuid, HttpError> {
+    find_backend(api, caller, workspace_id, name)
+        .await
+        .map(|(id, _)| id)
+}
+
+/// The compute's id and backend by its name's key; `404` when there is none (or it is deleted). The backend
+/// never changes after the create (`PATCH` refuses it), so a later transaction may act on what this read.
+async fn find_backend(
+    api: &ComputeApi,
+    caller: &Caller,
+    workspace_id: Uuid,
+    name: &str,
+) -> Result<(Uuid, String), HttpError> {
+    let name_key = api.access.name_key(name);
+    let mut tx = api
+        .store
+        .workspace(caller.org_id, workspace_id)
+        .await
+        .map_err(internal)?;
+    let row = sqlx::query!(
+        "SELECT id, backend FROM computes \
+         WHERE org_id = $1 \
+           AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND name_key = $2 AND deleted_at IS NULL",
+        caller.org_id,
+        name_key,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal)?;
+    tx.rollback().await.map_err(internal)?;
+    row.map(|r| (r.id, r.backend))
+        .ok_or_else(|| HttpError(ApiError::not_found()))
+}
+
+/// `409` `KRISHIV_COMPUTE_NOT_SUPPORTED_BY_BACKEND`: a `registered` compute is somebody else's server, so none of
+/// the three actions is ours to run; nothing is written.
+fn not_ours(act: Act) -> ApiError {
+    let op = match act {
+        Act::Start => registered::Operation::Start,
+        Act::Stop => registered::Operation::Stop,
+        Act::Restart => registered::Operation::Restart,
+    };
+    let refusal = registered::Refusal::Operation(op);
+    ApiError::new(
+        ErrorCode::Conflict,
+        format!(
+            "A registered compute is not run by Krishiv, so it has no {}; its owner runs it.",
+            op.as_str()
+        ),
+    )
+    .with_class(refusal.error_class(), None)
+}
+
+/// The ask, the operation and the answer, in one transaction.
+async fn ask(
+    api: &ComputeApi,
+    caller: &Caller,
+    key: &ComputeKey,
+    act: Act,
+    outside: &start::Outside,
+    reservation: Option<&Reservation>,
+) -> Result<Response, ApiError> {
+    let mut tx = api
+        .store
+        .workspace(key.org_id, key.workspace_id)
+        .await
+        .map_err(server)?;
+    let asked = match act {
+        Act::Start => start::start_in(&mut tx, key, AskedStart::Start, outside).await,
+        Act::Stop => start::ask_stop_in(&mut tx, key, outside).await,
+        Act::Restart => start::ask_restart_in(&mut tx, key, outside).await,
+    };
+    if let Err(e) = asked {
+        return Err(refused(e));
+    }
+    let scope = Scope::Workspace(key.workspace_id);
+    let kind = act.kind();
+    let operation = match in_flight(&mut tx, key).await? {
+        // The same kind answers with the one in flight; so does a `:start` while a restart is in flight: the
+        // restart's new member is the start asked (its cause is kept, `start::leave_cause`).
+        Some(op)
+            if OperationKind::of(&op.kind) == Some(kind)
+                || (matches!(act, Act::Start)
+                    && OperationKind::of(&op.kind) == Some(OperationKind::Restart)) =>
+        {
+            op
+        }
+        prior => {
+            if let Some(prior) = prior {
+                operations::finish_open(
+                    &mut tx,
+                    key.workspace_id,
+                    prior.id.as_uuid(),
+                    &Outcome::Cancelled,
+                )
+                .await
+                .map_err(server)?;
+            }
+            let made = operation::create(
+                &mut tx,
+                key.org_id,
+                scope,
+                kind.as_str(),
+                ResourceRef::of(ComputeId::from_uuid(key.compute_id)),
+                caller.principal_id,
+            )
+            .await?;
+            if there(&mut tx, key, act).await? {
+                operations::clear(&mut tx, key).await.map_err(server)?;
+                operation::finish(&mut tx, scope, made.id, &Outcome::Succeeded(None)).await?
+            } else {
+                hold(&mut tx, key, made.id).await?;
+                operation::start(&mut tx, scope, made.id).await?
+            }
+        }
+    };
+    answer(tx, reservation, key, &operation).await
+}
+
+/// The `202` with `operation`, stored for the idempotency key, and the commit.
+async fn answer(
+    tx: TenantTx,
+    reservation: Option<&Reservation>,
+    key: &ComputeKey,
+    operation: &Operation,
+) -> Result<Response, ApiError> {
+    let body = serde_json::to_value(operation)
+        .map_err(|e| server(during("an operation's answer: ", &e)))?;
+    let location = format!(
+        "/api/v1/w/{}/operations/{}",
+        WorkspaceId::from_uuid(key.workspace_id),
+        operation.id
+    );
+    let answer = StoredAnswer::new(StatusCode::ACCEPTED, body).location(location);
+    idempotency::commit(tx, reservation, &answer).await?;
+    Ok(answer.into_response())
+}
+
+/// The claim row's operation when it has not ended (the row is locked by the ask).
+async fn in_flight(tx: &mut TenantTx, key: &ComputeKey) -> Result<Option<Operation>, ApiError> {
+    let id = sqlx::query_scalar!(
+        "SELECT operation_id FROM compute_claims \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(server)?
+    .flatten();
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    match operation::get(
+        tx,
+        Scope::Workspace(key.workspace_id),
+        OperationId::from_uuid(id),
+    )
+    .await
+    {
+        Ok(op) if !op.state.is_finished() => Ok(Some(op)),
+        Ok(_) => Ok(None),
+        Err(e) if e.code() == ErrorCode::NotFound => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// Whether the compute is already where `act` asks it to be: a running member that takes new sessions for a
+/// start, no live member for a stop. A restart always waits for its new member.
+async fn there(tx: &mut TenantTx, key: &ComputeKey, act: Act) -> Result<bool, ApiError> {
+    let row = sqlx::query!(
+        "SELECT coalesce(bool_or(m.state = 'running' AND m.accepts_new AND m.size = c.size), false) \
+                    AS \"running!\", \
+                count(*) > 0 AS \"live!\" \
+         FROM compute_members m \
+         JOIN computes c ON c.org_id = m.org_id AND c.workspace_id = m.workspace_id AND c.id = m.compute_id \
+         WHERE m.org_id = $1 AND m.workspace_id = $2 AND m.compute_id = $3 \
+           AND m.state NOT IN ('stopped', 'failed')",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(server)?;
+    let (running, live) = (row.running, row.live);
+    Ok(match act {
+        Act::Start => running,
+        Act::Stop => !live,
+        Act::Restart => false,
+    })
+}
+
+/// Leaves the operation on the claim row for the pass.
+async fn hold(tx: &mut TenantTx, key: &ComputeKey, id: OperationId) -> Result<(), ApiError> {
+    sqlx::query!(
+        "UPDATE compute_claims SET operation_id = $4 \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+        id.as_uuid(),
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(server)?;
+    Ok(())
+}
+
+fn refused(e: AskError) -> ApiError {
+    match e {
+        AskError::Refused(refusal) => {
+            let message = match refusal {
+                GateRefusal::Stopped(word) => format!("The compute does not start now ({word})."),
+                GateRefusal::WorkloadNotAllowed => {
+                    "This compute's workload does not run in this workspace.".to_owned()
+                }
+                GateRefusal::LocalUsersExhausted => {
+                    "The compute's last start found no free user of \
+                    compute.local_users (local_users_exhausted); try again in a minute."
+                        .to_owned()
+                }
+            };
+            ApiError::new(ErrorCode::NotReady, message).with_class(refusal.error_class(), None)
+        }
+        AskError::NotFound => ApiError::not_found(),
+        AskError::NotRunning => ApiError::new(
+            ErrorCode::Conflict,
+            "The compute is stopped; start it instead.",
+        )
+        .with_class(KRISHIV_COMPUTE_STATE_CONFLICT, None),
+        AskError::Store(e) => server(e),
+    }
+}
+
+fn server(failure: impl Failure) -> ApiError {
+    internal(failure).0
+}

@@ -1,0 +1,1172 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Key mode `none` on a `file://` root: computes see the root, so a key request gives no key. Listing, delete
+//! and copy work on the folder.
+//!
+//! Keys compare byte for byte, as on S3. On a file system that folds case (macOS's default, ext4 with
+//! `casefold`) `…/<vol>/.Staging/x` names the file of `…/<vol>/.staging/x`, while
+//! [`Prefix::place`](super::Prefix::place) reads it as [`Place::Other`](super::Place::Other). That opens
+//! nothing here (mode `none` hands no key, and a compute sees the whole root anyway), but two keys of one
+//! folded name are one file: run the folder store on a case-sensitive file system (nit).
+//!
+//! **Symbolic links are never followed.** A compute has the root mounted read-write, so it can put a link
+//! anywhere under it. Every path below the root is resolved one component at a time from a descriptor of the
+//! folder above, each opened with `O_NOFOLLOW`: a link in the middle of a prefix or as its last component
+//! fails the call with [`StorageError::Io`] (`ELOOP` or `ENOTDIR`), and a link met while listing is not an
+//! object. The root itself is the admin's configuration and is opened as given.
+//!
+//! A copy writes a temporary file in the target's folder (named [`TEMP_PREFIX`]`...`, which `list` never
+//! returns), syncs it, and links it to the target name, which fails when the target exists (the create-only
+//! rule); the temporary name is removed on every path, so a failed copy leaves no short object (finding 10).
+//! A copy over an existing key ([`TargetCondition::Etag`]) exchanges the temporary file with the target
+//! (`renameat2(RENAME_EXCHANGE)`) and hashes what came out: the named object is unlinked, any other is
+//! exchanged back, so an outside write is never lost (a reader may see the copy's bytes for that moment).
+//! A crash between the create and the unlink still leaves one, which `list` hides from orphan removal, so
+//! housekeeping calls [`FolderBackend::sweep_temp`] to remove those older than [`TEMP_MAX_AGE`] (ST-T4 part 1).
+
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{ErrorKind, Read as _, Write as _};
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags};
+use rustix::io::Errno;
+use sha2::{Digest as _, Sha256};
+
+use super::{
+    Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
+    Prefix, StorageBackend, StorageError, TargetCondition, UploadedPart, check_caller,
+    check_put_new, check_upload, within_write_timeout,
+};
+
+mod upload;
+
+/// The start of a copy's temporary name in the target's folder; `list` skips such names.
+pub const TEMP_PREFIX: &str = ".krishiv-copy-";
+
+/// How old a copy's temporary file is before [`FolderBackend::sweep_temp`] removes it. A copy in progress
+/// writes its file, so the file's modification time stays fresh while bytes move; a day is far past the longest
+/// copy. A copy stalled on its source for longer is swept and then fails cleanly at its link (`Io`, no object).
+pub const TEMP_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// What one [`FolderBackend::sweep_temp`] did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Sweep {
+    /// Temporary files removed (older than [`TEMP_MAX_AGE`]).
+    pub removed: u64,
+    /// Temporary files kept because they are younger (a copy may still be writing them).
+    pub kept: u64,
+    /// Folders and names the sweep could not handle and went past (a folder it cannot open or read, a key past
+    /// [`MAX_KEY_BYTES`], a name it cannot remove): the rest of the tree is still swept. A name its copy
+    /// removed first is counted nowhere.
+    pub skipped: u64,
+}
+
+/// A folder store.
+#[derive(Debug, Clone)]
+pub struct FolderBackend {
+    root: PathBuf,
+}
+
+impl FolderBackend {
+    /// A store rooted at `root` (the folder of `krishiv.platform.storage.root`).
+    #[must_use]
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+}
+
+fn io(key: &str) -> impl FnOnce(std::io::Error) -> StorageError + '_ {
+    move |source| StorageError::Io {
+        key: key.to_owned(),
+        source,
+    }
+}
+
+fn errno(key: &str) -> impl FnOnce(Errno) -> StorageError + '_ {
+    move |e| StorageError::Io {
+        key: key.to_owned(),
+        source: e.into(),
+    }
+}
+
+fn exact(prefix: &Prefix) -> Result<(), StorageError> {
+    if prefix.is_folder() {
+        Err(StorageError::WrongShape {
+            prefix: prefix.to_string(),
+            expected: "one exact key",
+        })
+    } else {
+        Ok(())
+    }
+}
+
+const DIR_FLAGS: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+fn open_root(root: &PathBuf) -> Result<OwnedFd, Errno> {
+    rustix::fs::open(
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+}
+
+/// Makes `root` and its missing parents, each synced in the folder above it.
+fn make_root(root: &std::path::Path) -> std::io::Result<()> {
+    let missing: Vec<_> = root
+        .ancestors()
+        .take_while(|p| !p.as_os_str().is_empty() && !p.exists())
+        .collect();
+    std::fs::create_dir_all(root)?;
+    for made in missing {
+        File::open(folder_above(made))?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// The folder that holds `path`'s entry: its parent, or `.` for a bare name.
+fn folder_above(path: &std::path::Path) -> &std::path::Path {
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    }
+}
+
+/// Syncs the folder that holds `path`'s entry.
+fn sync_above(path: &std::path::Path) -> Result<(), Errno> {
+    let above = rustix::fs::open(
+        folder_above(path),
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    rustix::fs::fsync(&above)
+}
+
+/// The folder at `parts` under `root`, each component opened without following a link; `create` makes the
+/// missing ones. `Ok(None)` when one is missing or is a file, and `create` is false.
+fn open_folder(root: &PathBuf, parts: &[&str], create: bool) -> Result<Option<OwnedFd>, Errno> {
+    let mut dir = match open_root(root) {
+        // A write syncs the root's own entry as it does every folder's below: another process may have just
+        // made the root and not synced it yet (`make_root` syncs only for the process that made it).
+        Ok(fd) if create => {
+            sync_above(root)?;
+            fd
+        }
+        Ok(fd) => fd,
+        Err(Errno::NOENT) if !create => return Ok(None),
+        Err(Errno::NOENT) => {
+            make_root(root).map_err(|e| Errno::from_io_error(&e).unwrap_or(Errno::IO))?;
+            open_root(root)?
+        }
+        Err(e) => return Err(e),
+    };
+    for part in parts {
+        let next = match rustix::fs::openat(&dir, *part, DIR_FLAGS, Mode::empty()) {
+            // A write syncs the entry it goes through too: another writer may have made the folder and not
+            // synced it yet, and the write must not answer before the folder outlives a power loss.
+            Ok(fd) if create => {
+                rustix::fs::fsync(&dir)?;
+                fd
+            }
+            Ok(fd) => fd,
+            // A name longer than any file's is not there either.
+            Err(Errno::NOENT | Errno::NAMETOOLONG) if !create => return Ok(None),
+            Err(e @ (Errno::NOTDIR | Errno::LOOP)) if !create => {
+                // Under a file there is nothing, as on S3; a link (Linux answers ENOTDIR for it too) stays an
+                // error.
+                return match file_type(&dir, OsStr::new(part))? {
+                    Some((FileType::Symlink, _)) => Err(e),
+                    _ => Ok(None),
+                };
+            }
+            Err(Errno::NOENT) => {
+                match rustix::fs::mkdirat(&dir, *part, Mode::from_raw_mode(0o755)) {
+                    // Synced, so a new folder outlives a power loss with the object in it; also when another
+                    // writer just made it, whose own sync may be still to come.
+                    Ok(()) | Err(Errno::EXIST) => rustix::fs::fsync(&dir)?,
+                    Err(e) => return Err(e),
+                }
+                rustix::fs::openat(&dir, *part, DIR_FLAGS, Mode::empty())?
+            }
+            Err(e) => return Err(e),
+        };
+        dir = next;
+    }
+    Ok(Some(dir))
+}
+
+/// A key's folder components and its last name.
+fn split(key: &Prefix) -> (Vec<&str>, &str) {
+    let mut parts: Vec<&str> = key.as_str().split('/').collect();
+    let name = parts.pop().unwrap_or_default();
+    (parts, name)
+}
+
+fn file_type(dir: impl AsFd, name: &OsStr) -> Result<Option<(FileType, u64)>, Errno> {
+    match rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(st) => Ok(Some((
+            FileType::from_raw_mode(st.st_mode),
+            u64::try_from(st.st_size).unwrap_or(0),
+        ))),
+        Err(Errno::NOENT) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// S3's longest object key, in bytes: no object is deeper, so the walk refuses to go below it (finding 1: a
+/// compute with the root mounted controls the depth).
+pub const MAX_KEY_BYTES: usize = 1_024;
+
+/// The names in the folder `dir`, read whole so the listing's own descriptor is closed before any sub-folder is
+/// opened.
+fn names(dir: &OwnedFd) -> Result<Vec<Vec<u8>>, Errno> {
+    let mut out = Vec::new();
+    for entry in rustix::fs::Dir::read_from(dir)? {
+        let name = entry?.file_name().to_bytes().to_vec();
+        if name != b"." && name != b".." {
+            out.push(name);
+        }
+    }
+    Ok(out)
+}
+
+/// Walks the folder `start` (key `at`, empty or ending in `/`) with an explicit stack of folder keys, calling
+/// `file(folder, key of the folder, name, status)` for every regular file. Each pending folder is reopened from
+/// the root, component by component without following a link, so the walk holds a bounded number of
+/// descriptors and no recursion whatever the depth; a folder or file key past [`MAX_KEY_BYTES`] is refused
+/// (`ENAMETOOLONG`).
+///
+/// With `skipped` `None` the first folder error ends the walk (a listing is whole or it fails); with
+/// `Some(count)` a folder that cannot be opened or read, a name whose status cannot be read and a key past the
+/// bound are counted there and the walk goes on (the sweep).
+fn walk(
+    root: &PathBuf,
+    start: OwnedFd,
+    at: &str,
+    mut skipped: Option<&mut u64>,
+    mut file: impl FnMut(&OwnedFd, &str, &str, &rustix::fs::Stat) -> Result<(), Errno>,
+) -> Result<(), Errno> {
+    let mut fail = |e: Errno| match skipped.as_deref_mut() {
+        Some(count) => {
+            *count += 1;
+            Ok(())
+        }
+        None => Err(e),
+    };
+    let mut pending: Vec<(Option<OwnedFd>, String)> = vec![(Some(start), at.to_owned())];
+    while let Some((dir, at)) = pending.pop() {
+        let dir = match dir {
+            Some(dir) => dir,
+            None => {
+                let parts: Vec<&str> = at.split('/').filter(|p| !p.is_empty()).collect();
+                match open_folder(root, &parts, false) {
+                    Ok(Some(dir)) => dir,
+                    // Removed, or a component replaced by a link, since it was seen: no objects there.
+                    Ok(None) | Err(Errno::LOOP | Errno::NOTDIR | Errno::NOENT) => continue,
+                    Err(e) => {
+                        fail(e)?;
+                        continue;
+                    }
+                }
+            }
+        };
+        let found = match names(&dir) {
+            Ok(found) => found,
+            Err(e) => {
+                fail(e)?;
+                continue;
+            }
+        };
+        for name in found {
+            let name = OsStr::from_bytes(&name);
+            let Some(text) = name.to_str() else { continue };
+            let st = match rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(st) => st,
+                Err(Errno::NOENT) => continue,
+                Err(e) => {
+                    fail(e)?;
+                    continue;
+                }
+            };
+            let kind = FileType::from_raw_mode(st.st_mode);
+            if kind == FileType::Directory {
+                let sub = format!("{at}{text}/");
+                if sub.len() > MAX_KEY_BYTES {
+                    fail(Errno::NAMETOOLONG)?;
+                    continue;
+                }
+                pending.push((None, sub));
+            } else if kind == FileType::RegularFile {
+                // The bound is the whole key's, a file's included (nit).
+                if at.len() + text.len() > MAX_KEY_BYTES {
+                    fail(Errno::NAMETOOLONG)?;
+                    continue;
+                }
+                file(&dir, &at, text, &st)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn list_blocking(root: &PathBuf, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
+    let mut out = Vec::new();
+    let err = errno(prefix.as_str());
+    if prefix.is_folder() {
+        let parts: Vec<&str> = prefix
+            .as_str()
+            .split('/')
+            .filter(|p| !p.is_empty())
+            .collect();
+        if let Some(dir) = open_folder(root, &parts, false).map_err(err)? {
+            walk(root, dir, prefix.as_str(), None, |_, at, name, st| {
+                if !name.starts_with(TEMP_PREFIX) {
+                    out.push(ObjectEntry {
+                        key: format!("{at}{name}"),
+                        size: u64::try_from(st.st_size).unwrap_or(0),
+                    });
+                }
+                Ok(())
+            })
+            .map_err(errno(prefix.as_str()))?;
+        }
+    } else {
+        let (parts, name) = split(prefix);
+        // A temporary name is not an object, asked for by its exact key too (nit).
+        if !name.starts_with(TEMP_PREFIX)
+            && let Some(dir) = open_folder(root, &parts, false).map_err(err)?
+            && let Some((FileType::RegularFile, size)) =
+                file_type(&dir, OsStr::new(name)).map_err(errno(prefix.as_str()))?
+        {
+            out.push(ObjectEntry {
+                key: prefix.to_string(),
+                size,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.key.cmp(&b.key));
+    Ok(out)
+}
+
+fn delete_blocking(root: &PathBuf, key: &Prefix) -> Result<(), StorageError> {
+    let (parts, name) = split(key);
+    let Some(dir) = open_folder(root, &parts, false).map_err(errno(key.as_str()))? else {
+        return Ok(());
+    };
+    // `unlinkat` removes a link itself, never what it points at.
+    match rustix::fs::unlinkat(&dir, name, AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(e) => Err(errno(key.as_str())(e)),
+    }
+}
+
+/// Removes the copies' temporary files under `under` (the whole root when `None`) last modified before
+/// `cutoff` (seconds since the epoch). A link with a temporary name is not a file and is left alone.
+fn sweep_blocking(
+    root: &PathBuf,
+    under: Option<&Prefix>,
+    cutoff: i64,
+) -> Result<Sweep, StorageError> {
+    let at = under.map_or("", Prefix::as_str);
+    let parts: Vec<&str> = at.split('/').filter(|p| !p.is_empty()).collect();
+    let Some(dir) = open_folder(root, &parts, false).map_err(errno(at))? else {
+        return Ok(Sweep::default());
+    };
+    let (mut removed, mut kept, mut not_removed, mut walk_skipped) = (0, 0, 0, 0);
+    walk(
+        root,
+        dir,
+        at,
+        Some(&mut walk_skipped),
+        |dir, _, name, st| {
+            if !name.starts_with(TEMP_PREFIX) {
+                return Ok(());
+            }
+            if st.st_mtime >= cutoff {
+                kept += 1;
+                return Ok(());
+            }
+            match rustix::fs::unlinkat(dir, name, AtFlags::empty()) {
+                Ok(()) => removed += 1,
+                // Gone since it was seen: its copy finished and removed it (finding 2: not ours to count).
+                Err(Errno::NOENT) => {}
+                // Swapped for a folder since its status was read (`EISDIR`), or a folder that is not writable:
+                // counted, and the sweep goes on (finding 1).
+                Err(_) => not_removed += 1,
+            }
+            Ok(())
+        },
+    )
+    .map_err(errno(at))?;
+    Ok(Sweep {
+        removed,
+        kept,
+        skipped: walk_skipped + not_removed,
+    })
+}
+
+fn temp_name() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = jiff::Timestamp::now().as_nanosecond();
+    format!("{TEMP_PREFIX}{}-{nanos}-{n}", std::process::id())
+}
+
+/// The file at `key`, opened without following a link; `None` when it is not there. The caller checks that it
+/// is a regular file.
+fn open_file(root: &PathBuf, key: &Prefix) -> Result<Option<File>, StorageError> {
+    let (parts, name) = split(key);
+    let Some(dir) = open_folder(root, &parts, false).map_err(errno(key.as_str()))? else {
+        return Ok(None);
+    };
+    let file = match rustix::fs::openat(
+        &dir,
+        name,
+        // NONBLOCK: a FIFO put at the source name opens at once (and is refused below) instead of holding a
+        // blocking thread until a writer comes; a regular file ignores it.
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => File::from(fd),
+        Err(Errno::NOENT | Errno::NAMETOOLONG) => return Ok(None),
+        Err(e) => return Err(errno(key.as_str())(e)),
+    };
+    Ok(Some(file))
+}
+
+fn not_regular(key: &Prefix) -> StorageError {
+    io(key.as_str())(std::io::Error::new(
+        ErrorKind::InvalidInput,
+        "not a regular file",
+    ))
+}
+
+/// The answer of a write whose name is already made, when what comes after it (`after`) failed.
+fn settled(key: &str, after: Result<(), Errno>) -> Result<(), StorageError> {
+    after.map_err(|e| StorageError::WriteUnknown {
+        key: key.to_owned(),
+        source: Box::new(errno(key)(e)),
+    })
+}
+
+/// Writes a new object at `target`: a temporary file in its folder filled by `fill`, synced, placed at the
+/// target's name by [`place`] and removed under its temporary name, then the folder synced, so the name outlives
+/// a power loss before a catalog row points at it. A failure after the target name holds the new bytes is
+/// [`StorageError::WriteUnknown`]; a target with a temporary name, which `list` and `read` never show, is
+/// refused.
+fn write_new(
+    root: &PathBuf,
+    target: &Prefix,
+    condition: &TargetCondition,
+    fill: impl FnOnce(&mut File) -> Result<(), StorageError>,
+) -> Result<(), StorageError> {
+    let (dst_parts, dst_name) = split(target);
+    let key = target.as_str();
+    if dst_name.starts_with(TEMP_PREFIX) {
+        return Err(StorageError::InvalidPrefix {
+            prefix: key.to_owned(),
+            reason: "a copy's temporary name is not an object's",
+        });
+    }
+    let dst_dir = open_folder(root, &dst_parts, true)
+        .map_err(errno(key))?
+        .ok_or_else(|| io(key)(ErrorKind::NotFound.into()))?;
+    let temp = temp_name();
+    let to = rustix::fs::openat(
+        &dst_dir,
+        temp.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o644),
+    )
+    .map_err(errno(key))?;
+    let mut to = File::from(to);
+    let written = fill(&mut to)
+        .and_then(|()| to.sync_all().map_err(io(key)))
+        .map_err(Placed::Refused)
+        .and_then(|()| place(&dst_dir, &temp, dst_name, key, condition));
+    let removed = match &written {
+        // An object that is not the named one came back under the temporary name and could not be exchanged
+        // back: it is kept there, never removed (an outside write is not lost; the sweep takes it after a day).
+        Err(Placed::Stranded(_)) => return written.map_err(Placed::into_error),
+        _ => match rustix::fs::unlinkat(&dst_dir, temp.as_str(), AtFlags::empty()) {
+            // Already gone: the write is done all the same.
+            Ok(()) | Err(Errno::NOENT) => Ok(()),
+            Err(e) => Err(e),
+        },
+    };
+    written.map_err(Placed::into_error)?;
+    settled(key, removed.and_then(|()| rustix::fs::fsync(&dst_dir)))
+}
+
+/// Why [`place`] did not put the temporary file at the target's name.
+#[derive(Debug)]
+enum Placed {
+    /// Nothing changed at the target; the temporary name holds the new bytes (or the target's, exchanged back).
+    Refused(StorageError),
+    /// The target's object is under the temporary name and could not be exchanged back: keep that name.
+    Stranded(StorageError),
+}
+
+impl Placed {
+    fn into_error(self) -> StorageError {
+        match self {
+            Self::Refused(e) | Self::Stranded(e) => e,
+        }
+    }
+}
+
+/// Puts the synced temporary file `temp` at `name` in `dir` under `condition`. [`TargetCondition::Absent`]:
+/// a hard link, which fails when the name exists ([`StorageError::AlreadyExists`]). [`TargetCondition::Etag`]:
+/// the two names are exchanged and the object that came out (now at `temp`) is hashed; when its `ETag` is the
+/// named one it is the caller's to unlink, else it is exchanged back and the answer is
+/// [`StorageError::TargetChanged`], also when the target is not there or is not a regular file.
+fn place(
+    dir: &OwnedFd,
+    temp: &str,
+    name: &str,
+    key: &str,
+    condition: &TargetCondition,
+) -> Result<(), Placed> {
+    let TargetCondition::Etag(expected) = condition else {
+        return rustix::fs::linkat(dir, temp, dir, name, AtFlags::empty()).map_err(|e| {
+            Placed::Refused(match e {
+                Errno::EXIST => StorageError::AlreadyExists {
+                    key: key.to_owned(),
+                },
+                e => errno(key)(e),
+            })
+        });
+    };
+    let changed = || StorageError::TargetChanged {
+        key: key.to_owned(),
+    };
+    match rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE) {
+        Ok(()) => {}
+        Err(Errno::NOENT) => return Err(Placed::Refused(changed())),
+        Err(e) => return Err(Placed::Refused(errno(key)(e))),
+    }
+    // What was at the target is now at `temp`, opened without following a link: `Ok(false)` for a link or
+    // another kind of entry, which is not the named object either.
+    let found = match rustix::fs::openat(
+        dir,
+        temp,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => {
+            let mut f = File::from(fd);
+            f.metadata().and_then(|m| {
+                if m.is_file() {
+                    hash_into(&mut f, std::io::sink()).map(|h| h.etag() == *expected)
+                } else {
+                    Ok(false)
+                }
+            })
+        }
+        Err(Errno::LOOP) => Ok(false),
+        Err(e) => Err(e.into()),
+    };
+    match found {
+        Ok(true) => Ok(()),
+        Ok(false) => back(dir, temp, name, key).and(Err(Placed::Refused(changed()))),
+        Err(e) => back(dir, temp, name, key).and(Err(Placed::Refused(io(key)(e)))),
+    }
+}
+
+/// Exchanges `temp` and `name` back after [`place`] found another object than the named one.
+fn back(dir: &OwnedFd, temp: &str, name: &str, key: &str) -> Result<(), Placed> {
+    rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE)
+        .map_err(|e| Placed::Stranded(errno(key)(e)))
+}
+
+/// Copies `source` to `target` under `condition`, hashing the bytes as they are read: when `source_etag` is
+/// given and the bytes copied are not that object, the copy stops before the target is touched
+/// ([`StorageError::SourceChanged`]). Answers the `ETag` of what was written.
+fn copy_blocking(
+    root: &PathBuf,
+    source: &Prefix,
+    source_etag: Option<&str>,
+    target: &Prefix,
+    condition: &TargetCondition,
+) -> Result<String, StorageError> {
+    let mut from = open_file(root, source)?.ok_or_else(|| StorageError::SourceGone {
+        key: source.to_string(),
+    })?;
+    if !from.metadata().map_err(io(source.as_str()))?.is_file() {
+        return Err(not_regular(source));
+    }
+    let mut etag = String::new();
+    write_new(root, target, condition, |to| {
+        let hashed = hash_into(&mut from, to).map_err(io(target.as_str()))?;
+        etag = hashed.etag();
+        match source_etag {
+            Some(judged) if judged != etag => Err(StorageError::SourceChanged {
+                key: source.to_string(),
+            }),
+            _ => Ok(()),
+        }
+    })
+    .map_err(|e| match e {
+        // A copy's failure is the store's, as before its name is made: its caller looks at the target anyway.
+        StorageError::WriteUnknown { source, .. } => *source,
+        e => e,
+    })?;
+    Ok(etag)
+}
+
+fn read_blocking(root: &PathBuf, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
+    let not_found = || StorageError::NotFound {
+        key: key.to_string(),
+    };
+    // A temporary name is not an object, as in `list`.
+    if split(key).1.starts_with(TEMP_PREFIX) {
+        return Err(not_found());
+    }
+    let file = open_file(root, key)?.ok_or_else(not_found)?;
+    let kind = file.metadata().map_err(io(key.as_str()))?.file_type();
+    if kind.is_dir() {
+        // Only a folder has the name: no object does, as on S3.
+        return Err(not_found());
+    }
+    if !kind.is_file() {
+        return Err(not_regular(key));
+    }
+    let mut body = Vec::new();
+    // One byte past the bound tells a file that is too large, also one that grows while it is read.
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut body)
+        .map_err(io(key.as_str()))?;
+    if u64::try_from(body.len()).unwrap_or(u64::MAX) > max {
+        return Err(StorageError::TooLargeToRead {
+            key: key.to_string(),
+            max,
+        });
+    }
+    Ok(body)
+}
+
+/// The SHA-256 of the file at `key`, streamed, when it is at most `max` bytes.
+fn sha256_blocking(root: &PathBuf, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
+    let not_found = || StorageError::NotFound {
+        key: key.to_string(),
+    };
+    if split(key).1.starts_with(TEMP_PREFIX) {
+        return Err(not_found());
+    }
+    let file = open_file(root, key)?.ok_or_else(not_found)?;
+    let kind = file.metadata().map_err(io(key.as_str()))?.file_type();
+    if kind.is_dir() {
+        return Err(not_found());
+    }
+    if !kind.is_file() {
+        return Err(not_regular(key));
+    }
+    // One byte past the bound tells a file that is too large, also one that grows while it is read.
+    let mut bounded = file.take(max.saturating_add(1));
+    let hashed = hash_into(&mut bounded, std::io::sink()).map_err(io(key.as_str()))?;
+    if hashed.size > max {
+        return Err(StorageError::TooLargeToRead {
+            key: key.to_string(),
+            max,
+        });
+    }
+    Ok(hashed.digest)
+}
+
+/// What [`StorageBackend::stat`] finds at `key` on a folder store: the file's size and SHA-256, read whole.
+fn stat_blocking(root: &PathBuf, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
+    // A temporary name is not an object, as in `list`.
+    if split(key).1.starts_with(TEMP_PREFIX) {
+        return Ok(None);
+    }
+    let Some(mut file) = open_file(root, key)? else {
+        return Ok(None);
+    };
+    let kind = file.metadata().map_err(io(key.as_str()))?.file_type();
+    if kind.is_dir() {
+        return Ok(None);
+    }
+    if !kind.is_file() {
+        return Err(not_regular(key));
+    }
+    let hashed = hash_into(&mut file, std::io::sink()).map_err(io(key.as_str()))?;
+    Ok(Some(ObjectStat {
+        etag: hashed.etag(),
+        size: hashed.size,
+        checksum_sha256: Some(super::checksum::base64(&hashed.digest)),
+        version_id: None,
+        metadata: Vec::new(),
+    }))
+}
+
+/// The SHA-256 and size of the bytes one [`hash_into`] read.
+struct Hashed {
+    digest: [u8; 32],
+    size: u64,
+}
+
+impl Hashed {
+    /// The folder store's `ETag`: the quoted lower-case hex of the SHA-256.
+    fn etag(&self) -> String {
+        let hex: String = self.digest.iter().map(|b| format!("{b:02x}")).collect();
+        format!("\"{hex}\"")
+    }
+}
+
+/// Reads `from` to its end, hashing every byte and writing it to `to`.
+fn hash_into(
+    from: &mut impl std::io::Read,
+    mut to: impl std::io::Write,
+) -> std::io::Result<Hashed> {
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = from.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        to.write_all(&buf[..n])?;
+        size = size.saturating_add(u64::try_from(n).unwrap_or(u64::MAX));
+    }
+    Ok(Hashed {
+        digest: hasher.finalize().into(),
+        size,
+    })
+}
+
+async fn blocking<T: Send + 'static>(
+    key: &str,
+    f: impl FnOnce() -> Result<T, StorageError> + Send + 'static,
+) -> Result<T, StorageError> {
+    tokio::task::spawn_blocking(f)
+        .await
+        .map_err(|e| StorageError::Io {
+            key: key.to_owned(),
+            source: std::io::Error::other(e),
+        })?
+}
+
+/// The shape of a key [`FolderBackend::put_new_data`] writes: `o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>`,
+/// every segment non-empty, `name` one segment not starting with `.` (so no `.` or `..` and no temporary name).
+/// platformd's `managed::data_key` builds the same shape with UUID segments; change the two together.
+fn check_put_new_data(key: &Prefix) -> Result<(), StorageError> {
+    let parts: Vec<&str> = key.as_str().split('/').collect();
+    let fits = matches!(
+        parts.as_slice(),
+        ["o", org, "w", ws, "c", catalog, "t", table, "data", name]
+            if [org, ws, catalog, table, name].iter().all(|s| !s.is_empty())
+                && !name.starts_with('.')
+    );
+    if fits && !key.is_folder() {
+        Ok(())
+    } else {
+        Err(StorageError::WrongShape {
+            prefix: key.to_string(),
+            expected: "one data file of a catalog table, o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>",
+        })
+    }
+}
+
+impl FolderBackend {
+    /// Writes `body` at the new key `key`, create-only ([`StorageError::AlreadyExists`] when it is there): the
+    /// sample install's copy of one bundle file into a catalog table's `data/` (J6-E2), checked by
+    /// `check_put_new_data`. Folder-only and not on [`StorageBackend`], so no client or compute path reaches it and
+    /// an S3 root has no such write (the sample install on S3 needs its own key). Every component below the root is
+    /// opened with `O_NOFOLLOW`, as for [`StorageBackend::put_new`].
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
+    pub async fn put_new_data(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        check_put_new_data(key)?;
+        within_write_timeout(key, async {
+            let root = self.root.clone();
+            let k = key.clone();
+            blocking(key.as_str(), move || {
+                Ok(write_new(&root, &k, &TargetCondition::Absent, |to| {
+                    to.write_all(&body).map_err(io(k.as_str()))
+                }))
+            })
+            .await
+            .map_err(|e| StorageError::WriteUnknown {
+                key: key.to_string(),
+                source: Box::new(e),
+            })?
+        })
+        .await
+    }
+
+    /// Makes the folder `prefix` and its missing parents below the root (the root too, when it is missing), every
+    /// component below the root opened with `O_NOFOLLOW` as for [`StorageBackend::put_new`] and each new folder
+    /// synced in the one above it; an existing folder is left as it is. A member's `allowedRoots` names its
+    /// workspace's managed folder, which its engine refuses at start when it does not exist (J6-E4). Folder-only,
+    /// not on [`StorageBackend`].
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for an exact key; [`StorageError::Io`] when a component is a symbolic link or
+    /// a file, or cannot be made.
+    pub async fn make_folder(&self, prefix: &Prefix) -> Result<(), StorageError> {
+        if !prefix.is_folder() {
+            return Err(StorageError::WrongShape {
+                prefix: prefix.to_string(),
+                expected: "a folder",
+            });
+        }
+        let root = self.root.clone();
+        let p = prefix.clone();
+        blocking(prefix.as_str(), move || {
+            let parts: Vec<&str> = p.as_str().split('/').filter(|c| !c.is_empty()).collect();
+            open_folder(&root, &parts, true)
+                .map(|_| ())
+                .map_err(errno(p.as_str()))
+        })
+        .await
+    }
+}
+
+impl FolderBackend {
+    /// Removes the temporary files that crashed copies left under `under` (the whole root when `None`): those
+    /// last modified more than [`TEMP_MAX_AGE`] before `now`. `list` hides them, so orphan removal never
+    /// would. Housekeeping's job (ST-T4); the S3 store has no such names (its copy is a multipart upload).
+    /// A folder or name it cannot handle is counted in [`Sweep::skipped`] and the rest is still swept.
+    ///
+    /// The age compares the file's modification time (the file system's clock, the file server's on a network
+    /// mount) with the caller's `now`; a day covers any real skew between them, a much shorter age might not.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for an exact key; [`StorageError::Io`] when the folder `under` itself cannot
+    /// be opened.
+    pub async fn sweep_temp(
+        &self,
+        under: Option<&Prefix>,
+        now: jiff::Timestamp,
+    ) -> Result<Sweep, StorageError> {
+        if let Some(p) = under
+            && !p.is_folder()
+        {
+            return Err(StorageError::WrongShape {
+                prefix: p.to_string(),
+                expected: "a folder",
+            });
+        }
+        let age = i64::try_from(TEMP_MAX_AGE.as_secs()).unwrap_or(i64::MAX);
+        let cutoff = now.as_second().saturating_sub(age);
+        let root = self.root.clone();
+        let under = under.cloned();
+        let key = under.as_ref().map_or_else(String::new, Prefix::to_string);
+        blocking(&key, move || sweep_blocking(&root, under.as_ref(), cutoff)).await
+    }
+}
+
+impl StorageBackend for FolderBackend {
+    fn key_mode(&self) -> KeyMode {
+        KeyMode::None
+    }
+
+    async fn cut_key(&self, request: &KeyRequest) -> Result<KeyGrant, StorageError> {
+        check_caller(request)?;
+        Ok(KeyGrant::None)
+    }
+
+    async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
+        let root = self.root.clone();
+        let p = prefix.clone();
+        blocking(prefix.as_str(), move || list_blocking(&root, &p)).await
+    }
+
+    async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
+        exact(key)?;
+        let root = self.root.clone();
+        let k = key.clone();
+        blocking(key.as_str(), move || read_blocking(&root, &k, max)).await
+    }
+
+    /// Reads the whole file to give its SHA-256 (a folder keeps no checksum); the `ETag` is that hash's quoted
+    /// hex, so two files with the same bytes have the same `ETag`. No version id.
+    async fn stat(&self, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
+        exact(key)?;
+        let root = self.root.clone();
+        let k = key.clone();
+        blocking(key.as_str(), move || stat_blocking(&root, &k)).await
+    }
+
+    /// Streams the file through the hash; a file is never held.
+    async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
+        exact(key)?;
+        let root = self.root.clone();
+        let k = key.clone();
+        blocking(key.as_str(), move || sha256_blocking(&root, &k, max)).await
+    }
+
+    /// The folder store's `ETag` is the quoted hex of the file's SHA-256.
+    fn etag_is_content_sha256(&self) -> bool {
+        true
+    }
+
+    /// No key is cut in mode `none`; the caller is checked as for one. A write stopped by the timeout may still
+    /// finish on its thread.
+    async fn put_new(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        body: Vec<u8>,
+    ) -> Result<(), StorageError> {
+        check_put_new(request, key)?;
+        within_write_timeout(key, async {
+            self.cut_key(request).await?;
+            let root = self.root.clone();
+            let k = key.clone();
+            // The outer error is the thread's own end, which does not say how far the write came.
+            blocking(key.as_str(), move || {
+                Ok(write_new(&root, &k, &TargetCondition::Absent, |to| {
+                    to.write_all(&body).map_err(io(k.as_str()))
+                }))
+            })
+            .await
+            .map_err(|e| StorageError::WriteUnknown {
+                key: key.to_string(),
+                source: Box::new(e),
+            })?
+        })
+        .await
+    }
+
+    async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
+        exact(key)?;
+        let root = self.root.clone();
+        let k = key.clone();
+        blocking(key.as_str(), move || delete_blocking(&root, &k)).await
+    }
+
+    /// A folder has no store versions and no object metadata: a request naming a source version is
+    /// [`StorageError::Unsupported`], and [`CopyRequest::metadata`] is not kept. The `ETag`s are the folder's own
+    /// (the quoted hex SHA-256, as in `stat`): a source `ETag` is checked against the bytes copied, a target
+    /// `ETag` against the object the copy replaces (see the module doc). Answers the written `ETag`, no version.
+    async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        let (source, target) = (&request.source, &request.target);
+        exact(source)?;
+        exact(target)?;
+        if request.source_version.is_some() {
+            return Err(StorageError::Unsupported {
+                what: "a source version",
+                key: source.to_string(),
+            });
+        }
+        let root = self.root.clone();
+        let (s, t) = (source.clone(), target.clone());
+        let (judged, condition) = (
+            request.source_etag.clone(),
+            request.target_condition.clone(),
+        );
+        let etag = blocking(target.as_str(), move || {
+            copy_blocking(&root, &s, judged.as_deref(), &t, &condition)
+        })
+        .await?;
+        Ok(Copied {
+            etag: Some(etag),
+            version_id: None,
+        })
+    }
+
+    async fn start_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+    ) -> Result<String, StorageError> {
+        check_upload(request, key)?;
+        self.cut_key(request).await?;
+        let (root, k) = (self.root.clone(), key.clone());
+        blocking(key.as_str(), move || upload::start(&root, &k)).await
+    }
+
+    async fn part_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        _upload_id: &str,
+        _part: &PartSpec,
+        _expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
+        check_upload(request, key)?;
+        Err(StorageError::Unsupported {
+            what: "a part URL (a folder has no HTTP endpoint; parts go through put_part)",
+            key: key.to_string(),
+        })
+    }
+
+    async fn put_part(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: u16,
+        body: Vec<u8>,
+    ) -> Result<UploadedPart, StorageError> {
+        check_upload(request, key)?;
+        self.cut_key(request).await?;
+        let (root, k, id) = (self.root.clone(), key.clone(), upload_id.to_owned());
+        blocking(key.as_str(), move || {
+            upload::put_part(&root, &k, &id, part, &body)
+        })
+        .await
+    }
+
+    async fn complete_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        parts: &[UploadedPart],
+    ) -> Result<(), StorageError> {
+        check_upload(request, key)?;
+        self.cut_key(request).await?;
+        let (root, k, id, parts) = (
+            self.root.clone(),
+            key.clone(),
+            upload_id.to_owned(),
+            parts.to_vec(),
+        );
+        blocking(key.as_str(), move || {
+            upload::complete(&root, &k, &id, &parts)
+        })
+        .await
+    }
+
+    async fn abort_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<(), StorageError> {
+        check_upload(request, key)?;
+        self.cut_key(request).await?;
+        let (root, k, id) = (self.root.clone(), key.clone(), upload_id.to_owned());
+        blocking(key.as_str(), move || upload::abort(&root, &k, &id)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `make_folder` makes a workspace's folder and its parents, leaves an existing one, refuses an exact key, and
+    /// never goes through a symbolic link or a file below the root.
+    #[tokio::test]
+    async fn make_folder_makes_the_folder_and_never_follows_a_link() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name); no security
+        // decision reads it.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-mkfolder-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.join("root"));
+        let ws = Prefix::folder("o/a/w/b/")?;
+        store.make_folder(&ws).await?;
+        assert!(dir.join("root/o/a/w/b").is_dir(), "made, the root too");
+        store.make_folder(&ws).await?;
+        assert!(
+            dir.join("root/o/a/w/b").is_dir(),
+            "an existing folder stays"
+        );
+        assert!(matches!(
+            store.make_folder(&Prefix::key("o/a/w/c")?).await,
+            Err(StorageError::WrongShape { .. })
+        ));
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).map_err(io("outside"))?;
+        std::os::unix::fs::symlink(&outside, dir.join("root/o/a/w/link")).map_err(io("link"))?;
+        assert!(matches!(
+            store.make_folder(&Prefix::folder("o/a/w/link/x/")?).await,
+            Err(StorageError::Io { .. })
+        ));
+        assert!(!outside.join("x").exists(), "nothing made through the link");
+        std::fs::write(dir.join("root/o/a/w/file"), b"").map_err(io("file"))?;
+        assert!(matches!(
+            store.make_folder(&Prefix::folder("o/a/w/file/")?).await,
+            Err(StorageError::Io { .. })
+        ));
+        std::fs::remove_dir_all(&dir).map_err(io("cleanup"))?;
+        Ok(())
+    }
+
+    /// A failure after the name is made leaves the write unknown, not refused.
+    #[test]
+    fn a_failure_after_the_link_is_unknown() {
+        let got = settled("t/k", Err(Errno::IO));
+        assert!(
+            matches!(&got, Err(e @ StorageError::WriteUnknown { .. }) if e.write_is_unknown()),
+            "{got:?}"
+        );
+        assert!(settled("t/k", Ok(())).is_ok());
+    }
+
+    /// The sample install's data write: one create-only file under a catalog table's `data/`, nothing else, and
+    /// never through a symbolic link below the root.
+    #[tokio::test]
+    async fn put_new_data_writes_only_a_tables_data_file_once() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name); no security
+        // decision reads it.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-data-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let key = Prefix::key("o/a/w/b/c/c1/t/t1/data/part-0.parquet")?;
+        store.put_new_data(&key, b"PAR1".to_vec()).await?;
+        assert_eq!(store.read(&key, 16).await?, b"PAR1");
+        assert!(matches!(
+            store.put_new_data(&key, b"x".to_vec()).await,
+            Err(StorageError::AlreadyExists { .. })
+        ));
+        assert_eq!(store.read(&key, 16).await?, b"PAR1");
+        for refused in [
+            "o/a/w/b/c/c1/t/t1/metadata/v1.json",
+            "o/a/w/b/c/c1/t/t1/data/x/y.parquet",
+            "o/a/w/b/c/c1/t/t1/data/.tmp",
+            "o/a/w/b/users/p/t/t1/data/a.parquet",
+            "o/a/w/b/v/v1/.staging/h",
+            "x/a/w/b/c/c1/t/t1/data/a.parquet",
+        ] {
+            let k = Prefix::key(refused)?;
+            assert!(
+                matches!(
+                    store.put_new_data(&k, Vec::new()).await,
+                    Err(StorageError::WrongShape { .. })
+                ),
+                "{refused}"
+            );
+        }
+        let folder = Prefix::folder("o/a/w/b/c/c1/t/t1/data/")?;
+        assert!(store.put_new_data(&folder, Vec::new()).await.is_err());
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(&outside).map_err(io("outside"))?;
+        std::os::unix::fs::symlink(&outside, dir.join("o/a/w/link")).map_err(io("link"))?;
+        let through = Prefix::key("o/a/w/link/c/c1/t/t1/data/a.parquet")?;
+        assert!(store.put_new_data(&through, b"x".to_vec()).await.is_err());
+        assert!(
+            std::fs::read_dir(&outside)
+                .map_err(io("outside"))?
+                .next()
+                .is_none()
+        );
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn temp_names_differ_and_carry_the_prefix() {
+        let (a, b) = (temp_name(), temp_name());
+        assert_ne!(a, b);
+        assert!(a.starts_with(TEMP_PREFIX));
+    }
+}

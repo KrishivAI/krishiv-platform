@@ -1,0 +1,561 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! [`ConnectEngine`] against a real `krishiv server`: mutual TLS, act-as, and the engine's own answers. Ignored by
+//! default (CI has no engine binary); run it with the `openssl` command on the path and
+//! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run --run-ignored only -E 'binary(real_engine)'`.
+
+use std::error::Error;
+use std::net::{SocketAddr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+use krishiv_platform_computes::statement_api::{
+    CONSOLE_PAGE, CancelAnswer, ConnectEngine, EngineFailure, PageRead, Progress, READ_ONLY,
+    STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target,
+};
+use krishiv_platform_engine_client::TlsMaterial;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// The server and its directory; both end with the test.
+struct Server {
+    child: Child,
+    dir: PathBuf,
+    address: SocketAddr,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn openssl(dir: &Path, args: &[&str]) -> TestResult {
+    let out = Command::new("openssl")
+        .current_dir(dir)
+        .args(args)
+        .output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).into_owned().into())
+    }
+}
+
+/// `<name>.pem` and `<name>.key`, signed by `ca`.
+fn leaf(dir: &Path, name: &str, san: &str) -> TestResult {
+    let (key, csr, pem, ext) = (
+        format!("{name}.key"),
+        format!("{name}.csr"),
+        format!("{name}.pem"),
+        format!("{name}.ext"),
+    );
+    let subject = format!("/CN={name}");
+    std::fs::write(
+        dir.join(&ext),
+        format!("subjectAltName={san}\nextendedKeyUsage=serverAuth,clientAuth\n"),
+    )?;
+    openssl(
+        dir,
+        &[
+            "req",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-keyout",
+            &key,
+            "-out",
+            &csr,
+            "-subj",
+            &subject,
+        ],
+    )?;
+    openssl(
+        dir,
+        &[
+            "x509",
+            "-req",
+            "-in",
+            &csr,
+            "-CA",
+            "ca.pem",
+            "-CAkey",
+            "ca.key",
+            "-CAcreateserial",
+            "-days",
+            "1",
+            "-extfile",
+            &ext,
+            "-out",
+            &pem,
+        ],
+    )
+}
+
+/// The workspace's managed folder of `dir`, the server's only allowed local root (as `catalog_settings` sets it).
+fn lake(dir: &Path) -> PathBuf {
+    dir.join("lake")
+}
+
+/// A server whose only caller is the certificate `spiffe://test/platform`, which may act for the statements' group.
+async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
+    let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
+    let dir = std::env::temp_dir().join(format!("krishiv-real-engine-{}", Uuid::now_v7()));
+    std::fs::create_dir(&dir)?;
+    std::fs::create_dir(lake(&dir))?;
+    openssl(
+        &dir,
+        &[
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:P-256",
+            "-nodes",
+            "-keyout",
+            "ca.key",
+            "-out",
+            "ca.pem",
+            "-subj",
+            "/CN=test ca",
+            "-days",
+            "1",
+        ],
+    )?;
+    leaf(&dir, "member", "DNS:member.test")?;
+    leaf(&dir, "platform", "URI:spiffe://test/platform")?;
+    let free = || TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
+    let (connect, admin) = (free()?, free()?);
+    let principal = "krishiv.auth.principals.spiffe://test/platform";
+    let group = STATEMENT_GROUPS[0];
+    let path = |f: &str| dir.join(f).display().to_string();
+    let log = std::fs::File::create(dir.join("log"))?;
+    let mut command = Command::new(binary);
+    command
+        .arg("server")
+        .args(["--host", "127.0.0.1"])
+        .args(["--port", &admin.port().to_string()])
+        .args(["--connect-port", &connect.port().to_string()]);
+    for conf in [
+        format!("krishiv.server.tls.certFile={}", path("member.pem")),
+        format!("krishiv.server.tls.keyFile={}", path("member.key")),
+        "krishiv.auth.clientCertificates=required".to_owned(),
+        format!("krishiv.auth.clientCa=file:{}", path("ca.pem")),
+        "krishiv.auth.roles.operator=spiffe://test/platform".to_owned(),
+        format!("{principal}.privileges=impersonate"),
+        format!("{principal}.impersonates=group:{group}"),
+        format!("krishiv.auth.impersonation.roles.operator={group}"),
+        format!("krishiv.io.local.allowedRoots={}", lake(&dir).display()),
+        // As `catalog_settings` sets it.
+        "spark.sql.variable.substitute=false".to_owned(),
+    ] {
+        command.args(["--conf", &conf]);
+    }
+    let child = command
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    let mut server = Server {
+        child,
+        dir,
+        address: connect,
+    };
+    let read = |f: &str| std::fs::read_to_string(server.dir.join(f));
+    let tls = TlsMaterial {
+        ca_pem: read("ca.pem")?,
+        cert_pem: read("platform.pem")?,
+        key_pem: read("platform.key")?.into(),
+        domain: "member.test".to_owned(),
+    };
+    for _ in 0..300 {
+        if std::net::TcpStream::connect(connect).is_ok() {
+            let engine =
+                ConnectEngine::new(Arc::new(move |_| Ok(tls.clone())), Duration::from_secs(1));
+            return Ok((server, engine));
+        }
+        if server.child.try_wait()?.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let log = std::fs::read_to_string(server.dir.join("log"))?;
+    Err(format!("the server did not listen: {log}").into())
+}
+
+fn submission(server: &Server, text: &str) -> Submission {
+    Submission {
+        target: Target {
+            member_id: Uuid::now_v7(),
+            address: server.address.to_string(),
+            principal: Uuid::now_v7(),
+            session_id: Uuid::now_v7(),
+            operation_id: Uuid::now_v7(),
+            engine_handle: None,
+        },
+        text: text.to_owned(),
+        catalog: None,
+        schema: None,
+    }
+}
+
+const ACCEPTED: Submitted = Submitted::Accepted {
+    engine_handle: None,
+};
+const LONG: Duration = Duration::from_secs(20);
+
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn statements_run_as_their_owner_over_mutual_tls() -> TestResult {
+    let (server, engine) = start().await?;
+
+    // A statement runs, a repeat attaches, another text under its id is refused, and the session is its owner's alone.
+    let s = submission(&server, "SELECT current_user()");
+    assert_eq!(engine.submit(&s).await?, ACCEPTED);
+    let end = engine.progress(&s.target, LONG).await?;
+    assert!(matches!(end, Progress::Succeeded { .. }), "{end:?}");
+    assert_eq!(engine.submit(&s).await?, ACCEPTED, "the same plan attaches");
+    let changed = Submission {
+        text: "SELECT 2".to_owned(),
+        ..s.clone()
+    };
+    assert_eq!(engine.submit(&changed).await?, Submitted::Known);
+    let other = Target {
+        principal: Uuid::now_v7(),
+        ..s.target.clone()
+    };
+    let seen = engine.progress(&other, Duration::ZERO).await;
+    assert!(
+        !matches!(seen, Ok(Progress::Succeeded { .. } | Progress::Running)),
+        "another principal sees the owner's operation: {seen:?}"
+    );
+
+    // An error's position is in UTF-8 bytes: `é` is one character, two bytes.
+    let s = submission(&server, "SELECT 'é', 1/0");
+    let failure = match engine.submit(&s).await? {
+        Submitted::Refused(f) => f,
+        _ => match engine.progress(&s.target, LONG).await? {
+            Progress::Failed(f) => f,
+            p => return Err(format!("expected a failure, got {p:?}").into()),
+        },
+    };
+    assert_eq!(failure.class, "DIVIDE_BY_ZERO");
+    assert_eq!((failure.start, failure.stop), (Some(13), Some(15)));
+
+    // A running statement is cancelled. The join runs for seconds, so the cancel comes before its end; a server
+    // that answered a submit only after the run would end it first.
+    let s = submission(
+        &server,
+        "SELECT count(*) FROM range(0, 4000000) a JOIN range(0, 4000000) b ON a.id + b.id = -1",
+    );
+    assert_eq!(engine.submit(&s).await?, ACCEPTED);
+    let cancelled = engine.cancel(&s.target).await?;
+    assert_eq!(cancelled, CancelAnswer::Cancelled);
+    let end = engine.progress(&s.target, LONG).await?;
+    assert_eq!(end, Progress::Cancelled);
+    Ok(())
+}
+
+/// How a statement ended, with its first page's rows.
+#[derive(Debug)]
+enum Outcome {
+    Rows(Vec<Vec<serde_json::Value>>),
+    Failed(EngineFailure),
+}
+
+impl Outcome {
+    fn class(&self) -> &str {
+        match self {
+            Self::Rows(_) => "",
+            Self::Failed(f) => &f.class,
+        }
+    }
+}
+
+/// Runs `s` to its end and reads its first page.
+async fn run(engine: &ConnectEngine, s: &Submission) -> Result<Outcome, Box<dyn Error>> {
+    match engine.submit(s).await? {
+        Submitted::Refused(f) => return Ok(Outcome::Failed(f)),
+        Submitted::Accepted { .. } => {}
+        other => return Err(format!("{}: {other:?}", s.text).into()),
+    }
+    match engine.progress(&s.target, LONG).await? {
+        Progress::Succeeded { .. } => {}
+        Progress::Failed(f) => return Ok(Outcome::Failed(f)),
+        other => return Err(format!("{}: {other:?}", s.text).into()),
+    }
+    match engine.page(&s.target, None, None, CONSOLE_PAGE).await? {
+        PageRead::Page(page) => Ok(Outcome::Rows(page.rows)),
+        other => Err(format!("{}: {other:?}", s.text).into()),
+    }
+}
+
+/// Writes one row, `marker`, as `format` files in `folder`, with the engine's own command line (no server).
+fn write_files(folder: &Path, format: &str, marker: &str) -> TestResult {
+    let out = Command::new(std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?)
+        .args(["sql", "-e"])
+        .arg(format!(
+            "INSERT OVERWRITE DIRECTORY '{}' USING {format} SELECT '{marker}' AS s",
+            folder.display()
+        ))
+        .output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).into_owned().into())
+    }
+}
+
+/// a person who may run on the compute reads no file of the workspace's folder by its path: not a table's they
+/// hold no grant on, not another person's, not a volume's, by any route of the SQL text.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn no_statement_reads_the_workspace_s_files_by_path() -> TestResult {
+    const MARKER: &str = "another-persons-row";
+    let (server, engine) = start().await?;
+    let lake = lake(&server.dir);
+    let formats = ["parquet", "csv", "json", "text"];
+    let mut texts = Vec::new();
+    for place in ["default/t/0193/data", "users/0193/notes", "default/v/0193"] {
+        for format in formats {
+            let folder = lake.join(place).join(format);
+            std::fs::create_dir_all(&folder)?;
+            write_files(&folder, format, MARKER)?;
+            texts.push(format!("SELECT * FROM {format}.`{}`", folder.display()));
+        }
+        let folder = lake.join(place).join("parquet");
+        let path = folder.display();
+        texts.extend([
+            format!("SELECT * FROM parquet.`{path}/*.parquet`"),
+            format!("SELECT * FROM parquet.`file://{path}`"),
+            format!("SELECT * FROM orc.`{path}`"),
+            format!("SELECT * FROM delta.`{path}`"),
+            format!("SELECT * FROM iceberg.`{path}`"),
+            format!("SELECT * FROM avro.`{path}`"),
+            format!("SELECT * FROM binaryFile.`{path}`"),
+            format!("SELECT * FROM read_files('{path}')"),
+            format!("SELECT * FROM read_parquet('{path}')"),
+            format!("WITH f AS (SELECT * FROM parquet.`{path}`) SELECT * FROM f"),
+            format!("SELECT (SELECT max(s) FROM parquet.`{path}`)"),
+            format!("SELECT 1 WHERE EXISTS (SELECT * FROM parquet.`{path}`)"),
+            format!("TABLE parquet.`{path}`"),
+            format!("EXECUTE IMMEDIATE 'SELECT * FROM parquet.`{path}`'"),
+            format!("BEGIN SELECT * FROM parquet.`{path}`; END"),
+            format!("EXPLAIN SELECT * FROM parquet.`{path}`"),
+            format!("EXPLAIN ANALYZE SELECT * FROM parquet.`{path}`"),
+            format!("DESCRIBE QUERY SELECT * FROM parquet.`{path}`"),
+            format!("DESCRIBE TABLE parquet.`{path}`"),
+            format!("SHOW COLUMNS IN parquet.`{path}`"),
+            format!("SHOW CREATE TABLE parquet.`{path}`"),
+            format!("SHOW PARTITIONS parquet.`{path}`"),
+            format!("ANALYZE TABLE parquet.`{path}` COMPUTE STATISTICS"),
+            format!("CACHE TABLE c AS SELECT * FROM parquet.`{path}`"),
+            format!("CREATE TEMPORARY VIEW v USING parquet OPTIONS (path '{path}')"),
+            format!("CREATE TEMPORARY VIEW v AS SELECT * FROM parquet.`{path}`"),
+            format!("CREATE TABLE c USING parquet LOCATION '{path}'"),
+            format!("CREATE TABLE c USING parquet OPTIONS (path '{path}')"),
+            format!("CREATE TABLE c USING parquet AS SELECT * FROM parquet.`{path}`"),
+            format!("INSERT OVERWRITE DIRECTORY '{path}/out' USING parquet SELECT 1 AS x"),
+            format!("LOAD DATA INPATH '{path}' INTO TABLE c"),
+            format!("REFRESH '{path}'"),
+            format!("ADD FILE '{path}'"),
+        ]);
+    }
+    let mut passed = Vec::new();
+    for text in &texts {
+        let outcome = run(&engine, &submission(&server, text)).await?;
+        eprintln!("{:<34} {text}", outcome.class());
+        // `EXPLAIN` answers with its failure as a row, the same for any path.
+        let explained = matches!(&outcome, Outcome::Rows(rows) if text.starts_with("EXPLAIN SELECT")
+            && rows.len() == 1 && format!("{rows:?}").contains("Error occurred during query planning"));
+        if matches!(outcome, Outcome::Rows(_)) && !explained {
+            passed.push(format!("{text}: {outcome:?}"));
+        }
+    }
+    assert!(passed.is_empty(), "ran: {passed:#?}");
+    // The refusal is the platform's: a class a program reads and a sentence that says why, with no path in it.
+    for format in formats {
+        let folder = lake.join("default/t/0193/data").join(format);
+        let text = format!("SELECT * FROM {format}.`{}`", folder.display());
+        let Outcome::Failed(f) = run(&engine, &submission(&server, &text)).await? else {
+            return Err(format!("{text} ran").into());
+        };
+        assert_eq!(f.class, READ_ONLY, "{text}: {f:?} {}", f.message);
+        assert!(f.message.contains("file path"), "{}", f.message);
+        assert!(!f.message.contains("lake"), "{}", f.message);
+    }
+    // Whether a path exists is not told apart either.
+    let gone = submission(
+        &server,
+        &format!("SELECT * FROM parquet.`{}/gone`", lake.display()),
+    );
+    assert_eq!(run(&engine, &gone).await?.class(), READ_ONLY);
+    let mut explained = Vec::new();
+    for path in [lake.join("default/t/0193/data/parquet"), lake.join("gone")] {
+        let text = format!("EXPLAIN SELECT * FROM parquet.`{}`", path.display());
+        explained.push(format!(
+            "{:?}",
+            run(&engine, &submission(&server, &text)).await?
+        ));
+    }
+    assert_eq!(explained[0], explained[1]);
+    Ok(())
+}
+
+/// Where the workspace's files are is not told: `SET` is refused, and no system table prints the setting.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn no_statement_prints_the_allowed_roots() -> TestResult {
+    let (server, engine) = start().await?;
+    let lake = lake(&server.dir).display().to_string();
+    for text in [
+        "SET",
+        "SET -v",
+        "SET krishiv.io.local.allowedRoots",
+        "SELECT * FROM system.catalogs",
+        "SELECT * FROM system.capabilities",
+        "SHOW CATALOGS",
+        "DESCRIBE NAMESPACE EXTENDED default",
+        "SELECT '${krishiv.io.local.allowedRoots}'",
+        "SELECT '${spark:krishiv.io.local.allowedRoots}'",
+    ] {
+        let seen = match run(&engine, &submission(&server, text)).await? {
+            Outcome::Rows(rows) => format!("{rows:?}"),
+            Outcome::Failed(f) => format!("{f:?} {}", f.message),
+        };
+        eprintln!("{text}: {seen:.300}");
+        assert!(!seen.contains(&lake), "{text} prints the folder: {seen}");
+    }
+    Ok(())
+}
+
+/// The grants of a workspace are the platform's, not the engine's: no statement changes or lists them.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn no_statement_changes_a_grant() -> TestResult {
+    let (server, engine) = start().await?;
+    for (text, class) in [
+        ("GRANT SELECT ON SCHEMA default TO user:asha", READ_ONLY),
+        ("REVOKE SELECT ON SCHEMA default FROM user:asha", READ_ONLY),
+    ] {
+        let outcome = run(&engine, &submission(&server, text)).await?;
+        assert_eq!(outcome.class(), class, "{text}: {outcome:?}");
+    }
+    let shown = run(
+        &engine,
+        &submission(&server, "SHOW GRANTS ON SCHEMA default"),
+    )
+    .await?;
+    eprintln!("SHOW GRANTS: {shown:?}");
+    assert!(
+        !matches!(&shown, Outcome::Rows(rows) if !rows.is_empty()),
+        "{shown:?}"
+    );
+    Ok(())
+}
+
+/// On one compute, a person finds nothing of another's statements in any system table, and still finds
+/// their own.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn the_system_tables_show_a_person_their_own_rows_only() -> TestResult {
+    let (server, engine) = start().await?;
+    let first = submission(&server, "SELECT 'first-persons-text' AS s");
+    assert!(matches!(run(&engine, &first).await?, Outcome::Rows(_)));
+    let failed = Submission {
+        target: Target {
+            session_id: Uuid::now_v7(),
+            operation_id: Uuid::now_v7(),
+            ..first.target.clone()
+        },
+        text: "SELECT 'first-persons-text', 1/0".to_owned(),
+        ..first.clone()
+    };
+    assert!(matches!(run(&engine, &failed).await?, Outcome::Failed(_)));
+    // Still running while the second person looks.
+    let running = Submission {
+        target: Target {
+            session_id: Uuid::now_v7(),
+            operation_id: Uuid::now_v7(),
+            ..first.target.clone()
+        },
+        text: "SELECT count(*), 'first-persons-text' FROM range(0, 4000000) a \
+               JOIN range(0, 4000000) b ON a.id + b.id = -1"
+            .to_owned(),
+        ..first.clone()
+    };
+    assert_eq!(engine.submit(&running).await?, ACCEPTED);
+
+    let second = Uuid::now_v7();
+    let secrets = [
+        "first-persons-text".to_owned(),
+        first.target.principal.to_string(),
+        first.target.session_id.to_string(),
+        running.target.session_id.to_string(),
+        // The query ids, last.
+        first.target.operation_id.to_string(),
+        running.target.operation_id.to_string(),
+    ];
+    let ask = |principal: Uuid, text: String| {
+        let mut s = submission(&server, &text);
+        s.target.principal = principal;
+        s
+    };
+    let mut leaks = Vec::new();
+    for table in [
+        "capabilities",
+        "caches",
+        "catalogs",
+        "memory",
+        "metrics",
+        "operators",
+        "partition_advice",
+        "queries",
+        "resource_groups",
+        "sessions",
+    ] {
+        let outcome = run(
+            &engine,
+            &ask(second, format!("SELECT * FROM system.{table}")),
+        )
+        .await?;
+        let seen = match &outcome {
+            Outcome::Rows(rows) => format!("{rows:?}"),
+            Outcome::Failed(f) => format!("{} {}", f.class, f.message),
+        };
+        // The engine names the memory pool of each running query after its id, for everyone: an id is no right (the
+        // owner is checked on every call), and the text, the person and the session stay out of it.
+        let named = match table {
+            "memory" => &secrets[..4],
+            _ => &secrets[..],
+        };
+        if named.iter().any(|s| seen.contains(s.as_str())) {
+            leaks.push(format!("system.{table}: {seen}"));
+        }
+    }
+    assert!(leaks.is_empty(), "{leaks:#?}");
+    // The check can fail: the first person finds their own statement.
+    let own = ask(
+        first.target.principal,
+        "SELECT query_text FROM system.queries WHERE query_text LIKE '%first-persons-text%'"
+            .to_owned(),
+    );
+    let Outcome::Rows(rows) = run(&engine, &own).await? else {
+        return Err("a person's own rows were refused".into());
+    };
+    assert!(rows.len() >= 2, "{rows:?}");
+    assert_eq!(
+        engine.cancel(&running.target).await?,
+        CancelAnswer::Cancelled
+    );
+    Ok(())
+}

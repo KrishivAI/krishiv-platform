@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_floor SET removing_through = $1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "cb107dc132f79aaf5bfca0c7a9063449be6e5a64b6eb0c4bafe40e5af065980c"
+}

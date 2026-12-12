@@ -1,0 +1,40 @@
+{
+  "$comment": "U5: JavaScript in gzip bytes a route loads before it is usable; the frame is every page's share. A route's class names its row of U5's table. A breach fails scripts/check-budgets.js unless the PR says why (U6).",
+  "frameJs": 92160,
+  "stylesheet": 40960,
+  "classes": {
+    "home-or-list": 40960,
+    "query-and-profile": 51200,
+    "editor": 174080
+  },
+  "$routesComment": "Keys are SvelteKit route ids, groups included.",
+  "routes": {
+    "/": "home-or-list",
+    "/(public)/login": "home-or-list",
+    "/(app)/w/[ws]": "home-or-list",
+    "/(public)/setup/[code]": "home-or-list",
+    "/(public)/invite/[code]": "home-or-list",
+    "/(public)/enrol": "home-or-list",
+    "/(app)/device": "home-or-list",
+    "/(app)/org": "home-or-list",
+    "/(app)/org/people": "home-or-list",
+    "/(app)/org/people/[person]": "home-or-list",
+    "/(app)/org/teams": "home-or-list",
+    "/(app)/org/teams/[team]": "home-or-list",
+    "/(app)/org/service-principals": "home-or-list",
+    "/(app)/org/service-principals/[service_principal]": "home-or-list",
+    "/(app)/org/sign-in": "home-or-list",
+    "/(app)/me": "home-or-list",
+    "/(app)/me/tokens": "home-or-list",
+    "/(app)/w/[ws]/access": "home-or-list",
+    "/(app)/w/[ws]/settings": "home-or-list",
+    "/(app)/w/[ws]/computes": "home-or-list",
+    "/(app)/w/[ws]/computes/new": "home-or-list",
+    "/(app)/w/[ws]/computes/[compute]": "home-or-list",
+    "/(app)/w/[ws]/computes/[compute]/edit": "home-or-list",
+    "/(app)/w/[ws]/sql/[...file]": "editor",
+    "/(app)/w/[ws]/queries": "home-or-list",
+    "/(app)/w/[ws]/queries/[id]": "query-and-profile",
+    "/(app)/w/[ws]/onboarding": "home-or-list"
+  }
+}

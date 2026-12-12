@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT org_id AS \"org_id!\", workspace_id FROM (\n               (SELECT org_id, workspace_id, minute FROM audit_denial_counts\n                WHERE minute <= (SELECT clock_timestamp() - interval '3 minutes')\n                ORDER BY minute LIMIT 1)\n               UNION ALL\n               (SELECT org_id, NULL::uuid, minute FROM org_audit_denial_counts\n                WHERE minute <= (SELECT clock_timestamp() - interval '3 minutes')\n                ORDER BY minute LIMIT 1)\n           ) due ORDER BY minute LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "workspace_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "ab2de29c7137c120f40a70bf3ec6061df1232abaeb3b9777962bdc7f057707e3"
+}

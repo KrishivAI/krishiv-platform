@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Removing what one sample install made (AO1-5: "removing it removes only what it made"): its tables by id, then
+//! its schema and its catalog by id, each only while nothing else is in it. A table a person made in `tpch` later
+//! keeps the schema and the catalog; an object a person made later under one of the sample's names, after
+//! dropping the sample's, has another id and is never touched. Everything goes to the trash as a drop does, with
+//! `purge_after` fixed now.
+//!
+//! The schema and the catalog are each locked `FOR UPDATE` before they are checked for content, as
+//! `store::drop_schema` does: a create in them holds their row `FOR SHARE` while it inserts, so the check runs after
+//! that create committed and counts it (a single `UPDATE … WHERE NOT EXISTS` would keep its older snapshot).
+//!
+//! A table still `staged` (an install stopped between its stage and its first commit, or by a stopped `platformd`)
+//! goes to the trash as it is: its files are only under its own folder, and the purge at `purge_after`, or
+//! housekeeping's removal of an expired stage if that comes first, deletes the row and then the folder.
+
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::samples::install::Installed;
+
+/// What a removal dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Removed {
+    /// Tables dropped (those already gone are not counted).
+    pub tables: u64,
+    /// Whether the schema was dropped.
+    pub schema: bool,
+    /// Whether the catalog was dropped.
+    pub catalog: bool,
+}
+
+/// Drops `made` in the caller's transaction, `trash_micros` the trash period.
+///
+/// # Errors
+/// The store failed.
+pub async fn remove(
+    conn: &mut PgConnection,
+    made: &Installed,
+    trash_micros: i64,
+) -> Result<Removed, sqlx::Error> {
+    let tables = sqlx::query(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+         updated_at = now(), version = version + 1 WHERE id = ANY($1) AND deleted_at IS NULL",
+    )
+    .bind(&made.table_ids)
+    .bind(trash_micros)
+    .execute(&mut *conn)
+    .await?
+    .rows_affected();
+    let schema = drop_if_empty(
+        conn,
+        "SELECT id FROM schemas WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        "SELECT EXISTS (SELECT 1 FROM objects WHERE schema_id = $1 AND deleted_at IS NULL)",
+        "UPDATE schemas SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+         updated_at = now(), version = version + 1 WHERE id = $1",
+        made.schema_id,
+        trash_micros,
+    )
+    .await?;
+    let catalog = drop_if_empty(
+        conn,
+        "SELECT id FROM catalogs WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        "SELECT EXISTS (SELECT 1 FROM schemas WHERE catalog_id = $1 AND deleted_at IS NULL)",
+        "UPDATE catalogs SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+         updated_at = now(), version = version + 1 WHERE id = $1",
+        made.catalog_id,
+        trash_micros,
+    )
+    .await?;
+    Ok(Removed {
+        tables,
+        schema,
+        catalog,
+    })
+}
+
+/// Locks the live row `id` (`lock`), then drops it (`drop`) unless `occupied` finds something live in it; `true`
+/// when it was dropped.
+async fn drop_if_empty(
+    conn: &mut PgConnection,
+    lock: &'static str,
+    occupied: &'static str,
+    drop: &'static str,
+    id: Uuid,
+    trash_micros: i64,
+) -> Result<bool, sqlx::Error> {
+    let live: Option<Uuid> = sqlx::query_scalar(lock)
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if live.is_none() {
+        return Ok(false);
+    }
+    let occupied: bool = sqlx::query_scalar(occupied)
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+    if occupied {
+        return Ok(false);
+    }
+    sqlx::query(drop)
+        .bind(id)
+        .bind(trash_micros)
+        .execute(&mut *conn)
+        .await?;
+    Ok(true)
+}

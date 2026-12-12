@@ -1,0 +1,1065 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The catalog rows behind the Iceberg REST surface: the warehouse's workspace and catalog, namespaces (schemas)
+//! and the Iceberg tables in them. Each function runs in the caller's transaction: an organization's root for
+//! [`resolve_workspace`], the workspace's for the rest, so the store's wall (row security) scopes every
+//! statement.
+//!
+//! Visibility is the caller's: lists take it as a filter and a page counts after it; a lookup answers the row and
+//! the caller answers a hidden one as absent. Rows whose name starts `__` are hidden here, whoever asks.
+//!
+//! **Writes lock the live rows they hang under** ([`lock_live_catalog`], [`lock_live_schema`]: `FOR SHARE`, the
+//! row re-tested after a running drop commits), since the caller's row was read earlier in a `READ COMMITTED`
+//! transaction and a soft-deleted parent still satisfies the foreign key. A drop's own `UPDATE` waits for those
+//! locks and then sees what was written under them. CT-T4's create and register take the same lock.
+//!
+//! A refusal that comes from a unique violation (`NamespaceExists`, `TableExists`) leaves the transaction aborted:
+//! a route that writes an audit row for it needs a new transaction or a savepoint around the statement.
+//!
+//! Client text that reaches a `text` or `jsonb` value is checked for U+0000 first (Postgres refuses it there; a
+//! `400`, never a store failure).
+
+use std::collections::BTreeMap;
+
+use sqlx::{PgConnection, Row};
+use uuid::Uuid;
+
+use crate::iceberg::address::{CatalogRef, PageToken};
+use crate::iceberg::error::IcebergError;
+use crate::iceberg::wire::UpdateNamespacePropertiesResponse;
+use crate::names::{Name, NameLevel};
+
+/// The namespace property kept in `schemas.comment`, not in `properties` (Spark's `COMMENT ON NAMESPACE`).
+pub const COMMENT_PROPERTY: &str = "comment";
+
+/// Candidates a list reads per statement, whatever the page size (`api.md` item 3's lists by visibility).
+pub const LIST_ROUND: i64 = 250;
+/// Statements a list reads at most per page. A page not full by then ends short: with a token after its last
+/// returned row, or, when it returned none, without a token and with [`Page::truncated`] set (the Iceberg form of
+/// `api.md` item 3's bound).
+pub const LIST_ROUNDS: usize = 4;
+
+/// SQLSTATE of a unique violation.
+const UNIQUE_VIOLATION: &str = "23505";
+
+/// A workspace named in a warehouse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceLookup {
+    /// A live workspace of the name.
+    Live {
+        /// Its id.
+        id: Uuid,
+    },
+    /// The name was this workspace's until a rename less than 90 days ago. Only a caller who can see the
+    /// workspace gets [`IcebergError::WarehouseRenamed`]; anyone else gets the plain `404`.
+    Renamed {
+        /// The workspace's id.
+        id: Uuid,
+        /// Its name now.
+        name: String,
+    },
+    /// No workspace has or had the name.
+    Absent,
+}
+
+/// Finds the workspace of a warehouse, in a transaction of the organization's root.
+///
+/// # Errors
+/// The store failed.
+pub async fn resolve_workspace(
+    conn: &mut PgConnection,
+    workspace: &str,
+) -> Result<WorkspaceLookup, sqlx::Error> {
+    let Some(name) = Name::lookup(workspace) else {
+        return Ok(WorkspaceLookup::Absent);
+    };
+    let live: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workspaces WHERE name_key = $1 AND deleted_at IS NULL AND state = 'active'",
+    )
+    .bind(&name.key)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(id) = live {
+        return Ok(WorkspaceLookup::Live { id });
+    }
+    let renamed: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT w.id, w.name FROM workspace_old_names o \
+         JOIN workspaces w ON w.org_id = o.org_id AND w.id = o.renamed_workspace_id \
+         WHERE o.name_key = $1 AND o.until > now() AND w.deleted_at IS NULL AND w.state = 'active'",
+    )
+    .bind(&name.key)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(renamed.map_or(WorkspaceLookup::Absent, |(id, name)| {
+        WorkspaceLookup::Renamed { id, name }
+    }))
+}
+
+/// Whether the transaction's workspace is live: not deleted and `active` (the warehouse's rule of
+/// [`resolve_workspace`], for a call that names the workspace by id).
+///
+/// # Errors
+/// The store failed.
+pub async fn workspace_live(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = $1 AND deleted_at IS NULL AND state = 'active')",
+    )
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// A live catalog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogRow {
+    /// Its id: the warehouse's `prefix`.
+    pub id: Uuid,
+    /// Its name.
+    pub name: String,
+    /// `managed`, `external`, `foreign`, `system` or `shared_in`.
+    pub kind: String,
+    /// `workspace`, `users`, `admin`, `system` for the defaults.
+    pub role: Option<String>,
+    /// Its owner.
+    pub owner_id: Uuid,
+}
+
+impl CatalogRow {
+    /// The `system` catalog takes no write. When `foreign` and `shared_in` catalogs are made, a namespace create
+    /// in them must not write a `schemas` row either: this check widens then.
+    #[must_use]
+    pub fn read_only(&self) -> bool {
+        self.kind == "system"
+    }
+}
+
+macro_rules! catalog_columns {
+    () => {
+        "id, name, kind, role, owner_id"
+    };
+}
+
+fn catalog_row(row: &sqlx::postgres::PgRow) -> Result<CatalogRow, sqlx::Error> {
+    Ok(CatalogRow {
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        kind: row.try_get("kind")?,
+        role: row.try_get("role")?,
+        owner_id: row.try_get("owner_id")?,
+    })
+}
+
+/// Finds a live catalog of the transaction's workspace by name or alias (`me` the `users` catalog).
+///
+/// # Errors
+/// The store failed.
+pub async fn resolve_catalog(
+    conn: &mut PgConnection,
+    catalog: &CatalogRef,
+) -> Result<Option<CatalogRow>, sqlx::Error> {
+    let row = match catalog {
+        CatalogRef::Workspace | CatalogRef::Me => {
+            let role = if *catalog == CatalogRef::Workspace {
+                "workspace"
+            } else {
+                "users"
+            };
+            sqlx::query(concat!(
+                "SELECT ",
+                catalog_columns!(),
+                " FROM catalogs WHERE role = $1 AND deleted_at IS NULL"
+            ))
+            .bind(role)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+        CatalogRef::Named(name) => {
+            let Some(name) = Name::lookup(name) else {
+                return Ok(None);
+            };
+            sqlx::query(concat!(
+                "SELECT ",
+                catalog_columns!(),
+                " FROM catalogs WHERE name_key = $1 AND deleted_at IS NULL"
+            ))
+            .bind(&name.key)
+            .fetch_optional(&mut *conn)
+            .await?
+        }
+    };
+    row.as_ref().map(catalog_row).transpose()
+}
+
+/// Finds a live catalog of the transaction's workspace by id (the `prefix` of every call after `getConfig`).
+///
+/// # Errors
+/// The store failed.
+pub async fn catalog_by_id(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<CatalogRow>, sqlx::Error> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        catalog_columns!(),
+        " FROM catalogs WHERE id = $1 AND deleted_at IS NULL"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.as_ref().map(catalog_row).transpose()
+}
+
+/// Creates a managed catalog of the writer's workspace, owned by the writer, with no role and no storage location
+/// of its own (its tables go under the workspace's managed root). The sample install's catalog (AO1-5); the
+/// person's `POST /catalogs` is CT-T6. A live catalog of the same name key is [`IcebergError::CatalogExists`].
+///
+/// # Errors
+///
+/// A name `Name::new` refuses, the name taken, or the database.
+pub async fn create_managed_catalog(
+    conn: &mut PgConnection,
+    writer: Writer,
+    name: &str,
+) -> Result<CatalogRow, IcebergError> {
+    let name = Name::new(NameLevel::Catalog, name)?;
+    let created = sqlx::query(concat!(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), $3, $4, 'managed', $5, $5) RETURNING ",
+        catalog_columns!()
+    ))
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(&name.name)
+    .bind(&name.key)
+    .bind(writer.principal)
+    .fetch_one(&mut *conn)
+    .await;
+    match created {
+        Ok(row) => Ok(catalog_row(&row)?),
+        Err(e) if is_unique_violation(&e) => Err(IcebergError::CatalogExists(name.name)),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// A live schema: an Iceberg namespace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaRow {
+    /// Its id.
+    pub id: Uuid,
+    /// Its catalog.
+    pub catalog_id: Uuid,
+    /// Its name.
+    pub name: String,
+    /// Its key.
+    pub name_key: String,
+    /// Its owner.
+    pub owner_id: Uuid,
+    /// The person whose schema it is.
+    pub personal_of: Option<Uuid>,
+    /// Its properties, the comment as [`COMMENT_PROPERTY`].
+    pub properties: BTreeMap<String, String>,
+}
+
+macro_rules! schema_columns {
+    () => {
+        "id, catalog_id, name, name_key, owner_id, personal_of, properties::text AS properties, comment"
+    };
+}
+
+fn schema_row(row: &sqlx::postgres::PgRow) -> Result<SchemaRow, sqlx::Error> {
+    let mut properties = properties_of(&row.try_get::<String, _>("properties")?)?;
+    if let Some(comment) = row.try_get::<Option<String>, _>("comment")? {
+        properties.insert(COMMENT_PROPERTY.to_owned(), comment);
+    }
+    Ok(SchemaRow {
+        id: row.try_get("id")?,
+        catalog_id: row.try_get("catalog_id")?,
+        name: row.try_get("name")?,
+        name_key: row.try_get("name_key")?,
+        owner_id: row.try_get("owner_id")?,
+        personal_of: row.try_get("personal_of")?,
+        properties,
+    })
+}
+
+/// A `properties` object as strings: a value of another JSON type is answered as its JSON text.
+fn properties_of(text: &str) -> Result<BTreeMap<String, String>, sqlx::Error> {
+    let object: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(text).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+    Ok(object
+        .into_iter()
+        .map(|(k, v)| match v {
+            serde_json::Value::String(s) => (k, s),
+            other => (k, other.to_string()),
+        })
+        .collect())
+}
+
+fn properties_json(properties: &BTreeMap<String, String>) -> Result<String, sqlx::Error> {
+    serde_json::to_string(properties).map_err(|e| sqlx::Error::Encode(Box::new(e)))
+}
+
+/// One page of a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Page<T> {
+    /// The visible rows of the page, in key order.
+    pub items: Vec<T>,
+    /// The token of the next page.
+    pub next: Option<String>,
+    /// The bound of [`LIST_ROUNDS`] ended the list before a visible row was found: the answer is final although
+    /// candidates may follow. The route logs and counts it.
+    pub truncated: bool,
+}
+
+/// Fills a page from rounds of candidates in key order (`api.md` item 3): at most [`LIST_ROUNDS`] rounds of
+/// [`LIST_ROUND`]; a token only after a returned row, and only when more candidates may follow.
+async fn paged<T, F>(
+    conn: &mut PgConnection,
+    scope: Uuid,
+    after: Option<String>,
+    size: usize,
+    visible: &(dyn Fn(&T) -> bool + Sync),
+    key: impl Fn(&T) -> &str,
+    mut round: F,
+) -> Result<Page<T>, sqlx::Error>
+where
+    F: for<'c> FnMut(
+        &'c mut PgConnection,
+        Option<String>,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Vec<T>, sqlx::Error>> + Send + 'c>,
+    >,
+{
+    let mut items = Vec::new();
+    let mut position = after;
+    for _ in 0..LIST_ROUNDS {
+        let candidates = round(conn, position.clone()).await?;
+        let full_round = candidates.len() == usize::try_from(LIST_ROUND).unwrap_or(usize::MAX);
+        let count = candidates.len();
+        for (i, candidate) in candidates.into_iter().enumerate() {
+            position = Some(key(&candidate).to_owned());
+            if visible(&candidate) {
+                items.push(candidate);
+                if items.len() == size {
+                    let more = i + 1 < count || full_round;
+                    let next = more.then(|| {
+                        PageToken {
+                            scope,
+                            after: position.clone().unwrap_or_default(),
+                        }
+                        .encode()
+                    });
+                    return Ok(Page {
+                        items,
+                        next,
+                        truncated: false,
+                    });
+                }
+            }
+        }
+        if !full_round {
+            return Ok(Page {
+                items,
+                next: None,
+                truncated: false,
+            });
+        }
+    }
+    // The bound: a page not full after the last round ends short, with a token only after a returned row (a token
+    // never holds a hidden row's key); with none returned it is final and marked truncated.
+    let next = items.last().map(|last| {
+        PageToken {
+            scope,
+            after: key(last).to_owned(),
+        }
+        .encode()
+    });
+    let truncated = next.is_none();
+    Ok(Page {
+        items,
+        next,
+        truncated,
+    })
+}
+
+/// A page of the catalog's live, unhidden schemas after `after` (a key), filtered by `visible`.
+///
+/// # Errors
+/// The store failed.
+pub async fn list_schemas(
+    conn: &mut PgConnection,
+    catalog_id: Uuid,
+    after: Option<String>,
+    size: usize,
+    visible: &(dyn Fn(&SchemaRow) -> bool + Sync),
+) -> Result<Page<SchemaRow>, sqlx::Error> {
+    paged(
+        conn,
+        catalog_id,
+        after,
+        size,
+        visible,
+        |s| s.name_key.as_str(),
+        move |conn, position| {
+            Box::pin(async move {
+                let rows = sqlx::query(concat!(
+                    "SELECT ", schema_columns!(), " FROM schemas \
+                     WHERE catalog_id = $1 AND deleted_at IS NULL AND NOT starts_with(name_key, '__') \
+                       AND ($2::text IS NULL OR name_key COLLATE \"C\" > $2 COLLATE \"C\") \
+                     ORDER BY name_key COLLATE \"C\" LIMIT $3"
+                ))
+                .bind(catalog_id)
+                .bind(position)
+                .bind(LIST_ROUND)
+                .fetch_all(&mut *conn)
+                .await?;
+                rows.iter().map(schema_row).collect()
+            })
+        },
+    )
+    .await
+}
+
+/// The catalog's live, unhidden schema of the name.
+///
+/// # Errors
+/// The store failed.
+pub async fn find_schema(
+    conn: &mut PgConnection,
+    catalog_id: Uuid,
+    name: &str,
+) -> Result<Option<SchemaRow>, sqlx::Error> {
+    let Some(name) = Name::lookup(name) else {
+        return Ok(None);
+    };
+    let row = sqlx::query(concat!(
+        "SELECT ", schema_columns!(), " FROM schemas \
+         WHERE catalog_id = $1 AND name_key = $2 AND deleted_at IS NULL AND NOT starts_with(name_key, '__')"
+    ))
+    .bind(catalog_id)
+    .bind(&name.key)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.as_ref().map(schema_row).transpose()
+}
+
+/// Locks the catalog's row while it is live (`FOR SHARE`), so a drop of it waits for this transaction.
+///
+/// # Errors
+/// [`IcebergError::NoSuchWarehouse`] when it was dropped meanwhile; the store failed.
+pub async fn lock_live_catalog(
+    conn: &mut PgConnection,
+    catalog: &CatalogRow,
+) -> Result<(), IcebergError> {
+    let live: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM catalogs WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+    )
+    .bind(catalog.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    live.map(|_| ())
+        .ok_or_else(|| IcebergError::NoSuchWarehouse(catalog.name.clone()))
+}
+
+/// Locks the schema's row while it is live (`FOR SHARE`), so a drop of it waits for this transaction and then
+/// counts what was written under it.
+///
+/// # Errors
+/// [`IcebergError::NoSuchNamespace`] when it was dropped meanwhile; the store failed.
+pub async fn lock_live_schema(
+    conn: &mut PgConnection,
+    schema: &SchemaRow,
+) -> Result<(), IcebergError> {
+    let live: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM schemas WHERE id = $1 AND deleted_at IS NULL FOR SHARE")
+            .bind(schema.id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    live.map(|_| ())
+        .ok_or_else(|| IcebergError::NoSuchNamespace(schema.name.clone()))
+}
+
+/// Refuses U+0000 in client text bound for `text` or `jsonb`.
+fn no_nul<'a>(what: &str, texts: impl IntoIterator<Item = &'a String>) -> Result<(), IcebergError> {
+    if texts.into_iter().any(|t| t.contains('\0')) {
+        return Err(IcebergError::BadRequest(format!("{what} hold no U+0000")));
+    }
+    Ok(())
+}
+
+/// Who asks, for the rows a write makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Writer {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+    /// The principal: owner and creator of what it makes.
+    pub principal: Uuid,
+}
+
+/// Creates a schema (Iceberg `createNamespace`) under a lock of the live catalog. The name passes's create
+/// check. A `NamespaceExists` refusal leaves the transaction aborted (module doc).
+///
+/// # Errors
+/// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::BadName`]; [`IcebergError::BadRequest`] for
+/// U+0000 in a property; [`IcebergError::NoSuchWarehouse`] when the catalog was dropped meanwhile;
+/// [`IcebergError::NamespaceExists`] when a live schema has the key; the store failed.
+pub async fn create_schema(
+    conn: &mut PgConnection,
+    writer: Writer,
+    catalog: &CatalogRow,
+    name: &str,
+    mut properties: BTreeMap<String, String>,
+) -> Result<SchemaRow, IcebergError> {
+    if catalog.read_only() {
+        return Err(IcebergError::ReadOnlyCatalog);
+    }
+    let name = Name::new(NameLevel::Schema, name)?;
+    no_nul("property keys", properties.keys())?;
+    no_nul("property values", properties.values())?;
+    lock_live_catalog(conn, catalog).await?;
+    let comment = properties.remove(COMMENT_PROPERTY);
+    let created = sqlx::query(concat!(
+        "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, properties, comment, \
+         created_by) VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, $6, $7::text::jsonb, $8, $6) \
+         RETURNING ", schema_columns!()
+    ))
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(catalog.id)
+    .bind(&name.name)
+    .bind(&name.key)
+    .bind(writer.principal)
+    .bind(properties_json(&properties)?)
+    .bind(comment)
+    .fetch_one(&mut *conn)
+    .await;
+    match created {
+        Ok(row) => Ok(schema_row(&row)?),
+        Err(e) if is_unique_violation(&e) => Err(IcebergError::NamespaceExists(name.name)),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn is_unique_violation(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(d) if d.code().as_deref() == Some(UNIQUE_VIOLATION))
+}
+
+/// Sets and removes a schema's properties (Iceberg `updateProperties`) in one statement on the row.
+///
+/// # Errors
+/// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::UpdatedAndRemoved`] when a key is in both
+/// lists (the specification's `422`); [`IcebergError::BadRequest`] for U+0000 in a key or value;
+/// [`IcebergError::NoSuchNamespace`] when the schema went meanwhile; the store failed.
+pub async fn update_schema_properties(
+    conn: &mut PgConnection,
+    catalog: &CatalogRow,
+    schema: &SchemaRow,
+    mut updates: BTreeMap<String, String>,
+    removals: Vec<String>,
+) -> Result<UpdateNamespacePropertiesResponse, IcebergError> {
+    if catalog.read_only() {
+        return Err(IcebergError::ReadOnlyCatalog);
+    }
+    no_nul("property keys", updates.keys().chain(removals.iter()))?;
+    no_nul("property values", updates.values())?;
+    let mut both: Vec<String> = removals
+        .iter()
+        .filter(|k| updates.contains_key(*k))
+        .cloned()
+        .collect();
+    if !both.is_empty() {
+        both.sort();
+        both.dedup();
+        return Err(IcebergError::UpdatedAndRemoved(both));
+    }
+    let mut removed = Vec::new();
+    let mut missing = Vec::new();
+    for key in removals {
+        if schema.properties.contains_key(&key) {
+            removed.push(key);
+        } else {
+            missing.push(key);
+        }
+    }
+    removed.sort();
+    removed.dedup();
+    missing.sort();
+    missing.dedup();
+    let updated: Vec<String> = updates.keys().cloned().collect();
+    // The comment lives in its own column: set, removed or kept.
+    let comment_set = updates.remove(COMMENT_PROPERTY);
+    let comment_removed = removed.iter().any(|k| k == COMMENT_PROPERTY);
+    let plain_removed: Vec<&String> = removed.iter().filter(|k| *k != COMMENT_PROPERTY).collect();
+    let done = sqlx::query(
+        "UPDATE schemas SET properties = (properties - $2::text[]) || $3::text::jsonb, \
+         comment = CASE WHEN $4::text IS NOT NULL THEN $4 WHEN $5 THEN NULL ELSE comment END, \
+         updated_at = now(), version = version + 1 \
+         WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(schema.id)
+    .bind(plain_removed)
+    .bind(properties_json(&updates)?)
+    .bind(comment_set)
+    .bind(comment_removed)
+    .execute(&mut *conn)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(IcebergError::NoSuchNamespace(schema.name.clone()));
+    }
+    Ok(UpdateNamespacePropertiesResponse {
+        updated,
+        removed,
+        missing: Some(missing),
+    })
+}
+
+/// Drops an empty schema to the trash (`purge_after` fixed at the drop from `trash_micros`).
+///
+/// # Errors
+/// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::NamespaceNotEmpty`] while a live object is in
+/// it, staged creates and hidden (`__`) objects included, so a namespace whose table list is empty can answer
+/// this until a stage expires; [`IcebergError::NoSuchNamespace`] when it went meanwhile; the store failed.
+pub async fn drop_schema(
+    conn: &mut PgConnection,
+    catalog: &CatalogRow,
+    schema: &SchemaRow,
+    trash_micros: i64,
+) -> Result<(), IcebergError> {
+    if catalog.read_only() {
+        return Err(IcebergError::ReadOnlyCatalog);
+    }
+    // The row lock first. A writer that took `lock_live_schema` (or inserted under the key) before it makes this
+    // wait and is then counted; a writer after it waits for this drop and finds the schema gone.
+    let locked: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM schemas WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(schema.id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if locked.is_none() {
+        return Err(IcebergError::NoSuchNamespace(schema.name.clone()));
+    }
+    let occupied: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM objects WHERE schema_id = $1 AND deleted_at IS NULL)",
+    )
+    .bind(schema.id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if occupied {
+        return Err(IcebergError::NamespaceNotEmpty(schema.name.clone()));
+    }
+    sqlx::query(
+        "UPDATE schemas SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+         updated_at = now(), version = version + 1 WHERE id = $1",
+    )
+    .bind(schema.id)
+    .bind(trash_micros)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// A live Iceberg table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableRow {
+    /// The object's id.
+    pub id: Uuid,
+    /// Its schema.
+    pub schema_id: Uuid,
+    /// Its name.
+    pub name: String,
+    /// Its key.
+    pub name_key: String,
+    /// Its owner.
+    pub owner_id: Uuid,
+    /// The table's folder.
+    pub location: String,
+    /// The current metadata file; `None` before the first commit.
+    pub metadata_location: Option<String>,
+    /// Bumped by a row filter or column mask change.
+    pub policy_version: i64,
+    /// A managed table (dropped to the trash) or an external one (only the row goes).
+    pub managed: bool,
+}
+
+macro_rules! table_columns {
+    () => {
+        "o.id, o.schema_id, o.name, o.name_key, o.owner_id, t.location, t.metadata_location, t.policy_version, \
+         t.managed"
+    };
+}
+
+/// The live, committed Iceberg tables: staged creates and other formats are not on this surface.
+macro_rules! table_from {
+    () => {
+        "FROM objects o JOIN tables t ON t.object_id = o.id AND t.org_id = o.org_id \
+                          AND t.workspace_id = o.workspace_id \
+                          WHERE o.kind = 'table' AND o.state = 'live' AND o.deleted_at IS NULL \
+                            AND t.format = 'iceberg' AND NOT starts_with(o.name_key, '__')"
+    };
+}
+
+fn table_row(row: &sqlx::postgres::PgRow) -> Result<TableRow, sqlx::Error> {
+    Ok(TableRow {
+        id: row.try_get("id")?,
+        schema_id: row.try_get("schema_id")?,
+        name: row.try_get("name")?,
+        name_key: row.try_get("name_key")?,
+        owner_id: row.try_get("owner_id")?,
+        location: row.try_get("location")?,
+        metadata_location: row.try_get("metadata_location")?,
+        policy_version: row.try_get("policy_version")?,
+        managed: row.try_get("managed")?,
+    })
+}
+
+/// A page of a schema's Iceberg tables after `after` (a key), filtered by `visible`.
+///
+/// # Errors
+/// The store failed.
+pub async fn list_tables(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+    after: Option<String>,
+    size: usize,
+    visible: &(dyn Fn(&TableRow) -> bool + Sync),
+) -> Result<Page<TableRow>, sqlx::Error> {
+    paged(
+        conn,
+        schema_id,
+        after,
+        size,
+        visible,
+        |t| t.name_key.as_str(),
+        move |conn, position| {
+            Box::pin(async move {
+                let rows = sqlx::query(concat!(
+                    "SELECT ",
+                    table_columns!(),
+                    " ",
+                    table_from!(),
+                    " AND o.schema_id = $1 \
+                       AND ($2::text IS NULL OR o.name_key COLLATE \"C\" > $2 COLLATE \"C\") \
+                     ORDER BY o.name_key COLLATE \"C\" LIMIT $3"
+                ))
+                .bind(schema_id)
+                .bind(position)
+                .bind(LIST_ROUND)
+                .fetch_all(&mut *conn)
+                .await?;
+                rows.iter().map(table_row).collect()
+            })
+        },
+    )
+    .await
+}
+
+/// The schema's live Iceberg table of the name.
+///
+/// # Errors
+/// The store failed.
+pub async fn find_table(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+    name: &str,
+) -> Result<Option<TableRow>, sqlx::Error> {
+    let Some(name) = Name::lookup(name) else {
+        return Ok(None);
+    };
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        table_columns!(),
+        " ",
+        table_from!(),
+        " AND o.schema_id = $1 AND o.name_key = $2"
+    ))
+    .bind(schema_id)
+    .bind(&name.key)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.as_ref().map(table_row).transpose()
+}
+
+/// What the next commit of a table is named by, and whether the table is `reconciling`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NextCommit {
+    /// The version the commit makes.
+    pub version: i64,
+    /// A new id for its metadata file.
+    pub file_id: Uuid,
+    /// The table is `reconciling` after a restore of the catalog.
+    pub reconciling: bool,
+}
+
+/// The table's next commit; `None` when the table went.
+///
+/// # Errors
+/// The store failed.
+pub async fn next_commit(
+    conn: &mut PgConnection,
+    table_id: Uuid,
+) -> Result<Option<NextCommit>, sqlx::Error> {
+    let row: Option<(i64, Uuid, bool)> = sqlx::query_as(
+        "SELECT coalesce(metadata_version, 0) + 1, gen_random_uuid(), reconciling FROM tables WHERE object_id = $1",
+    )
+    .bind(table_id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(row.map(|(version, file_id, reconciling)| NextCommit {
+        version,
+        file_id,
+        reconciling,
+    }))
+}
+
+/// How long a staged create waits for its first commit.
+pub const STAGE_SECONDS: i64 = 24 * 3600;
+
+/// A staged create: the rows of a table before its first commit (`state = 'staged'`, no `metadata_location`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedTable {
+    /// The object's id.
+    pub id: Uuid,
+    /// Its name.
+    pub name: String,
+    /// Its key.
+    pub name_key: String,
+    /// Who staged it, its owner.
+    pub owner_id: Uuid,
+    /// The table's Iceberg `table-uuid`.
+    pub table_uuid: Uuid,
+    /// The table's folder.
+    pub location: String,
+}
+
+/// A managed table's folder: `<root>o/<org>/w/<ws>/c/<catalog>/t/<id>`, or
+/// `<root>o/<org>/w/<ws>/users/<principal>/t/<id>` in a personal schema. Ids only, so a rename moves nothing. `root`
+/// ends with `/`; the folder does not.
+#[must_use]
+pub fn managed_folder(root: &str, writer: Writer, schema: &SchemaRow, table_id: Uuid) -> String {
+    let base = format!("{root}o/{}/w/{}", writer.org_id, writer.workspace_id);
+    match schema.personal_of {
+        Some(person) => format!("{base}/users/{person}/t/{table_id}"),
+        None => format!("{base}/c/{}/t/{table_id}", schema.catalog_id),
+    }
+}
+
+/// Stages a managed Iceberg table (Iceberg `createTable`, before its first commit) under a lock of the live schema:
+/// the `objects` row (`staged`, expiring after [`STAGE_SECONDS`]) and the `tables` row with its folder under `root`
+/// and a new `table-uuid`. The name passes's create check. The live-name index counts a stage, so a second create of
+/// the name is `TableExists` until the first commits or is swept, an expired stage too. A `TableExists` refusal
+/// leaves the transaction aborted (module doc).
+///
+/// # Errors
+/// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::BadName`]; [`IcebergError::NoSuchNamespace`]
+/// when the schema was dropped meanwhile; [`IcebergError::TableExists`] when a live or staged relation of the
+/// schema has the key; the store failed.
+pub async fn stage_table(
+    conn: &mut PgConnection,
+    writer: Writer,
+    catalog: &CatalogRow,
+    schema: &SchemaRow,
+    name: &str,
+    root: &str,
+) -> Result<StagedTable, IcebergError> {
+    if catalog.read_only() {
+        return Err(IcebergError::ReadOnlyCatalog);
+    }
+    let name = Name::new(NameLevel::Object, name)?;
+    lock_live_schema(conn, schema).await?;
+    let staged: Result<Uuid, sqlx::Error> = sqlx::query_scalar(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+         state, expires_at, created_by) VALUES ($1, $2, gen_random_uuid(), $3, 'table', 'relation', $4, $5, $6, \
+         'staged', now() + $7 * interval '1 second', $6) RETURNING id",
+    )
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(schema.id)
+    .bind(&name.name)
+    .bind(&name.key)
+    .bind(writer.principal)
+    .bind(STAGE_SECONDS)
+    .fetch_one(&mut *conn)
+    .await;
+    let id = match staged {
+        Ok(id) => id,
+        Err(e) if is_unique_violation(&e) => {
+            return Err(IcebergError::TableExists(format!(
+                "{}.{}",
+                schema.name, name.name
+            )));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let location = managed_folder(root, writer, schema, id);
+    let table_uuid: Uuid = sqlx::query_scalar(
+        "INSERT INTO tables (org_id, workspace_id, object_id, format, location, table_uuid, managed, created_by) \
+         VALUES ($1, $2, $3, 'iceberg', $4, gen_random_uuid(), true, $5) RETURNING table_uuid",
+    )
+    .bind(writer.org_id)
+    .bind(writer.workspace_id)
+    .bind(id)
+    .bind(&location)
+    .bind(writer.principal)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(StagedTable {
+        id,
+        name: name.name,
+        name_key: name.key,
+        owner_id: writer.principal,
+        table_uuid,
+        location,
+    })
+}
+
+/// The schema's unexpired staged Iceberg table of the name: a stage's first commit finds it here.
+///
+/// # Errors
+/// The store failed.
+pub async fn find_staged(
+    conn: &mut PgConnection,
+    schema_id: Uuid,
+    name: &str,
+) -> Result<Option<StagedTable>, sqlx::Error> {
+    let Some(name) = Name::lookup(name) else {
+        return Ok(None);
+    };
+    let row: Option<(Uuid, String, String, Uuid, Option<Uuid>, String)> = sqlx::query_as(
+        "SELECT o.id, o.name, o.name_key, o.owner_id, t.table_uuid, t.location FROM objects o JOIN tables t ON t.object_id = o.id \
+           AND t.org_id = o.org_id AND t.workspace_id = o.workspace_id \
+         WHERE o.schema_id = $1 AND o.name_key = $2 AND o.kind = 'table' AND o.state = 'staged' \
+           AND o.deleted_at IS NULL AND o.expires_at > now() AND t.format = 'iceberg' \
+           AND t.metadata_location IS NULL AND NOT starts_with(o.name_key, '__')",
+    )
+    .bind(schema_id)
+    .bind(&name.key)
+    .fetch_optional(conn)
+    .await?;
+    Ok(
+        row.and_then(|(id, name, name_key, owner_id, table_uuid, location)| {
+            table_uuid.map(|table_uuid| StagedTable {
+                id,
+                name,
+                name_key,
+                owner_id,
+                table_uuid,
+                location,
+            })
+        }),
+    )
+}
+
+/// Removes a staged create whose first commit failed, so the name is free again; a stage that went live
+/// meanwhile is kept. Answers whether a stage was removed.
+///
+/// # Errors
+/// The store failed.
+pub async fn unstage(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query("DELETE FROM objects WHERE id = $1 AND state = 'staged'")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// Drops a table (Iceberg `dropTable`): a managed one to the trash with `purge_after` fixed now; an external
+/// one's rows only, its files never touched. `purgeRequested` changes neither: the trash purges a managed table's
+/// files after its period, and an external table's files are not ours (the SK3 finding 2: a plain drop never
+/// purges).
+///
+/// # Errors
+/// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::NoSuchTable`] when it went meanwhile; the store
+/// failed.
+pub async fn drop_table(
+    conn: &mut PgConnection,
+    catalog: &CatalogRow,
+    table: &TableRow,
+    trash_micros: i64,
+) -> Result<(), IcebergError> {
+    if catalog.read_only() {
+        return Err(IcebergError::ReadOnlyCatalog);
+    }
+    let done = if table.managed {
+        sqlx::query(
+            "UPDATE objects SET deleted_at = now(), purge_after = now() + $2 * interval '1 microsecond', \
+             updated_at = now(), version = version + 1 WHERE id = $1 AND deleted_at IS NULL",
+        )
+        .bind(table.id)
+        .bind(trash_micros)
+        .execute(&mut *conn)
+        .await?
+    } else {
+        sqlx::query("DELETE FROM objects WHERE id = $1 AND deleted_at IS NULL")
+            .bind(table.id)
+            .execute(&mut *conn)
+            .await?
+    };
+    if done.rows_affected() == 0 {
+        return Err(IcebergError::NoSuchTable(table.name.clone()));
+    }
+    Ok(())
+}
+
+/// Renames a table, into another schema of the same catalog too (Iceberg `renameTable`), under a lock of the live
+/// target schema. The new name passes's create check; the id, and so every grant and edge, stays. A `TableExists`
+/// refusal leaves the transaction aborted (module doc).
+///
+/// # Errors
+/// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::BadName`]; [`IcebergError::NoSuchNamespace`]
+/// when the target schema is of another catalog or was dropped meanwhile; [`IcebergError::TableExists`] when a
+/// live relation of the target schema has the key; [`IcebergError::NoSuchTable`] when the table went meanwhile;
+/// the store failed.
+pub async fn rename_table(
+    conn: &mut PgConnection,
+    catalog: &CatalogRow,
+    table: &TableRow,
+    to_schema: &SchemaRow,
+    to_name: &str,
+) -> Result<(), IcebergError> {
+    if catalog.read_only() {
+        return Err(IcebergError::ReadOnlyCatalog);
+    }
+    if to_schema.catalog_id != catalog.id {
+        return Err(IcebergError::NoSuchNamespace(to_schema.name.clone()));
+    }
+    let name = Name::new(NameLevel::Object, to_name)?;
+    lock_live_schema(conn, to_schema).await?;
+    let done = sqlx::query(
+        "UPDATE objects SET schema_id = $2, name = $3, name_key = $4, updated_at = now(), version = version + 1 \
+         WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(table.id)
+    .bind(to_schema.id)
+    .bind(&name.name)
+    .bind(&name.key)
+    .execute(&mut *conn)
+    .await;
+    match done {
+        Ok(done) if done.rows_affected() == 0 => Err(IcebergError::NoSuchTable(table.name.clone())),
+        Ok(_) => Ok(()),
+        Err(e) if is_unique_violation(&e) => Err(IcebergError::TableExists(format!(
+            "{}.{}",
+            to_schema.name, name.name
+        ))),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn properties_read_back_as_strings() -> Result<(), sqlx::Error> {
+        let read = properties_of(r#"{"a":"1","b":2,"c":true,"d":null}"#)?;
+        assert_eq!(read.get("a").map(String::as_str), Some("1"));
+        assert_eq!(read.get("b").map(String::as_str), Some("2"));
+        assert_eq!(read.get("c").map(String::as_str), Some("true"));
+        assert_eq!(read.get("d").map(String::as_str), Some("null"));
+        assert!(properties_of("[]").is_err());
+        Ok(())
+    }
+}

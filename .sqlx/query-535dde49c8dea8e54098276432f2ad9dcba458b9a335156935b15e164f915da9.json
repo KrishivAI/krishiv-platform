@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_members SET state_reason = $4, generation = generation + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'draining'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "535dde49c8dea8e54098276432f2ad9dcba458b9a335156935b15e164f915da9"
+}

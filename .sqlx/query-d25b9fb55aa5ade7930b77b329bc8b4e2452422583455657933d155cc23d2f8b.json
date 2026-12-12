@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE computes SET profile = $4, idle_timeout = $5, engine_setting = $6, limits = $7, url = $8, flight_sql_url = $9, trusts_install_root = coalesce($10, trusts_install_root), health_ok = health_ok AND NOT $11, health_checked_at = CASE WHEN $11 THEN NULL ELSE health_checked_at END, health_reason = CASE WHEN $11 THEN NULL ELSE health_reason END, generation = generation + 1, updated_at = now() WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int4",
+        "Text",
+        "Jsonb",
+        "Text",
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d25b9fb55aa5ade7930b77b329bc8b4e2452422583455657933d155cc23d2f8b"
+}

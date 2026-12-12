@@ -1,0 +1,2 @@
+- Fixed: every 4xx/5xx answer writes one log line with its support id, status, code, method and route template (a route-miss `404` or a refused origin left no line before), so a support id from a report is always found in the log.
+  A caller's `X-Request-Id` or `traceparent` longer than 128 bytes is not kept. A scanner hitting random paths now produces one line per request: the logger should sample or rate-limit `404` and `401` lines.

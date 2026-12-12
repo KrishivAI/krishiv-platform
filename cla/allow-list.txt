@@ -1,0 +1,10 @@
+# CLA allow list. While the repository is private only the two human authors commit; they are allowed here from the
+# first PR. Before the repository becomes public both sign the real CLA covering every commit made before, and their
+# lines are removed: an item on the pre-public list. Read by the `cla` check from the default branch only
+# (.github/workflows/cla.yml), so a PR that edits this file changes nothing its own verdict reads. A login here counts
+# only on a PR that a login here opened: commit identities follow the commit emails, which anyone can set. No bots:
+# Renovate's own PRs fail `cla` until a listed human re-commits the change and opens the PR. Format: <GitHub login>
+# <account id> <date added> <reason>. The check matches the id (`gh api users/<login> --jq .id`): GitHub frees a login
+# after a rename, an id never passes to someone else.
+techgopal 44522021 2026-11-28 owner; human author during the private phase
+shehatathe 343708768 2026-11-28 human author during the private phase; git author name techysneha14

@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The access check in front of every public route that needs a grant.
+//!
+//! A [`Credential::Needs`] entry names the verb and the resource kind; [`crate::ApiRouter::mount`] refuses to mount
+//! one on a router without an [`AccessCheck`] ([`crate::MountError::NoAccessCheck`]), as it refuses an internal
+//! entry without the proof of its callers, so a route that needs a grant can never be served unchecked. The check
+//! runs before the handler: a request without a [`Caller`] is `401 unauthenticated`; then the checker decides for
+//! the caller, the entry's verb and kind and the path's parameters, and answers `403 permission_denied` or `404
+//! not_found` (hidden means absent) as the decision says. The real checker is the access module's `decide`
+//! (identity and access rows); until it is composed, nothing serves a `Needs` route.
+//!
+//! **A bearer token's cap comes first** (Fable 6f0e991 P2 on identity's ID1-3). A request that carries a
+//! [`TokenCap`] is refused `403` with class [`TOKEN_SCOPE`] before the checker runs when the token's scope does
+//! not cover the route (`read`: `GET`s; `run`: those and `run` on a `job`; `write`: all) or the route is outside
+//! its workspace limit (a limited token reaches a route only through a `{ws}` it names, and its holder's own
+//! routes, kind `principal`). The checker then decides with the holder's grants, so a token never gets more than
+//! both allow, and no checker has to remember the cap.
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use axum::extract::rejection::RawPathParamsRejection;
+use axum::extract::{RawPathParams, Request, State};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
+
+use crate::caller::{Caller, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
+use crate::respond::HttpError;
+use crate::route::{Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, Stage};
+
+/// The future an [`AccessCheck`] answers with.
+pub type CheckFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>>;
+
+/// The decision for one request (the access module's `decide`).
+pub trait AccessCheck: Send + Sync + 'static {
+    /// `Ok` when `caller` holds `verb` on the object of kind `resource_kind` that `params` (the path's parameters,
+    /// by name, percent-decoded; an action's without its `:verb` suffix) name under `entry`. The handler parses the
+    /// same parameters again; when names resolve (TN1-1), the resolved object should pass from the decision to the
+    /// handler, so a rename between the two reads cannot split them.
+    ///
+    /// # Errors
+    /// `403 permission_denied` with its chain, or `404 not_found` when the caller may not see the object.
+    fn check<'a>(
+        &'a self,
+        caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        entry: &'static RouteEntry,
+        params: &'a [(String, String)],
+    ) -> CheckFuture<'a>;
+}
+
+/// The future a [`HoldsCheck`] answers with.
+pub type HoldsFuture<'a> = Pin<Box<dyn Future<Output = Result<bool, ApiError>> + Send + 'a>>;
+
+/// A handler's question about what its caller holds (not recorded). Unlike [`AccessCheck`] it makes no decision
+/// for the request: it writes no audit record and no denial, and counts toward no cap. A handler uses it to shape
+/// an answer the route's own decision already allowed (the usage route: every query for an admin, else the
+/// caller's own).
+pub trait HoldsCheck: Send + Sync + 'static {
+    /// Whether `caller` holds `verb` on the object of kind `resource_kind` that `params` name (as
+    /// [`AccessCheck::check`] takes them). `Ok(false)` when it does not, or may not see the object.
+    ///
+    /// # Errors
+    /// Any error when the question could not be answered (the store refused): the handler's answer.
+    fn holds<'a>(
+        &'a self,
+        caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a>;
+}
+
+impl fmt::Debug for dyn HoldsCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HoldsCheck")
+    }
+}
+
+impl fmt::Debug for dyn AccessCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("AccessCheck")
+    }
+}
+
+/// The stage check in front of every public entry: a restricted session ([`Restricted`]) on a `Needs` entry of
+/// [`Stage::Full`] is `403` with class [`SECOND_FACTOR_REQUIRED`], before the decision; on a public entry it
+/// counts as no session, so its [`Caller`] is removed. A full session or a token passes untouched.
+pub(crate) async fn stage(
+    State(entry): State<&'static RouteEntry>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if request.extensions().get::<Restricted>().is_some() {
+        match (entry.credential, entry.stage) {
+            (Credential::Needs { .. }, Stage::Full) => {
+                return HttpError(
+                    ApiError::new(
+                        ErrorCode::PermissionDenied,
+                        "Add a passkey or an authenticator app first.",
+                    )
+                    .with_class(SECOND_FACTOR_REQUIRED, None)
+                    .with_hint("Finish setting up a second sign-in step, then try again."),
+                )
+                .into_response();
+            }
+            (Credential::Needs { .. }, Stage::Enrol) => {}
+            _ => {
+                request.extensions_mut().remove::<Caller>();
+            }
+        }
+    }
+    next.run(request).await
+}
+
+/// The state of the check in front of one `Needs` entry.
+#[derive(Clone)]
+pub(crate) struct Gate {
+    pub(crate) entry: &'static RouteEntry,
+    pub(crate) check: Arc<dyn AccessCheck>,
+}
+
+/// The check: a caller, then the decision, then the handler.
+pub(crate) async fn gate(
+    State(gate): State<Gate>,
+    params: Result<RawPathParams, RawPathParamsRejection>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let Some(caller) = request.extensions().get::<Caller>().copied() else {
+        return HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+            .into_response();
+    };
+    let Credential::Needs {
+        verb,
+        resource_kind,
+    } = gate.entry.credential
+    else {
+        // Mounted only for `Needs` entries; any other is refused rather than passed.
+        return HttpError(ApiError::not_found()).into_response();
+    };
+    // A path whose parameters do not decode (not UTF-8) is refused here and never handed to the checker as "no
+    // parameters", which a checker could read as "nothing to check".
+    let params: Vec<(String, String)> = match params {
+        Ok(p) => p
+            .iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        Err(_) => {
+            return HttpError(
+                ApiError::new(
+                    ErrorCode::InvalidRequest,
+                    "The request's path does not decode.",
+                )
+                .with_cause("the path's parameters do not decode"),
+            )
+            .into_response();
+        }
+    };
+    if let Some(cap) = request.extensions().get::<TokenCap>()
+        && let Some(refused) = capped(cap, gate.entry, verb, resource_kind, &params)
+    {
+        return HttpError(refused).into_response();
+    }
+    match gate
+        .check
+        .check(&caller, verb, resource_kind, gate.entry, &params)
+        .await
+    {
+        Ok(()) => next.run(request).await,
+        Err(e) => HttpError(e).into_response(),
+    }
+}
+
+/// Why `cap` does not cover `entry` (its `verb` on `resource_kind`, the path's `params`); `None` when it does.
+fn capped(
+    cap: &TokenCap,
+    entry: &RouteEntry,
+    verb: &str,
+    resource_kind: &str,
+    params: &[(String, String)],
+) -> Option<ApiError> {
+    let reads = entry.method == Method::Get;
+    let in_scope = match cap.scope {
+        CapScope::Write => true,
+        CapScope::Run => reads || (verb == "run" && resource_kind == "job"),
+        CapScope::Read => reads,
+    };
+    if !in_scope {
+        return Some(refusal(
+            "This token's scope does not cover this request.",
+            "Use a token with a wider scope, or the console.",
+        ));
+    }
+    if cap.workspaces.is_empty() || resource_kind == "principal" {
+        return None;
+    }
+    let named = params
+        .iter()
+        .find(|(name, _)| name == "ws")
+        .and_then(|(_, text)| text.parse::<WorkspaceId>().ok())
+        .is_some_and(|ws| cap.workspaces.contains(&ws.as_uuid()));
+    (!named).then(|| {
+        refusal(
+            "This token is limited to other workspaces.",
+            "Use a token of this workspace, or one without a workspace limit.",
+        )
+    })
+}
+
+fn refusal(message: &str, hint: &str) -> ApiError {
+    ApiError::new(ErrorCode::PermissionDenied, message)
+        .with_class(TOKEN_SCOPE, None)
+        .with_hint(hint)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::route::Audit;
+
+    const USE_WS: Credential = Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    };
+
+    static READ_WS: RouteEntry = RouteEntry::new(
+        Method::Get,
+        "/api/v1/w/{ws}/x",
+        USE_WS,
+        Audit::ReadNotRecorded,
+    );
+    static POST_WS: RouteEntry = RouteEntry::new(
+        Method::Post,
+        "/api/v1/w/{ws}/x",
+        USE_WS,
+        Audit::Action("x.make"),
+    );
+    static ORG: RouteEntry = RouteEntry::new(
+        Method::Get,
+        "/api/v1/org",
+        Credential::Needs {
+            verb: "use",
+            resource_kind: "organization",
+        },
+        Audit::ReadNotRecorded,
+    );
+
+    fn cap(scope: CapScope, workspaces: &[uuid::Uuid]) -> TokenCap {
+        TokenCap {
+            scope,
+            workspaces: Arc::from(workspaces),
+        }
+    }
+
+    fn ws(id: uuid::Uuid) -> Vec<(String, String)> {
+        vec![("ws".to_owned(), WorkspaceId::from_uuid(id).to_string())]
+    }
+
+    #[test]
+    fn the_scope_caps_by_method_and_only_run_adds_job_runs() {
+        let here = ws(uuid::Uuid::from_u128(7));
+        for scope in [CapScope::Read, CapScope::Run, CapScope::Write] {
+            assert!(capped(&cap(scope, &[]), &READ_WS, "use", "workspace", &here).is_none());
+        }
+        for scope in [CapScope::Read, CapScope::Run] {
+            let refused = capped(&cap(scope, &[]), &POST_WS, "use", "workspace", &here);
+            assert_eq!(refused.map(|e| e.code()), Some(ErrorCode::PermissionDenied));
+        }
+        assert!(
+            capped(
+                &cap(CapScope::Write, &[]),
+                &POST_WS,
+                "use",
+                "workspace",
+                &here
+            )
+            .is_none()
+        );
+        assert!(capped(&cap(CapScope::Run, &[]), &POST_WS, "run", "job", &here).is_none());
+        assert!(capped(&cap(CapScope::Read, &[]), &POST_WS, "run", "job", &here).is_some());
+        assert!(capped(&cap(CapScope::Run, &[]), &POST_WS, "run", "compute", &here).is_some());
+    }
+
+    #[test]
+    fn a_limited_token_reaches_only_its_workspaces_and_its_own_principal() {
+        let mine = uuid::Uuid::from_u128(7);
+        let other = uuid::Uuid::from_u128(8);
+        let limited = cap(CapScope::Write, &[mine]);
+        assert!(capped(&limited, &READ_WS, "use", "workspace", &ws(mine)).is_none());
+        assert!(capped(&limited, &READ_WS, "use", "workspace", &ws(other)).is_some());
+        let garbled = vec![("ws".to_owned(), "nope".to_owned())];
+        assert!(capped(&limited, &READ_WS, "use", "workspace", &garbled).is_some());
+        // An organization route names no workspace.
+        assert!(capped(&limited, &ORG, "use", "organization", &[]).is_some());
+        assert!(capped(&cap(CapScope::Write, &[]), &ORG, "use", "organization", &[]).is_none());
+        // The holder's own routes.
+        assert!(capped(&limited, &READ_WS, "use", "principal", &[]).is_none());
+    }
+}

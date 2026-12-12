@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM setup_links WHERE expires_at < to_timestamp($1::bigint / 1000000.0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "58263be55e176af7ab2912a9d573e3819faaa65d7ddf33b8ced08723b1c7c755"
+}

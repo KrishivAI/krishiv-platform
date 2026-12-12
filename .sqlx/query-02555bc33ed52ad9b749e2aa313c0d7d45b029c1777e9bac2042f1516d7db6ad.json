@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT start_cause FROM compute_claims WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "start_cause",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "start_cause"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "02555bc33ed52ad9b749e2aa313c0d7d45b029c1777e9bac2042f1516d7db6ad"
+}

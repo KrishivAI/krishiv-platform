@@ -1,0 +1,253 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- The SQL text (UI16): CodeMirror 6 mounted in a shadow root, so its stylesheet is a
+     constructed one the page's `style-src 'self'` does not govern (U2: in the light DOM its theme is not applied).
+     Colours are the page's custom properties, which cross the shadow boundary, so both themes keep their contrast.
+     Ctrl/Cmd Enter runs; a failed run marks its line. The view is created once; the text is read on demand.
+     With `complete`, names are offered as you type and the text's first parse error is underlined after a pause
+     (both from the control call `…/statements:complete`; a failed call shows nothing). -->
+<script lang="ts">
+  import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+  import {
+    Compartment,
+    EditorSelection,
+    EditorState,
+    Prec,
+    StateEffect,
+    StateField,
+    Transaction,
+    type Extension,
+  } from "@codemirror/state";
+  import {
+    Decoration,
+    drawSelection,
+    EditorView,
+    highlightSpecialChars,
+    keymap,
+    lineNumbers,
+    type DecorationSet,
+  } from "@codemirror/view";
+  import { tags } from "@lezer/highlight";
+  import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+  import { untrack } from "svelte";
+  import type { StatementCompletion } from "./model.ts";
+
+  let {
+    initial,
+    label,
+    readOnly = false,
+    onRun,
+    onChange,
+    onSelection,
+    complete,
+  }: {
+    initial: string;
+    label: string;
+    readOnly?: boolean;
+    onRun?: () => void;
+    onChange?: (text: string) => void;
+    /** Whether some text is selected now (Run becomes "Run selection"). */
+    onSelection?: (selected: boolean) => void;
+    /** Completion and the parse error for `text` with the cursor at `cursor`; null when the call failed. */
+    complete?: (text: string, cursor: number, signal: AbortSignal) => Promise<StatementCompletion | null>;
+  } = $props();
+
+  let host = $state<HTMLDivElement>();
+  let view = $state.raw<EditorView>();
+  // Read-only follows the computes the person may use, which load after the page: reconfigured, never remounted.
+  const editable = new Compartment();
+  // The SQL language, completion and the parse-error mark load just after the editor shows (their own chunk: the
+  // editor's first paint stays inside its budget, U5); the text is plain for that moment.
+  const language = new Compartment();
+  // Undo history: emptied when a file's text replaces the editor's.
+  const undo = new Compartment();
+
+  // The failed line: one line decoration, cleared by the next edit or the next run.
+  const markLine = StateEffect.define<number | null>();
+  const errorLine = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(deco, tr) {
+      for (const e of tr.effects) {
+        if (!e.is(markLine)) continue;
+        if (e.value === null || e.value > tr.state.doc.lines) return Decoration.none;
+        const line = tr.state.doc.line(e.value);
+        return Decoration.set([Decoration.line({ class: "cm-k-error" }).range(line.from)]);
+      }
+      return tr.docChanged ? Decoration.none : deco.map(tr.changes);
+    },
+    provide: (f) => EditorView.decorations.from(f),
+  });
+
+  const theme = EditorView.theme({
+    "&": { color: "var(--syn-base)", backgroundColor: "var(--bg-subtle)", height: "100%", fontSize: "13.5px" },
+    ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "22px", overflow: "auto" },
+    ".cm-content": { caretColor: "var(--text)", padding: "10px 0" },
+    ".cm-line": { padding: "0 14px" },
+    ".cm-gutters": {
+      backgroundColor: "var(--bg-subtle)",
+      color: "var(--muted)",
+      borderRight: "1px solid var(--border)",
+    },
+    ".cm-lineNumbers .cm-gutterElement": { padding: "0 10px 0 14px" },
+    // `:focus-within`, not `.cm-focused` (set a moment after the focus): the ring shows the instant Tab lands.
+    "&:focus-within, &.cm-focused": { outline: "2px solid var(--focus)", outlineOffset: "-2px" },
+    ".cm-cursor": { borderLeftColor: "var(--text)" },
+    ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
+      backgroundColor: "color-mix(in srgb, var(--accent) 28%, transparent)",
+    },
+    // CodeMirror's wavy line is an SVG `data:` image, which `img-src` refuses: a text decoration instead.
+    ".cm-lintRange-error": { backgroundImage: "none", textDecoration: "underline wavy var(--err)" },
+    ".cm-lintPoint-error:after": { borderBottomColor: "var(--err)" },
+    ".cm-tooltip": { backgroundColor: "var(--bg)", color: "var(--text)", border: "1px solid var(--border)" },
+    ".cm-tooltip-autocomplete > ul > li[aria-selected]": { backgroundColor: "var(--accent)", color: "var(--bg)" },
+    ".cm-completionDetail": { color: "var(--muted)", fontStyle: "normal", marginLeft: "1em" },
+    ".cm-diagnostic-error": { borderLeftColor: "var(--err)" },
+    ".cm-k-error": { backgroundColor: "var(--err-bg)", boxShadow: "inset 3px 0 0 var(--err)" },
+  });
+
+  // Without a style of its own CodeMirror falls back to colours chosen for a white page.
+  const highlight = HighlightStyle.define([
+    { tag: tags.keyword, color: "var(--syn-kw)", fontWeight: "600" },
+    { tag: [tags.string, tags.special(tags.string)], color: "var(--syn-str)" },
+    { tag: [tags.number, tags.bool, tags.null], color: "var(--syn-num)" },
+    { tag: [tags.function(tags.variableName), tags.standard(tags.name)], color: "var(--syn-fn)" },
+    { tag: [tags.lineComment, tags.blockComment, tags.comment], color: "var(--syn-com)", fontStyle: "italic" },
+  ]);
+
+  function extensions(): Extension[] {
+    return [
+      // CodeMirror's minimal setup without its fallback colours (this editor has its own) and without the
+      // `codemirror` package, whose basic setup a bundle cannot always leave out.
+      highlightSpecialChars(),
+      undo.of(history()),
+      drawSelection(),
+      keymap.of([...defaultKeymap, ...historyKeymap]),
+      lineNumbers(),
+      theme,
+      syntaxHighlighting(highlight),
+      language.of([]),
+      errorLine,
+      // `tabindex` changes nothing for the keyboard (the content is editable, so already a stop); it tells axe that
+      // the scroller holds focusable content (scrollable-region-focusable).
+      EditorView.contentAttributes.of({ "aria-label": label, tabindex: "0" }),
+      editable.of(EditorState.readOnly.of(untrack(() => readOnly))),
+      // Above the default keymap, whose Mod-Enter inserts a blank line.
+      Prec.highest(keymap.of([{ key: "Mod-Enter", run: () => (onRun?.(), true), preventDefault: true }])),
+      // Chrome's own editing, typing over a selection that spans lines, merges the lines through a `style` attribute
+      // that the page's `style-src 'self'` refuses (U2's one CodeMirror violation in a shadow root). The editor makes
+      // that change itself instead. A composition (IME) is left to the browser; it never replaces a selection.
+      EditorView.domEventHandlers({
+        beforeinput(event, v) {
+          if (event.inputType !== "insertText" || event.data === null || event.isComposing) return false;
+          if (v.state.selection.ranges.every((r) => r.empty)) return false;
+          event.preventDefault();
+          // Read-only: the browser's edit is refused above; this one is never made.
+          if (v.state.readOnly) return true;
+          v.dispatch({ ...v.state.replaceSelection(event.data), userEvent: "input.type", scrollIntoView: true });
+          return true;
+        },
+      }),
+      EditorView.updateListener.of((u) => {
+        if (u.docChanged) onChange?.(u.state.doc.toString());
+        if (u.selectionSet || u.docChanged)
+          onSelection?.(u.state.sliceDoc(u.state.selection.main.from, u.state.selection.main.to).trim() !== "");
+      }),
+    ];
+  }
+
+  $effect(() => {
+    if (!host) return;
+    const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+    const mount = document.createElement("div");
+    mount.style.height = "100%"; // CSSOM: page rules do not reach into the shadow root
+    root.replaceChildren(mount);
+    const v = new EditorView({
+      parent: mount,
+      root,
+      state: EditorState.create({ doc: untrack(() => initial), extensions: untrack(extensions) }),
+    });
+    view = v;
+    return () => {
+      v.destroy();
+      if (view === v) view = undefined;
+    };
+  });
+
+  $effect(() => {
+    view?.dispatch({ effects: editable.reconfigure(EditorState.readOnly.of(readOnly)) });
+  });
+
+  $effect(() => {
+    const v = view;
+    if (!v) return;
+    let live = true;
+    void import("./assist.ts").then((a) => {
+      if (live) v.dispatch({ effects: language.reconfigure(a.sqlSupport(() => complete)) });
+    });
+    return () => {
+      live = false;
+    };
+  });
+
+  /** The whole text, the selected text, and where the selection starts (0-based line, 0-based column). */
+  export function read(): { doc: string; selection: string; selectionLine: number; selectionColumn: number } {
+    if (!view) return { doc: initial, selection: "", selectionLine: 0, selectionColumn: 0 };
+    const s = view.state;
+    const r = s.selection.main;
+    const line = s.doc.lineAt(r.from);
+    return {
+      doc: s.doc.toString(),
+      selection: s.sliceDoc(r.from, r.to),
+      selectionLine: line.number - 1,
+      selectionColumn: r.from - line.from,
+    };
+  }
+
+  /**
+   * Marks the failed line (1-based); null clears the mark. With `go`, also puts the cursor at the line and column and
+   * focuses the editor (the "Go to line" button): a run that fails never takes the focus by itself.
+   */
+  export function mark(line: number | null, column?: number, go = false): void {
+    if (!view) return;
+    const effects = [markLine.of(line)];
+    if (line === null || line > view.state.doc.lines || !go) {
+      view.dispatch({ effects });
+      return;
+    }
+    const l = view.state.doc.line(line);
+    const at = Math.min(l.to, l.from + Math.max(0, (column ?? 1) - 1));
+    view.dispatch({ effects, selection: EditorSelection.cursor(at), scrollIntoView: true });
+    view.focus();
+  }
+
+  /**
+   * Puts a file's text in the editor (an opened or reloaded file): the cursor goes to the start, the mark is cleared
+   * and undo starts over (no step of the last text is undone into this one, even when the text is the same).
+   */
+  export function replace(text: string): void {
+    if (!view) return;
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: text },
+      selection: EditorSelection.cursor(0),
+      effects: [markLine.of(null), undo.reconfigure([])],
+      annotations: Transaction.addToHistory.of(false),
+    });
+    view.dispatch({ effects: undo.reconfigure(history()) });
+  }
+
+  /**
+   * Puts `text` in place of the selection (or at the cursor) as one undo step, then focuses the editor. Nothing
+   * changes while the editor is read-only.
+   */
+  export function insert(text: string): void {
+    if (!view || view.state.readOnly) return;
+    view.dispatch(view.state.replaceSelection(text), { scrollIntoView: true, userEvent: "input.paste" });
+    view.focus();
+  }
+
+  export function focus(): void {
+    view?.focus();
+  }
+</script>
+
+<div class="sqlx-ed" bind:this={host}></div>

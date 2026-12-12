@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! `platformd`: the platform binary. Composition only. `platformd serve` serves the platform ([`platformd::serve`]); `platformd
+//! migrate` applies the store's migrations as their owner ([`platformd::migrate`]); `platformd init` (also `krishiv admin init`)
+//! writes the install's identity and makes the setup link ([`platformd::init`]); `platformd probe --ready` is the compose
+//! healthcheck ([`platformd::probe`]); `platformd status --json [--form compose|binary]` prints I5's line
+//! ([`platformd::status`]); with no argument it prints its version. `platformd setup --open | --print` is the single-binary
+//! form's `krishiv setup` ([`platformd::setup`]).
+
+use std::io::Write as _;
+use std::process::ExitCode;
+
+use platformd::serve::{ServeConfig, start};
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    // `krishiv admin init` is `init` ([`platformd::init::fold_admin`]); its answers name the words typed.
+    let raw = words();
+    let name = platformd::init::command_name(&raw);
+    let words = platformd::init::fold_admin(raw);
+    let rest = words.get(1..).unwrap_or_default();
+    match words.first().map(String::as_str) {
+        None | Some("--version") => {
+            println!("platformd {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        Some("serve") if words.len() > 1 => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd serve: takes no arguments (its settings are environment variables)"
+            );
+            ExitCode::from(2)
+        }
+        Some("serve") => match serve().await {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                let _ = writeln!(std::io::stderr().lock(), "platformd serve: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        Some("migrate") if !rest.is_empty() => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd migrate: usage: platformd migrate (no arguments; the owner's URL comes from its file)"
+            );
+            ExitCode::from(2)
+        }
+        Some("migrate") => {
+            match platformd::migrate::from_vars(|name| std::env::var(name).ok()).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    let _ = writeln!(std::io::stderr().lock(), "platformd migrate: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("init") => init_main(name, rest.to_vec()).await,
+        Some("probe") => probe(rest).await,
+        Some("status") => status(rest).await,
+        Some("setup") => setup(rest).await,
+        Some(other) => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd: unknown command `{other}` (serve, migrate, init or admin init, probe --ready, status --json, setup --open | --print, --version)"
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+
+async fn serve() -> Result<(), platformd::serve::ServeError> {
+    // The log: JSON lines of the closed field list on standard error. A second subscriber cannot be set; the
+    // process logs through the first then.
+    if krishiv_platform_telemetry::init(krishiv_platform_telemetry::LevelFilter::INFO).is_err() {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "platformd serve: a log subscriber was already set"
+        );
+    }
+    // The signal streams exist before the start's checks: a stop during them is kept, never the default action.
+    let shutdown = signals()?;
+    let config = ServeConfig::from_vars(|name| std::env::var(name).ok())?;
+    let started = start(&config).await?;
+    started.run(shutdown).await
+}
+
+/// `init [--recover] [--print-link | --no-link] [--region] [--cell]`: exit 0 once the transaction commits, 1 on a
+/// failure, 2 on a usage error.
+async fn init_main(name: &str, words: Vec<String>) -> ExitCode {
+    use platformd::init;
+    let args = match init::parse_args(words) {
+        Ok(args) => args,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "{name}: {e}\n{}", init::USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    let env = |name: &str| std::env::var(name).ok();
+    let result = match platformd::config::init_store(&env) {
+        Ok((store, console)) => {
+            let mut stdout = std::io::stdout().lock();
+            let mut stderr = std::io::stderr().lock();
+            let ran = init::run(&store, &args, &console, &mut stdout, &mut stderr).await;
+            ran.and_then(|()| Ok(stdout.flush()?))
+        }
+        Err(e) => Err(e),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "{name}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `probe --ready`: exit 0 when the ops listener answers ready, 1 when it does not or cannot be reached, 2 on a
+/// usage error.
+async fn probe(args: &[String]) -> ExitCode {
+    if args != ["--ready"] {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "platformd probe: usage: platformd probe --ready"
+        );
+        return ExitCode::from(2);
+    }
+    let answer = match platformd::probe::ops_addr(|name| std::env::var(name).ok()) {
+        Ok(addr) => platformd::probe::ready(addr, platformd::probe::PROBE_TIMEOUT).await,
+        Err(e) => Err(e),
+    };
+    match answer {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd probe: not ready");
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            let _ = writeln!(std::io::stderr().lock(), "platformd probe: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `status --json [--form F] [--host-reason R]` (`--form` defaults to `binary`): I5's line on stdout; exit 0 when
+/// ready, 1 when not, 2 on a usage error. Causes go to standard error, never into the line.
+async fn status(args: &[String]) -> ExitCode {
+    use platformd::status;
+    let args = match status::parse_args(args) {
+        Ok(args) => args,
+        Err(e) => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd status: {e}; usage: platformd status --json [--form compose|binary] \
+                 [--host-reason public_port_not_loopback]"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    let var = |name: &str| std::env::var(name).ok();
+    let note = |cause: &str| {
+        let _ = writeln!(std::io::stderr().lock(), "platformd status: {cause}");
+    };
+    let line = status::line(
+        &args,
+        platformd::probe::ops_addr(var),
+        status::store(var),
+        note,
+    )
+    .await;
+    let _ = writeln!(std::io::stdout().lock(), "{}", line.to_json());
+    if line.ready() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// `setup --open | --print` (I4): `--open` prints one of its four lines and exits 0, 1 or 4
+/// ([`platformd::setup::Answer`]); `--print` prints the link as `init --print-link` does, or that setup is done.
+/// Exit 2 on a usage error.
+async fn setup(args: &[String]) -> ExitCode {
+    use platformd::setup::{self, ALREADY_DONE, Mode, OPENER_WAIT};
+    use platformd::status::Setup;
+    let mode = match setup::parse_args(args) {
+        Ok(mode) => mode,
+        Err(e) => {
+            let _ = writeln!(
+                std::io::stderr().lock(),
+                "platformd setup: {e}; {}",
+                setup::USAGE
+            );
+            return ExitCode::from(2);
+        }
+    };
+    let var = |name: &str| std::env::var(name).ok();
+    // The causes behind `unknown` are not shown: the command prints one line (the host script discards them too).
+    let stored = async || platformd::status::setup(platformd::status::store(var), |_| {}).await;
+    // `--open`'s state: a server that does not answer on its ops listener is `unknown` (I4: platformd stopped is
+    // `setup failed`), even when Postgres outlives it; a server that answers but is not ready yet stays what the
+    // store says, as the compose form's `exec` does (Fable 9dc12f3cf finding 1). Asked again on every read.
+    let state = async || {
+        let answers = match platformd::probe::ops_addr(var) {
+            Ok(addr) => platformd::probe::ready(addr, platformd::probe::PROBE_TIMEOUT)
+                .await
+                .is_ok(),
+            Err(_) => false,
+        };
+        if answers {
+            stored().await
+        } else {
+            Setup::Unknown
+        }
+    };
+    match mode {
+        Mode::Print => {
+            if stored().await == Setup::Done {
+                let _ = writeln!(std::io::stdout().lock(), "{ALREADY_DONE}");
+                return ExitCode::SUCCESS;
+            }
+            init_main("platformd setup", vec!["--print-link".to_owned()]).await
+        }
+        Mode::Open => {
+            let opener = setup::opener(cfg!(target_os = "macos"), var);
+            let answer =
+                setup::open(state, opener, async || print_link(&var).await, OPENER_WAIT).await;
+            let _ = writeln!(std::io::stdout().lock(), "{}", answer.line());
+            ExitCode::from(answer.code())
+        }
+    }
+}
+
+/// `init --print-link`'s link, or `None` when it failed. Its other lines and its causes are discarded: the link
+/// goes to the opener's argv and nowhere else.
+async fn print_link(var: &impl Fn(&str) -> Option<String>) -> Option<String> {
+    use platformd::init::{self, InitArgs, LinkOutput};
+    let (store, console) = platformd::config::init_store(var).ok()?;
+    let args = InitArgs {
+        recover: false,
+        output: LinkOutput::PrintLink,
+        region: None,
+        cell: None,
+    };
+    let mut link = Vec::new();
+    init::run(&store, &args, &console, &mut link, &mut std::io::sink())
+        .await
+        .ok()?;
+    let link = String::from_utf8(link).ok()?;
+    let link = link.trim_end();
+    (!link.is_empty()).then(|| link.to_owned())
+}
+
+/// The command line's words after the program's own path. The words only pick a command and its flags; nothing
+/// is decided from the program path (`argv[0]`, which the caller may set to any text: the reason of semgrep's
+/// `rust.lang.security.args-os.args-os`), and it is never read. `args_os`: `args` panics on a word that is not
+/// UTF-8; such a word is read lossily, matches no command or flag and is refused like any unknown one.
+fn words() -> Vec<String> {
+    // nosemgrep: rust.lang.security.args-os.args-os
+    std::env::args_os()
+        .skip(1)
+        .map(|w| w.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// SIGTERM (the orchestrator's stop) or SIGINT, both installed now.
+fn signals() -> Result<impl Future<Output = ()> + Send, platformd::serve::ServeError> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let install = |kind: SignalKind, name: &str| {
+        signal(kind).map_err(|e| {
+            platformd::serve::ServeError::Config(format!("cannot install the {name} handler: {e}"))
+        })
+    };
+    let mut term = install(SignalKind::terminate(), "SIGTERM")?;
+    let mut int = install(SignalKind::interrupt(), "SIGINT")?;
+    Ok(async move {
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+    })
+}

@@ -1,0 +1,736 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! One whole object on the `static` and `sts` backends against a scripted transport: the requests built and how
+//! the answers are read (the MinIO runs are in `krishiv-platform-ext-tests`).
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fixture that does not parse fails the test at once"
+)]
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
+use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
+use krishiv_platform_ext::storage::{
+    AccessMode, Caller, HASH_RANGE, HttpResponse, KeyRequest, ObjectStat, Prefix, S3Store,
+    S3Transport, StaticBackend, StorageBackend, StorageError, StsBackend, VendedKey, WRITE_TIMEOUT,
+};
+
+/// Answers in order and records every request; with no answer left it never answers.
+#[derive(Debug, Default)]
+struct Script {
+    answers: Mutex<VecDeque<HttpResponse>>,
+    sent: Mutex<Vec<HttpRequest>>,
+}
+
+impl S3Transport for &Script {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, std::io::Error> {
+        self.sent.lock().unwrap().push(request);
+        let next = self.answers.lock().unwrap().pop_front();
+        match next {
+            Some(answer) => Ok(answer),
+            None => std::future::pending().await,
+        }
+    }
+}
+
+impl Script {
+    fn sent(&self) -> Vec<HttpRequest> {
+        self.sent.lock().unwrap().clone()
+    }
+}
+
+fn script(answers: Vec<HttpResponse>) -> Script {
+    Script {
+        answers: Mutex::new(answers.into()),
+        sent: Mutex::default(),
+    }
+}
+
+fn answer(status: u16, headers: &[(&str, &str)], body: &str) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: headers
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect(),
+        body: body.as_bytes().to_vec(),
+    }
+}
+
+fn store(script: &Script) -> S3Store<&Script> {
+    S3Store::new(
+        script,
+        "http://minio:9000",
+        "us-east-1",
+        "lake",
+        "root",
+        key(),
+    )
+    .unwrap()
+    .with_clock(t0)
+}
+
+fn key() -> VendedKey {
+    VendedKey {
+        access_key_id: "AKIDPLATFORM".to_owned(),
+        secret_access_key: "platform-secret".to_owned(),
+        session_token: None,
+        expires_at: None,
+    }
+}
+
+fn t0() -> jiff::Timestamp {
+    "2026-12-01T10:00:00Z".parse().unwrap()
+}
+
+fn sts(script: &Script) -> StsBackend<&Script> {
+    StsBackend::new(
+        store(script),
+        "http://sts:1",
+        None,
+        jiff::SignedDuration::from_secs(900),
+    )
+    .unwrap()
+}
+
+fn commit() -> KeyRequest {
+    KeyRequest {
+        org_id: "o1".to_owned(),
+        workspace_id: "w1".to_owned(),
+        principal_id: "usr_0123456789abcdefghijklmnop".to_owned(),
+        object_id: "tbl_abcdefghijklmnopqrstuvwxyz".to_owned(),
+        prefix: Prefix::folder("t/t1").unwrap(),
+        mode: AccessMode::Commit,
+        caller: Caller::CommitPath,
+        member_id: None,
+        support_id: "s1".to_owned(),
+    }
+}
+
+fn file() -> Prefix {
+    Prefix::key("t/t1/metadata/1.metadata.json").unwrap()
+}
+
+fn vended() -> HttpResponse {
+    answer(
+        200,
+        &[],
+        "<Credentials><AccessKeyId>ASIATEMP</AccessKeyId><SecretAccessKey>s</SecretAccessKey>\
+         <SessionToken>tok</SessionToken><Expiration>2026-12-01T10:15:00Z</Expiration></Credentials>",
+    )
+}
+
+async fn read(answers: Vec<HttpResponse>, max: u64) -> (Result<Vec<u8>, StorageError>, Script) {
+    let script = script(answers);
+    let got = StaticBackend::new(store(&script)).read(&file(), max).await;
+    (got, script)
+}
+
+#[tokio::test]
+async fn a_read_asks_for_one_byte_past_its_bound() {
+    let whole = answer(206, &[("Content-Range", "bytes 0-2/3")], "abc");
+    let (got, script) = read(vec![whole], 3).await;
+    assert_eq!(got.unwrap(), b"abc");
+    let sent = script.sent();
+    assert_eq!(sent[0].method, Method::Get);
+    assert_eq!(sent[0].path, "/lake/root/t/t1/metadata/1.metadata.json");
+    assert_eq!(sent[0].header("range"), Some("bytes=0-3"));
+    let auth = sent[0].header("authorization").unwrap();
+    assert!(auth.contains("Credential=AKIDPLATFORM/") && auth.contains("range"));
+
+    let (_, script) = read(vec![answer(500, &[], "")], u64::MAX).await;
+    let sent = script.sent();
+    assert_eq!(sent[0].header("range"), Some("bytes=0-9223372036854775807"));
+}
+
+#[tokio::test]
+async fn a_read_tells_missing_too_large_and_a_store_failure_apart() {
+    let missing = "<Error><Code>NoSuchKey</Code></Error>";
+    let (got, _) = read(vec![answer(404, &[], missing)], 3).await;
+    assert!(matches!(got, Err(StorageError::NotFound { .. })), "{got:?}");
+
+    // Past the bound: by the size a partial answer names, and by the bytes of one that ignored the range.
+    for over in [
+        answer(206, &[("Content-Range", "bytes 0-3/9")], "abcd"),
+        answer(200, &[("Content-Length", "9")], "abcd"),
+        answer(200, &[], "abcd"),
+    ] {
+        let (got, _) = read(vec![over], 3).await;
+        assert!(
+            matches!(got, Err(StorageError::TooLargeToRead { max: 3, .. })),
+            "{got:?}"
+        );
+    }
+
+    for (status, body, code) in [
+        (
+            404,
+            "<Error><Code>NoSuchBucket</Code></Error>",
+            "NoSuchBucket",
+        ),
+        (
+            403,
+            "<Error><Code>AccessDenied</Code></Error>",
+            "AccessDenied",
+        ),
+        (503, "", ""),
+    ] {
+        let (got, _) = read(vec![answer(status, &[], body)], 3).await;
+        assert!(
+            matches!(&got, Err(StorageError::Refused { status: s, code: c, .. }) if *s == status && c == code),
+            "{got:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_read_never_answers_part_of_an_object() {
+    for part in [
+        answer(206, &[("Content-Range", "bytes 0-2/3")], "ab"),
+        answer(206, &[("Content-Range", "bytes 1-2/3")], "bc"),
+        // The range must be the body: `0-1` with three bytes, or a last byte past the size.
+        answer(206, &[("Content-Range", "bytes 0-1/3")], "abc"),
+        answer(206, &[("Content-Range", "bytes 0-2/2")], "abc"),
+        answer(206, &[("Content-Range", "bytes 0-x/3")], "abc"),
+        answer(206, &[], "abc"),
+        answer(200, &[("Content-Length", "3")], "ab"),
+        answer(200, &[("Content-Length", "x")], "ab"),
+    ] {
+        let (got, _) = read(vec![part], 3).await;
+        assert!(
+            matches!(got, Err(StorageError::BadResponse { .. })),
+            "{got:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unsatisfied_range_is_an_empty_object_only_when_its_head_says_so() {
+    let refused = || answer(416, &[], "<Error><Code>InvalidRange</Code></Error>");
+    let (got, script) = read(
+        vec![refused(), answer(200, &[("Content-Length", "0")], "")],
+        3,
+    )
+    .await;
+    assert_eq!(got.unwrap(), b"");
+    assert_eq!(script.sent()[1].method, Method::Head);
+
+    let (got, _) = read(
+        vec![refused(), answer(200, &[("Content-Length", "7")], "")],
+        3,
+    )
+    .await;
+    assert!(
+        matches!(got, Err(StorageError::BadResponse { .. })),
+        "{got:?}"
+    );
+    let (got, _) = read(vec![refused(), answer(404, &[], "")], 3).await;
+    assert!(matches!(got, Err(StorageError::NotFound { .. })), "{got:?}");
+    let (got, _) = read(vec![refused(), answer(500, &[], "")], 3).await;
+    assert!(
+        matches!(got, Err(StorageError::Refused { status: 500, .. })),
+        "{got:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_write_is_create_only_and_signed_with_the_commit_key() {
+    let script = script(vec![vended(), answer(200, &[], "")]);
+    sts(&script)
+        .put_new(&commit(), &file(), b"{}".to_vec())
+        .await
+        .unwrap();
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    let policy = String::from_utf8(sent[0].body.clone()).unwrap();
+    assert!(policy.contains("metadata"), "{policy}");
+    assert_eq!(sent[1].method, Method::Put);
+    assert_eq!(sent[1].path, "/lake/root/t/t1/metadata/1.metadata.json");
+    assert_eq!(sent[1].header("if-none-match"), Some("*"));
+    assert_eq!(sent[1].header("x-amz-security-token"), Some("tok"));
+    let auth = sent[1].header("authorization").unwrap();
+    assert!(auth.contains("Credential=ASIATEMP/") && auth.contains("if-none-match"));
+    assert_eq!(sent[1].body, b"{}");
+}
+
+#[tokio::test]
+async fn a_write_that_does_not_land_is_an_error() {
+    let put = |answers| async {
+        let script = script(answers);
+        StaticBackend::new(store(&script))
+            .put_new(&commit(), &file(), vec![1])
+            .await
+    };
+    let got = put(vec![answer(412, &[], "")]).await;
+    assert!(
+        matches!(got, Err(StorageError::AlreadyExists { .. })),
+        "{got:?}"
+    );
+    let error = "<Error><Code>InternalError</Code></Error>";
+    for status in [400, 403, 404, 409] {
+        let got = put(vec![answer(status, &[], error)]).await;
+        assert!(
+            matches!(&got, Err(e @ StorageError::Refused { status: s, .. }) if *s == status && !e.write_is_unknown()),
+            "{got:?}"
+        );
+    }
+    // The store may have kept the object: an error after its 200, a server error, a 408, a redirect.
+    for status in [200, 307, 408, 500, 503] {
+        let got = put(vec![answer(status, &[], error)]).await;
+        assert!(
+            matches!(&got, Err(e @ StorageError::WriteUnknown { .. }) if e.write_is_unknown()),
+            "{got:?}"
+        );
+    }
+    // A 200 whose body is not the empty success: unknown, not written. White space alone is the success.
+    let got = put(vec![answer(200, &[], "<html>proxy</html>")]).await;
+    assert!(
+        matches!(&got, Err(e @ StorageError::WriteUnknown { .. }) if e.write_is_unknown()),
+        "{got:?}"
+    );
+    put(vec![answer(200, &[], "\r\n")]).await.unwrap();
+}
+
+/// A connection lost under the put leaves it unknown; one lost under the cut wrote nothing.
+#[tokio::test]
+async fn a_lost_connection_is_unknown_only_under_the_put() {
+    struct Lost(Mutex<VecDeque<HttpResponse>>);
+    impl S3Transport for &Lost {
+        async fn send(&self, _: HttpRequest) -> Result<HttpResponse, std::io::Error> {
+            let next = self.0.lock().unwrap().pop_front();
+            next.ok_or_else(|| std::io::ErrorKind::ConnectionReset.into())
+        }
+    }
+    for (answers, unknown) in [(vec![vended()], true), (vec![], false)] {
+        let lost = Lost(Mutex::new(answers.into()));
+        let backend = StsBackend::new(
+            S3Store::new(&lost, "http://s3:1", "r", "lake", "", key())
+                .unwrap()
+                .with_clock(t0),
+            "http://sts:1",
+            None,
+            jiff::SignedDuration::from_secs(900),
+        )
+        .unwrap();
+        let got = backend.put_new(&commit(), &file(), vec![1]).await;
+        assert!(
+            matches!(&got, Err(e) if e.write_is_unknown() == unknown),
+            "{got:?}"
+        );
+    }
+}
+
+/// The transport is told the bound, and its cut-off is the object's size, not a store failure.
+#[tokio::test]
+async fn a_read_limits_the_answer_the_transport_takes_in() {
+    struct Capped(Mutex<Vec<Option<u64>>>);
+    impl S3Transport for &Capped {
+        async fn send(&self, request: HttpRequest) -> Result<HttpResponse, std::io::Error> {
+            self.0.lock().unwrap().push(request.max_response_body);
+            Err(std::io::ErrorKind::FileTooLarge.into())
+        }
+    }
+    let capped = Capped(Mutex::default());
+    let store = S3Store::new(&capped, "http://s3:1", "r", "lake", "", key()).unwrap();
+    for max in [3, 1 << 20, u64::MAX] {
+        let got = store.read(&file(), max).await;
+        assert!(
+            matches!(got, Err(StorageError::TooLargeToRead { max: m, .. }) if m == max),
+            "{got:?}"
+        );
+    }
+    // Never under the room an error document needs.
+    assert_eq!(
+        *capped.0.lock().unwrap(),
+        [Some(64 << 10), Some((1 << 20) + 1), Some(u64::MAX)]
+    );
+}
+
+/// A refused cut writes nothing with the backend's own key.
+#[tokio::test]
+async fn a_refused_commit_key_writes_nothing() {
+    let script = script(vec![answer(403, &[], "")]);
+    let got = sts(&script).put_new(&commit(), &file(), vec![1]).await;
+    assert!(
+        matches!(
+            got,
+            Err(StorageError::Refused {
+                operation: "AssumeRole",
+                ..
+            })
+        ),
+        "{got:?}"
+    );
+    assert_eq!(script.sent().len(), 1);
+}
+
+/// The 10 seconds hold for a put that gets no answer, and for a cut that gets none.
+#[tokio::test(start_paused = true)]
+async fn a_write_without_an_answer_stops_after_ten_seconds() {
+    for answers in [vec![vended()], vec![]] {
+        let script = script(answers);
+        let start = tokio::time::Instant::now();
+        let got = sts(&script).put_new(&commit(), &file(), vec![1]).await;
+        assert!(
+            matches!(got, Err(StorageError::WriteTimeout { .. })),
+            "{got:?}"
+        );
+        assert_eq!(start.elapsed(), WRITE_TIMEOUT);
+    }
+}
+
+#[tokio::test]
+async fn a_commit_key_on_one_exact_key_writes_nothing() {
+    let script = script(vec![]);
+    let mut request = commit();
+    request.prefix = Prefix::key("t/t1").unwrap();
+    let got = StaticBackend::new(store(&script))
+        .put_new(&request, &file(), vec![1])
+        .await;
+    assert!(
+        matches!(got, Err(StorageError::WrongShape { .. })),
+        "{got:?}"
+    );
+    assert!(script.sent().is_empty());
+}
+
+async fn stat(answers: Vec<HttpResponse>) -> (Result<Option<ObjectStat>, StorageError>, Script) {
+    let script = script(answers);
+    let got = sts(&script).stat(&file()).await;
+    (got, script)
+}
+
+fn listed(key: &str) -> HttpResponse {
+    answer(
+        200,
+        &[],
+        &format!(
+            "<ListBucketResult><Contents><Key>{key}</Key><Size>3</Size></Contents></ListBucketResult>"
+        ),
+    )
+}
+
+const FULL: &str = "root/t/t1/metadata/1.metadata.json";
+
+#[tokio::test]
+async fn a_stat_lists_the_exact_key_then_heads_it_with_its_checksum() {
+    let head = answer(
+        200,
+        &[
+            ("ETag", "\"abc\""),
+            ("Content-Length", "3"),
+            (
+                "x-amz-checksum-sha256",
+                "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=",
+            ),
+            ("x-amz-version-id", "v1"),
+            ("X-Amz-Meta-Krishiv-Copy", "c2lnbmVk"),
+            ("x-amz-meta-a", "first"),
+            ("x-amz-meta-", "nameless"),
+            ("x-amz-server-side-encryption", "AES256"),
+        ],
+        "",
+    );
+    let (got, script) = stat(vec![listed(FULL), head]).await;
+    assert_eq!(
+        got.unwrap(),
+        Some(ObjectStat {
+            etag: "\"abc\"".to_owned(),
+            size: 3,
+            checksum_sha256: Some("ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0=".to_owned()),
+            version_id: Some("v1".to_owned()),
+            metadata: vec![
+                ("a".to_owned(), "first".to_owned()),
+                ("krishiv-copy".to_owned(), "c2lnbmVk".to_owned()),
+            ],
+        })
+    );
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].method, Method::Get);
+    assert_eq!(sent[0].path, "/lake");
+    for (k, v) in [
+        ("list-type", "2"),
+        ("prefix", FULL),
+        ("max-keys", "1"),
+        ("encoding-type", "url"),
+    ] {
+        assert!(
+            sent[0].query.contains(&(k.to_owned(), v.to_owned())),
+            "{:?}",
+            sent[0].query
+        );
+    }
+    assert_eq!(sent[1].method, Method::Head);
+    assert_eq!(sent[1].path, format!("/lake/{FULL}"));
+    assert_eq!(sent[1].header("x-amz-checksum-mode"), Some("ENABLED"));
+    assert!(
+        sent[1]
+            .header("authorization")
+            .unwrap()
+            .contains("Credential=AKIDPLATFORM/")
+    );
+}
+
+#[tokio::test]
+async fn a_stat_is_none_unless_the_exact_key_is_listed_and_still_there() {
+    // Nothing listed, a sibling listed first, a deeper key listed first: no `HEAD` is sent.
+    for list in [
+        answer(200, &[], "<ListBucketResult></ListBucketResult>"),
+        listed(&format!("{FULL}.bak")),
+        listed(&format!("{FULL}/x")),
+    ] {
+        let (got, script) = stat(vec![list]).await;
+        assert_eq!(got.unwrap(), None);
+        assert_eq!(script.sent().len(), 1);
+    }
+    // Deleted between the list and the `HEAD`.
+    let (got, _) = stat(vec![listed(FULL), answer(404, &[], "")]).await;
+    assert_eq!(got.unwrap(), None);
+    // A URL-encoded key is decoded before it is compared.
+    let encoded = listed("root/t/t1/metadata/1%2Emetadata.json");
+    let head = answer(
+        200,
+        &[
+            ("ETag", "\"e\""),
+            ("Content-Length", "0"),
+            ("x-amz-checksum-sha256", ""),
+        ],
+        "",
+    );
+    let (got, _) = stat(vec![encoded, head]).await;
+    let got = got.unwrap().unwrap();
+    assert_eq!(
+        (got.size, got.checksum_sha256, got.version_id),
+        (0, None, None)
+    );
+}
+
+#[tokio::test]
+async fn a_stat_refuses_what_it_cannot_read() {
+    let refused = answer(403, &[], "<Error><Code>AccessDenied</Code></Error>");
+    let (got, _) = stat(vec![refused]).await;
+    assert!(
+        matches!(&got, Err(StorageError::Refused { operation: "ListObjectsV2", status: 403, code, .. }) if code == "AccessDenied"),
+        "{got:?}"
+    );
+    let (got, _) = stat(vec![listed(FULL), answer(403, &[], "")]).await;
+    assert!(
+        matches!(
+            got,
+            Err(StorageError::Refused {
+                operation: "HeadObject",
+                status: 403,
+                ..
+            })
+        ),
+        "{got:?}"
+    );
+    for (list, why) in [
+        (
+            HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: vec![0xff],
+            },
+            "not UTF-8",
+        ),
+        (
+            answer(
+                200,
+                &[],
+                "<ListBucketResult><Contents><Size>1</Size></Contents></ListBucketResult>",
+            ),
+            "an entry has no key",
+        ),
+        (listed("root/%ZZ"), "a key is not URL-encoded UTF-8"),
+    ] {
+        let (got, _) = stat(vec![list]).await;
+        assert!(
+            matches!(&got, Err(StorageError::BadResponse { reason, .. }) if *reason == why),
+            "{got:?}"
+        );
+    }
+    for head in [
+        answer(200, &[("Content-Length", "3")], ""),
+        answer(200, &[("ETag", "\"e\"")], ""),
+    ] {
+        let (got, _) = stat(vec![listed(FULL), head]).await;
+        assert!(
+            matches!(
+                got,
+                Err(StorageError::BadResponse {
+                    operation: "HeadObject",
+                    ..
+                })
+            ),
+            "{got:?}"
+        );
+    }
+    let script = script(vec![]);
+    let got = sts(&script).stat(&Prefix::folder("t/t1").unwrap()).await;
+    assert!(
+        matches!(got, Err(StorageError::WrongShape { .. })),
+        "{got:?}"
+    );
+    assert!(script.sent().is_empty());
+}
+
+/// Serves one object's bytes by the `range` asked for, records the largest body it handed over and the
+/// `if-match` of every request; `change_after` requests in, a conditional request is answered `412`.
+struct Ranged {
+    object: Vec<u8>,
+    largest: Mutex<usize>,
+    if_match: Mutex<Vec<Option<String>>>,
+    change_after: usize,
+}
+
+impl S3Transport for &Ranged {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, std::io::Error> {
+        let mut seen = self.if_match.lock().unwrap();
+        seen.push(request.header("if-match").map(str::to_owned));
+        if seen.len() > self.change_after && request.header("if-match").is_some() {
+            return Ok(answer(412, &[], ""));
+        }
+        let range = request
+            .header("range")
+            .unwrap()
+            .strip_prefix("bytes=")
+            .unwrap();
+        let (first, last) = range.split_once('-').unwrap();
+        let first: usize = first.parse().unwrap();
+        let last = last.parse::<usize>().unwrap().min(self.object.len() - 1);
+        let body = self.object[first..=last].to_vec();
+        let mut largest = self.largest.lock().unwrap();
+        *largest = (*largest).max(body.len());
+        let content_range = format!("bytes {first}-{last}/{}", self.object.len());
+        Ok(HttpResponse {
+            status: 206,
+            headers: vec![
+                ("Content-Range".to_owned(), content_range),
+                ("ETag".to_owned(), "\"v1\"".to_owned()),
+            ],
+            body,
+        })
+    }
+}
+
+fn ranged(len: usize, change_after: usize) -> Ranged {
+    Ranged {
+        object: (0..len).map(|i| u8::try_from(i % 251).unwrap()).collect(),
+        largest: Mutex::new(0),
+        if_match: Mutex::default(),
+        change_after,
+    }
+}
+
+fn ranged_store(transport: &Ranged) -> StaticBackend<&Ranged> {
+    let store = S3Store::new(
+        transport,
+        "http://minio:9000",
+        "us-east-1",
+        "lake",
+        "root",
+        key(),
+    )
+    .unwrap()
+    .with_clock(t0);
+    StaticBackend::new(store)
+}
+
+#[tokio::test]
+async fn a_hash_reads_the_object_in_bounded_ranges() {
+    use sha2::{Digest as _, Sha256};
+    let range = usize::try_from(HASH_RANGE).unwrap();
+    let transport = ranged(2 * range + 5, usize::MAX);
+    let got = ranged_store(&transport)
+        .sha256(&file(), u64::MAX)
+        .await
+        .unwrap();
+    assert_eq!(got, <[u8; 32]>::from(Sha256::digest(&transport.object)));
+    assert_eq!(*transport.largest.lock().unwrap(), range);
+    // Three ranges; every one after the first holds the first's ETag.
+    let if_match = transport.if_match.lock().unwrap().clone();
+    assert_eq!(
+        if_match,
+        [None, Some("\"v1\"".to_owned()), Some("\"v1\"".to_owned())]
+    );
+}
+
+#[tokio::test]
+async fn a_hash_refuses_an_object_too_large_or_changed() {
+    let range = usize::try_from(HASH_RANGE).unwrap();
+    let transport = ranged(range + 1, usize::MAX);
+    let got = ranged_store(&transport).sha256(&file(), HASH_RANGE).await;
+    assert!(
+        matches!(got, Err(StorageError::TooLargeToRead { .. })),
+        "{got:?}"
+    );
+
+    let transport = ranged(range + 1, 1);
+    let got = ranged_store(&transport).sha256(&file(), u64::MAX).await;
+    assert!(
+        matches!(got, Err(StorageError::BadResponse { reason, .. }) if reason.contains("changed")),
+        "{got:?}"
+    );
+
+    let (got, _) = {
+        let script = script(vec![answer(
+            404,
+            &[],
+            "<Error><Code>NoSuchKey</Code></Error>",
+        )]);
+        let got = StaticBackend::new(store(&script)).sha256(&file(), 9).await;
+        (got, script)
+    };
+    assert!(matches!(got, Err(StorageError::NotFound { .. })), "{got:?}");
+
+    // An empty object: no range to satisfy, the head says size 0.
+    let script = script(vec![
+        answer(416, &[], ""),
+        answer(200, &[("Content-Length", "0")], ""),
+    ]);
+    let got = StaticBackend::new(store(&script)).sha256(&file(), 9).await;
+    assert_eq!(
+        got.unwrap(),
+        <[u8; 32]>::from(<sha2::Sha256 as sha2::Digest>::digest([]))
+    );
+}
+
+/// Review 9e13ddb49 nits a and b: a first range of several with no `ETag` is refused (the later ranges could carry
+/// no condition), and a later range the store cannot satisfy (`416`: the object shrank) is a change.
+#[tokio::test]
+async fn a_hash_refuses_a_first_range_with_no_etag_and_a_later_416() {
+    let range = usize::try_from(HASH_RANGE).unwrap();
+    let body = "a".repeat(range);
+    let content_range = format!("bytes 0-{}/{}", range - 1, range + 1);
+    let first = script(vec![answer(
+        206,
+        &[("Content-Range", &content_range)],
+        &body,
+    )]);
+    let got = StaticBackend::new(store(&first))
+        .sha256(&file(), u64::MAX)
+        .await;
+    assert!(
+        matches!(&got, Err(StorageError::BadResponse { reason, .. }) if reason.contains("no ETag")),
+        "{got:?}"
+    );
+
+    let later = script(vec![
+        answer(
+            206,
+            &[("Content-Range", &content_range), ("ETag", "\"v1\"")],
+            &body,
+        ),
+        answer(416, &[], "<Error><Code>InvalidRange</Code></Error>"),
+    ]);
+    let got = StaticBackend::new(store(&later))
+        .sha256(&file(), u64::MAX)
+        .await;
+    assert!(
+        matches!(&got, Err(StorageError::BadResponse { reason, .. }) if reason.contains("changed")),
+        "{got:?}"
+    );
+}

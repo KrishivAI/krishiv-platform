@@ -1,0 +1,7 @@
+build/
+.svelte-kit/
+test-results/
+playwright-report/
+pnpm-lock.yaml
+src/lib/i18n/gen/
+src/lib/api/schema.gen.ts

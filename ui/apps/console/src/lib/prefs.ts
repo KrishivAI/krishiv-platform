@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
+// secret: the last workspace, the compute chosen in each workspace's picker, the SQL editor's open tabs in each
+// workspace (file paths, never a query's text), the one-reload flag of a missing chunk, and the workspaces whose Home
+// already sent this tab to the setup page (AO1-7). Storage may be off (a private window, a policy), so every call
+// survives an exception.
+
+const LAST_WORKSPACE = "krishiv.lastWorkspace";
+const CHUNK_RELOADED = "krishiv.chunkReloaded";
+const COMPUTE = "krishiv.compute.";
+const SQL_TABS = "krishiv.sqlTabs.";
+const SQL_SIDE = "krishiv.sqlSide";
+const SETUP_SHOWN = "krishiv.setupShown";
+
+function read(store: () => Storage, key: string): string | null {
+  try {
+    return store().getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function write(store: () => Storage, key: string, value: string | null): void {
+  try {
+    if (value === null) store().removeItem(key);
+    else store().setItem(key, value);
+  } catch {
+    // Storage off: the console works without it, it only forgets.
+  }
+}
+
+const local = () => localStorage;
+const session = () => sessionStorage;
+
+/** The workspace the person used last, by name, so `/` and the switcher open it again. */
+export function lastWorkspace(): string | null {
+  return read(local, LAST_WORKSPACE);
+}
+
+export function rememberWorkspace(name: string): void {
+  write(local, LAST_WORKSPACE, name);
+}
+
+/** The compute the person chose in the frame's picker for workspace `ws`, by name. */
+export function chosenCompute(ws: string): string | null {
+  return read(local, COMPUTE + ws);
+}
+
+export function rememberCompute(ws: string, name: string): void {
+  write(local, COMPUTE + ws, name);
+}
+
+/** The SQL editor's open tabs in workspace `ws` as stored (`sql/tabs.ts` writes and parses it); null when none are. */
+export function sqlTabs(ws: string): string | null {
+  return read(local, SQL_TABS + ws);
+}
+
+export function rememberSqlTabs(ws: string, stored: string): void {
+  write(local, SQL_TABS + ws, stored);
+}
+
+/**
+ * Whether the SQL editor's catalog side is shown: the person's last choice, else open on a wide screen and closed on a
+ * phone (`narrow`), where the open side sits above the editor.
+ */
+export function sqlSideOpen(narrow: boolean): boolean {
+  const v = read(local, SQL_SIDE);
+  return v === null ? !narrow : v !== "closed";
+}
+
+export function rememberSqlSide(open: boolean): void {
+  write(local, SQL_SIDE, open ? "open" : "closed");
+}
+
+/**
+ * A failed chunk load reloads the page once: true the first time for `url` in this tab, false when the reload
+ * of that address failed again (the error state shows then, no loop).
+ */
+export function takeChunkReload(url: string): boolean {
+  if (read(session, CHUNK_RELOADED) === url) return false;
+  write(session, CHUNK_RELOADED, url);
+  return true;
+}
+
+/** `url` loaded: a later failure there may reload once again. */
+export function chunkLoaded(url: string): void {
+  if (read(session, CHUNK_RELOADED) === url) write(session, CHUNK_RELOADED, null);
+}
+
+/** The workspaces already redirected in this page load: the answer when storage is off (once per load at worst). */
+const setupShown = new Set<string>();
+
+/**
+ * True the first time in this tab that Home of `ws` sends the person to the setup page (AO1-7's first-run
+ * redirect), false afterwards: once they leave the page for Home, Home stays Home until a new tab. With storage
+ * off the module's own set still answers false after the first time, so Home never loops back to the page.
+ */
+export function takeSetupRedirect(ws: string): boolean {
+  if (setupShown.has(ws)) return false;
+  setupShown.add(ws);
+  const shown = (read(session, SETUP_SHOWN) ?? "").split("\n").filter(Boolean);
+  if (shown.includes(ws)) return false;
+  write(session, SETUP_SHOWN, [...shown, ws].join("\n"));
+  return true;
+}
+
+/** Sign-out: the next person in this tab gets their own first-run redirect. */
+export function forgetSetupRedirects(): void {
+  setupShown.clear();
+  write(session, SETUP_SHOWN, null);
+}

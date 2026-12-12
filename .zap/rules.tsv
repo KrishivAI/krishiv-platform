@@ -1,0 +1,2 @@
+# ZAP baseline rules (security-scans.yml `live`): <rule id>\t<IGNORE|WARN|FAIL>\t<name>. Every alert fails the job
+# unless a line here names it, with the reason in a comment line above it.

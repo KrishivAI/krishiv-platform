@@ -1,0 +1,1 @@
+- Security: serde_json 1.0.154 to 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650); a lockfile update only.

@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+#
+# The compose form of a one-machine install (OD1 form 1, I9). This file is a template: `cargo xtask
+# install-bundle` replaces each image placeholder with `name@sha256:<digest>` from the release's image list
+# and refuses a reference without a digest, so the rendered file names every image by digest and never a tag.
+# install.sh carries the rendered file's SHA-256 and checks it before use (I2).
+#
+# Ports are published on 127.0.0.1 only: 8470 public (console, API, MCP), 8471 ops (/livez, /readyz,
+# /metrics). The compute-internal listener (8472) and the computes' own ports stay on the platformd
+# container's loopback. Every service has a healthcheck, so `docker compose up --wait` returns once
+# all are healthy.
+#
+# Behind a reverse proxy, set KRISHIV_PUBLIC_TRUSTED_PROXIES, KRISHIV_PUBLIC_TRUSTED_NETWORKS and KRISHIV_CONSOLE_URL on
+# platformd. Without the first two all callers share one address, and one caller's requests can lock sign-in for
+# everyone for 10 minutes (docs/reference/reverse-proxy.md).
+name: krishiv
+
+services:
+  platformd:
+    image: "@@IMAGE_PLATFORMD@@"
+    command: ["serve"]
+    environment:
+      # Lets the public and ops listeners bind the container's address; only this file sets it (A7, I9).
+      KRISHIV_PLATFORMD_CONTAINER_PUBLISHED_ON_LOOPBACK: "1"
+      KRISHIV_TELEMETRY: "off"
+      # Inside the container; the ports below publish them on the host's loopback only.
+      KRISHIV_LISTEN_PUBLIC: 0.0.0.0:8470
+      KRISHIV_LISTEN_OPS: 0.0.0.0:8471
+      KRISHIV_DATABASE_APP_URL_FILE: /run/secrets/database_app_url
+      KRISHIV_DATABASE_XORG_URL_FILE: /run/secrets/database_xorg_url
+      KRISHIV_DATABASE_POSITION_URL_FILE: /run/secrets/database_position_url
+      KRISHIV_DATABASE_HOUSEKEEPING_URL_FILE: /run/secrets/database_housekeeping_url
+      KRISHIV_OBJECT_STORE_URL: http://minio:9000
+      KRISHIV_OBJECT_STORE_BUCKET: krishiv
+      KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
+      # Managed tables (the Iceberg catalog's commits, the samples) on the platformd volume (storage.md section 3.1).
+      # One platformd per database: a second one's start ends a running samples install as failed (retryable), so
+      # stop the old container before starting the new one on an upgrade.
+      KRISHIV_STORAGE_ROOT: file:///var/lib/krishiv/lake/
+      # Computes: platformd starts each one as a `krishiv server` child process in this container, with the engine
+      # binary its image carries (deploy/images/platformd-image.sh, which also sets that engine's version), as its
+      # own user and with the size's memory as the engine's own pool only, not as a limit on the process. There is no Docker socket here. Members listen on the
+      # container's loopback only, two ports each (so ten members), and read the catalogs over the compute-internal
+      # listener, which is plain HTTP and refuses any other address.
+      KRISHIV_AUTHORITY_DIR: /var/lib/krishiv/authority
+      KRISHIV_LISTEN_COMPUTE_INTERNAL: 127.0.0.1:8472
+      KRISHIV_COMPUTES_LOCAL_ENGINE: /usr/libexec/krishiv/krishiv
+      # False until a released engine takes krishiv.server.memberId: an engine that does not know the setting refuses
+      # it and ends at start. platformd then knows a member by its certificate's name.
+      KRISHIV_COMPUTES_LOCAL_ENGINE_MEMBER_ID: "false"
+      KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS: "true"
+      KRISHIV_COMPUTES_LOCAL_ROOT: /var/lib/krishiv/computes
+      KRISHIV_COMPUTES_LOCAL_PORTS: 8480-8499
+      # No address for clients: these ports are not published, so drivers cannot reach a compute (0.1).
+      KRISHIV_COMPUTES_LOCAL_ADVERTISED_HOST: none
+      # The sample bundle the release image ships (deploy/images/platformd-image.sh). Set only here, where the
+      # image has the folder: a missing or broken bundle stops the start, and platformd also needs
+      # KRISHIV_STORAGE_ROOT with it (managed storage, where the samples are copied).
+      KRISHIV_SAMPLES_DIR: /usr/share/krishiv/samples
+    ports:
+      - "127.0.0.1:8470:8470"
+      - "127.0.0.1:8471:8471"
+    volumes:
+      - krishiv-platformd:/var/lib/krishiv
+    secrets:
+      - database_app_url
+      - database_xorg_url
+      - database_position_url
+      - database_housekeeping_url
+      - object_store
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "platformd", "probe", "--ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 10s
+    restart: unless-stopped
+
+  # The schema migration, run once by install.sh before `platformd` starts, on every start it makes: `docker
+  # compose run --rm --no-deps -T migrate`. Only this one-off container holds the migration owner's URL, the
+  # role that owns every table; the long-running `platformd` has none. The profile keeps `up` from starting it.
+  migrate:
+    image: "@@IMAGE_PLATFORMD@@"
+    command: ["migrate"]
+    profiles: ["migrate"]
+    environment:
+      KRISHIV_TELEMETRY: "off"
+      KRISHIV_DATABASE_OWNER_URL_FILE: /run/secrets/database_owner_url
+    secrets:
+      - database_owner_url
+
+  postgres:
+    image: "@@IMAGE_POSTGRES@@"
+    environment:
+      POSTGRES_USER: krishiv
+      POSTGRES_DB: krishiv
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    volumes:
+      - krishiv-postgres:/var/lib/postgresql/data
+    secrets:
+      - postgres_password
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "krishiv", "-d", "krishiv"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    restart: unless-stopped
+
+  minio:
+    image: "@@IMAGE_MINIO@@"
+    command: ["server", "/data", "--address", ":9000", "--console-address", ""]
+    environment:
+      MINIO_ROOT_USER_FILE: /run/secrets/minio_user
+      MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_password
+      MINIO_BROWSER: "off"
+    volumes:
+      - krishiv-minio:/data
+    secrets:
+      - minio_user
+      - minio_password
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    restart: unless-stopped
+
+volumes:
+  krishiv-platformd:
+  krishiv-postgres:
+  krishiv-minio:
+
+# Generated by install.sh into <dir>/secrets/ (folder 0700, files 0644 so that the containers' user can read them;
+# never printed; R1). No secret is in this file.
+secrets:
+  # One URL for each database role; install.sh makes the roles.
+  database_app_url:
+    file: ./secrets/database_app_url
+  database_xorg_url:
+    file: ./secrets/database_xorg_url
+  database_position_url:
+    file: ./secrets/database_position_url
+  database_housekeeping_url:
+    file: ./secrets/database_housekeeping_url
+  database_owner_url:
+    file: ./secrets/database_owner_url
+  object_store:
+    file: ./secrets/object_store
+  postgres_password:
+    file: ./secrets/postgres_password
+  minio_user:
+    file: ./secrets/minio_user
+  minio_password:
+    file: ./secrets/minio_password

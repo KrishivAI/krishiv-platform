@@ -1,0 +1,530 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The statement routes' access decisions in `platformd` (HQ1-1; queue row J6-C):
+//! [`DecisionStatements`], their [`StatementAccess`] over ID1-6's decision.
+//!
+//! **`RUN` on the compute** ([`StatementAccess::run`]): the compute's path is its workspace's node and its own
+//! (`compute/<id>`, owner `owner_principal`), decided by [`decide_many_in`] with [`Verb::Run`]. A workspace `viewer`
+//! or above runs (the role gives `RUN` on a compute), as do the compute's owner and a member holding a `RUN` grant
+//! on the compute or above it, directly or through a team. An organization admin holds `USE` and `MANAGE` only, so
+//! one without a workspace role sees the compute and is refused `403` with the decision's chain, whose last link
+//! names the missing `RUN` on `compute/cmp_…`. A member with none of these holds nothing on the compute, so it is
+//! not visible (rule 5): `404`, with no chain and no compute id, as for a caller who does not see the workspace or a
+//! compute deleted since the route found it by name (hidden means absent). An inactive principal is refused `403`
+//! with an empty chain: the authenticator refuses such a principal first, so this is the fallback only, and
+//! [`RunDecision`] has no field for the state rule 4 names.
+//!
+//! **One transaction** *(mine)*: the owner is read `FOR SHARE` and the grants are read in the same workspace
+//! transaction. An ownership transfer updates the compute's row, so it cannot commit between the two reads: a
+//! transfer to the caller committed with a revoke of its `RUN` row is seen whole or not at all. No route changes
+//! `owner_principal` yet (only the insert writes it), so the lock guards the transfer route to come. It also makes
+//! the reconcile loop's writes to that compute's row (`claims.rs`, `start.rs`) wait for the length of one decision,
+//! once per statement: a short wait, never a refusal. The lock is taken inside a savepoint, and a refusal rolls back
+//! to it before its record is counted: the count queues on the caller's counter row of the minute, one row per
+//! principal for the whole organization, and a caller looping refused runs would otherwise keep the compute's row
+//! share-locked from one refusal to the next and hold off the reconcile loop's start and stop of that compute. A row
+//! lock taken in a savepoint is released when the transaction rolls back to it; the decision is already in hand, so
+//! the transaction, and with it rule 1's single commit, stay one.
+//!
+//! **A refusal is recorded** (queue row J6-C-AU): a `403` writes one `denied` record of [`RUN_ACTION`] in the
+//! workspace's `audit_records`, in the decision's own transaction, so it commits before the answer is sent; when it
+//! cannot be written the answer is `unavailable`, never the `403`. The record names the caller (its kind read from
+//! `principals`), the compute (object and `compute_id`), the privilege `RUN`, the answer's code as `reason_class`
+//! and the decision's chain, the same JSON the `403` carries. It is counted first ([`count_denial`], the action,
+//! the compute and the reason, cap 10 a minute; then the caller over all objects, cap 100), so a client retrying a
+//! refused statement in a loop leaves at most 10 records a minute and one summary. An allowed decision is no record
+//! (rule 4: the run is its `query_history` row), and a hidden one is none either: the caller does not see the
+//! compute, and a record naming it would be in the workspace's log of a compute it may not know of *(mine)*. The
+//! record carries the request's support id, as the `403` does, so the person's report finds its row. An inactive
+//! principal's fallback refusal (above) is recorded the same way, reason `permission_denied` and an empty chain:
+//! the record cannot tell it from a missing grant, as the answer cannot.
+//!
+//! **Uncached** *(mine)*: a statement is one decision, read now; neither an allowed nor a refused answer is
+//! kept, so a revoke holds from the next statement. The replica's 5-second cache
+//! ([`krishiv_platform_access::cache::Cache`]) needs the outbox subscription that `serve` does not make yet.
+//!
+//! **Outside causes**, as the compute routes' (CM-T11): an open install has no plan, spending cap or quota and no
+//! organization certificate rows (cloud), so those causes never hold; the operations organization is read again
+//! at each call.
+//!
+//! **Replaced when:** the cloud's admin run state and `org_certificates` answer [`StatementAccess::outside`];
+//! and J6-B replaces `NoEngine` with a writable session, which needs the rule for an agent's
+//! principal (no credential of one reaches this route today: an agent holds no `api_tokens` row and no session).
+
+use jiff::Timestamp;
+use std::sync::Arc;
+
+use krishiv_platform_access::decision::{Decision, Kind, Node, Outcome, Verb};
+use krishiv_platform_access::explain::chain;
+use krishiv_platform_access::grant_read::Named;
+use krishiv_platform_access::grant_routes::principal_party;
+use krishiv_platform_access::read::decide_many_in;
+use krishiv_platform_api::{Caller, store_cause};
+use krishiv_platform_catalog::names;
+use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision, StatementAccess};
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::records::audit::{
+    self, AuditRecord, Outcome as RecordOutcome, Party, RecordTable,
+};
+use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::clock::Clock;
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, WorkspaceId};
+use uuid::Uuid;
+
+/// The privilege a refused run lacked.
+const RUN_PRIVILEGE: &str = "RUN";
+
+/// The statement routes' access over the decision function (see the module documentation).
+#[derive(Debug, Clone)]
+pub(crate) struct DecisionStatements {
+    store: Store,
+    clock: Arc<dyn Clock>,
+}
+
+impl DecisionStatements {
+    /// Over `store`, counting denials in the minutes of `clock` (`serve`'s; a test pins it).
+    pub(crate) fn new(store: Store, clock: Arc<dyn Clock>) -> Self {
+        Self { store, clock }
+    }
+
+    /// The minute a denial is counted in: the start of the clock's current minute (`count_denial` takes the
+    /// caller's clock, not the database's).
+    fn denial_minute(&self) -> Timestamp {
+        let now = self.clock.now();
+        Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now)
+    }
+
+    /// The answer to `RUN` for `caller` on the compute `compute_id` of `workspace_id`; hidden when the compute
+    /// is gone (deleted since the route found it). A denial's record is written and committed with the decision.
+    async fn decide(
+        &self,
+        caller: &Caller,
+        support: Option<&str>,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> Result<RunDecision, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, workspace_id)
+            .await
+            .map_err(|e| failure(&e))?;
+        execute(&mut tx, "SAVEPOINT run_decision").await?;
+        let Some((decision, path)) = decide_in(&mut tx, caller, workspace_id, compute_id)
+            .await
+            .map_err(|e| failure(&e))?
+        else {
+            tx.commit().await.map_err(|e| failure(&e))?;
+            return Ok(RunDecision::Hidden);
+        };
+        let answer = run_decision(&decision, &path)?;
+        if let RunDecision::Denied { chain } = &answer {
+            // Release the compute's row before the counter rows are locked (see the module documentation).
+            execute(&mut tx, "ROLLBACK TO SAVEPOINT run_decision")
+                .await
+                .map_err(|e| unrecorded_answer(&e))?;
+            record_denial(
+                &mut tx,
+                caller,
+                support,
+                compute_id,
+                chain,
+                self.denial_minute(),
+            )
+            .await?;
+        }
+        tx.commit().await.map_err(|e| match answer {
+            // The record commits before the `403` is sent; one that did not commit is no refusal.
+            RunDecision::Denied { .. } => unrecorded(&e),
+            _ => failure(&e),
+        })?;
+        Ok(answer)
+    }
+}
+
+/// Runs one statement of no result in `tx`.
+async fn execute(tx: &mut TenantTx, sql: &'static str) -> Result<(), ApiError> {
+    sqlx::query(sql)
+        .execute(&mut **tx)
+        .await
+        .map_err(|e| failure(&StoreError::Database(e)))?;
+    Ok(())
+}
+
+/// The decision of `RUN` for `caller` on the compute, read in `tx`, and the path it was decided on; `None` when
+/// the compute is gone.
+async fn decide_in(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    workspace_id: Uuid,
+    compute_id: Uuid,
+) -> Result<Option<(Decision, Vec<Named>)>, StoreError> {
+    let owner: Option<Uuid> = sqlx::query_scalar(
+        "SELECT owner_principal FROM computes WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
+    )
+    .bind(compute_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(StoreError::Database)?;
+    let Some(owner) = owner else {
+        return Ok(None);
+    };
+    let path = compute_path(workspace_id, compute_id, owner);
+    let nodes: Vec<Node> = path.iter().map(|named| named.node.clone()).collect();
+    let mut decided = decide_many_in(
+        tx,
+        workspace_id,
+        caller.principal_id,
+        Verb::Run,
+        &[nodes.as_slice()],
+    )
+    .await?;
+    Ok(decided.pop().map(|decision| (decision, path)))
+}
+
+/// Counts the refusal and, unless its key's cap is reached this minute, writes its `denied` record, in `tx`
+/// (see the module documentation). Any failure is `unavailable`: the `403` is not sent unrecorded.
+async fn record_denial(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    support: Option<&str>,
+    compute_id: Uuid,
+    chain: &serde_json::Value,
+    minute: Timestamp,
+) -> Result<(), ApiError> {
+    let (principal, kind) = principal_party(tx, caller.principal_id)
+        .await
+        .map_err(|e| unrecorded_answer(&e))?;
+    let compute = ComputeId::from_uuid(compute_id).to_string();
+    let reason = ErrorCode::PermissionDenied.as_str();
+    let id = Uuid::now_v7();
+    let denial = Denial::Data {
+        principal_id: &principal,
+        action: RUN_ACTION,
+        object_id: &compute,
+        reason_class: reason,
+    };
+    if count_denial(tx, &denial, minute, id)
+        .await
+        .map_err(|e| unrecorded(&e))?
+        == Verdict::CountOnly
+    {
+        return Ok(());
+    }
+    let chain = chain.to_string();
+    let mut record = AuditRecord::new(
+        id,
+        RecordTable::Workspace,
+        RUN_ACTION,
+        RecordOutcome::Denied {
+            chain: Some(&chain),
+            reason_class: Some(reason),
+        },
+    );
+    record.principal = Some(Party {
+        id: &principal,
+        name: None,
+        kind,
+    });
+    record.object = Some(audit::Object {
+        kind: "compute",
+        id: Some(&compute),
+        name: None,
+    });
+    record.privilege = Some(RUN_PRIVILEGE);
+    record.compute_id = Some(&compute);
+    record.support_id = support;
+    audit::write_record(tx, &record)
+        .await
+        .map_err(|e| unrecorded(&e))?;
+    Ok(())
+}
+
+/// A refusal whose record could not be written: `unavailable`.
+fn unrecorded(e: &StoreError) -> ApiError {
+    ApiError::new(
+        ErrorCode::Unavailable,
+        "The service cannot record this refusal right now; try again.",
+    )
+    .with_cause(store_cause(e))
+}
+
+/// [`unrecorded`] for a step that answered an [`ApiError`]: its cause is kept, its text is not.
+fn unrecorded_answer(e: &ApiError) -> ApiError {
+    ApiError::new(
+        ErrorCode::Unavailable,
+        "The service cannot record this refusal right now; try again.",
+    )
+    .with_cause(
+        e.cause()
+            .cloned()
+            .unwrap_or_else(|| Cause::new("a step answered no cause")),
+    )
+}
+
+/// The path of the compute `compute_id` of `workspace_id`, owned by `owner`, with the nodes' wire ids.
+pub(crate) fn compute_path(workspace_id: Uuid, compute_id: Uuid, owner: Uuid) -> Vec<Named> {
+    vec![
+        Named {
+            node: Node {
+                kind: Kind::Workspace,
+                id: workspace_id.to_string(),
+                owner: None,
+            },
+            wire: WorkspaceId::from_uuid(workspace_id).to_string(),
+        },
+        Named {
+            node: Node {
+                kind: Kind::Compute,
+                id: compute_id.to_string(),
+                owner: Some(owner),
+            },
+            wire: ComputeId::from_uuid(compute_id).to_string(),
+        },
+    ]
+}
+
+/// The route's answer for a decision over `path`.
+pub(crate) fn run_decision(decision: &Decision, path: &[Named]) -> Result<RunDecision, ApiError> {
+    match decision.outcome {
+        Outcome::Allowed => Ok(RunDecision::Allowed),
+        Outcome::Hidden => Ok(RunDecision::Hidden),
+        // An inactive principal's state is dropped here: the authenticator refuses it first, so this arm is the
+        // fallback only, and `RunDecision` carries no field for the state.
+        Outcome::Denied | Outcome::Inactive(_) => {
+            let links = chain(decision, path);
+            let chain = serde_json::to_value(links).map_err(|_| {
+                ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+                    .with_cause("the denial chain cannot be written as JSON")
+            })?;
+            Ok(RunDecision::Denied { chain })
+        }
+    }
+}
+
+fn failure(e: &StoreError) -> ApiError {
+    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        .with_cause(store_cause(e))
+}
+
+impl StatementAccess for DecisionStatements {
+    fn name_key(&self, name: &str) -> String {
+        names::name_key(name)
+    }
+
+    fn run<'a>(
+        &'a self,
+        caller: &'a Caller,
+        support: Option<&'a str>,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(self.decide(caller, support, workspace_id, compute_id))
+    }
+
+    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(async move {
+            let operations = read_operations(&self.store, caller.org_id)
+                .await
+                .map_err(|e| failure(&e))?;
+            Ok(Outside {
+                plan: false,
+                spending_cap: false,
+                quota: false,
+                org_certificate_issued: true,
+                in_operations_workspace: operations,
+            })
+        })
+    }
+}
+
+/// Whether the organization is the operations organization.
+async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError> {
+    let mut tx = store.organization(org_id).await?;
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM organizations WHERE id = $1")
+        .bind(org_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(StoreError::Database)?;
+    tx.commit().await?;
+    Ok(kind.as_deref() == Some("operations"))
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_access::decision::{How, Link, State};
+
+    use super::*;
+    use krishiv_platform_types::clock::SystemClock;
+
+    fn ids() -> (Uuid, Uuid, Uuid) {
+        (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7())
+    }
+
+    #[test]
+    fn allowed_and_hidden_carry_no_chain() -> Result<(), ApiError> {
+        let (ws, cmp, owner) = ids();
+        let path = compute_path(ws, cmp, owner);
+        for (outcome, want) in [
+            (Outcome::Allowed, RunDecision::Allowed),
+            (Outcome::Hidden, RunDecision::Hidden),
+        ] {
+            let decision = Decision {
+                outcome,
+                chain: Vec::new(),
+            };
+            assert_eq!(run_decision(&decision, &path)?, want);
+        }
+        Ok(())
+    }
+
+    /// The refusal names the right: the missing link is `RUN` on the compute, by its wire id.
+    #[test]
+    fn a_denial_names_run_on_the_compute() -> Result<(), ApiError> {
+        let (ws, cmp, owner) = ids();
+        let path = compute_path(ws, cmp, owner);
+        let decision = Decision {
+            outcome: Outcome::Denied,
+            chain: vec![
+                Link {
+                    on: 0,
+                    verb: Verb::Use,
+                    at: 0,
+                    how: How::Member,
+                },
+                Link {
+                    on: 1,
+                    verb: Verb::Run,
+                    at: 1,
+                    how: How::Missing,
+                },
+            ],
+        };
+        let chain = match run_decision(&decision, &path)? {
+            RunDecision::Denied { chain } => chain,
+            other => {
+                return Err(ApiError::new(
+                    ErrorCode::Internal,
+                    format!("a denial answered {other:?}"),
+                ));
+            }
+        };
+        assert_eq!(
+            chain,
+            serde_json::json!([
+                {"object": format!("workspace/{}", WorkspaceId::from_uuid(ws)), "verb": "USE", "held_by": "member"},
+                {"object": format!("compute/{}", ComputeId::from_uuid(cmp)), "verb": "RUN", "held_by": "missing"},
+            ])
+        );
+        Ok(())
+    }
+
+    /// A compute that is not there (deleted since the route found it by name) is hidden, without a decision;
+    /// an organization with no row is not the operations one, and no other outside cause holds.
+    #[tokio::test]
+    async fn a_missing_compute_is_hidden_and_nothing_outside_holds()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = krishiv_platform_testkit::TestDb::new().await?;
+        let access = DecisionStatements::new(db.store.clone(), Arc::new(SystemClock));
+        let caller = Caller {
+            org_id: Uuid::new_v4(),
+            principal_id: Uuid::new_v4(),
+        };
+        let decided = access
+            .run(&caller, None, Uuid::new_v4(), Uuid::new_v4())
+            .await?;
+        assert_eq!(decided, RunDecision::Hidden);
+        let outside = access.outside(&caller).await?;
+        assert_eq!(
+            outside,
+            Outside {
+                plan: false,
+                spending_cap: false,
+                quota: false,
+                org_certificate_issued: true,
+                in_operations_workspace: false,
+            }
+        );
+        Ok(())
+    }
+
+    /// A refusal whose record cannot be written (no day partition of `audit_records` takes it) is `unavailable`,
+    /// never a `403` sent unrecorded.
+    #[tokio::test]
+    async fn an_unrecorded_refusal_is_unavailable() -> Result<(), Box<dyn std::error::Error>> {
+        let db = krishiv_platform_testkit::TestDb::new().await?;
+        let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        let label = format!("w{}", ws.simple());
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+            .bind(&label)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, $3, $3, $3, 'local')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut admin = db.connect_admin().await?;
+        let days: Vec<String> = sqlx::query_scalar(
+            "SELECT inhrelid::regclass::text FROM pg_inherits WHERE inhparent = 'audit_records'::regclass",
+        )
+        .fetch_all(&mut admin)
+        .await?;
+        for day in days {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "ALTER TABLE audit_records DETACH PARTITION {day}"
+            )))
+            .execute(&mut admin)
+            .await?;
+        }
+        let caller = Caller {
+            org_id: org,
+            principal_id: Uuid::new_v4(),
+        };
+        let mut tx = db.store.workspace(org, ws).await?;
+        let refused = record_denial(
+            &mut tx,
+            &caller,
+            None,
+            Uuid::new_v4(),
+            &serde_json::json!([]),
+            DecisionStatements::new(db.store.clone(), Arc::new(SystemClock)).denial_minute(),
+        )
+        .await;
+        // The insert is the step that failed: no day partition takes the row (Postgres answers 23514).
+        assert!(
+            matches!(&refused, Err(e) if e.code() == ErrorCode::Unavailable
+                && e.cause().is_some_and(|c| c.as_str().contains("SQLSTATE 23514"))),
+            "{refused:?}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn an_inactive_principal_is_refused_with_an_empty_chain() -> Result<(), ApiError> {
+        let (ws, cmp, owner) = ids();
+        let decision = Decision {
+            outcome: Outcome::Inactive(State::Deactivated),
+            chain: Vec::new(),
+        };
+        assert_eq!(
+            run_decision(&decision, &compute_path(ws, cmp, owner))?,
+            RunDecision::Denied {
+                chain: serde_json::json!([])
+            }
+        );
+        Ok(())
+    }
+}

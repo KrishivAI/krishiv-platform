@@ -1,0 +1,1235 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The workspace lifecycle through the frame on a real Postgres (`tenancy.md` section 9: names, delete and
+//! restore, visibility). The caller is inserted as the authentication layer would insert it.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use axum::{Extension, Router};
+use jiff::Timestamp;
+use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_identity::tenancy::{
+    ORG, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE, WORKSPACE_DELETE,
+    WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
+};
+use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::{PlatformId, WorkspaceId};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+/// Lets every caller through the router's gate: these tests are of the handlers' own checks (organization admin,
+/// membership), which every tenancy handler makes whatever the gate decided.
+struct Allow;
+
+impl AccessCheck for Allow {
+    fn check<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _entry: &'static RouteEntry,
+        _params: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+struct Fixture {
+    db: TestDb,
+    org: Uuid,
+    admin: Caller,
+}
+
+struct Answer {
+    status: StatusCode,
+    etag: Option<String>,
+    body: Value,
+}
+
+async fn fixture() -> Result<Fixture, Box<dyn Error>> {
+    let db = TestDb::new().await?;
+    let org = Uuid::new_v4();
+    let admin = Caller {
+        org_id: org,
+        principal_id: Uuid::new_v4(),
+    };
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'a', 'a', 'a@x', 'a@x')",
+    )
+    .bind(org)
+    .bind(admin.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+    )
+    .bind(org)
+    .bind(admin.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(Fixture { db, org, admin })
+}
+
+impl Fixture {
+    /// A person of the organization who is not an admin.
+    async fn member(&self) -> Result<Caller, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', $3, $3, $4, $4)",
+        )
+        .bind(self.org)
+        .bind(id)
+        .bind(id.to_string())
+        .bind(format!("{id}@x"))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Caller {
+            org_id: self.org,
+            principal_id: id,
+        })
+    }
+
+    async fn join(&self, who: Caller, workspace: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, workspace).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        )
+        .bind(self.org)
+        .bind(workspace)
+        .bind(who.principal_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Gives `who` the workspace's `admin` role (the runner writes it for the creator).
+    async fn bind_admin(&self, who: Caller, workspace: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, workspace).await?;
+        sqlx::query(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'admin', $3)",
+        )
+        .bind(self.org)
+        .bind(workspace)
+        .bind(who.principal_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Moves a `creating` workspace to `active`, as the operation's runner will (that runner and its role are
+    /// TN1-1's next part; here the migration owner writes it).
+    async fn activate(&self, workspace: Uuid) -> TestResult {
+        let mut conn = self.db.connect_admin().await?;
+        sqlx::query("UPDATE workspaces SET state = 'active', version = version + 1 WHERE id = $1")
+            .bind(workspace)
+            .execute(&mut conn)
+            .await?;
+        Ok(())
+    }
+
+    async fn count(&self, sql: &'static str) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        Ok(sqlx::query_scalar(sql).fetch_one(&mut *tx).await?)
+    }
+
+    fn app(&self, caller: Caller) -> Result<Router, Box<dyn Error>> {
+        let table = RouteTable::new(vec![
+            &ORG,
+            &ORG_UPDATE,
+            &WORKSPACES,
+            &WORKSPACE_CREATE,
+            &WORKSPACE,
+            &WORKSPACE_UPDATE,
+            &WORKSPACE_DELETE,
+            &WORKSPACE_RESTORE,
+            &WORKSPACE_RETRY,
+            &SETTING,
+            &SETTING_PUT,
+        ])
+        .map_err(|p| format!("{p:?}"))?;
+        let clock = Arc::new(ManualClock::at(Timestamp::now()));
+        let router = ApiRouter::new(table, Listener::Public)
+            .access(Arc::new(Allow))
+            .idempotency(Idempotency::new(self.db.store.clone(), clock))
+            .authenticate(Extension(caller));
+        let router = krishiv_platform_tenancy::mount(router)
+            .and_then(|r| r.finish(self.db.store.clone(), FrameConfig::default()))
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(router)
+    }
+
+    async fn call(
+        &self,
+        caller: Caller,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        if_match: Option<&str>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("authorization", "Bearer test");
+        if let Some(tag) = if_match {
+            request = request.header(header::IF_MATCH, tag);
+        }
+        let request = match body {
+            Some(body) => request
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))?,
+            None => request.body(Body::empty())?,
+        };
+        let response = self.app(caller)?.oneshot(request).await?;
+        let status = response.status();
+        let etag = response
+            .headers()
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)?
+        };
+        Ok(Answer { status, etag, body })
+    }
+
+    /// Creates `name` as the admin and answers the new workspace's id.
+    async fn create(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let answer = self
+            .call(
+                self.admin,
+                "POST",
+                "/api/v1/org/workspaces",
+                Some(json!({ "name": name })),
+                None,
+            )
+            .await?;
+        assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+        let target = answer.body["target"]["id"].as_str().ok_or("no target")?;
+        Ok(target.parse::<WorkspaceId>()?.as_uuid())
+    }
+
+    async fn create_active(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = self.create(name).await?;
+        self.activate(id).await?;
+        Ok(id)
+    }
+}
+
+fn path(id: Uuid) -> String {
+    format!("/api/v1/org/workspaces/{}", WorkspaceId::from_uuid(id))
+}
+
+/// The names of a list page's items; a page without an `items` array, or an item without a string `name`, fails
+/// the test (an error body is not an empty page).
+fn names(page: &Value) -> Result<Vec<String>, String> {
+    let items = page["items"]
+        .as_array()
+        .ok_or_else(|| format!("not a page: {page}"))?;
+    items
+        .iter()
+        .map(|w| {
+            w["name"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("an item without a name: {page}"))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn create_is_an_operation_with_a_creating_row_a_label_and_an_event() -> TestResult {
+    let f = fixture().await?;
+    let answer = f
+        .call(
+            f.admin,
+            "POST",
+            "/api/v1/org/workspaces",
+            Some(json!({ "name": "Sales" })),
+            None,
+        )
+        .await?;
+    assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    assert_eq!(answer.body["kind"], "workspace.create");
+    assert_eq!(answer.body["state"], "pending");
+    let id = answer.body["target"]["id"].as_str().ok_or("no target")?;
+    let got = f
+        .call(
+            f.admin,
+            "GET",
+            &format!("/api/v1/org/workspaces/{id}"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(got.status, StatusCode::OK, "{}", got.body);
+    assert_eq!(got.body["state"], "creating");
+    assert_eq!(got.body["name"], "Sales");
+    let label = got.body["endpoint_label"].as_str().ok_or("no label")?;
+    assert_eq!(label.len(), 26);
+    assert!(label.starts_with(|c: char| c.is_ascii_lowercase()));
+    assert!(
+        !label.contains(&id[3..]),
+        "the label is not derived from the id"
+    );
+    assert_eq!(got.etag.as_deref(), Some("\"1\""));
+    assert_eq!(
+        f.count("SELECT count(*) FROM outbox WHERE type = 'workspace.created'")
+            .await?,
+        1
+    );
+    // The name finds it too, in any case.
+    let by_name = f
+        .call(f.admin, "GET", "/api/v1/org/workspaces/sALES", None, None)
+        .await?;
+    assert_eq!(by_name.body["id"], id);
+    // A `creating` workspace takes no change.
+    let renamed = f
+        .call(
+            f.admin,
+            "PATCH",
+            &format!("/api/v1/org/workspaces/{id}"),
+            Some(json!({ "name": "x" })),
+            Some("\"1\""),
+        )
+        .await?;
+    assert_eq!(renamed.status, StatusCode::CONFLICT);
+    assert_eq!(renamed.body["error"]["code"], "not_ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reserved_or_bad_name_leaves_no_row_and_no_operation() -> TestResult {
+    let f = fixture().await?;
+    for name in ["Workspace", "me", "System", "default"] {
+        let answer = f
+            .call(
+                f.admin,
+                "POST",
+                "/api/v1/org/workspaces",
+                Some(json!({ "name": name })),
+                None,
+            )
+            .await?;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{name}");
+        assert_eq!(
+            answer.body["error"]["class"], "KRISHIV_NAME_RESERVED",
+            "{name}"
+        );
+    }
+    let id_form = format!("ws_{}", "0".repeat(26));
+    for name in ["9lives", "a b", id_form.as_str()] {
+        let answer = f
+            .call(
+                f.admin,
+                "POST",
+                "/api/v1/org/workspaces",
+                Some(json!({ "name": name })),
+                None,
+            )
+            .await?;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{name}");
+        assert_eq!(answer.body["error"]["code"], "invalid_request", "{name}");
+    }
+    assert_eq!(f.count("SELECT count(*) FROM workspaces").await?, 0);
+    assert_eq!(f.count("SELECT count(*) FROM org_operations").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn names_are_unique_by_key_among_live_workspaces() -> TestResult {
+    let f = fixture().await?;
+    let first = f.create_active("Sales").await?;
+    let again = f
+        .call(
+            f.admin,
+            "POST",
+            "/api/v1/org/workspaces",
+            Some(json!({ "name": "SALES" })),
+            None,
+        )
+        .await?;
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(again.body["error"]["code"], "conflict");
+    // A rename onto another's name is refused; onto its own name in another case it is taken.
+    let other = f.create_active("ops").await?;
+    let onto = f
+        .call(
+            f.admin,
+            "PATCH",
+            &path(other),
+            Some(json!({ "name": "sales" })),
+            Some("\"2\""),
+        )
+        .await?;
+    assert_eq!(onto.status, StatusCode::CONFLICT);
+    let own = f
+        .call(
+            f.admin,
+            "PATCH",
+            &path(first),
+            Some(json!({ "name": "SALES" })),
+            Some("\"2\""),
+        )
+        .await?;
+    assert_eq!(own.status, StatusCode::OK, "{}", own.body);
+    assert_eq!(own.body["name"], "SALES");
+    assert_eq!(own.etag.as_deref(), Some("\"3\""));
+    // A stale version is `412`, a reserved name `400` with the class.
+    let stale = f
+        .call(
+            f.admin,
+            "PATCH",
+            &path(first),
+            Some(json!({ "name": "q" })),
+            Some("\"2\""),
+        )
+        .await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let reserved = f
+        .call(
+            f.admin,
+            "PATCH",
+            &path(first),
+            Some(json!({ "name": "Admin" })),
+            Some("\"3\""),
+        )
+        .await?;
+    assert_eq!(reserved.body["error"]["class"], "KRISHIV_NAME_RESERVED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn delete_frees_the_name_and_restore_needs_a_new_one_when_it_was_taken() -> TestResult {
+    let f = fixture().await?;
+    let member = f.member().await?;
+    let old = f.create_active("sales").await?;
+    f.join(member, old).await?;
+    let deleted = f
+        .call(f.admin, "DELETE", &path(old), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    // Absent at once for the member; the admin sees it by id and in `state=deleting` only.
+    assert_eq!(
+        f.call(member, "GET", &path(old), None, None).await?.status,
+        StatusCode::NOT_FOUND
+    );
+    let listed = f
+        .call(f.admin, "GET", "/api/v1/org/workspaces", None, None)
+        .await?;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert!(names(&listed.body)?.is_empty(), "{}", listed.body);
+    let deleting = f
+        .call(
+            f.admin,
+            "GET",
+            "/api/v1/org/workspaces?state=deleting",
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(names(&deleting.body)?, ["sales"]);
+    let by_id = f.call(f.admin, "GET", &path(old), None, None).await?;
+    assert_eq!(by_id.body["state"], "deleted");
+    assert!(by_id.body["purge_at"].is_string());
+    let member_deleting = f
+        .call(
+            member,
+            "GET",
+            "/api/v1/org/workspaces?state=deleting",
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(
+        member_deleting.status,
+        StatusCode::OK,
+        "{}",
+        member_deleting.body
+    );
+    assert!(names(&member_deleting.body)?.is_empty());
+    // The name is free at once.
+    let new = f.create_active("Sales").await?;
+    let restore = format!("{}:restore", path(old));
+    let refused = f.call(f.admin, "POST", &restore, None, None).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    let reserved = f
+        .call(
+            f.admin,
+            "POST",
+            &restore,
+            Some(json!({ "name": "users" })),
+            None,
+        )
+        .await?;
+    assert_eq!(reserved.body["error"]["class"], "KRISHIV_NAME_RESERVED");
+    let restored = f
+        .call(
+            f.admin,
+            "POST",
+            &restore,
+            Some(json!({ "name": "sales-old" })),
+            None,
+        )
+        .await?;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert_eq!(restored.body["state"], "active");
+    assert_eq!(restored.body["name"], "sales-old");
+    assert!(restored.body.get("deleted_at").is_none());
+    let listed = f
+        .call(f.admin, "GET", "/api/v1/org/workspaces", None, None)
+        .await?;
+    assert_eq!(names(&listed.body)?, ["Sales", "sales-old"]);
+    assert_ne!(new, old);
+    // Restoring a live workspace is `404`: only a deleted one is restored.
+    assert_eq!(
+        f.call(f.admin, "POST", &restore, None, None).await?.status,
+        StatusCode::NOT_FOUND
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_sees_only_its_workspaces_and_others_are_404() -> TestResult {
+    let f = fixture().await?;
+    let member = f.member().await?;
+    let mine = f.create_active("mine").await?;
+    let theirs = f.create_active("theirs").await?;
+    f.join(member, mine).await?;
+    let listed = f
+        .call(member, "GET", "/api/v1/org/workspaces", None, None)
+        .await?;
+    assert_eq!(names(&listed.body)?, ["mine"]);
+    assert_eq!(
+        f.call(member, "GET", &path(mine), None, None).await?.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        f.call(member, "GET", &path(theirs), None, None)
+            .await?
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        f.call(member, "GET", "/api/v1/org/workspaces/theirs", None, None)
+            .await?
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let all = f
+        .call(f.admin, "GET", "/api/v1/org/workspaces", None, None)
+        .await?;
+    assert_eq!(names(&all.body)?, ["mine", "theirs"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_members_pages_read_past_the_workspaces_it_does_not_see() -> TestResult {
+    let f = fixture().await?;
+    let member = f.member().await?;
+    let mut ids = Vec::new();
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        ids.push(f.create_active(name).await?);
+    }
+    // Hidden, hidden, hidden, seen, hidden, seen: with a page of one, each statement reads two candidates.
+    f.join(member, ids[3]).await?;
+    f.join(member, ids[5]).await?;
+    let first = f
+        .call(
+            member,
+            "GET",
+            "/api/v1/org/workspaces?page_size=1",
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(names(&first.body)?, ["d"]);
+    let token = first.body["next_page_token"].as_str().ok_or("no token")?;
+    let second = f
+        .call(
+            member,
+            "GET",
+            &format!("/api/v1/org/workspaces?page_size=1&page_token={token}"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(second.status, StatusCode::OK, "{}", second.body);
+    assert_eq!(names(&second.body)?, ["f"]);
+    assert!(second.body["next_page_token"].is_null(), "{}", second.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_pages_by_name_then_id() -> TestResult {
+    let f = fixture().await?;
+    for name in ["c", "a", "B", "d"] {
+        f.create(name).await?;
+    }
+    let first = f
+        .call(
+            f.admin,
+            "GET",
+            "/api/v1/org/workspaces?page_size=3",
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(names(&first.body)?, ["B", "a", "c"], "byte order");
+    let token = first.body["next_page_token"].as_str().ok_or("no token")?;
+    let second = f
+        .call(
+            f.admin,
+            "GET",
+            &format!("/api/v1/org/workspaces?page_size=3&page_token={token}"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(names(&second.body)?, ["d"]);
+    assert!(
+        second
+            .body
+            .get("next_page_token")
+            .is_none_or(Value::is_null)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_is_for_a_creating_workspace_only() -> TestResult {
+    let f = fixture().await?;
+    let creating = f.create("default-ish").await?;
+    let active = f.create_active("live").await?;
+    // While its create is open, a retry waits.
+    let early = f
+        .call(
+            f.admin,
+            "POST",
+            &format!("{}:retry", path(creating)),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(early.status, StatusCode::CONFLICT, "{}", early.body);
+    assert_eq!(early.body["error"]["code"], "not_ready");
+    // The runner gave up on it (D 9: the row stays `creating`).
+    let mut conn = f.db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE org_operations SET state = 'failed', error = '{}', finished_at = now(), version = version + 1 \
+         WHERE target_id = $1",
+    )
+    .bind(creating)
+    .execute(&mut conn)
+    .await?;
+    let again = f
+        .call(
+            f.admin,
+            "POST",
+            &format!("{}:retry", path(creating)),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(again.status, StatusCode::ACCEPTED, "{}", again.body);
+    assert_eq!(again.body["kind"], "workspace.create");
+    let refused = f
+        .call(
+            f.admin,
+            "POST",
+            &format!("{}:retry", path(active)),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT);
+    assert_eq!(f.count("SELECT count(*) FROM org_operations").await?, 3);
+    Ok(())
+}
+
+fn setting(ws: Uuid, key: &str) -> String {
+    format!("/api/v1/w/{}/settings/{key}", WorkspaceId::from_uuid(ws))
+}
+
+#[tokio::test]
+async fn an_unset_setting_reads_as_its_default_at_version_0() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let read = f
+        .call(f.admin, "GET", &setting(ws, "kernel_internet"), None, None)
+        .await?;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body["key"], "kernel_internet");
+    assert_eq!(read.body["value"], true);
+    assert_eq!(read.body["version"], 0);
+    assert_eq!(read.etag.as_deref(), Some("\"0\""));
+    let ws_read = f.call(f.admin, "GET", &path(ws), None, None).await?;
+    assert_eq!(read.body["set_at"], ws_read.body["created_at"]);
+    // By name too.
+    let by_name = f
+        .call(
+            f.admin,
+            "GET",
+            "/api/v1/w/Sales/settings/run_code",
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(by_name.body["value"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let url = setting(ws, "run_code");
+    let first = f
+        .call(
+            f.admin,
+            "PUT",
+            &url,
+            Some(json!({"value": true})),
+            Some("\"0\""),
+        )
+        .await?;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(first.body["value"], true);
+    assert_eq!(first.body["version"], 1);
+    let read = f.call(f.admin, "GET", &url, None, None).await?;
+    assert_eq!(read.body["value"], true);
+    assert_eq!(read.etag.as_deref(), Some("\"1\""));
+    let stale = f
+        .call(
+            f.admin,
+            "PUT",
+            &url,
+            Some(json!({"value": false})),
+            Some("\"0\""),
+        )
+        .await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let ahead = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(ws, "kernel_secrets"),
+            Some(json!({"value": true})),
+            Some("\"4\""),
+        )
+        .await?;
+    assert_eq!(ahead.status, StatusCode::PRECONDITION_FAILED);
+    let second = f
+        .call(f.admin, "PUT", &url, Some(json!({"value": false})), None)
+        .await?;
+    assert_eq!(second.body["version"], 2);
+    let other = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(ws, "kernel_secrets"),
+            Some(json!({"value": true})),
+            None,
+        )
+        .await?;
+    assert_eq!(other.body["version"], 1);
+    assert_eq!(
+        f.count(
+            "SELECT count(*) FROM outbox WHERE type = 'workspace_setting.set' \
+             AND subject_type = 'workspace_setting'"
+        )
+        .await?,
+        3
+    );
+    // One subject a setting, the same for every write of it; `seq` is the version written.
+    assert_eq!(
+        f.count(
+            "SELECT count(DISTINCT subject_id) FROM outbox WHERE type = 'workspace_setting.set' \
+             AND data::jsonb ->> 'key' = 'run_code'"
+        )
+        .await?,
+        1
+    );
+    assert_eq!(
+        f.count(
+            "SELECT count(DISTINCT subject_id) FROM outbox WHERE type = 'workspace_setting.set'"
+        )
+        .await?,
+        2
+    );
+    assert_eq!(
+        f.count(
+            "SELECT count(*) FROM outbox WHERE type = 'workspace_setting.set' \
+             AND data::jsonb ->> 'key' = 'run_code' AND seq = (data::jsonb ->> 'value' = 'false')::int + 1"
+        )
+        .await?,
+        2
+    );
+    Ok(())
+}
+
+/// A first write of a key raced by another: the other's insert is held open while the `PUT` runs, then commits.
+async fn raced_put(
+    f: &Fixture,
+    name: &str,
+    if_match: Option<&str>,
+) -> Result<Value, Box<dyn Error>> {
+    let ws = f.create_active(name).await?;
+    let mut other = f.db.store.workspace(f.org, ws).await?;
+    sqlx::query(
+        "INSERT INTO workspace_settings (org_id, workspace_id, key, value, version) \
+         VALUES ($1, $2, 'run_code', 'true', 1)",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .execute(&mut *other)
+    .await?;
+    let url = setting(ws, "run_code");
+    let (answer, committed) = tokio::join!(
+        f.call(
+            f.admin,
+            "PUT",
+            &url,
+            Some(json!({"value": false})),
+            if_match
+        ),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            other.commit().await
+        }
+    );
+    committed?;
+    let answer = answer?;
+    Ok(json!({ "status": answer.status.as_u16(), "body": answer.body }))
+}
+
+#[tokio::test]
+async fn a_raced_first_put_is_412_with_if_match_and_written_after_without() -> TestResult {
+    let f = fixture().await?;
+    let conditional = raced_put(&f, "race-a", Some("\"0\"")).await?;
+    assert_eq!(conditional["status"], 412, "{conditional}");
+    let plain = raced_put(&f, "race-b", None).await?;
+    assert_eq!(plain["status"], 200, "{plain}");
+    assert_eq!(plain["body"]["version"], 2);
+    assert_eq!(plain["body"]["value"], false);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    for (key, default) in [
+        ("compute.default", Value::Null),
+        ("schema.personal_quota_bytes", json!(100_000_000_000_i64)),
+        ("results.download_max_rows", json!(1_000_000)),
+        ("statement.read_threshold_bytes", json!(10_000_000_000_i64)),
+    ] {
+        let read = f
+            .call(f.admin, "GET", &setting(ws, key), None, None)
+            .await?;
+        assert_eq!(read.status, StatusCode::OK, "{key}");
+        assert_eq!(read.body["value"], default, "{key}");
+    }
+    for (key, value, status) in [
+        (
+            "compute.default",
+            json!("cmp_0123456789abcdefghjkmnpqrs"),
+            StatusCode::OK,
+        ),
+        ("compute.default", Value::Null, StatusCode::OK),
+        ("compute.default", json!("default"), StatusCode::BAD_REQUEST),
+        ("schema.personal_quota_bytes", Value::Null, StatusCode::OK),
+        (
+            "schema.personal_quota_bytes",
+            json!(-1),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "results.download_max_rows",
+            json!(0),
+            StatusCode::BAD_REQUEST,
+        ),
+        ("results.download_max_rows", json!(5000), StatusCode::OK),
+        ("statement.read_threshold_bytes", json!(0), StatusCode::OK),
+        (
+            "statement.read_threshold_bytes",
+            json!("10 GB"),
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let put = f
+            .call(
+                f.admin,
+                "PUT",
+                &setting(ws, key),
+                Some(json!({ "value": value })),
+                None,
+            )
+            .await?;
+        assert_eq!(put.status, status, "{key} {value}: {}", put.body);
+        if status == StatusCode::OK {
+            assert_eq!(put.body["value"], value, "{key}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let bad = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(ws, "run_code"),
+            Some(json!({"value": "yes"})),
+            None,
+        )
+        .await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.body["error"]["details"][0]["field"], "value");
+    for method in ["GET", "PUT"] {
+        let body = (method == "PUT").then(|| json!({"value": true}));
+        let unknown = f
+            .call(f.admin, method, &setting(ws, "colour"), body, None)
+            .await?;
+        assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{method}");
+    }
+    let new = f.create("fresh").await?;
+    let creating = f
+        .call(
+            f.admin,
+            "PUT",
+            &setting(new, "run_code"),
+            Some(json!({"value": true})),
+            None,
+        )
+        .await?;
+    assert_eq!(creating.status, StatusCode::CONFLICT);
+    assert_eq!(creating.body["error"]["code"], "not_ready");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_reads_settings_but_only_an_admin_sets_them() -> TestResult {
+    let f = fixture().await?;
+    let member = f.member().await?;
+    let mine = f.create_active("mine").await?;
+    let theirs = f.create_active("theirs").await?;
+    f.join(member, mine).await?;
+    let read = f
+        .call(member, "GET", &setting(mine, "run_code"), None, None)
+        .await?;
+    assert_eq!(read.status, StatusCode::OK);
+    let refused = f
+        .call(
+            member,
+            "PUT",
+            &setting(mine, "run_code"),
+            Some(json!({"value": true})),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert_eq!(refused.body["error"]["code"], "permission_denied");
+    // The workspace's admin sets them.
+    f.bind_admin(member, mine).await?;
+    let set = f
+        .call(
+            member,
+            "PUT",
+            &setting(mine, "run_code"),
+            Some(json!({"value": true})),
+            None,
+        )
+        .await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    for method in ["GET", "PUT"] {
+        let body = (method == "PUT").then(|| json!({"value": true}));
+        let hidden = f
+            .call(member, method, &setting(theirs, "run_code"), body, None)
+            .await?;
+        assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{method}");
+    }
+    // A deleted workspace has no settings to read.
+    f.call(f.admin, "DELETE", &path(theirs), None, None).await?;
+    let gone = f
+        .call(f.admin, "GET", &setting(theirs, "run_code"), None, None)
+        .await?;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_organization_reads_for_anyone_and_renames_for_an_admin() -> TestResult {
+    let f = fixture().await?;
+    let member = f.member().await?;
+    let read = f.call(member, "GET", "/api/v1/org", None, None).await?;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body["name"], "o");
+    assert_eq!(read.body["region"], "local");
+    assert_eq!(read.body["version"], 1);
+    assert_eq!(read.etag.as_deref(), Some("\"1\""));
+    let refused = f
+        .call(
+            member,
+            "PATCH",
+            "/api/v1/org",
+            Some(json!({"name": "Mine"})),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    let renamed = f
+        .call(
+            f.admin,
+            "PATCH",
+            "/api/v1/org",
+            Some(json!({"name": "  Acme Data  "})),
+            Some("\"1\""),
+        )
+        .await?;
+    assert_eq!(renamed.status, StatusCode::OK);
+    assert_eq!(renamed.body["name"], "Acme Data");
+    assert_eq!(renamed.body["version"], 2);
+    assert_eq!(
+        f.count("SELECT count(*) FROM organizations WHERE name_key = 'acme data'")
+            .await?,
+        1
+    );
+    assert_eq!(
+        f.count("SELECT count(*) FROM outbox WHERE type = 'organization.renamed'")
+            .await?,
+        1
+    );
+    let stale = f
+        .call(
+            f.admin,
+            "PATCH",
+            "/api/v1/org",
+            Some(json!({"name": "Other"})),
+            Some("\"1\""),
+        )
+        .await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    // The name it has already: no write, the row as it is.
+    let same = f
+        .call(
+            f.admin,
+            "PATCH",
+            "/api/v1/org",
+            Some(json!({"name": "Acme Data"})),
+            Some("\"2\""),
+        )
+        .await?;
+    assert_eq!(same.status, StatusCode::OK);
+    assert_eq!(same.body["version"], 2);
+    assert_eq!(
+        f.count("SELECT count(*) FROM outbox WHERE type = 'organization.renamed'")
+            .await?,
+        1
+    );
+    for bad in ["   ", "a\u{7}b", "\u{200B}"] {
+        let refused = f
+            .call(
+                f.admin,
+                "PATCH",
+                "/api/v1/org",
+                Some(json!({ "name": bad })),
+                None,
+            )
+            .await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refused.body["error"]["details"][0]["field"], "name");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_organization_admin_changes_workspaces() -> TestResult {
+    let f = fixture().await?;
+    let member = f.member().await?;
+    let mine = f.create_active("mine").await?;
+    let theirs = f.create_active("theirs").await?;
+    f.join(member, mine).await?;
+    let made = f
+        .call(
+            member,
+            "POST",
+            "/api/v1/org/workspaces",
+            Some(json!({"name": "new"})),
+            None,
+        )
+        .await?;
+    assert_eq!(made.status, StatusCode::FORBIDDEN);
+    assert_eq!(made.body["error"]["code"], "permission_denied");
+    let rename = Some(json!({"name": "other"}));
+    for (method, url, body) in [
+        ("PATCH", path(mine), rename.clone()),
+        ("DELETE", path(mine), None),
+        ("POST", format!("{}:retry", path(mine)), None),
+    ] {
+        let seen = f.call(member, method, &url, body, None).await?;
+        assert_eq!(seen.status, StatusCode::FORBIDDEN, "{method} {url}");
+    }
+    for (method, url, body) in [
+        ("PATCH", path(theirs), rename.clone()),
+        ("DELETE", path(theirs), None),
+        ("POST", format!("{}:restore", path(theirs)), None),
+    ] {
+        let hidden = f.call(member, method, &url, body, None).await?;
+        assert_eq!(hidden.status, StatusCode::NOT_FOUND, "{method} {url}");
+    }
+    // A member of a workspace that was deleted since does not see it: `:restore` is `404`.
+    let gone = f.create_active("gone").await?;
+    f.join(member, gone).await?;
+    let deleted = f.call(f.admin, "DELETE", &path(gone), None, None).await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    let restore = f
+        .call(
+            member,
+            "POST",
+            &format!("{}:restore", path(gone)),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(restore.status, StatusCode::NOT_FOUND);
+    let listed = f
+        .call(f.admin, "GET", "/api/v1/org/workspaces", None, None)
+        .await?;
+    assert_eq!(names(&listed.body)?, ["mine", "theirs"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_workspace_admin_renames_it_but_does_not_delete_it() -> TestResult {
+    let f = fixture().await?;
+    let owner = f.member().await?;
+    let other = f.member().await?;
+    let ws = f.create_active("team").await?;
+    f.join(owner, ws).await?;
+    f.join(other, ws).await?;
+    f.bind_admin(owner, ws).await?;
+    let renamed = f
+        .call(
+            owner,
+            "PATCH",
+            &path(ws),
+            Some(json!({"name": "crew"})),
+            None,
+        )
+        .await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    assert_eq!(renamed.body["name"], "crew");
+    let refused = f
+        .call(
+            other,
+            "PATCH",
+            &path(ws),
+            Some(json!({"name": "band"})),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    for (method, url) in [
+        ("DELETE", path(ws)),
+        ("POST", format!("{}:retry", path(ws))),
+    ] {
+        let seen = f.call(owner, method, &url, None, None).await?;
+        assert_eq!(seen.status, StatusCode::FORBIDDEN, "{method} {url}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_admin_with_no_membership_row_sees_and_renames_it() -> TestResult {
+    let f = fixture().await?;
+    // A principal bound to the role without a `workspace_members` row (as the runner leaves a service creator).
+    let bound = f.member().await?;
+    let ws = f.create_active("ops").await?;
+    f.bind_admin(bound, ws).await?;
+    let read = f.call(bound, "GET", &path(ws), None, None).await?;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+    let listed = f
+        .call(bound, "GET", "/api/v1/org/workspaces", None, None)
+        .await?;
+    assert_eq!(names(&listed.body)?, ["ops"]);
+    let renamed = f
+        .call(
+            bound,
+            "PATCH",
+            &path(ws),
+            Some(json!({"name": "ops2"})),
+            None,
+        )
+        .await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    let set = f
+        .call(
+            bound,
+            "PUT",
+            &setting(ws, "run_code"),
+            Some(json!({"value": true})),
+            None,
+        )
+        .await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    let deleted = f.call(bound, "DELETE", &path(ws), None, None).await?;
+    assert_eq!(deleted.status, StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restore_that_waits_on_the_lock_past_the_grace_is_refused() -> TestResult {
+    let f = fixture().await?;
+    let old = f.create_active("sales").await?;
+    let deleted = f
+        .call(f.admin, "DELETE", &path(old), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    // Holds the row past a grace that ends while the restore waits on it (its transaction starts before then).
+    let mut holder = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "UPDATE workspaces SET purge_after = clock_timestamp() + interval '1 second' WHERE id = $1",
+    )
+    .bind(old)
+    .execute(&mut *holder)
+    .await?;
+    let restore = format!("{}:restore", path(old));
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        holder.commit().await
+    };
+    let (restored, released) = tokio::join!(f.call(f.admin, "POST", &restore, None, None), release);
+    released?;
+    let restored = restored?;
+    assert_eq!(restored.status, StatusCode::NOT_FOUND, "{}", restored.body);
+    Ok(())
+}

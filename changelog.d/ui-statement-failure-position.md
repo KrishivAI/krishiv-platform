@@ -1,0 +1,1 @@
+- Fixed: a failed statement in the SQL editor shows its line and column and marks the line from the server's `error.position` (0-based UTF-8 byte offsets), as platformd sends it.

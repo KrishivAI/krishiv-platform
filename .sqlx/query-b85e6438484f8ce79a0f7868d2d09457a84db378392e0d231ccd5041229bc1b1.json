@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO router_rows (org_id, workspace_id, compute_id, name, content, version) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6) ON CONFLICT (org_id, workspace_id, name) DO UPDATE SET content = excluded.content, version = excluded.version",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b85e6438484f8ce79a0f7868d2d09457a84db378392e0d231ccd5041229bc1b1"
+}

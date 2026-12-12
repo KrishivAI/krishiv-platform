@@ -1,0 +1,39 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- A table's columns in the catalog tree (leaves): name, type, and "masked" for a column the caller reads masked
+. Read with the object the first time the table opens. -->
+<script lang="ts">
+  import { createQuery } from "@tanstack/svelte-query";
+  import * as m from "#lib/i18n/gen/sql.ts";
+  import { quotePart } from "./names.ts";
+  import { objectQuery } from "./queries.ts";
+  import TreeRow from "./TreeRow.svelte";
+
+  let { ws, id, onInsert }: { ws: string; id: string; onInsert: (text: string) => void } = $props();
+
+  const object = createQuery(() => objectQuery(ws, id));
+  const columns = $derived(object.data?.columns ?? []);
+</script>
+
+{#if object.isPending}
+  <li class="k-tree-note" role="none">{m.treeLoading()}</li>
+{:else if object.isError}
+  <li class="k-tree-note err" role="none">
+    {m.treeError()}
+    <button type="button" class="k-btn k-btn--sm k-btn--ghost" onclick={() => object.refetch()}>{m.treeRetry()}</button>
+  </li>
+{:else if columns.length === 0}
+  <li class="k-tree-note" role="none">{m.treeEmpty()}</li>
+{:else}
+  {#each columns as col (col.name)}
+    <TreeRow
+      key={`c:${id}:${col.name}`}
+      level={4}
+      name={col.name}
+      insert={quotePart(col.name)}
+      type={col.type}
+      note={col.masked ? m.columnMasked() : undefined}
+      {onInsert}
+    />
+  {/each}
+{/if}

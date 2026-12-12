@@ -1,0 +1,1 @@
+- Internal: the inert release workflow, `compat.json`, `cargo xtask release-check` and the changelog fold.

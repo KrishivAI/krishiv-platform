@@ -1,0 +1,5 @@
+{
+  "statePending": "Invited",
+  "stateActive": "Active",
+  "stateDeactivated": "Suspended"
+}

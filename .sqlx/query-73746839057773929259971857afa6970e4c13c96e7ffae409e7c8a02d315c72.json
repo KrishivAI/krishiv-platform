@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.name, c.endpoint_label, w.endpoint_label AS workspace_label, o.host_label FROM computes c JOIN workspaces w ON w.org_id = c.org_id AND w.id = c.workspace_id JOIN organizations o ON o.id = c.org_id WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "endpoint_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "endpoint_label"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "workspace_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workspaces",
+            "name": "endpoint_label"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "host_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "host_label"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "73746839057773929259971857afa6970e4c13c96e7ffae409e7c8a02d315c72"
+}

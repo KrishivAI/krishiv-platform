@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The store-free part of the Krishiv Platform HTTP frame (`api.md` sections 1 to 3): route table entries as
+//! data ([`RouteEntry`], [`RouteTable`]), the one error shape on every answer ([`HttpError`], [`frame`]), the
+//! extractors ([`ApiJson`], [`ApiQuery`], [`IfMatch`]), the request's [`Caller`], the internal listeners'
+//! callers ([`internal`]) and the OpenAPI pieces ([`openapi`]).
+//!
+//! It depends on neither the store nor `sqlx`, so a service crate that must not reach the store
+//! (`krishiv-platform-mcp`) declares its routes with it. `krishiv-platform-api` re-exports all of it and adds
+//! the store-backed parts (the router, `Idempotency-Key`, operations, serving).
+
+pub mod caller;
+pub mod extract;
+pub mod internal;
+pub mod openapi;
+pub mod respond;
+pub mod route;
+
+pub use caller::{Caller, CallerToken, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
+pub use extract::{ApiJson, ApiQuery, ETag, IfMatch};
+/// The program's metrics, which [`FrameConfig::metrics`] counts every answer into.
+pub use krishiv_platform_telemetry::metrics::Metrics;
+pub use respond::{
+    AnswerCause, BODY_LIMIT, CSRF_HEADER, ClientIds, ErrorLine, ErrorLog, FrameConfig, HttpError,
+    MAX_CLIENT_ID, ProtocolErrors, REQUEST_DEADLINE, REQUEST_ID, RouteSlot, frame, new_support_id,
+};
+pub use route::{
+    Audit, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, PathShape, QueryKind, QueryParam,
+    RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED, STATE_CHANGING_GETS, Stability,
+    Stage, TextParam, VersionField,
+};

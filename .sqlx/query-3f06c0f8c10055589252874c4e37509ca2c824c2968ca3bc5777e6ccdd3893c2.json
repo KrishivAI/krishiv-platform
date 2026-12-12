@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH cut AS (\n                   SELECT ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS capped,\n                          ((now() AT TIME ZONE 'UTC')::date - $4::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,\n                          (SELECT x.position FROM system_exports x\n                           WHERE x.org_id = $1 AND x.workspace_id = $2 AND x.table_name = 'audit_records') AS cursor,\n                          NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = $1 AND h.lifted_at IS NULL) AS free\n               ), bound AS (\n                   SELECT r.at FROM audit_records r, cut\n                   WHERE cut.free AND r.org_id = $1 AND r.workspace_id = $2 AND r.at < cut.capped\n                     AND (r.at < cut.uncapped OR r.position <= cut.cursor)\n                   ORDER BY r.at OFFSET $5::bigint - 1 LIMIT 1\n               ), gone AS (\n                   DELETE FROM audit_records r USING cut\n                   WHERE cut.free AND r.org_id = $1 AND r.workspace_id = $2 AND r.at < cut.capped\n                     AND (r.at < cut.uncapped OR r.position <= cut.cursor)\n                     AND r.at <= coalesce((SELECT b.at FROM bound b), 'infinity')\n                   RETURNING 1\n               )\n               SELECT count(*) AS \"deleted!\" FROM gone",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "deleted!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3f06c0f8c10055589252874c4e37509ca2c824c2968ca3bc5777e6ccdd3893c2"
+}

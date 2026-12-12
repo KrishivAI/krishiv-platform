@@ -1,0 +1,315 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The install authority against a real `krishiv server` (HQ1-2 a): the member runs with its authority-issued
+//! server certificate and [`MemberTrust::settings`], `platformd`'s program certificate runs a statement as its
+//! owner, and the member's own server leaf is refused as a client (it is not under the program issuing
+//! certificate). Ignored by default (CI has no engine binary); run it with
+//! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(real_engine_authority)'`.
+
+use std::error::Error;
+use std::io::Write as _;
+use std::net::{SocketAddr, TcpListener};
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use krishiv_platform_computes::statement_api::{
+    ConnectEngine, Progress, StatementEngine, Submission, Submitted, Target,
+};
+use krishiv_platform_engine_client::{CERTIFICATE_NAME, TlsMaterial};
+use krishiv_platform_identity::authority::{
+    Authority, CLIENT_CA_PATH, ENGINE_ROLE, Issued, MemberTrust, ProgramCertificate,
+    ROLE_STATEMENTS,
+};
+use platformd::program_engine::{member_server_name, tls_source};
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const MEMBER: &str = "member-1";
+const LONG: Duration = Duration::from_secs(20);
+
+/// The server and its directory; both end with the test.
+struct Server {
+    child: Child,
+    dir: PathBuf,
+    address: SocketAddr,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A member engine given exactly what the start path gives it: its server certificate and the member trust.
+async fn start(
+    authority: &Authority,
+    name: &str,
+    now: SystemTime,
+) -> Result<Server, Box<dyn Error>> {
+    let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
+    let dir = std::env::temp_dir().join(format!("krishiv-real-authority-{}", Uuid::new_v4()));
+    std::fs::create_dir(&dir)?;
+    let server = authority.issue_member_server(name, now)?;
+    let MemberTrust {
+        program_ca_pem,
+        settings,
+    } = authority.member_trust(ROLE_STATEMENTS)?;
+    std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
+    // The engine refuses a key file that group or others can read.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(dir.join("member.key"))?
+        .write_all(server.key_pem.as_bytes())?;
+    std::fs::write(dir.join("client-ca.pem"), program_ca_pem)?;
+    let client_ca = dir.join("client-ca.pem").display().to_string();
+    // Both listeners are held until both ports are read, so the two ports differ; both close before the engine binds.
+    let (connect, admin) = {
+        let held = (
+            TcpListener::bind("127.0.0.1:0")?,
+            TcpListener::bind("127.0.0.1:0")?,
+        );
+        (held.0.local_addr()?, held.1.local_addr()?)
+    };
+    let log = std::fs::File::create(dir.join("log"))?;
+    let mut command = Command::new(binary);
+    command
+        .arg("server")
+        .args(["--host", "127.0.0.1"])
+        .args(["--port", &admin.port().to_string()])
+        .args(["--connect-port", &connect.port().to_string()]);
+    let tls = [
+        (
+            "krishiv.server.tls.certFile".to_owned(),
+            dir.join("member.pem").display().to_string(),
+        ),
+        (
+            "krishiv.server.tls.keyFile".to_owned(),
+            dir.join("member.key").display().to_string(),
+        ),
+    ];
+    for (key, value) in tls.into_iter().chain(settings) {
+        let value = value.replace(CLIENT_CA_PATH, &client_ca);
+        command.args(["--conf", &format!("{key}={value}")]);
+    }
+    let child = command
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .spawn()?;
+    let mut server = Server {
+        child,
+        dir,
+        address: connect,
+    };
+    for _ in 0..300 {
+        if std::net::TcpStream::connect(connect).is_ok() {
+            return Ok(server);
+        }
+        if server.child.try_wait()?.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let log = std::fs::read_to_string(server.dir.join("log"))?;
+    Err(format!("the server did not listen: {log}").into())
+}
+
+/// A client presenting `cert`, anchored at the authority's root.
+fn engine(authority: &Authority, cert: &Issued) -> ConnectEngine {
+    let tls = TlsMaterial {
+        ca_pem: authority.root_pem().to_owned(),
+        cert_pem: cert.chain_pem.clone(),
+        key_pem: cert.key_pem.clone(),
+        domain: MEMBER.to_owned(),
+    };
+    ConnectEngine::new(Arc::new(move |_| Ok(tls.clone())), Duration::from_secs(1))
+}
+
+/// A raw TLS connection presenting `cert`: `None` when the server sent its first bytes (HTTP/2 settings) after the
+/// handshake, else the TLS error it ended with.
+fn handshake(
+    authority: &Authority,
+    cert: &Issued,
+    address: SocketAddr,
+) -> Result<Option<rustls::Error>, Box<dyn Error>> {
+    use rustls::pki_types::pem::PemObject as _;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+    use std::io::Read as _;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    for der in CertificateDer::pem_slice_iter(authority.root_pem().as_bytes()) {
+        roots.add(der?)?;
+    }
+    let chain =
+        CertificateDer::pem_slice_iter(cert.chain_pem.as_bytes()).collect::<Result<Vec<_>, _>>()?;
+    let key = PrivateKeyDer::from_pem_slice(cert.key_pem.as_bytes())?;
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots)
+        .with_client_auth_cert(chain, key)?;
+    let mut config = config;
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    let connection =
+        rustls::ClientConnection::new(Arc::new(config), ServerName::try_from(MEMBER)?.to_owned())?;
+    let socket = std::net::TcpStream::connect(address)?;
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut stream = rustls::StreamOwned::new(connection, socket);
+    stream.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")?;
+    let mut first = [0_u8; 9];
+    match stream.read(&mut first) {
+        Ok(n) if n > 0 => Ok(None),
+        Ok(_) => Err("the server closed the connection without an alert".into()),
+        Err(e) => match e
+            .into_inner()
+            .map(|inner| inner.downcast::<rustls::Error>())
+        {
+            Some(Ok(tls)) => Ok(Some(*tls)),
+            Some(Err(other)) => Err(other),
+            None => Err("an I/O error without a TLS cause".into()),
+        },
+    }
+}
+
+fn submission(server: &Server, text: &str) -> Submission {
+    Submission {
+        target: Target {
+            member_id: Uuid::new_v4(),
+            address: server.address.to_string(),
+            principal: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            operation_id: Uuid::new_v4(),
+            engine_handle: None,
+        },
+        text: text.to_owned(),
+        catalog: None,
+        schema: None,
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_client() -> TestResult
+{
+    let now = SystemTime::now();
+    let authority = Authority::create("install-test", now)?;
+    assert_eq!(ENGINE_ROLE, "operator");
+    let server = start(&authority, MEMBER, now).await?;
+
+    // The program certificate is the engine's operator and acts for the statement's owner.
+    let program = engine(&authority, &authority.issue_program(ROLE_STATEMENTS, now)?);
+    // `assert_true` fails the statement unless it runs as its owner (result pages are not wired over Connect yet).
+    let mut s = submission(&server, "");
+    s.text = format!(
+        "SELECT assert_true(current_user() = '{}')",
+        s.target.principal
+    );
+    assert_eq!(
+        program.submit(&s).await?,
+        Submitted::Accepted {
+            engine_handle: None
+        }
+    );
+    let end = program.progress(&s.target, LONG).await?;
+    assert!(matches!(end, Progress::Succeeded { .. }), "{end:?}");
+    // The check can fail: another user is refused.
+    let mut other = submission(&server, "");
+    other.text = format!("SELECT assert_true(current_user() = '{}')", Uuid::new_v4());
+    let failed = match program.submit(&other).await? {
+        Submitted::Refused(_) => true,
+        _ => matches!(
+            program.progress(&other.target, LONG).await?,
+            Progress::Failed(_)
+        ),
+    };
+    assert!(failed, "assert_true passed for another user");
+
+    // A member's server leaf (another issuer, serverAuth only) is refused as a client.
+    let member = engine(&authority, &authority.issue_member_server(MEMBER, now)?);
+    let s = submission(&server, "SELECT 1");
+    let seen = member.submit(&s).await;
+    assert!(
+        seen.is_err(),
+        "a member leaf was taken as a client: {seen:?}"
+    );
+    // The cause is the server's refusal of the certificate (a TLS alert), not any other failure; the program
+    // certificate, on the same raw connection, gets the server's first bytes.
+    let program = authority.issue_program(ROLE_STATEMENTS, now)?;
+    let member = authority.issue_member_server(MEMBER, now)?;
+    assert_eq!(handshake(&authority, &program, server.address)?, None);
+    let alert = handshake(&authority, &member, server.address)?;
+    // A certificate refusal (the engine answers `unsupported_certificate`: serverAuth only, not under its anchor).
+    assert!(
+        matches!(
+            alert,
+            Some(rustls::Error::AlertReceived(
+                rustls::AlertDescription::UnsupportedCertificate
+                    | rustls::AlertDescription::UnknownCA
+                    | rustls::AlertDescription::BadCertificate
+            ))
+        ),
+        "{alert:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn serve_s_material_runs_a_statement_on_the_member_it_names_and_no_other() -> TestResult {
+    let now = SystemTime::now();
+    let authority = Arc::new(Authority::create("install-test", now)?);
+    let member = Uuid::new_v4();
+    // The member's certificate names it as the start path does (`m-<member uuid>`).
+    let server = start(&authority, &member_server_name(member), now).await?;
+    let certificate = Arc::new(ProgramCertificate::new(
+        Arc::clone(&authority),
+        ROLE_STATEMENTS,
+        now,
+    )?);
+    // `serve`'s engine: the program certificate under the install root, the member's name from the target.
+    let engine = ConnectEngine::new(tls_source(certificate), Duration::from_secs(1));
+    let mut s = submission(&server, "");
+    s.target.member_id = member;
+    s.text = format!(
+        "SELECT assert_true(current_user() = '{}')",
+        s.target.principal
+    );
+    assert_eq!(
+        engine.submit(&s).await?,
+        Submitted::Accepted {
+            engine_handle: None
+        }
+    );
+    let end = engine.progress(&s.target, LONG).await?;
+    assert!(matches!(end, Progress::Succeeded { .. }), "{end:?}");
+    // The same address under another member's id: the server's certificate does not name it, no call is answered.
+    let mut other = submission(&server, "SELECT 1");
+    other.target.member_id = Uuid::new_v4();
+    let refused = engine.submit(&other).await;
+    // The name check, not another TLS failure: the client tells them apart by rustls's text, so a rustls bump that
+    // rewords it fails this opt-in test for the wrong reason: update the client then.
+    assert!(
+        refused
+            .as_ref()
+            .is_err_and(|e| e.0.as_str().contains(CERTIFICATE_NAME)),
+        "not the name check's refusal: {refused:?}"
+    );
+    // The member is still up: its own id still runs a statement after the refusal.
+    let mut again = submission(&server, "SELECT 1");
+    again.target.member_id = member;
+    assert_eq!(
+        engine.submit(&again).await?,
+        Submitted::Accepted {
+            engine_handle: None
+        }
+    );
+    Ok(())
+}

@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The install authority as `serve` keeps it (`computes.md` section 6.8, HQ1-2 (a)): the directory
+//! [`crate::serve::AUTHORITY_DIR`] names, the root fingerprint the install keeps (`install_settings` key
+//! [`krishiv_platform_store::AUTHORITY_FINGERPRINT_KEY`]), the `install_authority.create` record of `install_audit_records` and
+//! `platformd`'s program certificate from it (role [`ROLE_STATEMENTS`]). `serve` makes the authority; `platformd init` does
+//! not.
+//!
+//! **When:** the authority names the install, so there is none before `platformd admin init`. `serve` tries at its
+//! start; before `init` that finds no install and the authority is made at the **first use after `init`**
+//! ([`InstallAuthority::program_certificate`]), without a restart. Once read, the certificate is kept for the life
+//! of the process.
+//!
+//! **Never a second authority silently** (every running member, anchored at the first, would refuse `platformd`):
+//! the install keeps the root certificate's SHA-256 in `install_settings`, which no retention ages out, set once
+//! in the same transaction as the record (detail `root_sha256`). When the install keeps a fingerprint, the
+//! directory must hold that authority: a missing file stops with `install_authority_missing` (nothing is made: a
+//! new authority after a loss is an admin's explicit step, row HQ1-2d), another root with
+//! `install_authority_mismatch`. Only with no fingerprint is the authority read or made, and then the fingerprint
+//! and the record are written whether or not this call made the file, so a write lost at one start is made at the
+//! next. Two first starts at once: the first commit's fingerprint is kept, the other start is refused as a
+//! mismatch unless it holds the same file. A record from before the fingerprint was kept (no setting) counts as
+//! the fingerprint and is written to the setting at the next start, with a new record.
+//!
+//! **Expiry:** an authority past an issuing certificate's `notAfter` is refused (`install_authority_expired`); one
+//! with less than [`RENEW_WARNING`] left is logged when the authority is read, once a process (event
+//! `install_authority`, detail `expires`); a process that stays up is warned again only by row HQ1-2c's
+//! housekeeping, which also renews the issuing certificates from the root.
+
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use krishiv_platform_identity::authority::{
+    Authority, AuthorityError, CREATE_ACTION, ProgramCertificate, ROLE_STATEMENTS,
+};
+use krishiv_platform_store::Store;
+use krishiv_platform_store::records::audit::{
+    AuditRecord, Object as AuditObject, Outcome as RecordOutcome, RecordTable,
+};
+use tokio::sync::Mutex;
+use uuid::Uuid;
+
+use crate::serve::{ServeError, log, step};
+
+/// The reason word when the directory holds another authority than the one the install recorded.
+pub const MISMATCH: &str = "install_authority_mismatch";
+/// Less than this left on an issuing certificate is logged when the authority is read.
+pub const RENEW_WARNING: Duration = Duration::from_secs(30 * 24 * 3600);
+
+/// The install authority's source: the store, the directory and, once read, the program certificate.
+pub struct InstallAuthority {
+    store: Store,
+    dir: PathBuf,
+    certificate: Mutex<Option<Arc<ProgramCertificate>>>,
+}
+
+impl fmt::Debug for InstallAuthority {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InstallAuthority")
+            .field("dir", &self.dir)
+            .finish_non_exhaustive()
+    }
+}
+
+impl InstallAuthority {
+    /// The authority in `dir`, not yet read.
+    #[must_use]
+    pub fn new(store: Store, dir: PathBuf) -> Self {
+        Self {
+            store,
+            dir,
+            certificate: Mutex::new(None),
+        }
+    }
+
+    /// The authority's directory.
+    pub(crate) fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
+    /// `platformd`'s program certificate: read (or made, see the module doc) at the first call after `init`,
+    /// then kept. `None` before `init`. A failed call is tried again at the next.
+    ///
+    /// # Errors
+    /// [`ServeError::Authority`] when the authority cannot be made or read, is missing or expired;
+    /// [`ServeError::AuthorityMismatch`] when it is not the recorded one; [`ServeError::Store`] or
+    /// [`ServeError::Timeout`] when the install read, the record read or the record write fails.
+    pub async fn program_certificate(&self) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
+        let mut cached = self.certificate.lock().await;
+        if let Some(certificate) = &*cached {
+            return Ok(Some(Arc::clone(certificate)));
+        }
+        let Some(identity) =
+            step("the install identity read", self.store.install_identity()).await?
+        else {
+            log("install_authority", "none before init");
+            return Ok(None);
+        };
+        let install = identity.org_id.to_string();
+        let kept = step(
+            "the install authority fingerprint read",
+            self.store.install_authority_fingerprint(),
+        )
+        .await?;
+        let recorded = match &kept {
+            Some(fingerprint) => Some(Some(fingerprint.clone())),
+            None => {
+                step(
+                    "the install authority record read",
+                    self.store.install_event_fingerprint(CREATE_ACTION),
+                )
+                .await?
+            }
+        };
+        let authority = match recorded {
+            Some(fingerprint) => {
+                let authority = blocking(&self.dir, &install, |dir, install| {
+                    Authority::open(dir, install, SystemTime::now())
+                })
+                .await?;
+                let found = authority.root_sha256().map_err(ServeError::Authority)?;
+                if let Some(recorded) = fingerprint
+                    && recorded != found
+                {
+                    return Err(ServeError::AuthorityMismatch {
+                        dir: self.dir.clone(),
+                        recorded,
+                        found,
+                    });
+                }
+                if kept.is_none() {
+                    self.record(&install, &authority).await?;
+                }
+                log("install_authority", "read");
+                authority
+            }
+            None => {
+                let (authority, made) = blocking(&self.dir, &install, |dir, install| {
+                    Authority::load_or_create(dir, install, SystemTime::now())
+                })
+                .await?;
+                if made {
+                    // Logged before the record: when another start set the install's fingerprint first, the file
+                    // this start made is not the install's, and the mismatch below must not read as an old file.
+                    log("install_authority", "made");
+                }
+                match self.record(&install, &authority).await {
+                    Err(e @ ServeError::AuthorityMismatch { .. }) if made => {
+                        log(
+                            "install_authority",
+                            "mismatch: the key file this start made is not the install's; replace it with the \
+                             install's own key file",
+                        );
+                        return Err(e);
+                    }
+                    other => other?,
+                }
+                if !made {
+                    log("install_authority", "recorded");
+                }
+                authority
+            }
+        };
+        let end = authority.issuers_not_after();
+        if end
+            .duration_since(SystemTime::now())
+            .map_or(true, |left| left < RENEW_WARNING)
+        {
+            let secs = end
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            log(
+                "install_authority",
+                &format!("expires: an issuing certificate ends at {secs} (unix seconds); renew it"),
+            );
+        }
+        let certificate = Arc::new(ProgramCertificate::new(
+            Arc::new(authority),
+            ROLE_STATEMENTS,
+            SystemTime::now(),
+        )?);
+        *cached = Some(Arc::clone(&certificate));
+        Ok(Some(certificate))
+    }
+
+    /// The install's fingerprint of `authority` and its `install_authority.create` record, in one transaction.
+    ///
+    /// # Errors
+    /// [`ServeError::AuthorityMismatch`] when the install already keeps another fingerprint (nothing is written).
+    async fn record(&self, install: &str, authority: &Authority) -> Result<(), ServeError> {
+        let fingerprint = authority.root_sha256().map_err(ServeError::Authority)?;
+        let details = [("root_sha256", fingerprint.as_str())];
+        let mut record = AuditRecord::new(
+            Uuid::new_v4(),
+            RecordTable::Organization,
+            CREATE_ACTION,
+            RecordOutcome::Allowed,
+        );
+        record.object = Some(AuditObject {
+            kind: "install_authority",
+            id: Some(install),
+            name: None,
+        });
+        record.details = &details;
+        let kept = step(
+            "the install authority record",
+            self.store.record_install_authority(&fingerprint, &record),
+        )
+        .await?;
+        if kept == fingerprint {
+            Ok(())
+        } else {
+            Err(ServeError::AuthorityMismatch {
+                dir: self.dir.clone(),
+                recorded: kept,
+                found: fingerprint,
+            })
+        }
+    }
+}
+
+/// Runs a file step of the authority off the async threads.
+async fn blocking<T: Send + 'static>(
+    dir: &Path,
+    install: &str,
+    work: impl FnOnce(&Path, &str) -> Result<T, AuthorityError> + Send + 'static,
+) -> Result<T, ServeError> {
+    let (dir, install) = (dir.to_path_buf(), install.to_owned());
+    tokio::task::spawn_blocking(move || work(&dir, &install))
+        .await
+        .map_err(|e| ServeError::Serve(io::Error::other(e)))?
+        .map_err(ServeError::Authority)
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_computes::statement_api::STATEMENT_GROUPS;
+    use krishiv_platform_identity::authority::STATEMENTS_GROUP;
+
+    #[test]
+    fn the_program_impersonates_the_group_the_statement_path_sends() {
+        assert_eq!(STATEMENT_GROUPS.first().copied(), Some(STATEMENTS_GROUP));
+    }
+}

@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT schema_release, oldest_release FROM public.schema_compat",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "schema_release",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schema_compat",
+            "name": "schema_release"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "oldest_release",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schema_compat",
+            "name": "oldest_release"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "f9a6f4f824db080641dad1e602f79f38b65d06879ce6dd25504ce0e500bdabab"
+}

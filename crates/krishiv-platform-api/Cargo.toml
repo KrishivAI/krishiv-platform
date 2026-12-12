@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+[package]
+name = "krishiv-platform-api"
+description = "Krishiv Platform API frame: route table, action helper, support id and error shape, If-Match"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+axum = { workspace = true, features = ["json", "query", "tokio", "http1"] }
+jiff = { workspace = true }
+krishiv-platform-http = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }
+tower = { workspace = true, features = ["util"] }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v4", "v7"] }
+
+[dev-dependencies]
+krishiv-platform-testkit = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "io-util"] }
+
+[lints]
+workspace = true

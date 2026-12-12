@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# markdownlint-cli2, the engine's rule set.
+config:
+  default: true
+  MD013: false # line length: prose is wrapped by taste, tables are long
+  MD033: false # inline HTML (comments, <details>)
+  MD041: false # the PR template starts with a comment
+  MD024:
+    siblings_only: true
+  MD036: false # bold-as-heading in task lists
+  MD060: false # table column style
+  MD022: false # compact heading and list layout in CLAUDE.md files
+  MD031: false
+  MD032: false
+  MD058: false
+gitignore: true # never lint build or test output another job left in a shared runner workspace
+globs:
+  - "**/*.md"
+ignores:
+  - "target/**"
+  - "**/node_modules/**"
+  - ".claude/**"
+  # The agent onboarding page: the agent reads its text as written (the copy the owner approves; bare addresses
+  # included), so its check is `deploy/onboarding/check_page.py`, not a style rule set.
+  - "deploy/onboarding/new.md"

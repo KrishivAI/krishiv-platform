@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE computes SET size = $4, generation = generation + 1, updated_at = now() WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9da7747473c82659525282ae57b449e00d8143e340cec0f561a8e0b77b03bc51"
+}

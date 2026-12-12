@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) VALUES ($1, $2, $3, $4, $5::text::inet, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e7af7b86ec0df1e6086d3d1049f27165f9de42d0e177e514f0894a31fdc38187"
+}

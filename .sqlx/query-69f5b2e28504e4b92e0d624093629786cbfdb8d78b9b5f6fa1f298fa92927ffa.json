@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT set_config('lock_timeout', $1, true) AS lock_wait",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lock_wait",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "69f5b2e28504e4b92e0d624093629786cbfdb8d78b9b5f6fa1f298fa92927ffa"
+}

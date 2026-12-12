@@ -1,0 +1,22 @@
+[package]
+name = "krishiv-platform-compute-conformance"
+description = "The compute backend conformance suite: lifecycle and survival (computes spec 5.1, layer 2)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+krishiv-platform-compute-backend = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+jiff = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
+uuid = { workspace = true }

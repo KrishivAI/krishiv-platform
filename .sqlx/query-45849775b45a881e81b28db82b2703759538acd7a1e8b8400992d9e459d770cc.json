@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE computes SET desired_state = 'stopped', stop_reason = $4, start_refusal = $5, generation = generation + 1, updated_at = now() WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND generation = $6",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "45849775b45a881e81b28db82b2703759538acd7a1e8b8400992d9e459d770cc"
+}

@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT GREATEST((SELECT max(position) FROM outbox WHERE org_id = nullif(current_setting('krishiv.org_id', true), '')::uuid AND position IS NOT NULL), (SELECT removed_through FROM outbox_floor)) AS \"newest!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "newest!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "72bcc0a6c2f00a13a7170069136971899ab4c47ea4bcdfa92117e30bc7e41152"
+}

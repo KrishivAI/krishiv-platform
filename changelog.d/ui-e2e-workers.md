@@ -1,0 +1,1 @@
+- Internal: the console's Playwright run in CI uses 2 workers (fewer page-wait timeouts on a loaded runner).

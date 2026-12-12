@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH last AS (\n                       INSERT INTO audit_denial_counts AS c (org_id, workspace_id, key_hash, minute, key_level,\n                           principal_id, action, object_id, reason_class, source_address, name, count,\n                           rows_written, last_record_id)\n                       VALUES (nullif(current_setting('krishiv.org_id', true), '')::uuid,\n                               nullif(current_setting('krishiv.workspace_id', true), '')::uuid,\n                               sha256(convert_to($1, 'UTF8')),\n                               to_timestamp($2::bigint), $3, $4, $5, $6, $7,\n                               $8::text::inet, $9, 1, 1, $11)\n                       ON CONFLICT (org_id, workspace_id, key_hash, minute) DO UPDATE\n                       SET count = c.count + 1,\n                           rows_written = c.rows_written + CASE WHEN c.rows_written >= $10 THEN 0 ELSE 1 END,\n                           last_record_id = CASE WHEN c.rows_written >= $10 THEN c.last_record_id ELSE $11 END\n                       RETURNING c.minute, c.last_record_id IS NOT DISTINCT FROM $11 AS written\n                   ), workspace AS (\n                       UPDATE audit_denial_counts c\n                       SET count = c.count + 1, rows_written = c.rows_written + 1, last_record_id = $11\n                       FROM last\n                       WHERE last.written AND c.minute = last.minute AND c.key_hash = ANY ($12::bytea[])\n                       RETURNING 1\n                   ), organization AS (\n                       UPDATE org_audit_denial_counts c\n                       SET count = c.count + 1, rows_written = c.rows_written + 1, last_record_id = $11\n                       FROM last\n                       WHERE last.written AND c.minute = last.minute AND c.key_hash = ANY ($13::bytea[])\n                       RETURNING 1\n                   )\n                   SELECT CASE WHEN last.written\n                       THEN 1 + (SELECT count(*) FROM workspace) + (SELECT count(*) FROM organization)\n                   END AS raised\n                   FROM last",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "raised",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Uuid",
+        "ByteaArray",
+        "ByteaArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "55e49461cc400b923009a8c0386b65506607d194addfa8e359cc28f1de4d1a5a"
+}

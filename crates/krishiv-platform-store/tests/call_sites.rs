@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The call-site lists (the note's rule 1.1.3): every use of the two cross-organization entry points, and every
+//! unchecked SQL string (`AssertSqlSafe`), outside test code, is a line of a list here. A new one fails this test
+//! until it is added, so it is seen in review.
+
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// `(file relative to the repository root, what it calls)`. Library and binary code only; tests are not listed.
+const ALLOWED: &[(&str, &str)] = &[
+    // The housekeeping loop crosses organizations by design (TN1-4): its claims, fenced steps and
+    // registration run as the cross-organization role.
+    (
+        "crates/krishiv-platform-store/src/queue/housekeeping.rs",
+        ".cross_organization()",
+    ),
+    // The relay takes and renews its one lease as the cross-organization role, and stamps positions as the
+    // position role (API1-2); it reads no row's content.
+    (
+        "crates/krishiv-platform-store/src/outbox/relay.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-store/src/outbox/relay.rs",
+        ".position()",
+    ),
+    // The query history list builds its statement from fixed fragments per filter; every value the caller gives is
+    // a `$n` placeholder bound by `Sql::fetch`, never text in the statement (AU-T3, audit section 12).
+    (
+        "crates/krishiv-platform-records/src/queries.rs",
+        "AssertSqlSafe",
+    ),
+    // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
+    // to the cross-organization role; it reads no tenant row and writes nothing.
+    ("crates/platformd/src/serve.rs", ".cross_organization()"),
+    // `platformd init` writes the install identity and the one setup or recover link (TN0-2, ID1-1): install-wide
+    // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
+    // tenant row.
+    ("crates/platformd/src/init.rs", ".cross_organization()"),
+    // `platformd serve`'s compute loop publishes the `platform` signer's public key through the definer function
+    // `signing_key_publish_current` (J6-A2); install-wide, it reads no tenant row.
+    (
+        "crates/platformd/src/compute_loop.rs",
+        ".cross_organization()",
+    ),
+    // The day partitions' calls run as the housekeeping role, which may execute the three partition functions
+    // only (AU-T8).
+    (
+        "crates/krishiv-platform-store/src/records/partitions.rs",
+        ".partition_housekeeping()",
+    ),
+    // The computes' reconcile loop crosses organizations by design (computes.md section 6.1, CM-T4): it scans the
+    // due claims with no holder set and claims and writes each compute under that compute's settings.
+    (
+        "crates/krishiv-platform-computes/src/claims.rs",
+        ".cross_organization()",
+    ),
+    // The sample sweep at start (AO1-5) lists the installs a stopped `platformd` left `installing` in every
+    // organization: three ids a row, no content; each is then ended in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-catalog/src/samples/sweep.rs",
+        ".cross_organization()",
+    ),
+    // The router table's stream (router.md section 4.1): one table for the install, read with no holder set, so it
+    // writes nothing.
+    (
+        "crates/krishiv-platform-computes/src/router_stream.rs",
+        ".cross_organization()",
+    ),
+];
+
+// The three entry points take no argument, so the empty parentheses of the method form tell `store.position()` from
+// `iter.position(|x| ...)`, which would otherwise be listed as a call. The path forms are watched too.
+const WATCHED: [(&str, &str); 7] = [
+    (".cross_organization()", ".cross_organization()"),
+    ("Store::cross_organization(", ".cross_organization()"),
+    (".position()", ".position()"),
+    ("Store::position(", ".position()"),
+    (".partition_housekeeping()", ".partition_housekeeping()"),
+    (
+        "Store::partition_housekeeping(",
+        ".partition_housekeeping()",
+    ),
+    ("AssertSqlSafe", "AssertSqlSafe"),
+];
+
+/// Library code of one file: the text before its `#[cfg(test)] mod tests`, which by convention is the file's tail.
+/// A `#[cfg(test)]` on anything else would hide what follows it, so the file is refused instead.
+fn library_code(relative: &str, text: &str) -> Result<String, String> {
+    let Some(at) = text.find("#[cfg(test)]") else {
+        return Ok(text.to_owned());
+    };
+    let refused = || {
+        format!(
+            "{relative}: a #[cfg(test)] other than the file's tail `mod tests`; move test code into it"
+        )
+    };
+    let after = text[at + "#[cfg(test)]".len()..].trim_start();
+    let Some(body) = after
+        .strip_prefix("mod tests")
+        .map(str::trim_start)
+        .and_then(|b| b.strip_prefix('{'))
+    else {
+        return Err(refused());
+    };
+    // The module's closing brace, by depth: nothing but whitespace may follow it, or a production item after the
+    // module would be dropped from the scan. A brace inside a string or comment of the module can only make the
+    // end come early (refused) or never (refused), never hide code.
+    let mut depth = 1_usize;
+    let mut end = None;
+    for (i, c) in body.char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(i);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    match end {
+        Some(i) if body[i + 1..].trim().is_empty() => Ok(text[..at].to_owned()),
+        _ => Err(refused()),
+    }
+}
+
+/// Library and binary files of the workspace with their text, relative to the repository root; tests and the test
+/// harness crate are left out.
+fn library_files() -> Result<Vec<(String, String)>, Box<dyn Error>> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    rust_files(&root.join("crates"), &mut files)?;
+    let mut out = Vec::new();
+    let mut refused = Vec::new();
+    for file in files {
+        let text = fs::read_to_string(&file)?;
+        let relative = file
+            .strip_prefix(&root)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        match library_code(&relative, &text) {
+            Ok(library) => out.push((relative, library)),
+            Err(e) => refused.push(e),
+        }
+    }
+    if !refused.is_empty() {
+        return Err(refused.join("\n").into());
+    }
+    Ok(out)
+}
+
+fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            // Test code, and the test harness crate, may use the entry points freely.
+            if !matches!(name, "tests" | "target" | "krishiv-platform-testkit") {
+                rust_files(&path, out)?;
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn library_code_ends_at_the_tail_test_module() {
+    let tail = "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\n";
+    assert_eq!(library_code("f.rs", tail).as_deref(), Ok("fn a() {}\n"));
+    assert_eq!(
+        library_code("f.rs", "fn a() {}\n").as_deref(),
+        Ok("fn a() {}\n")
+    );
+    for hidden in [
+        "#[cfg(test)]\nuse x::y;\nfn a() { s.cross_organization() }\n",
+        "fn a() {}\n#[cfg(test)]\nfn helper() {}\nfn b() {}\n",
+        "fn a() {}\n#[cfg(test)]\nmod tests {}\nfn b() { s.cross_organization() }\n",
+        "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\npub fn c() {}\n",
+        "fn a() {}\n#[cfg(test)]\nmod tests {\n    fn b() {\n}\n",
+        "fn a() {}\n#[cfg(test)]\nmod tests;\nfn b() {}\n",
+        "#[cfg(test)]\nmod tests {}\n#[cfg(test)]\nmod more {}\n",
+    ] {
+        assert!(library_code("f.rs", hidden).is_err(), "{hidden:?} passed");
+    }
+}
+
+#[test]
+fn cross_organization_entry_points_and_unchecked_sql_are_listed() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        for (pattern, what) in WATCHED {
+            // The store's own definitions are not calls.
+            if relative.ends_with("krishiv-platform-store/src/store.rs") && what != "AssertSqlSafe"
+            {
+                continue;
+            }
+            if library.contains(pattern) {
+                found.push((relative.clone(), what));
+            }
+        }
+    }
+    found.dedup();
+    let unlisted: Vec<_> = found
+        .iter()
+        .filter(|(file, what)| !ALLOWED.iter().any(|(f, w)| f == file && w == what))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "add these to ALLOWED, with a reason in review: {unlisted:?}"
+    );
+    Ok(())
+}
+
+/// The files outside the store crate that may build connection options, each with the one pattern it may use, as
+/// [`ALLOWED`] lists them: `::connect(` also matches a `TcpStream::connect(`.
+const ALLOWED_CONNECT: &[(&str, &str)] = &[
+    // `platformd serve`'s composition root parses the four database URL files into the `StoreConfig` it hands the
+    // store (API1-5); it opens no connection and holds no pool.
+    ("crates/platformd/src/serve.rs", "PgConnectOptions"),
+    // The binary's composition root parses the database URL file into the `StoreConfig` it hands the store
+    // (`platformd init`, ID1-1); it opens no connection and holds no pool.
+    ("crates/platformd/src/config.rs", "PgConnectOptions"),
+    // A Unix socket probe, no database: `bind_unix` refuses to take over a program socket that a running
+    // `platformd` still answers (API1-5).
+    ("crates/krishiv-platform-api/src/serve.rs", "::connect("),
+    // The router's wake call: one HTTP request to `platformd` over its program Unix socket (router.md 5.3); no
+    // database.
+    ("crates/krishiv-router/src/wake_call.rs", "::connect("),
+    // `platformd migrate` reads the owner's URL file into connection options and hands them to the store's
+    // `migrate`, which opens the connection; it opens none itself (AO1-1 CLI).
+    ("crates/platformd/src/migrate.rs", "PgConnectOptions"),
+    // `probe --ready` and `status`: one `TcpStream::connect` to the ops listener, no database (AO1-1).
+    ("crates/platformd/src/probe.rs", "::connect("),
+    // The router's sockets, no database: the follower's Unix socket to `platformd`, and the TCP connection to a
+    // compute member (RT-T1).
+    ("crates/krishiv-router/src/stream.rs", "::connect("),
+    ("crates/krishiv-router/src/conn.rs", "::connect("),
+    // The S3 test transport opens a TCP socket to the object store (`TcpStream::connect`), not a database
+    // connection; it is test infrastructure (krishiv-platform-ext-tests, `publish = false`).
+    (
+        "crates/krishiv-platform-ext-tests/src/http.rs",
+        "::connect(",
+    ),
+    // The outbound HTTPS client opens a TCP socket to an identity provider (`TcpStream::connect` to an address its
+    // checked resolver gave, ID1-4 part 1b), not a database connection.
+    (
+        "crates/krishiv-platform-outbound/src/client.rs",
+        "::connect(",
+    ),
+];
+
+/// Rule 1.1.1: module code never sees a pool or opens a connection of its own. Module crates depend on `sqlx` for
+/// their checked queries, so a dependency rule cannot keep these out; this test fails one named in any library
+/// code outside the store crate.
+#[test]
+fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        if relative.starts_with("crates/krishiv-platform-store/") {
+            continue;
+        }
+        for pool in [
+            "PgPool",
+            "sqlx::Pool",
+            "Pool<",
+            "PoolOptions",
+            "PoolConnection",
+        ] {
+            if library.contains(pool) {
+                found.push((relative.clone(), pool));
+            }
+        }
+        for connect in [
+            "PgConnectOptions",
+            "::connect(",
+            "::connect_with(",
+            "PgConnection::",
+        ] {
+            if library.contains(connect) && !ALLOWED_CONNECT.contains(&(relative.as_str(), connect))
+            {
+                found.push((relative.clone(), connect));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a pool type or a connection outside the store crate: {found:?}"
+    );
+    Ok(())
+}
+
+/// The tables of the access decision that have one writer ("One writer"; the permission version), each with the
+/// files that may write it. A new writer fails [`access_tables_have_their_listed_writers_only`] until it is added
+/// here, so it is seen in review. The purge and a principal's removal, the spec's two other writers of `grants`, add
+/// their lines when they are built.
+const ACCESS_WRITERS: &[(&str, &[&str])] = &[
+    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version.
+    ("grants", &["crates/krishiv-platform-access/src/write.rs"]),
+    (
+        "grant_versions",
+        &["crates/krishiv-platform-access/src/write.rs"],
+    ),
+    // The role-binding routes, setup's first organization admin (ID1-1: the install's one admin binding), and
+    // the `workspace.create` runner's creator binding (`admin`, only while the workspace is `creating`).
+    (
+        "role_bindings",
+        &[
+            "crates/krishiv-platform-access/src/role_routes.rs",
+            "crates/krishiv-platform-identity/src/setup.rs",
+            "crates/krishiv-platform-tenancy/src/runner.rs",
+        ],
+    ),
+    // Raised by a changed grant and by a changed workspace role binding; `read::lock_permissions` takes the row
+    // (an upsert that leaves the version as it is) before a decide-then-write.
+    (
+        "workspace_permission_versions",
+        &[
+            "crates/krishiv-platform-access/src/write.rs",
+            "crates/krishiv-platform-access/src/role_routes.rs",
+            "crates/krishiv-platform-access/src/read.rs",
+        ],
+    ),
+    // `org_grant_write`, the `/org/grants` routes' one writer.
+    (
+        "org_grants",
+        &["crates/krishiv-platform-access/src/org_grant_routes.rs"],
+    ),
+];
+
+/// The tables of `ACCESS_WRITERS` that a library text writes: lower case with whitespace and quotes folded, so a
+/// statement split over lines, a quoted name or a `public.` schema is still seen, and `grants` never matches
+/// `grants_x`.
+fn written_tables(library: &str) -> Vec<&'static str> {
+    let folded = library
+        .to_lowercase()
+        .replace(['"', '\\'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("public.", "");
+    let mut out = Vec::new();
+    for (table, _) in ACCESS_WRITERS {
+        let written = [
+            "insert into ",
+            "update ",
+            "delete from ",
+            "merge into ",
+            "truncate ",
+        ]
+        .iter()
+        .any(|verb| {
+            let needle = format!("{verb}{table}");
+            folded.match_indices(&needle).any(|(at, _)| {
+                folded[at + needle.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+            })
+        });
+        if written {
+            out.push(*table);
+        }
+    }
+    out
+}
+
+#[test]
+fn written_tables_sees_split_and_quoted_statements_only() {
+    assert_eq!(
+        written_tables("\"INSERT INTO grants (org_id) \\\n VALUES ($1)\""),
+        ["grants"]
+    );
+    assert_eq!(
+        written_tables("sqlx::query!(\"UPDATE\n   \\\"grant_versions\\\" SET\")"),
+        ["grant_versions"]
+    );
+    assert_eq!(
+        written_tables("DELETE FROM public.role_bindings WHERE"),
+        ["role_bindings"]
+    );
+    for read_only in [
+        "SELECT verb FROM grants WHERE",
+        "INSERT INTO grants_archive (id)",
+        "UPDATE role_bindings_x SET",
+        "-- grants are updated by grant_write",
+    ] {
+        assert!(written_tables(read_only).is_empty(), "{read_only:?}");
+    }
+}
+
+#[test]
+fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> {
+    let mut unlisted = Vec::new();
+    for (relative, library) in library_files()? {
+        for table in written_tables(&library) {
+            let allowed = ACCESS_WRITERS
+                .iter()
+                .any(|(t, files)| *t == table && files.contains(&relative.as_str()));
+            if !allowed {
+                unlisted.push((relative.clone(), table));
+            }
+        }
+    }
+    assert!(
+        unlisted.is_empty(),
+        "a writer of an access table outside ACCESS_WRITERS (one writer): {unlisted:?}"
+    );
+    Ok(())
+}

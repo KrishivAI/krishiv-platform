@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE query_history o SET position = v.p, positioned_at = statement_timestamp() FROM unnest($1::bigint[], $2::bigint[]) AS v(ord, p) WHERE o.insert_order = v.ord AND o.position IS NULL AND o.ended_at >= to_timestamp($3::bigint / 1000000.0) AND o.ended_at < to_timestamp($4::bigint / 1000000.0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8Array",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ca65d68999fc38ef3cb43033b1adadcbd46e380d29907b4d427a9775cdf7859c"
+}

@@ -1,0 +1,3 @@
+- Added: the compute manager keeps the address table the router reads (names, states and member addresses), one version per changed row.
+- Upgrade: a migration adds the tables `router_rows` and `router_changes`; nothing to do, rows appear at each compute's next reconcile pass.
+- Added: `GET /internal/v1/router-table`, the stream of the address table for `krishiv-router` (program-internal listener).

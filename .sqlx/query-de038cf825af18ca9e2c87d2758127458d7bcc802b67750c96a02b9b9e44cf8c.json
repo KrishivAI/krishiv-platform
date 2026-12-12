@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_members SET backend_ref = NULL, generation = generation + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('stopped', 'failed') AND backend_ref IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "de038cf825af18ca9e2c87d2758127458d7bcc802b67750c96a02b9b9e44cf8c"
+}

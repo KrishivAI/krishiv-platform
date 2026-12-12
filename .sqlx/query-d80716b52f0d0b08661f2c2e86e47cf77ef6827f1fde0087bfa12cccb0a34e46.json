@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET lease_until = to_timestamp(($6::bigint + $7::bigint) / 1000000.0) WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND lease_owner = $4 AND lease_epoch = $5 RETURNING lease_epoch",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "lease_epoch",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "lease_epoch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d80716b52f0d0b08661f2c2e86e47cf77ef6827f1fde0087bfa12cccb0a34e46"
+}

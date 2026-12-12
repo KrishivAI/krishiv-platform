@@ -1,0 +1,528 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! [`ConnectEngine`] against the engine client's in-process fake Spark Connect server: each engine answer as the
+//! statement routes read it. No database.
+
+use std::error::Error;
+use std::sync::Arc;
+use std::time::Duration;
+
+use krishiv_platform_computes::statement_api::{
+    CancelAnswer, ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST,
+    EngineReattach, Progress, READ_ONLY, READ_ONLY_MESSAGE, STATEMENT_GROUPS, StatementEngine,
+    Submission, Submitted, Target,
+};
+use krishiv_platform_computes::statements::{
+    End, HeldOperation, OUTCOME_UNKNOWN, Reattach, Reattached,
+};
+use krishiv_platform_engine_client::fake::{self, Fake};
+use krishiv_platform_engine_client::proto::{
+    OPERATION_STATE_SUCCEEDED, OPERATION_STATE_TERMINATING,
+};
+use uuid::Uuid;
+
+/// Every operation is kept far more often than any timeout a test sets.
+const KEEP: Duration = Duration::from_millis(100);
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+async fn engine() -> Result<(Fake, ConnectEngine, Target), Box<dyn Error>> {
+    let (fake, address) = fake::serve().await?;
+    let target = Target {
+        member_id: Uuid::now_v7(),
+        address: address.to_string(),
+        principal: Uuid::now_v7(),
+        session_id: Uuid::now_v7(),
+        operation_id: Uuid::now_v7(),
+        engine_handle: None,
+    };
+    Ok((fake, ConnectEngine::plain(KEEP), target))
+}
+
+fn submission(target: &Target, text: &str) -> Submission {
+    Submission {
+        target: target.clone(),
+        text: text.to_owned(),
+        catalog: None,
+        schema: None,
+    }
+}
+
+#[tokio::test]
+async fn a_repeat_attaches_another_text_is_known_and_a_released_one_abandoned() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let s = submission(&target, "SELECT 1");
+    assert_eq!(
+        engine.submit(&s).await?,
+        Submitted::Accepted {
+            engine_handle: None
+        }
+    );
+    {
+        let st = fake.lock();
+        assert_eq!(st.executes.len(), 1);
+        assert_eq!(
+            st.executes[0].0,
+            target.principal.to_string(),
+            "the owner is the session's user"
+        );
+        assert!(st.executes[0].2, "reattachable");
+        assert!(
+            st.ops.contains_key(&target.operation_id.to_string()),
+            "under the row's operation id"
+        );
+    }
+    assert_eq!(
+        engine.submit(&s).await?,
+        Submitted::Accepted {
+            engine_handle: None
+        },
+        "the same text attaches to its operation"
+    );
+    assert_eq!(fake.lock().ops.len(), 1);
+    let other = submission(&target, "SELECT 2");
+    assert_eq!(engine.submit(&other).await?, Submitted::Known);
+    if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
+        op.released = true;
+    }
+    assert_eq!(engine.submit(&s).await?, Submitted::Abandoned);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refusal_keeps_class_sqlstate_and_position() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    let Submitted::Refused(f) = engine.submit(&submission(&target, "SELEX 1")).await? else {
+        return Err("expected a refusal".into());
+    };
+    assert_eq!(f.class, "PARSE_SYNTAX_ERROR");
+    assert_eq!(
+        f.sqlstate.map(|s| s.as_str().to_owned()).as_deref(),
+        Some("42601")
+    );
+    assert_eq!((f.start, f.stop), (Some(0), Some(4)));
+    assert_eq!(f.message, "syntax error at 'SELEX'");
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_error_info_or_no_member_is_no_answer() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    assert!(
+        engine
+            .submit(&submission(&target, "NO INFO"))
+            .await
+            .is_err()
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let gone = Target {
+        address: listener.local_addr()?.to_string(),
+        ..target
+    };
+    drop(listener);
+    assert!(engine.progress(&gone, Duration::ZERO).await.is_err());
+    assert!(engine.cancel(&gone).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn catalog_and_schema_go_first_as_use() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let s = Submission {
+        catalog: Some("main".to_owned()),
+        schema: Some("sal`es".to_owned()),
+        ..submission(&target, "SELECT 1")
+    };
+    assert_eq!(
+        engine.submit(&s).await?,
+        Submitted::Accepted {
+            engine_handle: None
+        }
+    );
+    let st = fake.lock();
+    assert_eq!(
+        st.queries,
+        vec!["USE `main`.`sal``es`".to_owned(), "SELECT 1".to_owned()]
+    );
+    assert!(
+        !st.executes[0].2,
+        "USE is its own operation, not reattachable"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_use_has_no_position_in_the_statement() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    let s = Submission {
+        schema: Some("refused".to_owned()),
+        ..submission(&target, "SELECT 1")
+    };
+    let Submitted::Refused(f) = engine.submit(&s).await? else {
+        return Err("expected a refusal".into());
+    };
+    assert_eq!(f.class, "PARSE_SYNTAX_ERROR");
+    assert_eq!((f.start, f.stop), (None, None));
+    Ok(())
+}
+
+/// What a read-only session refuses is said in the platform's words, not the engine's.
+#[tokio::test]
+async fn a_read_only_refusal_has_the_platforms_class_and_words() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    let Submitted::Refused(f) = engine.submit(&submission(&target, "READ PATH")).await? else {
+        return Err("expected a refusal".into());
+    };
+    assert_eq!(
+        (f.class.as_str(), f.message.as_str()),
+        (READ_ONLY, READ_ONLY_MESSAGE)
+    );
+    let s = Submission {
+        catalog: Some("lake".to_owned()),
+        schema: Some("sales".to_owned()),
+        ..submission(&target, "SELECT 1")
+    };
+    let Submitted::Refused(f) = engine.submit(&s).await? else {
+        return Err("expected a refusal".into());
+    };
+    assert_eq!(f.class, "KRISHIV_UNSUPPORTED_FEATURE");
+    assert!(f.message.contains("Leave out `schema`"), "{}", f.message);
+    Ok(())
+}
+
+/// An engine that does not confirm a read-only session is sent no text, whatever the request; a statement it
+/// already had has no answer.
+#[tokio::test]
+async fn an_engine_without_read_only_sessions_runs_no_statement() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    fake.lock().no_read_only = true;
+    for (catalog, schema) in [(None, None), (Some("c"), None), (Some("c"), Some("s"))] {
+        let s = Submission {
+            catalog: catalog.map(str::to_owned),
+            schema: schema.map(str::to_owned),
+            ..submission(&target, "SELECT 1")
+        };
+        let Submitted::Refused(f) = engine.submit(&s).await? else {
+            return Err("expected a refusal".into());
+        };
+        assert_eq!(
+            (f.class.as_str(), f.message.as_str()),
+            (ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE)
+        );
+    }
+    {
+        let st = fake.lock();
+        assert!(st.queries.is_empty() && st.executes.is_empty() && st.catalogs.is_empty());
+    }
+    fake.lock().no_read_only = false;
+    engine.submit(&submission(&target, "SELECT 1")).await?;
+    fake.lock().no_read_only = true;
+    assert!(engine.progress(&target, Duration::ZERO).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn progress_reads_each_end_and_waits_while_running() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Unknown
+    );
+    engine.submit(&submission(&target, "SELECT 1")).await?;
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Succeeded { row_count: None }
+    );
+
+    let running = Target {
+        operation_id: Uuid::now_v7(),
+        ..target.clone()
+    };
+    engine.submit(&submission(&running, "RUNNING")).await?;
+    let started = std::time::Instant::now();
+    assert_eq!(
+        engine
+            .progress(&running, Duration::from_millis(450))
+            .await?,
+        Progress::Running
+    );
+    assert!(
+        started.elapsed() >= Duration::from_millis(450),
+        "it waited its bound"
+    );
+
+    let failing = Target {
+        operation_id: Uuid::now_v7(),
+        ..target
+    };
+    engine.submit(&submission(&failing, "FAIL LATER")).await?;
+    let Progress::Failed(f) = engine.progress(&failing, Duration::ZERO).await? else {
+        return Err("expected a failure".into());
+    };
+    assert_eq!(f.class, "DIVIDE_BY_ZERO");
+    assert_eq!(
+        f.sqlstate.map(|s| s.as_str().to_owned()).as_deref(),
+        Some("22012")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_says_cancelled_ended_or_unknown() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    assert_eq!(engine.cancel(&target).await?, CancelAnswer::Unknown);
+    engine.submit(&submission(&target, "RUNNING")).await?;
+    assert_eq!(engine.cancel(&target).await?, CancelAnswer::Cancelled);
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Cancelled
+    );
+    assert_eq!(engine.cancel(&target).await?, CancelAnswer::AlreadyEnded);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_long_statement_and_its_result_outlive_the_engines_detached_timeout() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    fake.lock().detached_timeout = Some(Duration::from_millis(500));
+    engine.submit(&submission(&target, "RUNNING")).await?;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Running
+    );
+    if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
+        op.state = OPERATION_STATE_SUCCEEDED;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Succeeded { row_count: None }
+    );
+    assert!(!fake.lock().ops[&target.operation_id.to_string()].released);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_submit_outlives_a_caller_that_stopped_waiting() -> TestResult {
+    let (_fake, engine, target) = engine().await?;
+    let s = submission(&target, "SLOW");
+    let waited = tokio::time::timeout(Duration::from_millis(150), engine.submit(&s)).await;
+    assert!(waited.is_err(), "the caller gave up first");
+    tokio::time::sleep(fake::SLOW * 2).await;
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Running
+    );
+    Ok(())
+}
+
+fn held(target: &Target) -> HeldOperation {
+    HeldOperation {
+        org_id: Uuid::nil(),
+        workspace_id: Uuid::nil(),
+        id: Uuid::now_v7(),
+        mcp: false,
+        compute_id: Uuid::nil(),
+        member_id: Some(target.member_id),
+        address: Some(target.address.clone()),
+        owner_principal: target.principal,
+        session_id: target.session_id,
+        operation_id: target.operation_id,
+        engine_handle: None,
+    }
+}
+
+#[tokio::test]
+async fn the_housekeeping_takes_over_a_dead_replicas_operation() -> TestResult {
+    let (fake, replica, target) = engine().await?;
+    let row = held(&target);
+    // Nothing of it yet: a running row's end is unknown, a pending row's too, and nothing is submitted.
+    let follower = EngineReattach::new(Arc::new(ConnectEngine::plain(KEEP)));
+    assert!(matches!(
+        follower.follow(&row).await,
+        Some(End::Failed { class, .. }) if class == OUTCOME_UNKNOWN
+    ));
+    assert!(fake.lock().executes.is_empty());
+
+    // The replica that submitted is gone (it never keeps again): only the follower holds the operation.
+    let replica = {
+        drop(replica);
+        ConnectEngine::plain(Duration::from_secs(3600))
+    };
+    fake.lock().detached_timeout = Some(Duration::from_millis(800));
+    replica.submit(&submission(&target, "RUNNING")).await?;
+    assert_eq!(follower.follow(&row).await, None);
+    assert_eq!(
+        follower.reattach(&row).await,
+        Reattached::Running {
+            member_id: target.member_id,
+            engine_handle: None
+        }
+    );
+    tokio::time::sleep(Duration::from_millis(1600)).await;
+    assert_eq!(
+        follower.follow(&row).await,
+        None,
+        "kept past the engine's timeout"
+    );
+    if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
+        op.state = OPERATION_STATE_SUCCEEDED;
+    }
+    assert_eq!(follower.follow(&row).await, Some(End::Succeeded));
+    assert_eq!(
+        follower.reattach(&row).await,
+        Reattached::Ended(End::Succeeded)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_housekeeping_reads_failures_without_their_message_and_no_answer_ends_nothing()
+-> TestResult {
+    let (fake, engine, target) = engine().await?;
+    engine.submit(&submission(&target, "FAIL LATER")).await?;
+    let follower = EngineReattach::new(Arc::new(engine));
+    let row = held(&target);
+    let Some(End::Failed {
+        class,
+        error: Some(detail),
+    }) = follower.follow(&row).await
+    else {
+        return Err("expected a failure".into());
+    };
+    assert_eq!(class, "DIVIDE_BY_ZERO");
+    assert!(detail.to_value().get("message").is_none());
+
+    let nowhere = HeldOperation {
+        address: None,
+        ..row.clone()
+    };
+    assert_eq!(follower.follow(&nowhere).await, None);
+    assert_eq!(follower.reattach(&nowhere).await, Reattached::Unknown);
+    let silent = HeldOperation {
+        address: Some("127.0.0.1:1".to_owned()),
+        ..row.clone()
+    };
+    assert_eq!(follower.follow(&silent).await, None);
+
+    follower.release(vec![nowhere, row]);
+    for _ in 0..100 {
+        if !fake.lock().released_sessions.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        fake.lock().released_sessions,
+        vec![target.session_id.to_string()]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn keeping_never_releases_the_session() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    engine.submit(&submission(&target, "RUNNING")).await?;
+    assert_eq!(engine.cancel(&target).await?, CancelAnswer::Cancelled);
+    // The keep's next turns see the cancelled operation; the row's end may not be written yet.
+    tokio::time::sleep(KEEP * 5).await;
+    assert!(fake.lock().released_sessions.is_empty());
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Cancelled
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_release_frees_the_session_under_a_cap() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    fake.lock().session_limit = Some(1);
+    engine.submit(&submission(&target, "SELECT 1")).await?;
+    let next = Target {
+        session_id: Uuid::now_v7(),
+        operation_id: Uuid::now_v7(),
+        ..target.clone()
+    };
+    let Submitted::Refused(f) = engine.submit(&submission(&next, "SELECT 1")).await? else {
+        return Err("expected the cap".into());
+    };
+    assert_eq!(f.class, "KRISHIV_SESSION_LIMIT");
+    engine.release(&target).await;
+    assert_eq!(
+        fake.lock().released_sessions,
+        vec![target.session_id.to_string()]
+    );
+    assert_eq!(
+        engine.submit(&submission(&next, "SELECT 1")).await?,
+        Submitted::Accepted {
+            engine_handle: None
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_whose_error_is_gone_is_still_a_failure() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    engine.submit(&submission(&target, "FAIL LATER")).await?;
+    if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
+        op.released = true;
+    }
+    let Progress::Failed(f) = engine.progress(&target, Duration::ZERO).await? else {
+        return Err("expected a failure".into());
+    };
+    assert_eq!((f.class.as_str(), f.sqlstate), (ERROR_LOST, None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_cancel_of_a_terminating_operation_is_cancelled() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    engine.submit(&submission(&target, "RUNNING")).await?;
+    if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
+        op.state = OPERATION_STATE_TERMINATING;
+    }
+    assert_eq!(engine.cancel(&target).await?, CancelAnswer::Cancelled);
+    assert_eq!(
+        engine.progress(&target, Duration::ZERO).await?,
+        Progress::Running
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_catalog_alone_is_the_catalog_call_and_a_long_errors_class_is_found() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let s = Submission {
+        catalog: Some("c".to_owned()),
+        ..submission(&target, "LONG ERROR")
+    };
+    let Submitted::Refused(f) = engine.submit(&s).await? else {
+        return Err("expected a refusal".into());
+    };
+    assert_eq!(f.class, "UNRESOLVED_COLUMN.WITH_SUGGESTION");
+    assert_eq!(fake.lock().catalogs, vec!["c".to_owned()]);
+    assert_eq!(fake.lock().queries, vec!["LONG ERROR".to_owned()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn submit_progress_keep_cancel_and_release_act_as_the_owner() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let s = Submission {
+        schema: Some("s".to_owned()),
+        ..submission(&target, "RUNNING")
+    };
+    engine.submit(&s).await?;
+    engine.progress(&target, Duration::ZERO).await?;
+    tokio::time::sleep(KEEP * 3).await;
+    engine.cancel(&target).await?;
+    engine.release(&target).await;
+    let who = format!("{}|{}", target.principal, STATEMENT_GROUPS.join(","));
+    let seen = fake.lock().identities.clone();
+    assert!(seen.len() >= 7, "{seen:?}");
+    assert!(seen.iter().all(|i| *i == who), "{seen:?}");
+    Ok(())
+}

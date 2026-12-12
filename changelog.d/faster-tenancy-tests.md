@@ -1,0 +1,1 @@
+- Internal: the catalog check reads its tables in bulk and the tenancy tests count over one connection, so those database tests stop timing out on a loaded runner.

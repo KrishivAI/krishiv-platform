@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# INERT BY DESIGN. Builds the release files from one commit and keeps them as one workflow artifact,
+# `release-bundle`; it publishes nothing: no registry, no tag, no GitHub Release, no signature (`cargo xtask
+# release-check` and the xtask test `the_repository_release_workflow_is_inert` keep it so).
+#
+# Started by hand only, on `main`; `release-check` refuses a commit whose `gates-ready` check has not passed. The bundle (.github/scripts/release-bundle.sh): platformd for Linux
+# x86_64 and aarch64, a CycloneDX SBOM of each, compat.json, the CHANGELOG.md the release would have, DRY-RUN.txt and SHA256SUMS. Container images, the two charts and the
+# compose file join the bundle with their rows (OD1). The release runner `vps2-release` only (decision B): started by hand, never by a pull request; each job empties its
+# workspace and temp folder before and after, and platformd is built in a pinned Rust container (aarch64 cross-built there), not with the runner user's toolchain or the target
+# folder PR jobs share; that runner takes no other job (RELEASING.md "The release runner"). While the repository is private (Team plan) there are no build attestations (EP5);
+# the attestation and its verification switch on, in their own reviewed change, once the owner approves publishing, and every publish stays the owner's action.
+name: release-bundle
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: release-bundle
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+jobs:
+  preflight:
+    if: github.repository == 'KrishivAI/krishiv-platform' && github.ref == 'refs/heads/main'
+    runs-on: vps2-release
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - name: clean workspace (before)
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      - name: runner set-up
+        # The runner user's rustup for xtask and metadata, with a target folder in the workspace (not the shared one)
+        # and a CARGO_HOME in the job's temp folder (no registry source a PR build unpacked).
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+          if [ -S "$sock" ]; then echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: release-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo xtask release-check
+      - id: version
+        name: version
+        run: |
+          v="$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "platformd") | .version')"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: clean workspace (after)
+        if: always()
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+  build:
+    needs: preflight
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: x86_64
+            runner: vps2-release
+          - arch: aarch64
+            runner: vps2-release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - name: clean workspace (before)
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      - name: runner set-up
+        # The runner user's rustup for xtask and metadata, with a target folder in the workspace (not the shared one)
+        # and a CARGO_HOME in the job's temp folder (no registry source a PR build unpacked).
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+          if [ -S "$sock" ]; then echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # In a pinned Node image, like platformd below: no setup action on the runner (the inert-release rule lists the
+      # actions a release may use). The image's Node is ui/.node-version (checked first); pnpm is ui/package.json's
+      # `packageManager`, installed with npm (Node 25+ ships no corepack), so a Node bump changes the image here too.
+      # The console's build lands in ui/apps/console/build for the container below, which mounts the workspace
+      # read-only. node_modules goes once the build is done, so nothing outside the repository's own files is left in
+      # the workspace.
+      - name: build the console (TA5.3 (a), compiled into platformd)
+        env:
+          NODE_IMAGE: node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+        run: |
+          docker run --rm --pull=missing -v "$GITHUB_WORKSPACE/ui:/ui" -w /ui/apps/console -e CI=true "$NODE_IMAGE" sh -euc '
+            [ "$(node --version)" = "v$(cat /ui/.node-version)" ] || { echo "::error::image Node $(node --version), ui/.node-version $(cat /ui/.node-version)"; exit 1; }
+            npm install --global --no-fund --no-audit --loglevel=error "$(node -p "require(\"/ui/package.json\").packageManager")"
+            pnpm install --frozen-lockfile
+            pnpm build'
+          find "$GITHUB_WORKSPACE/ui" -name node_modules -type d -prune -exec rm -rf {} +
+      - name: build platformd (pinned container)
+        env:
+          # build.rs refuses a binary without the console's files.
+          KRISHIV_CONSOLE_REQUIRE: "1"
+          ARCH: ${{ matrix.arch }}
+          # Debian bookworm: glibc 2.36, the release floor (RELEASING.md "glibc floor"); the check below holds it.
+          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+        # The workspace is mounted read-only (rootless Docker maps the container's root to the runner user); CARGO_HOME
+        # and the target folder are in the job's temp folder. aarch64: Debian's cross gcc and libc and the Rust
+        # target, inside the container. Those packages come from Debian at run time (apt checks their signatures):
+        # the image digest alone does not pin them, so the aarch64 build is not reproducible from the digest.
+        run: |
+          mkdir -p "$RUNNER_TEMP/rel"
+          docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/rel:/rel" -w /src -e ARCH -e KRISHIV_CONSOLE_REQUIRE \
+            -e CARGO_HOME=/rel/cargo -e CARGO_TARGET_DIR=/rel/target "$IMAGE" bash -euo pipefail -c '
+              if [ "$ARCH" = aarch64 ]; then
+                apt-get update -qq
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                  gcc-aarch64-linux-gnu libc6-dev-arm64-cross > /dev/null
+                rustup target add aarch64-unknown-linux-gnu
+                export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+                export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+              fi
+              cargo build --release --locked -p platformd --features console --target "$ARCH-unknown-linux-gnu"
+              .github/scripts/glibc-floor.sh "/rel/target/$ARCH-unknown-linux-gnu/release/platformd" 2.36'
+          mkdir -p out
+          cp "$RUNNER_TEMP/rel/target/$ARCH-unknown-linux-gnu/release/platformd" "out/platformd-linux-$ARCH"
+          # x86_64 runs here; aarch64 cannot, so its ELF header names the machine (0xb7 = AArch64).
+          if [ "$ARCH" = x86_64 ]; then
+            "out/platformd-linux-$ARCH"
+          else
+            [ "$(od -An -tx1 -j18 -N1 "out/platformd-linux-$ARCH" | tr -d ' ')" = b7 ] \
+              || { echo "::error::out/platformd-linux-$ARCH is not an AArch64 binary"; exit 1; }
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platformd-linux-${{ matrix.arch }}
+          path: out/platformd-linux-${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 3
+      - name: clean workspace (after)
+        if: always()
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+  bundle:
+    needs:
+      - preflight
+      - build
+    runs-on: vps2-release
+    # 35: the sample bundle's tpchgen-cli is built from crates.io in the job (sample-bundle.sh).
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@e14015d583714f6e62063499dc959a02595150a1 # v2.21.1
+        with:
+          egress-policy: audit
+      - name: clean workspace (before)
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      - name: runner set-up
+        # The runner user's rustup for xtask and metadata, with a target folder in the workspace (not the shared one)
+        # and a CARGO_HOME in the job's temp folder (no registry source a PR build unpacked).
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$RUNNER_TEMP/cargo-home" >> "$GITHUB_ENV"
+          sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+          if [ -S "$sock" ]; then echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: platformd-linux-*
+          path: dist/bin
+          merge-multiple: true
+      - name: cargo-cyclonedx
+        # renovate: datasource=crate depName=cargo-cyclonedx
+        # Into the job's temp folder, not the runner user's ~/.cargo/bin, so no run keeps it or finds another's.
+        run: |
+          cargo install cargo-cyclonedx --version 0.5.10 --locked --root "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: the sample bundle (pinned container, as release.yml's images job)
+        # Built and checked here so a tag run is not its first run; the dry-run bundle does not carry it (the image
+        # does, with the image's row).
+        env:
+          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+        run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
+      - name: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.preflight.outputs.version }}
+        run: .github/scripts/release-bundle.sh "$VERSION" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: dist/bundle/
+          if-no-files-found: error
+      - name: clean workspace (after)
+        if: always()
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +

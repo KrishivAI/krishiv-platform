@@ -1,0 +1,20 @@
+packages:
+  - apps/*
+  - packages/*
+patchedDependencies:
+  '@sveltejs/kit@3.4.0': patches/@sveltejs__kit@3.4.0.patch
+  style-mod@4.1.5: patches/style-mod@4.1.5.patch
+# Supply-chain cooldown: pnpm refuses to install a version published less than 7 days ago (minutes), the
+# same rule Renovate follows (renovate.json, minimumReleaseAge).
+minimumReleaseAge: 10080
+# Exact versions on `pnpm add` and strict engines. pnpm 11+ reads these here only (its .npmrc is for auth and
+# network settings).
+savePrefix: ""
+engineStrict: true
+# GHSA-ghv9-86vm-4v8m (critical, cross-spawn < 7.1.0) and GHSA-w3gc-668g-rf8f (high, 7.1.0; fixed in 7.1.1, released
+# 2026-11-28 and past the cooldown): cross-spawn is held at 7.1.1. GHSA-3924-r96c-gp9w (low, minimatch 11.0.9 via
+# eslint): the fix 11.0.10 (released 2026-11-30 19:39 UTC) is past the cooldown and held by the override.
+# minimatch 5 is left as is.
+overrides:
+  cross-spawn: 7.1.1
+  minimatch@11: 11.0.10

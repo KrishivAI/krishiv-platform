@@ -1,0 +1,1 @@
+- Internal: the test harness drops the databases of ended tests; Renovate tracks the semgrep and Schemathesis pins; the runner tool cache follows the setup action.

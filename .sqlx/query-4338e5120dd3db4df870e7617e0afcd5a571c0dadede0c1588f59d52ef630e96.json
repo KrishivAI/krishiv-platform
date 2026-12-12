@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO workspace_settings (org_id, workspace_id, key, value, version, set_by) SELECT $1, $2, $3, $4, 1, $5 WHERE EXISTS (SELECT 1 FROM workspaces WHERE org_id = $1 AND id = $2 AND state = 'active') ON CONFLICT (org_id, workspace_id, key) DO UPDATE SET value = EXCLUDED.value, version = workspace_settings.version + 1, set_by = EXCLUDED.set_by, set_at = now() WHERE workspace_settings.version = $6 RETURNING value, version, (extract(epoch FROM set_at) * 1000000)::bigint AS \"set_at!\", id AS subject",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "value",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workspace_settings",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "workspace_settings",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "set_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "subject",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "workspace_settings",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "4338e5120dd3db4df870e7617e0afcd5a571c0dadede0c1588f59d52ef630e96"
+}

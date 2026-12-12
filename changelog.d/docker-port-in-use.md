@@ -1,0 +1,1 @@
+- Fixed: a docker compute member whose start failed because the host port Docker picked was taken meanwhile (`bind: address already in use`, `port is already allocated`) is started again, up to 3 tries, instead of failing the start.

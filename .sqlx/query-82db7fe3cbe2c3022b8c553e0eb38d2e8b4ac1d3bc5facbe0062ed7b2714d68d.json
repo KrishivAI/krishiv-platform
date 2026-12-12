@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM outbox WHERE position > $1 AND position <= $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "82db7fe3cbe2c3022b8c553e0eb38d2e8b4ac1d3bc5facbe0062ed7b2714d68d"
+}

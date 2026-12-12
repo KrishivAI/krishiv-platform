@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE console_statements SET state = 'failed', error_class = $5, error = $6, updated_at = to_timestamp($7::bigint / 1000000.0) WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND state = 'succeeded'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Jsonb",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b57f04facd1a73fda836fefca8f003c67dc387fdb1c7c3371e2e728ae9744b67"
+}

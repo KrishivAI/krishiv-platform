@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE queue_tasks SET holder = $1, epoch = epoch + 1, lease_expires_at = to_timestamp(($2::bigint + $3::bigint) / 1000000.0) WHERE name = (SELECT name FROM queue_tasks WHERE name = ANY($4::text[]) AND due_at <= to_timestamp($2::bigint / 1000000.0) AND (lease_expires_at IS NULL OR lease_expires_at <= to_timestamp($2::bigint / 1000000.0)) ORDER BY due_at, name LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING name, epoch",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "queue_tasks",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "epoch",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "queue_tasks",
+            "name": "epoch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int8",
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "78e6e79218a3dd420530d72874d6c0c2631845e9ec71fbb5bb64a8c3f498f552"
+}

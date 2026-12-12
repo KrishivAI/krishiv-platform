@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# nextest profiles. A test over 10 seconds is reported slow; in the gate one over 60 seconds fails. No retries: a
+# test that passes only on retry is a bug.
+[profile.default]
+slow-timeout = { period = "10s" }
+
+[profile.ci]
+slow-timeout = { period = "10s", terminate-after = 6 }
+retries = 0
+fail-fast = false
+failure-output = "immediate-final"
+
+# The tests that alter one of the five cluster roles take the harness's exclusive advisory lock
+# (`TestDb::altering_roles`): each waits for every other database test to end, and every test started after it
+# queues behind it, with its 60 seconds running. Given every thread, such a test runs with nothing beside it and
+# takes the lock at once (2026-11-29: on vps2, five tests queued past 60 s behind these three).
+[[profile.default.overrides]]
+filter = "test(=a_role_altered_to_bypass_row_security_is_refused) | test(=a_role_granted_another_role_after_migrate_is_refused_at_start) | test(=a_role_that_bypasses_row_security_fails_the_check)"
+threads-required = "num-test-threads"
+
+# Every database test shares one Postgres cluster. Run side by side past what the cluster serves, the tests with
+# the most statements (the catalog fixtures, the outbox burst) stretched past 60 seconds on a loaded runner
+# while their own work takes 15 to 30; fewer at once take the same total time and each finishes inside its limit.
+[test-groups]
+database = { max-threads = 4 }
+
+[[profile.default.overrides]]
+filter = "rdeps(krishiv-platform-testkit)"
+test-group = "database"
+
+# Audit's test lines fix the scale: 1,000 denials a case (`records_denials`). At about 50 ms a denial on vps2 at
+# load 18 these took 54 to 61 seconds on their own work, alone (2026-11-30: 60.8, 60.2 and 54.4 s). REC-A2
+# (2026-11-30) cut `count_denial` to one statement a key (the minute read and the final raise folded into the
+# first and last keys' upserts): back to back at load 13 the slowest case went 43.2 -> 37.1 s and 32.0 -> 28.5 s,
+# about 12%, so at load 18 it would still be about 48 to 54 s, too near 60 to drop the override. 180 seconds (18 x
+# 10 s) is three times that; shrinking the cases would loosen the spec's test. Every other test keeps the 60
+# seconds above (the one named exception; the 2,000-sign-in test of `records_audit` left it with REC-A2: about 5
+# s).
+[[profile.ci.overrides]]
+filter = "binary(records_denials)"
+slow-timeout = { period = "10s", terminate-after = 18 }

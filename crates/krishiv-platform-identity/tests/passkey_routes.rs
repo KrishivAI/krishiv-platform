@@ -1,0 +1,965 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The passkey routes over HTTP (section 6a rules 2 to 5; ID1-2b's passkey half): registration from the setup
+//! link's restricted session, which becomes full; a passkey alone; the passkey as the second step after a
+//! password, with the step's cookie; a refused finish answers the failed sign-in after its `denied` record; a
+//! token cannot register; an install with no relying party answers `503` and offers no passkey; before setup both
+//! `/auth/` routes answer the failed sign-in; `oidc_only` records its refused finish; a refused second step counts
+//! a try (the fifth ends it and clears the cookie); a passkey alone signs in while a step's cookie is held; a
+//! registration uses up the person's invitation. Through the frame against a migrated database; needs
+//! `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
+//!
+//! The authenticator is the one of `tests/passkey.rs` (P-256, attestation `none`, written from WebAuthn's byte
+//! layouts).
+
+use std::error::Error;
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::connect_info::ConnectInfo;
+use axum::http::{HeaderValue, Request, StatusCode, header};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+use krishiv_platform_api::{ApiRouter, CSRF_HEADER, FrameConfig, Listener, RouteTable};
+use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_identity::own::{self, OwnPrincipal, SESSION_REQUIRED};
+use krishiv_platform_identity::passkey_routes;
+use krishiv_platform_identity::routes::{self, AuthApi};
+use krishiv_platform_identity::session::{self, Origin, Stage};
+use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::sign_in::STEP_COOKIE;
+use krishiv_platform_identity::token::{self, Expiry, NewRow};
+use krishiv_platform_identity::{TokenKind, TokenScope};
+use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_testkit::TestDb;
+use p256::ecdsa::signature::Signer as _;
+use p256::ecdsa::{Signature, SigningKey};
+use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const PASSWORD: &str = "a long enough password";
+const RP_ID: &str = "krishiv.example";
+const CONSOLE: &str = "https://krishiv.example";
+
+/// A software authenticator holding one P-256 key.
+struct Authenticator {
+    key: SigningKey,
+    credential_id: Vec<u8>,
+    counter: u32,
+    user_handle: Vec<u8>,
+}
+
+impl Authenticator {
+    fn new(seed: u8) -> Result<Self, Box<dyn Error>> {
+        let mut scalar = [0x11_u8; 32];
+        scalar[31] = seed;
+        Ok(Self {
+            key: SigningKey::from_slice(&scalar)?,
+            credential_id: vec![seed; 16],
+            counter: 0,
+            user_handle: Vec::new(),
+        })
+    }
+
+    fn client_data(kind: &str, options: &Value) -> Result<Vec<u8>, Box<dyn Error>> {
+        let challenge = options["publicKey"]["challenge"]
+            .as_str()
+            .ok_or("no challenge")?;
+        Ok(serde_json::to_vec(&json!({
+            "type": kind,
+            "challenge": challenge,
+            "origin": CONSOLE,
+            "crossOrigin": false,
+        }))?)
+    }
+
+    /// Flags user present and verified, and attested data when registering.
+    fn auth_data(&self, attested: bool) -> Vec<u8> {
+        let mut data = Sha256::digest(RP_ID.as_bytes()).to_vec();
+        data.push(if attested { 0x45 } else { 0x05 });
+        data.extend_from_slice(&self.counter.to_be_bytes());
+        if attested {
+            data.extend_from_slice(&[0; 16]); // AAGUID
+            let len = u16::try_from(self.credential_id.len()).unwrap_or(u16::MAX);
+            data.extend_from_slice(&len.to_be_bytes());
+            data.extend_from_slice(&self.credential_id);
+            let point = self.key.verifying_key().to_sec1_bytes();
+            data.extend_from_slice(&[0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20]);
+            data.extend_from_slice(&point[1..33]);
+            data.extend_from_slice(&[0x22, 0x58, 0x20]);
+            data.extend_from_slice(&point[33..65]);
+        }
+        data
+    }
+
+    /// `navigator.credentials.create`'s answer to a `:begin`'s body.
+    fn register(&mut self, begin: &Value) -> Result<Value, Box<dyn Error>> {
+        let options = &begin["options"];
+        self.user_handle = B64
+            .decode(
+                options["publicKey"]["user"]["id"]
+                    .as_str()
+                    .ok_or("no user id")?,
+            )
+            .map_err(|e| e.to_string())?;
+        self.counter = 1;
+        let auth_data = self.auth_data(true);
+        let mut attestation = vec![0xa3];
+        attestation.extend_from_slice(b"\x63fmt\x64none\x67attStmt\xa0\x68authData");
+        attestation.push(0x58);
+        attestation.push(u8::try_from(auth_data.len())?);
+        attestation.extend_from_slice(&auth_data);
+        let id = B64.encode(&self.credential_id);
+        Ok(json!({
+            "id": id,
+            "rawId": id,
+            "type": "public-key",
+            "response": {
+                "attestationObject": B64.encode(attestation),
+                "clientDataJSON": B64.encode(Self::client_data("webauthn.create", options)?),
+            },
+            "clientExtensionResults": {},
+        }))
+    }
+
+    /// `navigator.credentials.get`'s answer to a `:begin`'s body.
+    fn assert(&mut self, begin: &Value) -> Result<Value, Box<dyn Error>> {
+        self.counter += 1;
+        let auth_data = self.auth_data(false);
+        let client_data = Self::client_data("webauthn.get", &begin["options"])?;
+        let mut signed = auth_data.clone();
+        signed.extend_from_slice(&Sha256::digest(&client_data));
+        let signature: Signature = self.key.sign(&signed);
+        let id = B64.encode(&self.credential_id);
+        Ok(json!({
+            "id": id,
+            "rawId": id,
+            "type": "public-key",
+            "response": {
+                "authenticatorData": B64.encode(auth_data),
+                "clientDataJSON": B64.encode(client_data),
+                "signature": B64.encode(signature.to_der().as_bytes()),
+                "userHandle": B64.encode(&self.user_handle),
+            },
+        }))
+    }
+}
+
+/// The routes of [`routes`], [`own`] and [`passkey_routes`] behind the authentication layer, with a relying party
+/// when `passkeys`.
+fn app(db: &TestDb, passkeys: bool) -> Result<Router, Box<dyn Error>> {
+    let mut api = AuthApi::new(db.store.clone(), RP_ID, "0.1.0");
+    if passkeys {
+        api = api.with_passkeys(Party::new(RP_ID, CONSOLE, "Krishiv")?);
+    }
+    let mut entries = routes::entries();
+    entries.extend(own::entries());
+    entries.extend(passkey_routes::entries());
+    let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
+    let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
+        .access(Arc::new(OwnPrincipal))
+        .authenticate(axum::middleware::from_fn_with_state(
+            api.clone(),
+            authenticate,
+        ));
+    Ok(
+        passkey_routes::mount(own::mount(routes::mount(router)?)?)?.finish(
+            api,
+            FrameConfig {
+                allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
+                ..FrameConfig::default()
+            },
+        )?,
+    )
+}
+
+struct World {
+    db: TestDb,
+    app: Router,
+    org: Uuid,
+    person: Uuid,
+    /// The setup link's restricted (`enrol`) session.
+    enrol_cookie: String,
+}
+
+/// One answer: status, `Set-Cookie` values, body.
+struct Answer {
+    status: StatusCode,
+    cookies: Vec<String>,
+    body: Value,
+}
+
+impl Answer {
+    /// The value a `Set-Cookie` of the answer gives `name`.
+    fn cookie(&self, name: &str) -> Option<&str> {
+        self.cookies.iter().find_map(|c| {
+            c.split(';')
+                .next()
+                .and_then(|pair| pair.strip_prefix(name))
+                .and_then(|rest| rest.strip_prefix('='))
+        })
+    }
+}
+
+impl World {
+    /// The routes of [`routes`], [`own`] and [`passkey_routes`] behind the authentication layer (with a relying
+    /// party when `passkeys`), and an organization whose first person redeemed the setup link.
+    async fn new(passkeys: bool) -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let app = app(&db, passkeys)?;
+
+        let mut tx = db.store.cross_organization().await?;
+        let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+        let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+        tx.commit().await?;
+        let mut made = redeem(
+            &db.store,
+            &SetupRequest {
+                code: &link.secret,
+                organization: Some("Acme"),
+                name: "Asha Rao",
+                email: "asha@example.com",
+                password: PASSWORD,
+            },
+        )
+        .await?;
+        let enrol = session::open(
+            &mut made.tx,
+            made.org_id,
+            made.principal_id,
+            Stage::Enrol,
+            &Origin::default(),
+        )
+        .await?;
+        let (org, person) = (made.org_id, made.principal_id);
+        made.tx.commit().await?;
+        Ok(Self {
+            db,
+            app,
+            org,
+            person,
+            enrol_cookie: enrol.text.expose().to_owned(),
+        })
+    }
+
+    /// `POST uri` with `cookie` (the whole `Cookie` header) and `body`, from the console's origin.
+    async fn post(
+        &self,
+        uri: &str,
+        cookie: Option<&str>,
+        bearer: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        self.post_from(None, uri, cookie, bearer, body).await
+    }
+
+    /// [`World::post`] from the peer address `peer` (none: the request carries no address, and a refusal is
+    /// written without being counted).
+    async fn post_from(
+        &self,
+        peer: Option<SocketAddr>,
+        uri: &str,
+        cookie: Option<&str>,
+        bearer: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::USER_AGENT, "passkey-test/1")
+            .header(header::ORIGIN, CONSOLE)
+            .header(CSRF_HEADER, "1");
+        if let Some(cookie) = cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        if let Some(text) = bearer {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {text}"));
+        }
+        if let Some(peer) = peer {
+            request = request.extension(ConnectInfo(peer));
+        }
+        let body = match body {
+            Some(v) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = self.app.clone().oneshot(request.body(body)?).await?;
+        let status = response.status();
+        let cookies = response
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .map(|v| v.to_str().map(str::to_owned))
+            .collect::<Result<_, _>>()?;
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)?
+        };
+        Ok(Answer {
+            status,
+            cookies,
+            body,
+        })
+    }
+
+    /// Registers `authenticator`'s passkey from the session `session_text`; the finish's answer.
+    async fn register(
+        &self,
+        session_text: &str,
+        authenticator: &mut Authenticator,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let cookie = format!("{}={session_text}", session::COOKIE);
+        let begin = self
+            .post(
+                "/api/v1/me/credentials/passkey:begin",
+                Some(&cookie),
+                None,
+                None,
+            )
+            .await?;
+        assert_eq!(begin.status, StatusCode::OK, "{}", begin.body);
+        let credential = authenticator.register(&begin.body)?;
+        self.post(
+            "/api/v1/me/credentials/passkey:finish",
+            Some(&cookie),
+            None,
+            Some(json!({
+                "challenge_id": begin.body["challenge_id"],
+                "credential": credential,
+                "name": "Laptop",
+            })),
+        )
+        .await
+    }
+
+    /// `GET uri` with no cookie.
+    async fn get(&self, uri: &str) -> Result<Answer, Box<dyn Error>> {
+        let request = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(header::ORIGIN, CONSOLE)
+            .body(Body::empty())?;
+        let response = self.app.clone().oneshot(request).await?;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)?
+        };
+        Ok(Answer {
+            status,
+            cookies: Vec::new(),
+            body,
+        })
+    }
+
+    /// Sets the organization's `sign_in.methods`.
+    async fn set_methods(&self, methods: &str) -> TestResult {
+        let mut conn = self.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', to_jsonb($2::text)::text) \
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(self.org)
+        .bind(methods)
+        .execute(&mut conn)
+        .await?;
+        Ok(())
+    }
+
+    /// A password sign-in of the first person: the `Cookie` header of its live step.
+    async fn step_cookie(&self) -> Result<String, Box<dyn Error>> {
+        let password = self
+            .post(
+                "/api/v1/auth/password",
+                None,
+                None,
+                Some(json!({"email": "asha@example.com", "password": PASSWORD})),
+            )
+            .await?;
+        assert_eq!(password.status, StatusCode::OK, "{}", password.body);
+        assert_eq!(password.body["state"], "second_step");
+        let step = password.cookie(STEP_COOKIE).ok_or("no step cookie")?;
+        Ok(format!("{STEP_COOKIE}={step}"))
+    }
+
+    /// `(outcome, reason_class, details)` of the organization's audit records with `action`, oldest first.
+    async fn records(
+        &self,
+        action: &str,
+    ) -> Result<Vec<(String, Option<String>, Option<Value>)>, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let rows = sqlx::query_as(
+            "SELECT outcome, reason_class, details FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+        )
+        .bind(action)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows)
+    }
+}
+
+fn class(body: &Value) -> Option<&str> {
+    body.pointer("/error/class")
+        .or_else(|| body.get("class"))
+        .and_then(Value::as_str)
+}
+
+fn code(body: &Value) -> Option<&str> {
+    body.pointer("/error/code")
+        .or_else(|| body.get("code"))
+        .and_then(Value::as_str)
+}
+
+#[tokio::test]
+async fn register_from_the_restricted_session_then_a_passkey_alone_signs_in() -> TestResult {
+    let world = World::new(true).await?;
+    let mut key = Authenticator::new(1)?;
+    let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+    assert_eq!(enrolled.body["credential"]["kind"], "passkey");
+    assert_eq!(enrolled.body["credential"]["name"], "Laptop");
+    assert_eq!(
+        enrolled.body["recovery_codes"].as_array().map(Vec::len),
+        Some(10)
+    );
+    // The restricted session became a full one: a new cookie, and the old text is no session any more.
+    let full = enrolled
+        .cookie(session::COOKIE)
+        .ok_or("no session cookie")?;
+    assert_ne!(full, world.enrol_cookie);
+    let old = format!("{}={}", session::COOKIE, world.enrol_cookie);
+    let again = world
+        .post(
+            "/api/v1/me/credentials/passkey:begin",
+            Some(&old),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(again.status, StatusCode::UNAUTHORIZED, "{}", again.body);
+    let records = world.records("credential.enrol").await?;
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0].0, "allowed");
+    assert_eq!(world.records("credential.passkey_begin").await?.len(), 1);
+
+    // A passkey alone: no cookie at all.
+    let begin = world
+        .post("/api/v1/auth/passkey:begin", None, None, None)
+        .await?;
+    assert_eq!(begin.status, StatusCode::OK, "{}", begin.body);
+    let answer = key.assert(&begin.body)?;
+    let finish = world
+        .post(
+            "/api/v1/auth/passkey:finish",
+            None,
+            None,
+            Some(json!({"challenge_id": begin.body["challenge_id"], "credential": answer})),
+        )
+        .await?;
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
+    assert_eq!(finish.body, json!({"state": "signed_in"}));
+    let text = finish.cookie(session::COOKIE).ok_or("no session cookie")?;
+    let mut tx = world.db.store.organization(world.org).await?;
+    let live = session::find(&mut tx, text).await?.ok_or("no session")?;
+    tx.rollback().await?;
+    assert_eq!((live.principal_id, live.stage), (world.person, Stage::Full));
+    let signed = world.records("session.sign_in").await?;
+    assert_eq!(signed.len(), 1, "{signed:?}");
+    assert_eq!(signed[0].0, "allowed");
+    assert_eq!(
+        signed[0].2,
+        Some(json!({"method": "passkey", "state": "signed_in"}))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_passkey_is_the_second_step_after_a_password() -> TestResult {
+    let world = World::new(true).await?;
+    let mut key = Authenticator::new(2)?;
+    let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+
+    let password = world
+        .post(
+            "/api/v1/auth/password",
+            None,
+            None,
+            Some(json!({"email": "asha@example.com", "password": PASSWORD})),
+        )
+        .await?;
+    assert_eq!(password.status, StatusCode::OK, "{}", password.body);
+    assert_eq!(password.body["state"], "second_step");
+    let step = password.cookie(STEP_COOKIE).ok_or("no step cookie")?;
+    let cookie = format!("{STEP_COOKIE}={step}");
+
+    let begin = world
+        .post("/api/v1/auth/passkey:begin", Some(&cookie), None, None)
+        .await?;
+    assert_eq!(begin.status, StatusCode::OK, "{}", begin.body);
+    let answer = key.assert(&begin.body)?;
+    let finish = world
+        .post(
+            "/api/v1/auth/passkey:finish",
+            Some(&cookie),
+            None,
+            Some(json!({"challenge_id": begin.body["challenge_id"], "credential": answer})),
+        )
+        .await?;
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
+    assert_eq!(finish.body["state"], "signed_in");
+    assert!(
+        finish.cookie(session::COOKIE).is_some(),
+        "{:?}",
+        finish.cookies
+    );
+    // The step's cookie is cleared; the step itself is used up.
+    assert_eq!(finish.cookie(STEP_COOKIE), Some(""), "{:?}", finish.cookies);
+    let reused = world
+        .post("/api/v1/auth/passkey:begin", Some(&cookie), None, None)
+        .await?;
+    assert_eq!(reused.status, StatusCode::UNAUTHORIZED, "{}", reused.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_finish_answers_the_failed_sign_in_after_its_record() -> TestResult {
+    let world = World::new(true).await?;
+    let mut key = Authenticator::new(3)?;
+    let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+
+    let begin = world
+        .post("/api/v1/auth/passkey:begin", None, None, None)
+        .await?;
+    let answer = key.assert(&begin.body)?;
+    // Another challenge's id: no live ceremony has it.
+    let finish = world
+        .post(
+            "/api/v1/auth/passkey:finish",
+            None,
+            None,
+            Some(json!({"challenge_id": Uuid::new_v4().to_string(), "credential": answer})),
+        )
+        .await?;
+    assert_eq!(finish.status, StatusCode::UNAUTHORIZED, "{}", finish.body);
+    assert!(finish.cookie(session::COOKIE).is_none());
+    let records = world.records("session.sign_in").await?;
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        (records[0].0.as_str(), records[0].1.as_deref()),
+        ("denied", Some("unknown_ceremony"))
+    );
+
+    // A malformed answer spends its ceremony: the right answer after it is refused.
+    let malformed = world
+        .post(
+            "/api/v1/auth/passkey:finish",
+            None,
+            None,
+            Some(json!({"challenge_id": begin.body["challenge_id"], "credential": {"id": 1}})),
+        )
+        .await?;
+    assert_eq!(
+        malformed.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        malformed.body
+    );
+    let late = world
+        .post(
+            "/api/v1/auth/passkey:finish",
+            None,
+            None,
+            Some(json!({"challenge_id": begin.body["challenge_id"], "credential": key.assert(&begin.body)?})),
+        )
+        .await?;
+    assert_eq!(late.status, StatusCode::UNAUTHORIZED, "{}", late.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_cannot_register_a_passkey() -> TestResult {
+    let world = World::new(true).await?;
+    let mut key = Authenticator::new(4)?;
+    let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
+    let full = enrolled
+        .cookie(session::COOKIE)
+        .ok_or("no session cookie")?
+        .to_owned();
+    let mut tx = world.db.store.organization(world.org).await?;
+    let made = token::create(
+        &mut tx,
+        world.org,
+        &NewRow {
+            kind: TokenKind::Personal,
+            principal_id: world.person,
+            name: "script",
+            scope: TokenScope::Write,
+            expiry: Expiry::Longest,
+            workspaces: &[],
+        },
+    )
+    .await?
+    .map_err(|r| format!("the token is made: {r:?}"))?;
+    tx.commit().await?;
+    for uri in [
+        "/api/v1/me/credentials/passkey:begin",
+        "/api/v1/me/credentials/passkey:finish",
+    ] {
+        let body = uri
+            .ends_with("finish")
+            .then(|| json!({"challenge_id": Uuid::new_v4().to_string(), "credential": {}}));
+        let answer = world
+            .post(uri, None, Some(made.text.expose()), body)
+            .await?;
+        assert_eq!(
+            answer.status,
+            StatusCode::FORBIDDEN,
+            "{uri}: {}",
+            answer.body
+        );
+        assert_eq!(
+            class(&answer.body),
+            Some(SESSION_REQUIRED),
+            "{}",
+            answer.body
+        );
+    }
+    // A full session registers a second passkey: no recovery codes the second time, no new cookie.
+    let mut second = Authenticator::new(5)?;
+    let again = world.register(&full, &mut second).await?;
+    assert_eq!(again.status, StatusCode::CREATED, "{}", again.body);
+    assert_eq!(again.body["recovery_codes"], json!([]));
+    assert!(
+        again.cookie(session::COOKIE).is_none(),
+        "{:?}",
+        again.cookies
+    );
+    // The same authenticator again: its key is in the options' `excludeCredentials`, so the finish is refused.
+    let mut same = Authenticator::new(5)?;
+    let twice = world.register(&full, &mut same).await?;
+    assert_eq!(twice.status, StatusCode::BAD_REQUEST, "{}", twice.body);
+    assert_eq!(
+        class(&twice.body),
+        Some(passkey_routes::PASSKEY_REFUSED),
+        "{}",
+        twice.body
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_install_without_a_relying_party_answers_unavailable() -> TestResult {
+    let world = World::new(false).await?;
+    let cookie = format!("{}={}", session::COOKIE, world.enrol_cookie);
+    for (uri, cookie) in [
+        ("/api/v1/auth/passkey:begin", None),
+        (
+            "/api/v1/me/credentials/passkey:begin",
+            Some(cookie.as_str()),
+        ),
+    ] {
+        let answer = world.post(uri, cookie, None, None).await?;
+        assert_eq!(
+            answer.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{uri}: {}",
+            answer.body
+        );
+        assert_eq!(code(&answer.body), Some("unavailable"));
+    }
+    // The sign-in page offers no passkey button whose every press would be `503` (Fable e853aec2d finding 6).
+    let methods = world.get("/api/v1/auth/methods").await?;
+    assert_eq!(methods.status, StatusCode::OK, "{}", methods.body);
+    assert_eq!(methods.body["passkey"], json!(false), "{}", methods.body);
+    let with = World::new(true).await?;
+    let methods = with.get("/api/v1/auth/methods").await?;
+    assert_eq!(methods.body["passkey"], json!(true), "{}", methods.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn before_setup_both_sign_in_routes_answer_the_failed_sign_in() -> TestResult {
+    // `init` has run, the setup link is not redeemed: the organization has no row yet (Fable e853aec2d finding 1).
+    let db = TestDb::new().await?;
+    let app = app(&db, true)?;
+    let mut tx = db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+    mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+    tx.commit().await?;
+    let world = World {
+        db,
+        app,
+        org: identity.org_id,
+        person: Uuid::nil(),
+        enrol_cookie: String::new(),
+    };
+    let install_rows = || async {
+        let mut admin = world.db.connect_admin().await?;
+        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
+            "SELECT action, outcome, reason_class FROM install_audit_records ORDER BY at, id",
+        )
+        .fetch_all(&mut admin)
+        .await?;
+        Ok::<_, Box<dyn Error>>(rows)
+    };
+    let begin = world
+        .post("/api/v1/auth/passkey:begin", None, None, None)
+        .await?;
+    assert_eq!(begin.status, StatusCode::UNAUTHORIZED, "{}", begin.body);
+    assert!(install_rows().await?.is_empty());
+    let finish = world
+        .post(
+            "/api/v1/auth/passkey:finish",
+            None,
+            None,
+            Some(json!({"challenge_id": Uuid::new_v4().to_string(), "credential": {}})),
+        )
+        .await?;
+    assert_eq!(finish.status, StatusCode::UNAUTHORIZED, "{}", finish.body);
+    assert_eq!(
+        install_rows().await?,
+        [(
+            "session.sign_in".to_owned(),
+            "denied".to_owned(),
+            Some("not_set_up".to_owned())
+        )]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn under_oidc_only_a_finish_is_recorded_before_its_403() -> TestResult {
+    let world = World::new(true).await?;
+    world.set_methods("oidc_only").await?;
+    let begin = world
+        .post("/api/v1/auth/passkey:begin", None, None, None)
+        .await?;
+    assert_eq!(begin.status, StatusCode::FORBIDDEN, "{}", begin.body);
+    assert_eq!(
+        class(&begin.body),
+        Some(passkey_routes::PASSKEY_SIGN_IN_OFF)
+    );
+    // From a peer address, so the refusal is counted under (source address, passkey) as well as written (Fable
+    // 7ed2cf7af nit 1).
+    let finish = world
+        .post_from(
+            Some(SocketAddr::from(([203, 0, 113, 9], 50_000))),
+            "/api/v1/auth/passkey:finish",
+            None,
+            None,
+            Some(json!({"challenge_id": Uuid::new_v4().to_string(), "credential": {}})),
+        )
+        .await?;
+    assert_eq!(finish.status, StatusCode::FORBIDDEN, "{}", finish.body);
+    let mut admin = world.db.connect_admin().await?;
+    let counted: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT count, rows_written FROM org_audit_denial_counts WHERE org_id = $1 AND key_level = 'identical'",
+    )
+    .bind(world.org)
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(counted, [(1, 1)]);
+    assert_eq!(
+        class(&finish.body),
+        Some(passkey_routes::PASSKEY_SIGN_IN_OFF)
+    );
+    let records = world.records("session.sign_in").await?;
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(
+        (records[0].0.as_str(), records[0].1.as_deref()),
+        ("denied", Some("passkey_sign_in_off"))
+    );
+    assert_eq!(
+        records[0].2,
+        Some(json!({"method": "passkey", "state": "failed"}))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_second_step_counts_a_try_and_the_fifth_ends_the_step() -> TestResult {
+    let world = World::new(true).await?;
+    let mut key = Authenticator::new(6)?;
+    let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+    let cookie = world.step_cookie().await?;
+    // The same credential id and user handle under another key: a signature that does not verify.
+    let mut forged = Authenticator::new(7)?;
+    forged.credential_id.clone_from(&key.credential_id);
+    forged.user_handle.clone_from(&key.user_handle);
+    forged.counter = key.counter;
+    let tries = || async {
+        let mut admin = world.db.connect_admin().await?;
+        let tries: Vec<i16> =
+            sqlx::query_scalar("SELECT tries FROM sign_in_steps WHERE org_id = $1")
+                .bind(world.org)
+                .fetch_all(&mut admin)
+                .await?;
+        Ok::<_, Box<dyn Error>>(tries)
+    };
+    for attempt in 1..=5_i16 {
+        let begin = world
+            .post("/api/v1/auth/passkey:begin", Some(&cookie), None, None)
+            .await?;
+        assert_eq!(begin.status, StatusCode::OK, "{attempt}: {}", begin.body);
+        let finish = world
+            .post(
+                "/api/v1/auth/passkey:finish",
+                Some(&cookie),
+                None,
+                Some(json!({"challenge_id": begin.body["challenge_id"], "credential": forged.assert(&begin.body)?})),
+            )
+            .await?;
+        assert_eq!(
+            finish.status,
+            StatusCode::UNAUTHORIZED,
+            "{attempt}: {}",
+            finish.body
+        );
+        assert!(finish.cookie(session::COOKIE).is_none());
+        if attempt < 5 {
+            assert_eq!(tries().await?, [attempt]);
+            assert_eq!(finish.cookie(STEP_COOKIE), None, "{:?}", finish.cookies);
+        } else {
+            // The fifth ends the step, and its dead cookie goes with the answer.
+            assert!(tries().await?.is_empty());
+            assert_eq!(finish.cookie(STEP_COOKIE), Some(""), "{:?}", finish.cookies);
+        }
+    }
+    // The password sign-in's own record (`second_step`) comes first; the five passkey tries follow.
+    let records: Vec<_> = world
+        .records("session.sign_in")
+        .await?
+        .into_iter()
+        .filter(|r| r.2.as_ref().and_then(|d| d.get("method")) == Some(&json!("passkey")))
+        .collect();
+    assert_eq!(records.len(), 5, "{records:?}");
+    for record in &records {
+        assert_eq!(
+            (record.0.as_str(), record.1.as_deref()),
+            ("denied", Some("passkey_refused"))
+        );
+        assert_eq!(
+            record.2,
+            Some(json!({"method": "passkey", "state": "failed", "kind": "second_step"}))
+        );
+    }
+    let after = world
+        .post("/api/v1/auth/passkey:begin", Some(&cookie), None, None)
+        .await?;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED, "{}", after.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_passkey_alone_signs_in_while_a_steps_cookie_is_held() -> TestResult {
+    // The person typed a password, saw the second step, went back and chose "Sign in with a passkey": the
+    // `:begin` went without the cookie, the `:finish` (which must carry credentials) with it (finding 3).
+    let world = World::new(true).await?;
+    let mut key = Authenticator::new(8)?;
+    let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+    let cookie = world.step_cookie().await?;
+    let begin = world
+        .post("/api/v1/auth/passkey:begin", None, None, None)
+        .await?;
+    assert_eq!(begin.status, StatusCode::OK, "{}", begin.body);
+    let finish = world
+        .post(
+            "/api/v1/auth/passkey:finish",
+            Some(&cookie),
+            None,
+            Some(json!({"challenge_id": begin.body["challenge_id"], "credential": key.assert(&begin.body)?})),
+        )
+        .await?;
+    assert_eq!(finish.status, StatusCode::OK, "{}", finish.body);
+    assert_eq!(finish.body, json!({"state": "signed_in"}));
+    assert!(
+        finish.cookie(session::COOKIE).is_some(),
+        "{:?}",
+        finish.cookies
+    );
+    assert_eq!(finish.cookie(STEP_COOKIE), Some(""), "{:?}", finish.cookies);
+    // The step ends with the sign-in, not five minutes later (Fable 7ed2cf7af nit 2).
+    let mut admin = world.db.connect_admin().await?;
+    let steps: i64 = sqlx::query_scalar("SELECT count(*) FROM sign_in_steps WHERE org_id = $1")
+        .bind(world.org)
+        .fetch_one(&mut admin)
+        .await?;
+    assert_eq!(steps, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_registration_uses_up_the_persons_invitation() -> TestResult {
+    // Under the default setting too: the setting may change between `:accept` and the registration (finding 4).
+    let world = World::new(true).await?;
+    let mut admin = world.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
+         VALUES ($1, $2, 'invite', $3, $3, now() + interval '7 days')",
+    )
+    .bind(world.org)
+    .bind(Uuid::new_v4().as_bytes().as_slice())
+    .bind(world.person)
+    .execute(&mut admin)
+    .await?;
+    let used = || async {
+        let mut admin = world.db.connect_admin().await?;
+        let used: Vec<bool> = sqlx::query_scalar(
+            "SELECT used_at IS NOT NULL FROM invitations WHERE org_id = $1 AND principal_id = $2",
+        )
+        .bind(world.org)
+        .bind(world.person)
+        .fetch_all(&mut admin)
+        .await?;
+        Ok::<_, Box<dyn Error>>(used)
+    };
+    // A refused registration (the client data of an assertion, not a creation) leaves the code live.
+    let cookie = format!("{}={}", session::COOKIE, world.enrol_cookie);
+    let mut key = Authenticator::new(9)?;
+    let begin = world
+        .post(
+            "/api/v1/me/credentials/passkey:begin",
+            Some(&cookie),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(begin.status, StatusCode::OK, "{}", begin.body);
+    let mut credential = key.register(&begin.body)?;
+    credential["response"]["clientDataJSON"] = json!(B64.encode(Authenticator::client_data(
+        "webauthn.get",
+        &begin.body["options"]
+    )?));
+    let refused = world
+        .post(
+            "/api/v1/me/credentials/passkey:finish",
+            Some(&cookie),
+            None,
+            Some(json!({"challenge_id": begin.body["challenge_id"], "credential": credential, "name": "Laptop"})),
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(used().await?, [false]);
+    let enrolled = world.register(&world.enrol_cookie, &mut key).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+    assert_eq!(used().await?, [true]);
+    Ok(())
+}

@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// The reads every signed-in page shares: `me` in the frame's layout, the workspaces for the switcher, and
+// `me/capabilities` once per workspace. Query options, so a `load` can prefetch the same entry a component reads.
+import { api, body } from "./api/client";
+import { keys } from "./query";
+
+export const meQuery = () => ({
+  queryKey: keys.me(),
+  queryFn: async () => body(await api.GET("/api/v1/me")),
+});
+
+export const workspacesQuery = () => ({
+  queryKey: keys.workspaces(),
+  // The switcher shows the first page (100); a person in more uses search (TODO(UI-F): "All workspaces" page).
+  queryFn: async () => body(await api.GET("/api/v1/org/workspaces", { params: { query: { page_size: "100" } } })),
+});
+
+export const capabilitiesQuery = (ws: string) => ({
+  queryKey: keys.capabilities(ws),
+  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/me/capabilities", { params: { path: { ws } } })),
+  staleTime: Infinity, // once per workspace; a sign-out or a workspace change drops it
+});
+
+export const versionQuery = () => ({
+  queryKey: keys.version(),
+  queryFn: async () => body(await api.GET("/api/v1/version")),
+  staleTime: Infinity,
+});

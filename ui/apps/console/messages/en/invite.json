@@ -1,0 +1,15 @@
+{
+  "title": "You were added to {organization}",
+  "titleNoOrg": "You were invited to Krishiv",
+  "by": "{inviter} added {email}.",
+  "until": "This invitation expires on {date}.",
+  "submit": "Set password and continue",
+  "notFoundTitle": "This invitation link does not work",
+  "notFoundBody": "It may have ended or been used already. Ask the person who invited you to send a new one.",
+  "notYou": "Not you, or not expecting this? Close the page: nothing happens until you accept.",
+  "invalid": "This invitation link did not work. Ask the person who invited you to send a new one.",
+  "loading": "Opening the invitation…",
+  "submitProvider": "Continue with your organization's provider",
+  "submitPasskey": "Accept and add a passkey",
+  "timedOut": "The time to add a passkey ran out. Accept again to continue."
+}

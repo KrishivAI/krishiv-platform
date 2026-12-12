@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p AS \"p!\" FROM (SELECT nextval('outbox_position') AS p FROM generate_series(1, $1::bigint)) s ORDER BY p",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "p!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "be572b9fef568162e6eae94fb921017ff0b4ab950ef2eac97c6945706571f457"
+}

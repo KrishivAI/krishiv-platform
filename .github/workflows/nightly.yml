@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# The nightly run on main: the whole PR gate with every test, the slow database and compute binaries a pull request
+# leaves out included, and the `ui` gate with its Playwright run (ci.yml calls ui.yml). It is the workflow itself,
+# called, so the runners, services and steps cannot drift from it. No concurrency group here, and the called
+# workflows give a scheduled or dispatched run its own: a nightly run is never cancelled.
+name: nightly
+
+on:
+  schedule:
+    # 19:17 UTC: inside the owner's 18:00-06:00 UTC window, with room for GitHub starting a schedule late.
+    - cron: "17 19 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    # Only the term lists of the history search (`private-terms`) and of the public-tree check (`public-scrub`), never
+    # every secret (`secrets: inherit`).
+    secrets:
+      PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+      SCRUB_TERMS: ${{ secrets.SCRUB_TERMS }}
+    # What ci.yml's jobs ask for. `security-review` (pull-requests) and `private-terms` (statuses) run on pull requests
+    # only, but GitHub checks a called workflow's job permissions at load time, even for jobs that `if:` skips, so
+    # the caller grants them too.
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read

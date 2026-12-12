@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! `grant_write` (ID1-6) against a real database: the adds and removes, the two versions, the records and
+//! events of a change, nothing for a call that changes nothing, the `If-Match` compare, rule 8's grant-time
+//! half over every verb and kind, and two writers of one object.
+
+use std::error::Error;
+use std::time::Duration;
+
+use krishiv_platform_access::decision::{Kind, Verb, never_an_agents};
+use krishiv_platform_access::write::{Entry, GrantWrite, WriteError, Written, grant_write};
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::records::audit::{AuditRecord, Outcome, RecordTable};
+use krishiv_platform_testkit::TestDb;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// One organization and workspace; `admin` grants, `person` and `agent` receive.
+struct World {
+    db: TestDb,
+    org: Uuid,
+    ws: Uuid,
+    admin: Uuid,
+    person: Uuid,
+    agent: Uuid,
+}
+
+async fn world() -> Result<World, Box<dyn Error>> {
+    let db = TestDb::new().await?;
+    let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
+    let label = format!("l{}", org.simple());
+    let (admin, person, agent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'a', 'a', $3, 'local')",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(&label)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES \
+         ($1, $2, 'service', $2::text, $2::text), ($1, $3, 'service', $3::text, $3::text), \
+         ($1, $4, 'agent', $4::text, $4::text)",
+    )
+    .bind(org)
+    .bind(admin)
+    .bind(person)
+    .bind(agent)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(World {
+        db,
+        org,
+        ws,
+        admin,
+        person,
+        agent,
+    })
+}
+
+const ACTOR: &str = r#"{"principal_id":"x"}"#;
+
+fn call<'a>(
+    w: &World,
+    kind: Kind,
+    object_id: &'a str,
+    adds: &'a [Entry],
+    removes: &'a [Entry],
+) -> GrantWrite<'a> {
+    GrantWrite {
+        workspace: w.ws,
+        kind,
+        object_id,
+        adds,
+        removes,
+        granted_by: w.admin,
+        if_match: None,
+        record: AuditRecord::new(
+            Uuid::nil(),
+            RecordTable::Workspace,
+            "grant.create",
+            Outcome::Allowed,
+        ),
+        actor: ACTOR,
+    }
+}
+
+async fn tx(w: &World) -> Result<TenantTx, Box<dyn Error>> {
+    Ok(w.db.store.workspace(w.org, w.ws).await?)
+}
+
+async fn write(w: &World, call: &GrantWrite<'_>) -> Result<Written, Box<dyn Error>> {
+    let mut tx = tx(w).await?;
+    let written = grant_write(&mut tx, call).await?;
+    tx.commit().await?;
+    Ok(written)
+}
+
+/// Counts of what the object's writes left: grant rows, its version, the permission version, records by action,
+/// events by kind.
+#[derive(Debug, PartialEq, Eq)]
+struct Left {
+    rows: i64,
+    version: Option<i64>,
+    permission: Option<i64>,
+    creates: i64,
+    deletes: i64,
+    changed: i64,
+    revoked: i64,
+}
+
+async fn left(w: &World, object_id: &str) -> Result<Left, Box<dyn Error>> {
+    let mut tx = tx(w).await?;
+    let row: (i64, Option<i64>, Option<i64>, i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT \
+           (SELECT count(*) FROM grants WHERE object_id = $1), \
+           (SELECT version FROM grant_versions WHERE object_id = $1), \
+           (SELECT version FROM workspace_permission_versions), \
+           (SELECT count(*) FROM audit_records WHERE action = 'grant.create' AND object_id = $1), \
+           (SELECT count(*) FROM audit_records WHERE action = 'grant.delete' AND object_id = $1), \
+           (SELECT count(*) FROM outbox WHERE type = 'grant.changed' AND data->>'object_id' = $1), \
+           (SELECT count(*) FROM outbox WHERE type = 'grant.revoked' AND data->>'object_id' = $1)",
+    )
+    .bind(object_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(Left {
+        rows: row.0,
+        version: row.1,
+        permission: row.2,
+        creates: row.3,
+        deletes: row.4,
+        changed: row.5,
+        revoked: row.6,
+    })
+}
+
+#[tokio::test]
+async fn a_change_raises_both_versions_and_writes_records_and_events() -> TestResult {
+    let w = world().await?;
+    let read = Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    };
+    let write_ = Entry {
+        verb: Verb::Write,
+        grantee: w.person,
+    };
+    let made = write(&w, &call(&w, Kind::Table, "t1", &[read, write_, read], &[])).await?;
+    assert!(made.changed);
+    assert_eq!((made.version, made.permission_version), (1, Some(1)));
+    assert_eq!(made.added, vec![read, write_]);
+    assert_eq!(
+        left(&w, "t1").await?,
+        Left {
+            rows: 2,
+            version: Some(1),
+            permission: Some(1),
+            creates: 2,
+            deletes: 0,
+            changed: 1,
+            revoked: 0
+        }
+    );
+
+    // The same add again and a remove of a row that does not exist: no change, nothing written.
+    let manage = Entry {
+        verb: Verb::Manage,
+        grantee: w.person,
+    };
+    let same = write(&w, &call(&w, Kind::Table, "t1", &[read], &[manage])).await?;
+    assert!(!same.changed);
+    assert_eq!((same.version, same.permission_version), (1, None));
+    assert_eq!(left(&w, "t1").await?.creates, 2);
+    assert_eq!(left(&w, "t1").await?.changed, 1);
+
+    // A remove: one record and one `grant.revoked` per removed row, one `grant.changed`.
+    let gone = write(&w, &call(&w, Kind::Table, "t1", &[], &[read, write_])).await?;
+    assert_eq!((gone.version, gone.permission_version), (2, Some(2)));
+    assert_eq!(gone.removed, vec![read, write_]);
+    assert_eq!(
+        left(&w, "t1").await?,
+        Left {
+            rows: 0,
+            version: Some(2),
+            permission: Some(2),
+            creates: 2,
+            deletes: 2,
+            changed: 2,
+            revoked: 2
+        }
+    );
+
+    // The permission version is the workspace's: another object's change raises it again.
+    let other = write(&w, &call(&w, Kind::Job, "j1", &[read], &[])).await?;
+    assert_eq!((other.version, other.permission_version), (1, Some(3)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_records_and_events_name_the_row() -> TestResult {
+    let w = world().await?;
+    let create = Entry {
+        verb: Verb::Create(Kind::Table),
+        grantee: w.person,
+    };
+    write(&w, &call(&w, Kind::Schema, "s1", &[create], &[])).await?;
+    write(&w, &call(&w, Kind::Schema, "s1", &[], &[create])).await?;
+    let mut tx = tx(&w).await?;
+    let records: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT action, object_kind, privilege, details->>'grantee_id', details->>'kind' \
+         FROM audit_records WHERE object_id = 's1' ORDER BY at",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let person = w.person.to_string();
+    for (action, (got_action, kind, privilege, grantee, verb_kind)) in
+        ["grant.create", "grant.delete"].into_iter().zip(&records)
+    {
+        assert_eq!(got_action, action);
+        assert_eq!((kind.as_str(), privilege.as_str()), ("schema", "CREATE"));
+        assert_eq!((grantee, verb_kind.as_deref()), (&person, Some("table")));
+    }
+    assert_eq!(records.len(), 2);
+    let events: Vec<(String, String, Uuid, i64, Option<String>)> = sqlx::query_as(
+        "SELECT type, subject_type, subject_id, seq, data->>'grantee_id' FROM outbox \
+         WHERE data->>'object_id' = 's1' ORDER BY seq, type",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(events.len(), 3, "{events:?}");
+    let changed: Vec<_> = events.iter().filter(|e| e.0 == "grant.changed").collect();
+    assert!(
+        changed
+            .iter()
+            .all(|e| e.1 == "workspace_permissions" && e.2 == w.ws && e.4.is_none())
+    );
+    assert_eq!(changed.iter().map(|e| e.3).collect::<Vec<_>>(), vec![1, 2]);
+    let revoked: Vec<_> = events.iter().filter(|e| e.0 == "grant.revoked").collect();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(
+        (revoked[0].1.as_str(), revoked[0].3, revoked[0].4.as_ref()),
+        ("grant", 1, Some(&person))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_that_changes_nothing_leaves_the_lock_row_at_zero() -> TestResult {
+    let w = world().await?;
+    let read = Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    };
+    let none = write(&w, &call(&w, Kind::Table, "t0", &[], &[read])).await?;
+    assert_eq!(
+        (none.changed, none.version, none.permission_version),
+        (false, 0, None)
+    );
+    assert_eq!(
+        left(&w, "t0").await?,
+        Left {
+            rows: 0,
+            version: Some(0),
+            permission: None,
+            creates: 0,
+            deletes: 0,
+            changed: 0,
+            revoked: 0
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn if_match_compares_after_the_lock() -> TestResult {
+    let w = world().await?;
+    let read = Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    };
+    write(&w, &call(&w, Kind::Table, "t2", &[read], &[])).await?;
+    let removes = [read];
+    let mut stale = call(&w, Kind::Table, "t2", &[], &removes);
+    stale.if_match = Some(0);
+    let mut tx = tx(&w).await?;
+    let refused = grant_write(&mut tx, &stale).await;
+    assert!(
+        matches!(
+            refused,
+            Err(WriteError::Stale {
+                expected: 0,
+                current: 1
+            })
+        ),
+        "{refused:?}"
+    );
+    tx.rollback().await?;
+    stale.if_match = Some(1);
+    assert!(write(&w, &stale).await?.changed);
+    assert_eq!(left(&w, "t2").await?.rows, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_call_writes_nothing() -> TestResult {
+    let w = world().await?;
+    let read = Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    };
+    let mut tx = tx(&w).await?;
+    let both = grant_write(&mut tx, &call(&w, Kind::Table, "t3", &[read], &[read])).await;
+    assert!(
+        matches!(both, Err(WriteError::Both(e)) if e == read),
+        "{both:?}"
+    );
+    let nobody = Entry {
+        verb: Verb::Read,
+        grantee: Uuid::new_v4(),
+    };
+    let missing = grant_write(&mut tx, &call(&w, Kind::Table, "t3", &[], &[nobody])).await;
+    assert!(
+        matches!(missing, Err(WriteError::NoGrantee(id)) if id == nobody.grantee),
+        "{missing:?}"
+    );
+    tx.commit().await?;
+    assert_eq!(left(&w, "t3").await?.version, None);
+    Ok(())
+}
+
+/// Every verb a row can hold: the plain ones and `CREATE` of each kind.
+fn verbs() -> Vec<Verb> {
+    let mut verbs = vec![
+        Verb::Use,
+        Verb::Read,
+        Verb::Write,
+        Verb::Run,
+        Verb::RunCode,
+        Verb::Manage,
+    ];
+    verbs.extend(Kind::ALL.into_iter().map(Verb::Create));
+    verbs
+}
+
+/// Rule 8's table, without the database: of every verb and kind, an agent is kept from exactly MANAGE and
+/// WRITE on every kind and READ on the secret.
+#[test]
+fn rule_8_keeps_from_an_agent_exactly_manage_write_and_the_secrets_read() {
+    let mut refused = Vec::new();
+    for kind in Kind::ALL {
+        for verb in verbs() {
+            if never_an_agents(verb, kind) {
+                refused.push((verb, kind));
+            }
+        }
+    }
+    let mut expected: Vec<(Verb, Kind)> = Vec::new();
+    for kind in Kind::ALL {
+        for verb in verbs() {
+            let kept = verb == Verb::Manage
+                || verb == Verb::Write
+                || (verb == Verb::Read && kind == Kind::Secret);
+            if kept {
+                expected.push((verb, kind));
+            }
+        }
+    }
+    assert_eq!(refused, expected);
+    assert_eq!(refused.len(), 2 * Kind::ALL.len() + 1);
+}
+
+/// Rule 8 at grant time (X6 / AM-T6): `grant_write` refuses an agent every pair `never_an_agents` names (each
+/// refused before any write, so the whole table is cheap), grants it an allowed verb, and never refuses a person
+/// (one call per verb).
+#[tokio::test]
+async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
+    let w = world().await?;
+    let mut grants = tx(&w).await?;
+    let mut refused = 0;
+    for kind in Kind::ALL {
+        for verb in verbs().into_iter().filter(|v| never_an_agents(*v, kind)) {
+            let agent = [Entry {
+                verb,
+                grantee: w.agent,
+            }];
+            let got = grant_write(&mut grants, &call(&w, kind, "x", &agent, &[])).await;
+            refused += 1;
+            assert!(
+                matches!(got, Err(WriteError::Agent { grantee, verb: v, kind: k }) if grantee == w.agent && v == verb && k == kind),
+                "{verb:?} on {kind:?}: {got:?}"
+            );
+        }
+    }
+    // MANAGE and WRITE on every kind, READ on the secret.
+    assert_eq!(refused, 2 * Kind::ALL.len() + 1);
+    // An allowed verb of an agent is granted: READ on a table, USE on the secret.
+    for (verb, kind) in [(Verb::Read, Kind::Table), (Verb::Use, Kind::Secret)] {
+        let agent = [Entry {
+            verb,
+            grantee: w.agent,
+        }];
+        assert!(
+            grant_write(&mut grants, &call(&w, kind, "x", &agent, &[]))
+                .await?
+                .changed,
+            "{verb:?} on {kind:?}"
+        );
+    }
+    // A person is refused no verb, rule 8's ones included (READ on the secret too).
+    for verb in verbs() {
+        let person = [Entry {
+            verb,
+            grantee: w.person,
+        }];
+        assert!(
+            grant_write(&mut grants, &call(&w, Kind::Table, "x", &person, &[]))
+                .await?
+                .changed,
+            "{verb:?}"
+        );
+    }
+    let secret_read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    assert!(
+        grant_write(&mut grants, &call(&w, Kind::Secret, "x", &secret_read, &[]))
+            .await?
+            .changed
+    );
+    grants.rollback().await?;
+
+    // A refusal among allowed adds refuses the whole call; removing an agent's row is always allowed.
+    let mixed = [
+        Entry {
+            verb: Verb::Read,
+            grantee: w.person,
+        },
+        Entry {
+            verb: Verb::Manage,
+            grantee: w.agent,
+        },
+    ];
+    let mut tx = tx(&w).await?;
+    assert!(
+        grant_write(&mut tx, &call(&w, Kind::Table, "t4", &mixed, &[]))
+            .await
+            .is_err()
+    );
+    let remove = [Entry {
+        verb: Verb::Manage,
+        grantee: w.agent,
+    }];
+    assert!(
+        !grant_write(&mut tx, &call(&w, Kind::Table, "t4", &[], &remove))
+            .await?
+            .changed
+    );
+    tx.commit().await?;
+    assert_eq!(left(&w, "t4").await?.rows, 0);
+    Ok(())
+}
+
+/// Two writers of one object: the second waits on the lock row and reads the first's rows after its commit, so
+/// its add of the same row is no change and the version is raised once.
+#[tokio::test]
+async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResult {
+    let w = world().await?;
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+    let mut first = tx(&w).await?;
+    assert!(
+        grant_write(&mut first, &call(&w, Kind::Table, "t5", &read, &[]))
+            .await?
+            .changed
+    );
+
+    let store = w.db.store.clone();
+    let (org, ws, admin, person) = (w.org, w.ws, w.admin, w.person);
+    let second = tokio::spawn(async move {
+        let read = [Entry {
+            verb: Verb::Read,
+            grantee: person,
+        }];
+        let mut tx = store.workspace(org, ws).await?;
+        let call = GrantWrite {
+            workspace: ws,
+            kind: Kind::Table,
+            object_id: "t5",
+            adds: &read,
+            removes: &[],
+            granted_by: admin,
+            if_match: None,
+            record: AuditRecord::new(
+                Uuid::nil(),
+                RecordTable::Workspace,
+                "grant.create",
+                Outcome::Allowed,
+            ),
+            actor: ACTOR,
+        };
+        let written = grant_write(&mut tx, &call).await?;
+        tx.commit().await?;
+        Ok::<_, Box<dyn Error + Send + Sync>>(written)
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !second.is_finished(),
+        "the second writer did not wait on the lock row"
+    );
+    first.commit().await?;
+    let written = second.await?.map_err(|e| e.to_string())?;
+    assert_eq!((written.changed, written.version), (false, 1));
+    assert_eq!(left(&w, "t5").await?.rows, 1);
+    Ok(())
+}

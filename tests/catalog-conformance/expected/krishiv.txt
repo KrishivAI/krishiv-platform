@@ -1,0 +1,18 @@
+# Operations the platform catalog serves on main, each exercised by passing tests only. run.sh passes this file
+# (CONFORMANCE_EXPECTED); an operation here that skips or fails fails the run. Add an operation in the PR that serves
+# it (loadCredentials with CT-T3b). registerTable is refused in a managed catalog and the suite's warehouse is one, so
+# it waits for a non-managed catalog in the conformance server.
+getConfig
+listNamespaces
+createNamespace
+loadNamespaceMetadata
+namespaceExists
+dropNamespace
+updateProperties
+listTables
+tableExists
+dropTable
+renameTable
+createTable
+loadTable
+updateTable

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET due_at = CASE WHEN lease_owner IS NULL THEN least(due_at, now()) ELSE greatest(now(), due_at + interval '1 microsecond') END WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e9ee53aae9df6677df096691774438b6824b1bf956084c8185786883bf56988c"
+}

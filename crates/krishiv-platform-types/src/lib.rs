@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Krishiv Platform API types (layer 0): resource ids and their prefixes, the error object with its `code` list,
+//! the support id, and the paging types (`api.md` sections 1 and 2), the [`clock`] of decisions, the registry of
+//! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, and the [`log`] field list and content
+//! wrapper.
+//!
+//! No store, no HTTP, no async runtime, no I/O: every other platform crate and the closed repository share it.
+//! No floating-point arithmetic either: `clippy::float_arithmetic` is denied for the whole crate.
+
+#![deny(clippy::float_arithmetic)]
+
+mod audit;
+pub mod clock;
+mod error;
+mod id;
+pub mod log;
+mod money;
+pub mod names;
+mod page;
+mod principal;
+mod secret;
+mod support;
+
+pub use audit::{AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, audit_action};
+pub use error::{ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem};
+pub use id::{
+    CatalogId, ComputeId, CredentialId, GrantId, ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS,
+    IdError, IdKind, JobId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId, RunId,
+    ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, VolumeId, WorkspaceId,
+    has_id_form,
+};
+pub use money::{
+    CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,
+    MICRO_CREDITS_PER_CREDIT, MicroCredits, MilliCreditsPerHour, MoneyError,
+    UNIT_PRICE_MAX_INTEGER_DIGITS, UNIT_PRICE_MAX_SCALE, UNIT_PRICE_MAX_TEXT, UnitPrice,
+};
+pub use page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, PageRequest, PageSize, PageToken};
+pub use principal::{PrincipalKind, PrincipalRef};
+pub use secret::Secret;
+pub use support::{SupportId, SupportIdError};

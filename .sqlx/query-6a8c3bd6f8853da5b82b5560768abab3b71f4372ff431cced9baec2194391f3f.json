@@ -1,0 +1,145 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, kind, state, target_type, target_id, progress::text AS progress, error::text AS error, result_type, result_id, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_at, version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "org_operations",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_operations",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_operations",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "target_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_operations",
+            "name": "target_type"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "target_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "org_operations",
+            "name": "target_id"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "progress",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "error",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "result_type",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "org_operations",
+            "name": "result_type"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "result_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "org_operations",
+            "name": "result_id"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "created_at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "finished_at",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "org_operations",
+            "name": "version"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      true,
+      true,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "6a8c3bd6f8853da5b82b5560768abab3b71f4372ff431cced9baec2194391f3f"
+}

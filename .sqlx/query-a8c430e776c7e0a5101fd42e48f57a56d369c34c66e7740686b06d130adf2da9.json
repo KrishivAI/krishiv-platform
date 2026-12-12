@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO queue_tasks (name, period_us, due_at) VALUES ($1, $2, to_timestamp($3::bigint / 1000000.0)) ON CONFLICT (name) DO UPDATE SET period_us = EXCLUDED.period_us",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "a8c430e776c7e0a5101fd42e48f57a56d369c34c66e7740686b06d130adf2da9"
+}

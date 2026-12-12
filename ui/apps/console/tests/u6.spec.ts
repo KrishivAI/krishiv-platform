@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// U6's page gates on every page, against the built files under the production header: at 4 widths x 2 themes, no
+// sideways scroll, nothing off-screen, clipped or overlapping, axe WCAG 2.0-2.2 A and AA, no CSP violation or
+// console error, touch targets at 390; long text (the en-XA pseudo-locale) at 390 and 1440 with the same layout
+// checks; keyboard focus that reaches every control in order, visibly, and leaves the page after the last; no
+// animation under reduced motion. A new page is added to PAGES with the number of controls it has (a radio group
+// counts once).
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import {
+  CAPABILITIES,
+  CAPABILITIES_CREATE_COMPUTE,
+  NOW,
+  onboarding,
+  setupLink,
+  stubApi,
+  type Overrides,
+} from "./stubs";
+
+// `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
+// `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
+// `stubs.idle()` alone may come before it shows.
+const PAGES: {
+  path: string;
+  ready: string;
+  longReady?: string;
+  controls: number;
+  part?: string;
+  overrides?: Overrides;
+}[] = [
+  // `/` with no workspace to open (with one, it opens it: /w/acme below).
+  {
+    path: "/",
+    ready: "Krishiv Console",
+    controls: 0,
+    overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
+  },
+  { path: "/login", ready: "Sign in", controls: 4 },
+  { path: "/setup/c0de", ready: "Set up Krishiv", controls: 5 },
+  {
+    path: "/setup/r3c0",
+    ready: "Get back into Krishiv",
+    controls: 4,
+    overrides: { "GET /api/v1/auth/setup/r3c0": { json: { ...setupLink(), kind: "recover" } } },
+  },
+  { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
+  { path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login", controls: 2 },
+  { path: "/w/acme", ready: "Home", controls: 18 },
+  // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
+  {
+    path: "/w/acme/onboarding",
+    ready: "Set up with your agent",
+    controls: 28,
+    // With the right to create a connection, so the connection form's entry is audited too.
+    overrides: {
+      "GET /api/v1/w/acme/onboarding": { json: onboarding(2) },
+      "GET /api/v1/w/acme/me/capabilities": {
+        json: { ...CAPABILITIES, create: [...CAPABILITIES.create, "connection"] },
+      },
+    },
+  },
+  { path: "/w/acme/computes", ready: "Computes", controls: 27 },
+  {
+    path: "/w/acme/computes/new",
+    ready: "New compute",
+    controls: 25,
+    overrides: { "GET /api/v1/w/acme/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
+  },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 31 },
+  { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 25, part: "#advisor-h" },
+  {
+    path: "/w/acme/computes/etl-m?tab=workload",
+    ready: "etl-m",
+    longReady: "etl-m",
+    controls: 23,
+    part: "#workload-h",
+  },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 24 },
+  { path: "/w/acme/access", ready: "Access", controls: 34 },
+  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 27 },
+  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 23 },
+  { path: "/w/acme/settings", ready: "Settings", controls: 23 },
+  { path: "/me/tokens", ready: "My tokens", controls: 13 },
+  { path: "/me", ready: "My profile", controls: 21 },
+  { path: "/org/people", ready: "People", controls: 25 },
+  { path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", longReady: "Priya Shah", controls: 19 },
+  { path: "/org/teams", ready: "Teams", controls: 17 },
+  { path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", longReady: "data-eng", controls: 21 },
+  { path: "/org/service-principals", ready: "Service principals", controls: 16 },
+  {
+    path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
+    ready: "ci-deploy",
+    longReady: "ci-deploy",
+    controls: 17,
+  },
+  { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
+  { path: "/w/acme/sql", ready: "SQL editor", controls: 25 },
+];
+const WIDTHS = [390, 768, 1024, 1440];
+const LONG_TEXT_WIDTHS = [390, 1440];
+const THEMES = ["light", "dark"] as const;
+const MIN_TARGET = 40; // U6: a control under 40 px fails (44 px goal)
+const PSEUDO = /^\[.*\]$/;
+
+async function open(
+  page: Page,
+  path: string,
+  ready: string | RegExp,
+  overrides?: Overrides,
+  part?: string,
+): Promise<string[]> {
+  const problems: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") problems.push(`console: ${m.text()}`);
+  });
+  page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
+  await page.addInitScript(() => {
+    document.addEventListener("securitypolicyviolation", (e) =>
+      console.error(`CSP ${e.violatedDirective} ${e.blockedURI}`),
+    );
+  });
+  // The stubs' times are written against NOW; a live clock would change labels (an expiry, "Today") by the day.
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(ready);
+  if (part) await expect(page.locator(part)).toBeVisible();
+  await stubs.idle();
+  return problems;
+}
+
+/** Sideways scroll, off-screen, clipped text, and text boxes that overlap one another. */
+async function layoutProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const doc = document.documentElement;
+    if (doc.scrollWidth > doc.clientWidth) out.push(`scrolls sideways: ${doc.scrollWidth} > ${doc.clientWidth}`);
+    const texts: { el: HTMLElement; r: DOMRect }[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+      if (el.id === "svelte-announcer" || el.closest("#svelte-announcer")) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width === 0) continue;
+      // Hidden (a closed drawer) or visually hidden for screen readers only (1 px, `sr-only`): not laid out text.
+      if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
+      if (r.right > doc.clientWidth + 0.5 || r.left < -0.5) out.push(`off-screen: ${el.tagName} ${r.left}-${r.right}`);
+      const s = getComputedStyle(el);
+      // `hidden` and `clip` both clip, on either axis.
+      const clips = (o: string) => o === "hidden" || o === "clip";
+      if (
+        (el.scrollWidth > el.clientWidth + 1 && (clips(s.overflowX) || s.textOverflow === "ellipsis")) ||
+        (el.scrollHeight > el.clientHeight + 1 && clips(s.overflowY))
+      )
+        out.push(`clipped text: ${el.tagName} "${el.textContent?.slice(0, 40)}"`);
+      if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) texts.push({ el, r });
+    }
+    for (let i = 0; i < texts.length; i++) {
+      for (let j = i + 1; j < texts.length; j++) {
+        const a = texts[i];
+        const b = texts[j];
+        if (!a || !b || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+        const overlap =
+          a.r.left < b.r.right - 0.5 &&
+          b.r.left < a.r.right - 0.5 &&
+          a.r.top < b.r.bottom - 0.5 &&
+          b.r.top < a.r.bottom - 0.5;
+        if (overlap)
+          out.push(
+            `overlap: ${a.el.tagName} "${a.el.textContent?.slice(0, 30)}" / ${b.el.tagName} "${b.el.textContent?.slice(0, 30)}"`,
+          );
+      }
+    }
+    return out;
+  });
+}
+
+for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      test.describe(`${path} ${theme} ${width}`, () => {
+        test.use({ viewport: { width, height: 900 }, colorScheme: theme });
+
+        test("layout, accessibility and policy", async ({ page }) => {
+          const problems = await open(page, path, ready, overrides, part);
+          expect(await layoutProblems(page)).toEqual([]);
+          const axe = await new AxeBuilder({ page })
+            .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
+            .analyze();
+          expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual(
+            [],
+          );
+          if (width === 390) {
+            const small = await page.evaluate((min) => {
+              const out: string[] = [];
+              for (const el of document.querySelectorAll<HTMLElement>(
+                "a[href], button, input, select, textarea, summary, [role=button]",
+              )) {
+                if (!el.checkVisibility({ visibilityProperty: true })) continue; // a closed dialog or drawer
+                // A radio or checkbox inside its label is pressed through the label: that is its target.
+                const box =
+                  el instanceof HTMLInputElement && (el.type === "radio" || el.type === "checkbox")
+                    ? (el.closest("label") ?? el)
+                    : el;
+                const r = box.getBoundingClientRect();
+                if (r.width < min || r.height < min)
+                  out.push(`${el.tagName} "${el.textContent?.trim()}" ${r.width}x${r.height}`);
+              }
+              return out;
+            }, MIN_TARGET);
+            expect(small).toEqual([]);
+          }
+          expect(problems).toEqual([]);
+        });
+      });
+    }
+  }
+
+  for (const width of LONG_TEXT_WIDTHS) {
+    test.describe(`${path} long text ${width}`, () => {
+      test.use({ viewport: { width, height: 900 }, locale: "en-XA" });
+      test("the pseudo-locale fits: no clipping, overlap or sideways scroll", async ({ page }) => {
+        const problems = await open(page, path, longReady ?? PSEUDO, overrides, part);
+        expect(await layoutProblems(page)).toEqual([]);
+        expect(problems).toEqual([]);
+      });
+    });
+  }
+
+  test(`${path} keyboard: every control in order, visibly, then out of the page`, async ({ page }) => {
+    await open(page, path, ready, overrides, part);
+    const focusable = await page.evaluate(() => {
+      const CONTROL = "a[href], button, input, select, textarea, summary, [tabindex]";
+      // A shadow host whose content takes the focus (the SQL editor's CodeMirror, UI16) is one stop of its own.
+      const els = [...document.querySelectorAll<HTMLElement>("*")].filter(
+        (e) => e.matches(CONTROL) || !!e.shadowRoot?.querySelector('[contenteditable="true"], [tabindex]'),
+      );
+      return (
+        els
+          .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
+          // A radio group is one stop: its checked radio (arrow keys move inside it).
+          .filter(
+            (e) =>
+              !(e instanceof HTMLInputElement && e.type === "radio" && e.name && !e.checked) ||
+              !document.querySelector(`input[type=radio][name="${e.name}"]:checked`),
+          )
+          .map((e, i) => {
+            e.dataset.kbIndex = String(i);
+            return i;
+          })
+      );
+    });
+    expect(focusable).toHaveLength(controls);
+    const seen: string[] = [];
+    // The ring is what focus changes: each stop's outline and shadow (and those of the frames around a shadow host's
+    // editable content, up to the host) are read before the Tab and after it. A shadow that is always there is no ring.
+    type Ring = { on: boolean; key: string };
+    type RingWindow = { __ring: (e: Element) => Ring[] };
+    await page.evaluate(() => {
+      const sig = (e: Element): Ring => {
+        const s = getComputedStyle(e);
+        return {
+          on: (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none",
+          key: [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow].join("|"),
+        };
+      };
+      (window as unknown as RingWindow).__ring = (el) => {
+        const chain: Element[] = [el];
+        let inner = el.shadowRoot?.querySelector('[contenteditable="true"], [tabindex]') ?? null;
+        while (inner) {
+          chain.push(inner);
+          inner = inner.parentElement;
+        }
+        return chain.map(sig);
+      };
+    });
+    for (let i = 0; i < focusable.length; i++) {
+      const before = await page.evaluate((at) => {
+        const el = document.querySelector(`[data-kb-index="${at}"]`);
+        return el ? (window as unknown as RingWindow).__ring(el) : [];
+      }, String(i));
+      await page.keyboard.press("Tab");
+      seen.push(
+        await page.evaluate((prior) => {
+          const el = document.activeElement as HTMLElement | null;
+          if (!el || el === document.body) return "lost";
+          const now = (window as unknown as RingWindow).__ring(el);
+          const visible = now.some((r, j) => r.on && r.key !== prior[j]?.key);
+          return visible ? (el.dataset.kbIndex ?? "unlisted") : `invisible ${el.tagName}`;
+        }, before),
+      );
+    }
+    expect(seen).toEqual(focusable.map(String));
+    await page.keyboard.press("Tab");
+    // One more Tab leaves the page (focus is not trapped and does not cycle inside it).
+    expect(await page.evaluate(() => document.activeElement === document.body || !document.hasFocus())).toBe(true);
+  });
+
+  test.describe(`${path} reduced motion`, () => {
+    test.use({ reducedMotion: "reduce" });
+    test("no animation, from the first paint on", async ({ page }) => {
+      // Recorded from before navigation: a short entrance animation would be over by the time the page is ready.
+      // CSS animations and transitions fire start events; Svelte transitions and other script animations go
+      // through Element.animate.
+      await page.addInitScript(() => {
+        const w = window as unknown as { __started: string[] };
+        w.__started = [];
+        for (const type of ["animationstart", "transitionstart"])
+          document.addEventListener(type, (e) => w.__started.push(`${type} ${(e.target as Element).tagName}`), true);
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function (...args: Parameters<Element["animate"]>) {
+          w.__started.push(`animate ${this.tagName}`);
+          return animate.apply(this, args);
+        };
+      });
+      await open(page, path, ready, overrides, part);
+      const started = await page.evaluate(() => [
+        ...(window as unknown as { __started: string[] }).__started,
+        ...document.getAnimations().map((a) => `running ${a.constructor.name}`),
+      ]);
+      expect(started).toEqual([]);
+    });
+  });
+}

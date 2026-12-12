@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_members SET local_uid = $4 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'pending' AND local_uid IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0108a70ae01f7d38cafa3460eed164609b376f5c717c5ed504354e789d8ce760"
+}

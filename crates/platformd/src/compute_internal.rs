@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The compute-internal listener (J6-E4): `/internal/compute/v1/`, called by a member with its own
+//! compute-internal token (the file the member's engine setting names as `<member-token>`). Today it holds one
+//! thing, the Iceberg REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's
+//! catalogs as the statement's owner (`crate::act_as`).
+//!
+//! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
+//! [`InternalAuth`] ([`BearerTokens`] over a [`VerifyToken`]); a missing or refused token is `401`
+//! `NotAuthorizedException` in the specification's body, before the act-as check runs. The verified caller is put
+//! in the request as its [`InternalCaller`], which `crate::act_as` reads.
+//!
+//! **The verifier:** `serve` gives [`router`] the `platform` issuer's key set
+//! ([`krishiv_platform_identity::verifier::PlatformKeys`]: ES256, `iss` `platform`, live by its times), loaded from
+//! `signing_keys` while the listener serves; [`InternalClaims`](krishiv_platform_api::internal::InternalClaims) then
+//! asks for the listener's own audience and a member's kind. Until a key is published (before `init`) every token
+//! is refused, so the listener is closed, not open. [`NoVerifier`] refuses every token always (tests).
+//!
+//! **Transport:** plain HTTP, and on a loopback address only (`serve::check_compute_internal`): TA4.20's server
+//! certificate for the internal listeners (the install authority's server-certificate key, trusted by members
+//! through their trust material) is not built yet, so a token or an act-as header must not cross a network.
+//!
+//! A refused token's cause is handed to the frame, which logs it under the support id; the body says only `401`.
+//!
+//! The table holds no entry of this listener yet (`access:check`, `records:ingest` are other rows'); the
+//! catalog is a protocol root, so the frame gives it the support id, the deadline and the body limit.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{Request, State};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse as _, Response};
+use krishiv_platform_api::internal::{BearerTokens, InternalAuth, InternalCaller, VerifyToken};
+use krishiv_platform_api::{ApiRouter, FrameConfig, HttpError, Listener, Protocol, RouteTable};
+use krishiv_platform_catalog::iceberg::routes::{
+    BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState, frame_error,
+};
+use krishiv_platform_store::Store;
+use serde_json::Value;
+
+use crate::act_as::iceberg_internal;
+use crate::mounts::{NoCommits, iceberg_state};
+use crate::serve::ServeError;
+
+/// The Iceberg REST catalog's root on this listener: a member's `krishiv.catalog.<name>.uri` is the listener's
+/// address with this path.
+pub const ICEBERG_ROOT: &str = "/internal/compute/v1/iceberg";
+
+/// A verifier that refuses every token, so no request reaches the catalog (tests; `serve` uses the key set).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoVerifier;
+
+impl VerifyToken for NoVerifier {
+    fn verify(&self, _token: &str) -> Result<Value, String> {
+        Err("this platformd has no compute-internal token verifier yet".to_owned())
+    }
+}
+
+/// The compute-internal router: the Iceberg catalog under [`ICEBERG_ROOT`], its callers proven by `verifier`,
+/// inside the frame of `frame` (`serve` gives the default; a test, a capturing error log). Its commits are
+/// refused (`crate::mounts::NoCommits`); `serve` builds it with `router_over` and the public listener's
+/// Iceberg state, so both listeners commit through the same managed folder.
+///
+/// # Errors
+/// [`ServeError`] when the router cannot be built (a bug: the table and the root are fixed).
+pub fn router(
+    store: &Store,
+    verifier: impl VerifyToken,
+    frame: FrameConfig,
+) -> Result<Router, ServeError> {
+    router_over(
+        iceberg_state(store.clone(), Arc::new(NoCommits)),
+        verifier,
+        frame,
+    )
+}
+
+/// [`router`] over `state`: the Iceberg side (gate and commits) the public listener serves.
+pub(crate) fn router_over(
+    state: IcebergState,
+    verifier: impl VerifyToken,
+    frame: FrameConfig,
+) -> Result<Router, ServeError> {
+    let auth: Arc<dyn InternalAuth> = Arc::new(BearerTokens::new(verifier));
+    let catalog =
+        iceberg_internal(state).layer(middleware::from_fn_with_state(auth.clone(), authenticate));
+    let table = RouteTable::new(Vec::new()).map_err(ServeError::Table)?;
+    let protocol = Protocol::new(ICEBERG_ROOT, catalog, frame_error)
+        .deadline(ICEBERG_DEADLINE)
+        .body_limit(ICEBERG_BODY_LIMIT);
+    Ok(
+        ApiRouter::<()>::internal(table, Listener::ComputeInternal, auth)?
+            .protocol(protocol)?
+            .finish((), frame)?,
+    )
+}
+
+/// The token check in front of the catalog: the caller into the request, or the refusal handed to the frame,
+/// which logs its fixed cause (`the token was refused`; the verifier's reason is not kept) under the support id
+/// and writes the body through the protocol's `frame_error` (`401` `NotAuthorizedException`), never the cause.
+async fn authenticate(
+    State(auth): State<Arc<dyn InternalAuth>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    match auth.caller(&request) {
+        Ok(caller) => {
+            request.extensions_mut().insert::<InternalCaller>(caller);
+            next.run(request).await
+        }
+        Err(error) => HttpError(error).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    mod real_engine_tests;
+}

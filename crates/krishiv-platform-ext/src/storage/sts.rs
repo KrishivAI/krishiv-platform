@@ -1,0 +1,486 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Key mode `sts`: a key per (principal, object, mode, compute member), scoped by lock 1's session policy, from
+//! an `AssumeRole` call signed with our own SigV4 (AWS STS, or MinIO's STS).
+//!
+//! The cutter's cache hands the same key again for the same request while more than five minutes of it
+//! remain; it only saves the STS call (the catalog's access check runs before the backend on every request).
+
+use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
+
+use super::policy::{PolicyDialect, session_policy_for};
+use super::s3::{Endpoint, S3Store, S3Transport, credentials, error_code};
+use super::sigv4::{self, HttpRequest, Method, Scope};
+use super::upload::{PartSpec, PartUrl, UploadedPart, upload_key};
+use super::xml;
+use super::{
+    AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyGrant, KeyMode, KeyRequest, ObjectEntry,
+    ObjectStat, Prefix, StorageBackend, StorageError, VendedKey, check_caller, check_put_new,
+    within_write_timeout,
+};
+
+/// A cached key is handed again only while more than this much of it remains.
+pub const REUSE_MARGIN: jiff::SignedDuration = jiff::SignedDuration::from_secs(300);
+
+/// The longest session policy STS takes, in characters (AWS's limit for an inline session policy; STS's
+/// `PackedPolicyTooLarge`, the policy with the session tags, is the second limit).
+pub const MAX_POLICY_CHARS: usize = 2_048;
+
+/// The prefix of the start probes, under the store's root: key probe cuts its key for it (nothing
+/// written), copy probe ([`S3Store::probe_copy_checksum`]) puts and deletes two objects there.
+pub const PROBE_PREFIX: &str = ".krishiv-probe";
+
+/// The principal and object id of the start probe's key.
+const PROBE_ID: &str = "prb_00000000000000000000000000";
+
+/// The most keys the cache holds; past it, expired keys are dropped, then the whole cache if it is still full.
+const CACHE_CAP: usize = 10_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct CacheKey {
+    principal_id: String,
+    object_id: String,
+    prefix: Prefix,
+    mode: AccessMode,
+    member_id: Option<String>,
+}
+
+impl CacheKey {
+    fn of(request: &KeyRequest) -> Self {
+        Self {
+            principal_id: request.principal_id.clone(),
+            object_id: request.object_id.clone(),
+            prefix: request.prefix.clone(),
+            mode: request.mode,
+            member_id: request.member_id.clone(),
+        }
+    }
+}
+
+/// The `sts` backend: listing, delete and copy with the platform's own key on the store; keys from `AssumeRole`.
+#[derive(Debug)]
+pub struct StsBackend<T> {
+    store: S3Store<T>,
+    sts: Endpoint,
+    role_arn: Option<String>,
+    ttl: jiff::SignedDuration,
+    dialect: PolicyDialect,
+    cache: Mutex<HashMap<CacheKey, VendedKey>>,
+}
+
+impl<T: S3Transport> StsBackend<T> {
+    /// An `sts` backend on `store` (whose key signs `AssumeRole` too), asking `sts_endpoint`
+    /// (`krishiv.platform.storage.sts.endpoint`) for keys of `role_arn` (`.sts.roleArn`; `None` for MinIO, which
+    /// takes the caller's own policy) that live `ttl` (`.keyTtl`, raised to [`KEY_TTL_FLOOR`]).
+    ///
+    /// # Errors
+    /// [`StorageError::Config`] for a bad endpoint.
+    pub fn new(
+        store: S3Store<T>,
+        sts_endpoint: &str,
+        role_arn: Option<String>,
+        ttl: jiff::SignedDuration,
+    ) -> Result<Self, StorageError> {
+        Ok(Self {
+            store,
+            sts: Endpoint::parse(sts_endpoint)?,
+            role_arn,
+            ttl: ttl.max(KEY_TTL_FLOOR),
+            dialect: PolicyDialect::Aws,
+            cache: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// The same backend writing its session policies for `dialect` (MinIO's STS refuses the create-only
+    /// conditions, so on MinIO a `write` or `commit` key can overwrite).
+    #[must_use]
+    pub fn with_dialect(mut self, dialect: PolicyDialect) -> Self {
+        self.dialect = dialect;
+        self
+    }
+
+    fn cached(&self, key: &CacheKey, now: jiff::Timestamp) -> Option<VendedKey> {
+        let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        let hit = cache.get(key)?;
+        let expires = hit.expires_at?;
+        (expires.duration_since(now) > REUSE_MARGIN).then(|| hit.clone())
+    }
+
+    fn remember(&self, key: CacheKey, vended: VendedKey, now: jiff::Timestamp) {
+        let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
+        if cache.len() >= CACHE_CAP {
+            cache.retain(|_, v| {
+                v.expires_at
+                    .is_some_and(|e| e.duration_since(now) > REUSE_MARGIN)
+            });
+            if cache.len() >= CACHE_CAP {
+                cache.clear();
+            }
+        }
+        cache.insert(key, vended);
+    }
+
+    /// 's start probe: cuts one create-only `write` key on [`PROBE_PREFIX`] in the configured dialect. It
+    /// never switches dialect itself (a transient error on AWS must not weaken its keys); the start fails with
+    /// what to configure instead.
+    ///
+    /// # Errors
+    /// [`StorageError::StartProbe`]: naming `krishiv.platform.storage.sts.dialect = minio` when STS refuses the
+    /// policy (MinIO refuses the create-only condition keys), or `krishiv.platform.storage.keyMode = static` when
+    /// no STS answers.
+    pub async fn probe(&self) -> Result<(), StorageError> {
+        let request = KeyRequest {
+            org_id: PROBE_ID.to_owned(),
+            workspace_id: PROBE_ID.to_owned(),
+            principal_id: PROBE_ID.to_owned(),
+            object_id: PROBE_ID.to_owned(),
+            prefix: Prefix::folder(PROBE_PREFIX)?,
+            mode: AccessMode::Write,
+            caller: super::Caller::Client,
+            member_id: None,
+            support_id: "start-probe".to_owned(),
+        };
+        match self.assume_role(&request).await {
+            Ok(_) => Ok(()),
+            Err(e @ StorageError::Io { .. }) => Err(StorageError::StartProbe {
+                hint: "no STS answered: set krishiv.platform.storage.keyMode = static for one shared key",
+                source: Box::new(e),
+            }),
+            // MinIO's refusal of the condition keys; AWS's own 400s (`MalformedPolicyDocument`,
+            // `ValidationError`) get the general hint (nit).
+            Err(e @ StorageError::Refused { status: 400, .. })
+                if self.dialect == PolicyDialect::Aws
+                    && matches!(&e, StorageError::Refused { code, .. } if code == "InvalidParameterValue") =>
+            {
+                Err(StorageError::StartProbe {
+                    hint: "STS refused a create-only policy: on MinIO set krishiv.platform.storage.sts.dialect = minio",
+                    source: Box::new(e),
+                })
+            }
+            Err(e) => Err(StorageError::StartProbe {
+                hint: "check the STS endpoint, role and the backend's key",
+                source: Box::new(e),
+            }),
+        }
+    }
+
+    /// The store's copy probe at start (apart from [`StsBackend::probe`]), [`S3Store::probe_copy_checksum`].
+    ///
+    /// # Errors
+    /// As [`S3Store::probe_copy_checksum`].
+    pub async fn probe_copy_checksum(&self) -> Result<(), StorageError> {
+        self.store.probe_copy_checksum().await
+    }
+
+    async fn assume_role(&self, request: &KeyRequest) -> Result<VendedKey, StorageError> {
+        const OP: &str = "AssumeRole";
+        let policy = session_policy_for(
+            self.store.bucket(),
+            self.store.root(),
+            request.mode,
+            &request.prefix,
+            self.dialect,
+        )?
+        .to_string();
+        if policy.len() > MAX_POLICY_CHARS {
+            return Err(StorageError::PolicyTooLarge {
+                prefix: request.prefix.to_string(),
+                len: policy.len(),
+                max: MAX_POLICY_CHARS,
+            });
+        }
+        let mut form = vec![
+            ("Action", "AssumeRole".to_owned()),
+            ("Version", "2011-06-15".to_owned()),
+            (
+                "RoleSessionName",
+                session_name(&request.principal_id, &request.object_id),
+            ),
+            ("Policy", policy),
+            ("DurationSeconds", self.ttl.as_secs().to_string()),
+        ];
+        if let Some(arn) = &self.role_arn {
+            form.push(("RoleArn", arn.clone()));
+        }
+        let body = form
+            .iter()
+            .map(|(k, v)| format!("{k}={}", sigv4::uri_encode(v, true)))
+            .collect::<Vec<_>>()
+            .join("&");
+        let mut http = HttpRequest::new(Method::Post, &self.sts.scheme, &self.sts.host, "/");
+        http.headers.push((
+            "content-type".to_owned(),
+            "application/x-www-form-urlencoded; charset=utf-8".to_owned(),
+        ));
+        http.body = body.into_bytes();
+        let scope = Scope {
+            region: self.store.region(),
+            service: "sts",
+            content_sha256_header: false,
+        };
+        let key_name = request.prefix.to_string();
+        sigv4::sign(
+            &mut http,
+            &credentials(self.store.key()),
+            &scope,
+            (self.store.clock)(),
+        )?;
+        let response =
+            self.store
+                .transport
+                .send(http)
+                .await
+                .map_err(|source| StorageError::Io {
+                    key: key_name.clone(),
+                    source,
+                })?;
+        if response.status != 200 {
+            let code = error_code(&response.body);
+            if code == "PackedPolicyTooLarge" {
+                return Err(StorageError::PackedPolicyTooLarge { prefix: key_name });
+            }
+            return Err(StorageError::Refused {
+                operation: OP,
+                key: key_name,
+                status: response.status,
+                code,
+            });
+        }
+        parse_credentials(&response.body).ok_or(StorageError::BadResponse {
+            operation: OP,
+            key: key_name,
+            reason: "no complete <Credentials>",
+        })
+    }
+}
+
+/// Whether `id` is an id of TA4.11's form: a prefix of one or more lower-case letters (`sp`, `usr`, `team`...),
+/// `_`, then 26 lower-case letters or digits. Any prefix is taken, so a kind added later needs no change here.
+#[must_use]
+pub fn is_id(id: &str) -> bool {
+    const BODY_LEN: usize = 26;
+    let Some((prefix, body)) = id.split_once('_') else {
+        return false;
+    };
+    !prefix.is_empty()
+        && prefix.bytes().all(|c| c.is_ascii_lowercase())
+        && body.len() == BODY_LEN
+        && body
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+}
+
+fn check_ids(request: &KeyRequest) -> Result<(), StorageError> {
+    for (field, value) in [
+        ("principal_id", &request.principal_id),
+        ("object_id", &request.object_id),
+    ] {
+        if !is_id(value) {
+            return Err(StorageError::InvalidId {
+                field,
+                value: value.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// `AssumeRole`'s `RoleSessionName`: `k-<principal id>-<object id>`, so CloudTrail's write events name who and
+/// what; both ids are checked by [`is_id`] first, so the name needs no escaping. It is truncated to STS's 64
+/// characters: two 3-letter prefixes make 63, a longer prefix (`team_`) cuts the object id's tail.
+fn session_name(principal_id: &str, object_id: &str) -> String {
+    const MAX: usize = 64;
+    let mut name = format!("k-{principal_id}-{object_id}");
+    // Every character is ASCII (checked by `is_id`), so a byte index is a character boundary.
+    name.truncate(MAX);
+    name
+}
+
+/// The key in an `AssumeRole` answer.
+fn parse_credentials(body: &[u8]) -> Option<VendedKey> {
+    let doc = std::str::from_utf8(body).ok()?;
+    let creds = *xml::elements(doc, "Credentials").first()?;
+    let expires_at = xml::first(creds, "Expiration")?
+        .parse::<jiff::Timestamp>()
+        .ok()?;
+    Some(VendedKey {
+        access_key_id: xml::first(creds, "AccessKeyId")?,
+        secret_access_key: xml::first(creds, "SecretAccessKey")?,
+        session_token: Some(xml::first(creds, "SessionToken")?),
+        expires_at: Some(expires_at),
+    })
+}
+
+impl<T: S3Transport> StorageBackend for StsBackend<T> {
+    fn key_mode(&self) -> KeyMode {
+        KeyMode::Sts
+    }
+
+    async fn cut_key(&self, request: &KeyRequest) -> Result<KeyGrant, StorageError> {
+        check_caller(request)?;
+        check_ids(request)?;
+        let key = CacheKey::of(request);
+        let now = (self.store.clock)();
+        if let Some(hit) = self.cached(&key, now) {
+            return Ok(KeyGrant::Key(hit));
+        }
+        let vended = self.assume_role(request).await?;
+        self.remember(key, vended.clone(), now);
+        Ok(KeyGrant::Key(vended))
+    }
+
+    async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.store.list(prefix).await
+    }
+
+    async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
+        self.store.read(key, max).await
+    }
+
+    async fn stat(&self, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
+        self.store.stat(key).await
+    }
+
+    async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
+        self.store.sha256(key, max).await
+    }
+
+    async fn put_new(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        body: Vec<u8>,
+    ) -> Result<(), StorageError> {
+        check_put_new(request, key)?;
+        within_write_timeout(key, async {
+            match self.cut_key(request).await? {
+                KeyGrant::Key(vended) => self.store.put_new(&vended, key, body).await,
+                KeyGrant::None => Err(StorageError::Config {
+                    reason: "an S3 backend cut no key",
+                }),
+            }
+        })
+        .await
+    }
+
+    async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
+        self.store.delete(key).await
+    }
+
+    async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        self.store.copy(request).await
+    }
+
+    async fn start_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+    ) -> Result<String, StorageError> {
+        let vended = upload_key(self, request, key).await?;
+        self.store.upload_start(&vended, key).await
+    }
+
+    async fn part_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: &PartSpec,
+        expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
+        let vended = upload_key(self, request, key).await?;
+        self.store
+            .upload_part_url(&vended, key, upload_id, part, expires_secs)
+    }
+
+    async fn put_part(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: u16,
+        body: Vec<u8>,
+    ) -> Result<UploadedPart, StorageError> {
+        let vended = upload_key(self, request, key).await?;
+        self.store
+            .upload_put_part(&vended, key, upload_id, part, body)
+            .await
+    }
+
+    async fn complete_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        parts: &[UploadedPart],
+    ) -> Result<(), StorageError> {
+        let vended = upload_key(self, request, key).await?;
+        self.store
+            .upload_complete(&vended, key, upload_id, parts)
+            .await
+    }
+
+    async fn abort_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<(), StorageError> {
+        let vended = upload_key(self, request, key).await?;
+        self.store.upload_abort(&vended, key, upload_id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests of the id check and the session name.
+
+    use super::{is_id, session_name};
+
+    const BODY: &str = "0123456789abcdefghjkmnpqrs";
+
+    #[test]
+    fn any_lower_case_prefix_is_an_id() {
+        for prefix in ["sp", "usr", "vol", "team", "x"] {
+            assert!(is_id(&format!("{prefix}_{BODY}")), "{prefix}");
+        }
+    }
+
+    #[test]
+    fn malformed_ids_are_refused() {
+        for id in [
+            String::new(),
+            BODY.to_owned(),
+            format!("_{BODY}"),
+            format!("Usr_{BODY}"),
+            format!("us1_{BODY}"),
+            format!("usr_{}", &BODY[1..]),
+            format!("usr_{BODY}0"),
+            format!("usr_{}A", &BODY[1..]),
+            format!("usr_{}-", &BODY[1..]),
+            format!("usr_x_{}", &BODY[2..]),
+        ] {
+            assert!(!is_id(&id), "{id}");
+        }
+    }
+
+    #[test]
+    fn session_name_names_both_ids_within_64() {
+        let principal = format!("usr_{BODY}");
+        let object = format!("vol_{BODY}");
+        let name = session_name(&principal, &object);
+        assert_eq!(name, format!("k-{principal}-{object}"));
+        assert_eq!(name.len(), 63);
+    }
+
+    #[test]
+    fn session_name_is_truncated_to_64() {
+        let principal = format!("team_{BODY}");
+        let object = format!("tbl_{BODY}");
+        let name = session_name(&principal, &object);
+        assert_eq!(name.len(), 64);
+        assert!(format!("k-{principal}-{object}").starts_with(&name));
+        assert_eq!(session_name(&format!("sp_{BODY}"), &object).len(), 62);
+    }
+}

@@ -1,0 +1,32 @@
+[package]
+name = "krishiv-platform-engine-client"
+description = "The statement path's Spark Connect client of a member's engine (computes spec 10, HQ1-1, layer 1)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+http = { workspace = true }
+krishiv-platform-types = { workspace = true }
+prost = { workspace = true, features = ["std"] }
+thiserror = { workspace = true }
+tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
+tokio = { workspace = true, features = ["net", "rt"], optional = true }
+tokio-stream = { workspace = true, features = ["net"], optional = true }
+tower-service = { workspace = true, optional = true }
+zeroize = { workspace = true }
+
+[features]
+# The in-process fake engine (src/fake.rs), for tests of this crate and of its users; never in a product build.
+fake = ["dep:tokio", "dep:tokio-stream", "dep:tower-service", "tonic/router", "tonic/server"]
+
+[dev-dependencies]
+krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio-stream = { workspace = true }

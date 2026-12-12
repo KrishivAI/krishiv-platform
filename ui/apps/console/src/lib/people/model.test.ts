@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+import { describe, expect, it } from "vitest";
+import { ApiError } from "#lib/api/client.ts";
+import {
+  ADD_ROLE_DEFAULT,
+  addRoleWord,
+  adminWorkspaces,
+  joinSteps,
+  joinStepWord,
+  filterPeople,
+  kindWord,
+  nameProblem,
+  newOwners,
+  lastSignIn,
+  parseLines,
+  type Person,
+  notMemberOf,
+  refusal,
+  splitFields,
+  stateCounts,
+  stateTone,
+  stateWord,
+  teamsText,
+  workspaceRoles,
+} from "./model";
+
+const person = (name: string, email: string, state: string): Person =>
+  ({
+    id: `usr_${name.toLowerCase().replace(/\W/g, "")}`,
+    name,
+    email,
+    state,
+    needs_reset: false,
+    version: 1,
+    created_at: "2026-11-01T09:00:00Z",
+    teams: [],
+    workspaces: [],
+  }) as Person;
+
+const PEOPLE = [
+  person("Dana Ito", "dana.ito@acme.com", "active"),
+  person("Meera Kapoor", "meera.kapoor@acme.com", "pending"),
+  person("Lena Fischer", "lena.fischer@acme.com", "deactivated"),
+  person("Priya Shah", "priya.shah@acme.com", "active"),
+];
+
+describe("stateWord and stateTone", () => {
+  it("says Invited, Active and Suspended, and a word it does not know as the server wrote it", () => {
+    expect(["pending", "active", "deactivated", "merged"].map(stateWord)).toEqual([
+      "Invited",
+      "Active",
+      "Suspended",
+      "merged",
+    ]);
+    expect(["pending", "active", "deactivated", "merged"].map(stateTone)).toEqual(["info", "ok", "warn", "plain"]);
+  });
+});
+
+describe("filterPeople and stateCounts", () => {
+  it("keeps the chosen state and the search text in the name or the email, in any case", () => {
+    expect(filterPeople(PEOPLE, "active", "").map((p) => p.name)).toEqual(["Dana Ito", "Priya Shah"]);
+    expect(filterPeople(PEOPLE, "any", "  KAPOOR ").map((p) => p.name)).toEqual(["Meera Kapoor"]);
+    expect(filterPeople(PEOPLE, "any", "lena.f").map((p) => p.name)).toEqual(["Lena Fischer"]);
+    expect(filterPeople(PEOPLE, "pending", "dana")).toEqual([]);
+  });
+
+  it("counts each chip, an unknown state only under Any", () => {
+    expect(stateCounts([...PEOPLE, person("X", "x@acme.com", "merged")])).toEqual({
+      any: 5,
+      pending: 1,
+      active: 2,
+      deactivated: 1,
+    });
+  });
+});
+
+describe("splitFields", () => {
+  it("splits at commas, semicolons and tabs outside quotes, and keeps a doubled quote", () => {
+    expect(splitFields(' "Shah, Priya" ;a@x.io\t"say ""hi"""')).toEqual(["Shah, Priya", "a@x.io", 'say "hi"']);
+  });
+});
+
+describe("parseLines", () => {
+  it("reads Name <email>, CSV rows either way round, and a bare email named by its local part", () => {
+    const text = [
+      "Meera Kapoor <meera.kapoor@acme.com>",
+      '"Shah, Priya", priya.shah@acme.com',
+      "lena.fischer@acme.com; Lena Fischer",
+      "",
+      "  sam@acme.com  ",
+    ].join("\n");
+    expect(parseLines(text)).toEqual({
+      people: [
+        { name: "Meera Kapoor", email: "meera.kapoor@acme.com" },
+        { name: "Shah, Priya", email: "priya.shah@acme.com" },
+        { name: "Lena Fischer", email: "lena.fischer@acme.com" },
+        { name: "sam", email: "sam@acme.com" },
+      ],
+      errors: [],
+    });
+  });
+
+  it("skips a CSV header and an address given twice, in any case", () => {
+    expect(parseLines("name,email\nA <a@x.io>\nA again, A@X.IO\r\nemail;name")).toEqual({
+      people: [{ name: "A", email: "a@x.io" }],
+      errors: [],
+    });
+  });
+
+  it("names each line without one valid address, by its number", () => {
+    expect(parseLines("Meera Kapoor\n\nnot@domain\na@x.io, b@x.io").errors).toEqual([
+      { line: 1, text: "Meera Kapoor", reason: "no email address" },
+      { line: 3, text: "not@domain", reason: '"not@domain" is not an email address' },
+      { line: 4, text: "a@x.io, b@x.io", reason: "more than one email address" },
+    ]);
+  });
+
+  it("refuses two angled addresses on one line, and keeps a name with an @ between words", () => {
+    expect(parseLines("A <a@x.io>, B <b@x.io>")).toEqual({
+      people: [],
+      errors: [{ line: 1, text: "A <a@x.io>, B <b@x.io>", reason: "more than one email address" }],
+    });
+    expect(parseLines('"Support @ Acme", support@acme.com\nSupport @ Acme <help@acme.com>').people).toEqual([
+      { name: "Support @ Acme", email: "support@acme.com" },
+      { name: "Support @ Acme", email: "help@acme.com" },
+    ]);
+  });
+
+  it("takes a handle beside one address as part of the name", () => {
+    expect(parseLines("@alice, alice@example.com").people).toEqual([{ name: "@alice", email: "alice@example.com" }]);
+    expect(parseLines("@alice\nalice@, bob@example.com").errors).toEqual([
+      { line: 1, text: "@alice", reason: "no email address" },
+      { line: 2, text: "alice@, bob@example.com", reason: "more than one email address" },
+    ]);
+    expect(parseLines("@alice@example.com").errors).toEqual([
+      { line: 1, text: "@alice@example.com", reason: '"@alice@example.com" is not an email address' },
+    ]);
+  });
+});
+
+describe("the row's teams, workspaces and last sign-in", () => {
+  const p: Person = {
+    ...person("Priya Shah", "priya@acme.com", "active"),
+    teams: [
+      { id: "team_b", name: "data-eng" },
+      { id: "team_a", name: "analytics" },
+    ],
+    workspaces: [
+      { id: "ws_b", name: "samples", role: "viewer" },
+      { id: "ws_a", name: "acme-prod", role: "operator" },
+    ],
+  };
+
+  it("names the teams and the workspaces with the role, by name", () => {
+    expect(teamsText(p)).toBe("analytics, data-eng");
+    expect(workspaceRoles(p)).toEqual(["acme-prod: operator", "samples: viewer"]);
+    expect(teamsText(person("A", "a@x.io", "active"))).toBe("");
+    expect(workspaceRoles(person("A", "a@x.io", "active"))).toEqual([]);
+  });
+
+  it("says Never, Today, Yesterday or the date", () => {
+    const now = new Date(2026, 10, 28, 17, 0);
+    const date = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
+    const at = (d: Date) => lastSignIn({ ...p, last_sign_in_at: d.toISOString() }, now, date);
+    expect(lastSignIn(p, now, date)).toBe("Never");
+    expect(at(new Date(2026, 10, 28, 0, 5))).toBe("Today");
+    expect(at(new Date(2026, 10, 27, 23, 55))).toBe("Yesterday");
+    expect(at(new Date(2026, 10, 12, 16, 0))).toBe("Nov 12, 2026");
+  });
+
+  it("counts days in the formatter's time zone, not the browser's", () => {
+    const date = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "America/Los_Angeles" });
+    const now = new Date("2026-11-28T01:00:00Z");
+    const at = (iso: string) => lastSignIn({ ...p, last_sign_in_at: iso }, now, date);
+    expect(at("2026-11-27T23:00:00Z")).toBe("Today");
+    expect(at("2026-11-27T07:00:00Z")).toBe("Yesterday");
+    const tokyo = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "Asia/Tokyo" });
+    expect(lastSignIn({ ...p, last_sign_in_at: "2026-11-27T14:00:00Z" }, now, tokyo)).toBe("Yesterday");
+  });
+});
+
+describe("refusal", () => {
+  const error = (status: number, code: string) =>
+    new ApiError(status, { code, message: "m", class: "c", support_id: "s" } as never);
+
+  it("says the server's own refusals in the page's words", () => {
+    expect(refusal(error(409, "person_not_pending"), "Meera")).toBe(
+      "Meera has already accepted the invitation, so there is nothing to resend.",
+    );
+    expect(refusal(error(400, "deactivate_self"), "Asha")).toBe(
+      "You cannot suspend yourself. Ask another organization admin.",
+    );
+    expect(refusal(error(409, "last_admin"), "Dana")).toBe(
+      "Dana is the organization's last admin. Make someone else an admin first.",
+    );
+  });
+
+  it("says a refused reset of sign-in: the caller's own, or one the identity provider holds", () => {
+    expect(refusal(error(400, "reset_self"), "Asha")).toMatch(/your own sign-in/);
+    expect(refusal(error(409, "reset_oidc_only"), "Priya")).toMatch(/^Priya signs in with the identity provider/);
+  });
+
+  it("says why Suspend's new owner was refused, naming the workspaces a 409 lists", () => {
+    const notMember = (details: unknown) =>
+      new ApiError(409, { code: "reassign_not_member", message: "m", support_id: "s", details } as never);
+    const wsName = (id: string) => (id === "ws_1" ? "acme" : undefined);
+    expect(refusal(notMember({ workspaces: ["ws_1", "ws_2"] }), "Priya", { target: "Dana", wsName })).toBe(
+      "Dana is not a member of acme, ws_2, where Priya owns things, so nothing was moved and Priya is not suspended. Add them to those workspaces first, or pick someone else.",
+    );
+    expect(refusal(notMember({ workspaces: ["ws_1"] }), "Priya", { target: "Dana", wsName })).toBe(
+      "Dana is not a member of acme, where Priya owns things, so nothing was moved and Priya is not suspended. Add them to it first, or pick someone else.",
+    );
+    expect(
+      notMemberOf(notMember({ workspaces: [{ id: "ws_2", name: "samples" }, { id: "ws_1" }, 7] }), wsName),
+    ).toEqual(["samples", "acme"]);
+    expect(refusal(notMember([{ field: "reassign_to", problem: "x" }]), "Priya")).toMatch(
+      /^The new owner is not a member of every workspace where Priya owns things/,
+    );
+    expect(refusal(error(400, "reassign_inactive"), "Priya", { target: "Lena" })).toMatch(
+      /^Lena is invited or suspended, so cannot take over what Priya owns/,
+    );
+    expect(refusal(error(400, "reassign_kind"), "Priya")).toMatch(/^Only a person can take over what Priya owns/);
+    expect(refusal(error(400, "reassign_unknown"), "Priya")).toMatch(/no longer in the organization/);
+    expect(refusal(error(400, "reassign_self"), "Priya")).toMatch(/^Priya cannot take over what they own themself/);
+  });
+
+  it("leaves any other error to the page", () => {
+    expect(refusal(error(409, "conflict"), "Dana")).toBeUndefined();
+    expect(refusal(new Error("offline"), "Dana")).toBeUndefined();
+  });
+});
+
+describe("the person page", () => {
+  it("names the owned kinds it knows and shows any other as written", () => {
+    expect(kindWord("job")).toBe("Job");
+    expect(kindWord("compute")).toBe("Compute");
+    expect(kindWord("pipeline")).toBe("pipeline");
+  });
+
+  it("offers the other active people as new owners, by name", () => {
+    const leaving = PEOPLE[3]?.id ?? "";
+    const extra = person("Arun Rao", "arun.rao@acme.com", "active");
+    expect(newOwners([...PEOPLE, extra], leaving).map((p) => p.name)).toEqual(["Arun Rao", "Dana Ito"]);
+  });
+
+  it("refuses an empty name, spaces included", () => {
+    expect(nameProblem("  ")).toBe("Give a name.");
+    expect(nameProblem(" Priya ")).toBeUndefined();
+  });
+});
+
+describe("Add people's memberships", () => {
+  const ws = { id: "ws_1", name: "acme-prod" };
+  const teams = [
+    { id: "t_1", name: "Analysts" },
+    { id: "t_2", name: "Data eng" },
+  ];
+
+  it("sends nothing past the add when nothing is chosen", () => {
+    expect(joinSteps({ teams: [], role: ADD_ROLE_DEFAULT })).toEqual([]);
+  });
+
+  it("joins the teams, then the workspace, then binds its role", () => {
+    expect(joinSteps({ teams, workspace: ws, role: "operator" })).toEqual([
+      { kind: "team", team: "t_1", name: "Analysts" },
+      { kind: "team", team: "t_2", name: "Data eng" },
+      { kind: "workspace", ws: "ws_1", name: "acme-prod" },
+      { kind: "role", ws: "ws_1", name: "acme-prod", role: "operator" },
+    ]);
+  });
+
+  it("binds no role for a plain member, and none without a workspace", () => {
+    expect(joinSteps({ teams: [], workspace: ws, role: "member" })).toEqual([
+      { kind: "workspace", ws: "ws_1", name: "acme-prod" },
+    ]);
+    expect(joinSteps({ teams: [], role: "admin" })).toEqual([]);
+  });
+
+  it("names each step and role in words", () => {
+    expect(ADD_ROLE_DEFAULT).toBe("viewer");
+    expect(addRoleWord("member")).toBe("Member, no role");
+    const [team, joined, role] = joinSteps({ teams: [teams[0]!], workspace: ws, role: "admin" });
+    expect(joinStepWord(team!)).toBe("team Analysts");
+    expect(joinStepWord(joined!)).toBe("workspace acme-prod");
+    expect(joinStepWord(role!)).toBe("role Admin in acme-prod");
+  });
+});
+
+describe("adminWorkspaces", () => {
+  const ws = (id: string, name: string, role: string) => ({ id, name, role });
+  it("keeps the workspaces where the caller is admin, directly or through one of their teams, once each, by name", () => {
+    const me = {
+      workspaces: [ws("w1", "sales", "admin"), ws("w2", "default", "viewer"), ws("w3", "ops", "member")],
+      teams: [{ id: "t1" }],
+    };
+    const teams = [
+      // sales is admin only on the caller's own row (the team holds it as member), so the direct case stands alone.
+      {
+        id: "t1",
+        workspaces: [ws("w2", "default", "admin"), ws("w1", "sales", "member"), ws("w4", "lab", "operator")],
+      },
+      // A team the caller is not in gives them nothing.
+      { id: "t2", workspaces: [ws("w5", "finance", "admin")] },
+    ];
+    expect(adminWorkspaces(me, teams)).toEqual([
+      { id: "w2", name: "default" },
+      { id: "w1", name: "sales" },
+    ]);
+  });
+  it("is empty for a caller who is admin nowhere", () => {
+    expect(adminWorkspaces({ workspaces: [ws("w1", "sales", "operator")], teams: [] }, [])).toEqual([]);
+  });
+});

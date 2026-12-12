@@ -1,0 +1,16 @@
+[package]
+name = "krishiv-platform-logring"
+description = "The log writer's rings: two-segment files with a bounded size, their header, writer, reader and the writer process (sandboxes spec, log writer; layer 1)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustix = { workspace = true }
+thiserror = { workspace = true }

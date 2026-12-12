@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE console_statements SET state = 'running', member_id = $5, engine_handle = $6, submitted_at = to_timestamp($7::bigint / 1000000.0), updated_at = to_timestamp($7::bigint / 1000000.0) WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND state = 'pending' AND (member_id IS NULL OR member_id = $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d29cfe59199a0001b397e66ac2a03f8e7423cd37195290a63c8212692bc40eef"
+}

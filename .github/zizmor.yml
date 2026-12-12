@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# zizmor settings. Each ignore names its reason; a new one is a policy change.
+rules:
+  self-repository:
+    # The `$/` form for local actions is not yet confirmed on the vps2 runner's version; `./` until it is.
+    ignore:
+      - ci.yml
+      - nightly.yml # reusable-workflow calls, as release.yml's
+      - security.yml
+      - security-scans.yml
+      - release.yml # also its reusable-workflow call, where `$/` is not documented

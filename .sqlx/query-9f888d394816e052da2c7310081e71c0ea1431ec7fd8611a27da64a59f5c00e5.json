@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM idempotency_keys WHERE org_id = $1 AND principal_id = $2 AND key = $3 AND reservation_id = $4 AND state = 'reserved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9f888d394816e052da2c7310081e71c0ea1431ec7fd8611a27da64a59f5c00e5"
+}

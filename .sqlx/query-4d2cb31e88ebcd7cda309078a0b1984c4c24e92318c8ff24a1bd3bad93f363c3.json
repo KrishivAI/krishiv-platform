@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox o SET position = v.p, positioned_at = statement_timestamp() FROM unnest($1::bigint[], $2::bigint[]) AS v(ord, p) WHERE o.insert_order = v.ord AND o.position IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4d2cb31e88ebcd7cda309078a0b1984c4c24e92318c8ff24a1bd3bad93f363c3"
+}

@@ -1,0 +1,593 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- Compute detail, `/w/{ws}/computes/{compute}` (wireframe compute.html):
+     header with state, size, price (cloud) and engine; Connect (PySpark, JDBC, Flight SQL, MCP snippets, no
+     password); tabs Overview, Sessions (polled every 10 s while visible: no `session.changed` in phase 1),
+     Workload (the engine's resource groups, polled the same way), Advisor (partition advice, read on open and on
+     request), Events and Settings. An engine too old for a view says which version adds it (capabilities).
+     Metrics is not designed yet; Logs is absent
+     until the engine side is checked; Grants comes with the Share dialog (UI-F). -->
+<script lang="ts">
+  import "#lib/computes/computes.css";
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { tick } from "svelte";
+  import { api, ApiError, ifMatch } from "#lib/api/client.ts";
+  import { keys } from "#lib/query.ts";
+  import { getLive } from "#lib/api/live.svelte.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
+  import {
+    badgeClass,
+    DETAIL_TABS,
+    detailTabs,
+    healthText,
+    idleCell,
+    minutesText,
+    price,
+    refusalText,
+    rights,
+    rowAction,
+    since,
+    sizeLine,
+    stateView,
+    takesSessions,
+    type ComputeSession,
+    type DetailTab,
+  } from "#lib/computes/model.ts";
+  import {
+    computeCapabilitiesQuery,
+    computeEventsQuery,
+    computeQuery,
+    computeSessionsQuery,
+    computeSizesQuery,
+  } from "#lib/computes/queries.ts";
+  import { clients, needsRoots, ROOTS_FILE, snippet, type Client } from "#lib/computes/snippets.ts";
+  import * as shared from "#lib/i18n/gen/compute.ts";
+  import * as m from "#lib/i18n/gen/computes.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+
+  // These tabs' code is loaded when one is opened: the page stays inside its size budget (U5).
+  const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
+  const advisorPanel = () => import("#lib/computes/AdvisorPanel.svelte");
+
+  type Tab = DetailTab;
+
+  const ws = $derived(page.params.ws ?? "");
+  const name = $derived(page.params.compute ?? "");
+  const compute = createQuery(() => computeQuery(ws, name));
+  const sizes = createQuery(() => computeSizesQuery(ws));
+  const caps = createQuery(() => ({ ...computeCapabilitiesQuery(ws, name), enabled: compute.isSuccess }));
+  const client = useQueryClient();
+  const c = $derived(compute.data);
+  const missing = $derived(compute.error instanceof ApiError && compute.error.status === 404);
+
+  $effect(() => getLive()?.watch(["compute.state"]));
+
+  const fromUrl = page.url.searchParams.get("tab");
+  // Advisor needs MANAGE and a registered compute has no Workload or Advisor: a tab the person cannot see
+  // falls back to Overview, also when it came from the address.
+  const TABS = $derived(detailTabs(c));
+  let chosen = $state<Tab>(DETAIL_TABS.includes(fromUrl as Tab) ? (fromUrl as Tab) : "overview");
+  const tab = $derived<Tab>(c === undefined || TABS.includes(chosen) ? chosen : "overview");
+  function choose(t: Tab) {
+    chosen = t;
+    const url = new URL(page.url.href);
+    if (t === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", t);
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- the same page with its own query string
+    void goto(`${url.pathname}${url.search}`, { replace: true, shallow: true });
+  }
+  function tabKey(e: KeyboardEvent) {
+    const at = TABS.indexOf(tab);
+    const to =
+      e.key === "ArrowRight"
+        ? (at + 1) % TABS.length
+        : e.key === "ArrowLeft"
+          ? (at + TABS.length - 1) % TABS.length
+          : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    choose(TABS[to] ?? "overview");
+    document.getElementById(`tab-${TABS[to]}`)?.focus();
+  }
+  const tabLabel = (t: Tab) =>
+    t === "overview"
+      ? m.tabOverview()
+      : t === "sessions"
+        ? m.tabSessions()
+        : t === "workload"
+          ? m.tabWorkload()
+          : t === "advisor"
+            ? m.tabAdvisor()
+            : t === "events"
+              ? m.tabEvents()
+              : m.tabSettings();
+
+  // The page is visible: the sessions poll stops in a hidden tab (refetchIntervalInBackground: false).
+  // Sessions, workload and advice are read only while a member takes sessions.
+  const running = $derived(c !== undefined && takesSessions(c.state));
+  const registered = $derived(c?.backend === "registered");
+  const sessionsView = $derived(caps.data?.views.sessions);
+  const sessionsOn = $derived(
+    running && !registered && (sessionsView?.available ?? true) && (tab === "overview" || tab === "sessions"),
+  );
+  const sessions = createQuery(() => computeSessionsQuery(ws, name, compute.isSuccess && sessionsOn));
+  const events = createQuery(() => computeEventsQuery(ws, name, compute.isSuccess && tab === "events"));
+
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 30_000);
+    return () => clearInterval(timer);
+  });
+  const time = (iso: string) =>
+    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), timeStyle: "short" }).format(new Date(iso));
+  const dateTime = (iso: string) =>
+    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }).format(
+      new Date(iso),
+    );
+
+  // Connect
+  const available = $derived(clients(c?.endpoints));
+  let picked = $state<Client>("pyspark");
+  const shownClient = $derived(available.includes(picked) ? picked : (available[0] ?? "pyspark"));
+  const clientLabel = (k: Client) =>
+    k === "pyspark"
+      ? m.clientPyspark()
+      : k === "jdbc"
+        ? m.clientJdbc()
+        : k === "flight_sql"
+          ? m.clientFlightSql()
+          : m.clientMcp();
+  let copied = $state<string | undefined>();
+  let copyTimer: ReturnType<typeof setTimeout> | undefined;
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      return; // no clipboard: the snippet stays selectable text
+    }
+    copied = text;
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => (copied = undefined), 2000);
+  }
+  $effect(() => () => clearTimeout(copyTimer));
+
+  /** The header's Connect: the Overview tab, then its Connect panel, scrolled to and focused. */
+  async function showConnect() {
+    choose("overview");
+    await tick();
+    const panel = document.getElementById("connect");
+    panel?.scrollIntoView({ block: "start" });
+    panel?.querySelector<HTMLElement>("button[aria-pressed=true]")?.focus();
+  }
+
+  // Lifecycle: Start at once, Stop and Delete after a confirm.
+  let stopOpen = $state(false);
+  let deleteOpen = $state(false);
+  let failed = $state<{ verb: "start" | "stop" | "delete" | "close"; error: unknown } | undefined>();
+  const lifecycle = createMutation(() => ({
+    mutationFn: async (verb: "start" | "stop" | "delete") => {
+      const params = { params: { path: { ws, compute: name } } };
+      if (verb === "start") await api.POST("/api/v1/w/{ws}/computes/{compute}:start", params);
+      else if (verb === "stop") await api.POST("/api/v1/w/{ws}/computes/{compute}:stop", params);
+      // A delete names the generation read (If-Match): one made stale by a start or an edit is a 412, shown with
+      // the page read again. It answers 204 and the compute is absent at once.
+      else {
+        if (!c) throw new Error("a delete before the compute was read");
+        await api.DELETE("/api/v1/w/{ws}/computes/{compute}", {
+          params: { ...params.params, header: ifMatch(c.generation) },
+        });
+      }
+      return verb;
+    },
+    onMutate: () => (failed = undefined),
+    onSuccess: async (verb: "start" | "stop" | "delete") => {
+      stopOpen = false;
+      deleteOpen = false;
+      if (verb === "delete") await goto(resolve("/(app)/w/[ws]/computes", { ws }));
+    },
+    onError: (error: unknown, verb: "start" | "stop" | "delete") => {
+      stopOpen = false;
+      deleteOpen = false;
+      failed = { verb, error };
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: keys.computeAll(ws) }),
+  }));
+  const close = createMutation(() => ({
+    mutationFn: async (s: ComputeSession) => {
+      await api.POST("/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close", {
+        params: { path: { ws, compute: name, session: s.id } },
+      });
+    },
+    onMutate: () => (failed = undefined),
+    onError: (error: unknown) => (failed = { verb: "close", error }),
+    onSettled: () => sessions.refetch(),
+  }));
+  const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
+  const who = (s: ComputeSession) =>
+    s.principal.agent
+      ? m.sessionAgent({ name: s.principal.name })
+      : s.job_run_id
+        ? m.sessionJob({ name: s.principal.name })
+        : s.principal.name;
+</script>
+
+<svelte:head><title>{missing ? m.notFoundTitle() : name} · {ws} · {frame.productName()}</title></svelte:head>
+<div class="k-page">
+  <nav class="k-crumbs" aria-label={m.crumbs()}>
+    <a href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.title()}</a><span>
+      {name}
+    </span>
+  </nav>
+  {#if missing}
+    <div class="k-page-head"><h1>{m.notFoundTitle()}</h1></div>
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="cpu">
+      {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]/computes", { ws })}>
+          {m.backToList()}
+        </a>{/snippet}
+    </Empty>
+  {:else if compute.isError}
+    <div class="k-page-head"><h1>{name}</h1></div>
+    <ErrorState read error={compute.error} onRetry={() => compute.refetch()} />
+  {:else if !c}
+    <div class="k-page-head"><h1>{name}</h1></div>
+    <Loading lines={5} />
+  {:else}
+    {@const view = stateView(c.state)}
+    {@const r = rights(c)}
+    {@const action = rowAction(c)}
+    {@const size = sizes.data?.items.find((s) => s.name === c.size)}
+    {@const perHour = price(size)}
+    <div class="obj-head">
+      <span class="ic" aria-hidden="true"><Icon name="cpu" /></span>
+      <div>
+        <h1>{c.name}</h1>
+        <div class="meta" role="group" aria-label={m.detailMeta()}>
+          <span class={badgeClass(view.tone)}>{view.word}</span>
+          <span>{sizeLine(c.size, sizes.data?.items, locale())}</span>
+          {#if perHour}<span>{m.perHour({ price: perHour })}</span>{/if}
+          <span>
+            {c.engine_version
+              ? m.engine({ version: c.engine_version })
+              : m.engineSetting({ setting: c.engine_setting })}
+          </span>
+        </div>
+      </div>
+      <div class="actions">
+        {#if available.length > 0}
+          <button class="k-btn k-btn--primary" onclick={showConnect}>{m.connect()}</button>
+        {/if}
+        {#if action === "start"}
+          <button class="k-btn" disabled={lifecycle.isPending} onclick={() => lifecycle.mutate("start")}>
+            {m.start()}
+          </button>
+        {:else if action === "stop"}
+          <button class="k-btn" disabled={lifecycle.isPending} onclick={() => (stopOpen = true)}>{m.stop()}</button>
+        {/if}
+      </div>
+    </div>
+    {#if c.start_refusal && (c.state === "stopped" || c.state === "failed")}
+      <div class="k-callout k-callout--warn" role="status">
+        <Icon name="warn" />
+        <p>{refusalText(c.start_refusal)}</p>
+      </div>
+    {/if}
+    {#if c.state === "unreachable"}
+      <div class="k-callout k-callout--warn" role="status">
+        <Icon name="warn" />
+        <p>{m.unreachableNote({ reason: healthText(c.health_reason ?? "not_checked") })}</p>
+      </div>
+    {/if}
+    {#if failed}
+      <ErrorState
+        error={failed.error}
+        title={failed.verb === "start"
+          ? m.startFailed({ name: c.name, reason: reason(failed.error) })
+          : failed.verb === "stop"
+            ? m.stopFailed({ name: c.name, reason: reason(failed.error) })
+            : undefined}
+      />
+    {/if}
+
+    <div class="k-tabs c-tabs" role="tablist" aria-label={m.tabsLabel()}>
+      {#each TABS as t (t)}
+        <button
+          class="k-tab"
+          role="tab"
+          id="tab-{t}"
+          aria-selected={tab === t}
+          aria-controls="panel-{t}"
+          tabindex={tab === t ? 0 : -1}
+          onclick={() => choose(t)}
+          onkeydown={tabKey}
+        >
+          {tabLabel(t)}
+          {#if t === "sessions" && sessions.data}<span class="count">{sessions.data.items.length}</span>{/if}
+        </button>
+      {/each}
+    </div>
+
+    <div id="panel-{tab}" role="tabpanel" aria-labelledby="tab-{tab}" class="c-panel">
+      {#if tab === "overview"}
+        <div class="cols2">
+          <section class="k-panel" aria-labelledby="state-h">
+            <div class="k-panel-head"><h2 id="state-h">{m.panelState()}</h2></div>
+            <div class="k-panel-body">
+              <dl class="kv">
+                {#if c.running_since && c.state === "running"}
+                  <dt>{m.runningSince()}</dt>
+                  <dd>{m.runningSinceValue({ time: time(c.running_since), duration: since(c.running_since, now) })}</dd>
+                {/if}
+                {#if c.running_queries != null}
+                  <dt>{m.queries()}</dt>
+                  <dd>{m.queriesValue({ running: c.running_queries, queued: c.queued_queries ?? 0 })}</dd>
+                {/if}
+                <dt>{m.stopsWhenIdle()}</dt>
+                <dd>
+                  {c.idle_timeout == null
+                    ? m.idleNeverLong()
+                    : c.state === "running" && c.idle_stop_at
+                      ? idleCell(c, now)
+                      : m.idleAfterLong({ duration: minutesText(Math.round(c.idle_timeout / 60), true) })}
+                </dd>
+                <dt>{m.backend()}</dt>
+                <dd>
+                  {c.backend === "local"
+                    ? m.backendLocal()
+                    : c.backend === "docker"
+                      ? m.backendDocker()
+                      : m.backendOther({ backend: c.backend })}
+                </dd>
+              </dl>
+            </div>
+          </section>
+          {#if c.endpoints && (available.length > 0 || c.endpoints_note)}
+            {@const text = available.length > 0 ? snippet(shownClient, c.endpoints) : ""}
+            <section class="k-panel" id="connect" aria-labelledby="connect-h">
+              <div class="k-panel-head">
+                <h2 id="connect-h">{m.connect()}</h2>
+                <span class="muted">{m.connectNoPassword()}</span>
+              </div>
+              <div class="k-panel-body stack">
+                {#if c.endpoints_note}
+                  <p class="muted">
+                    {c.endpoints_note === "loopback_only"
+                      ? m.endpointsLoopbackOnly()
+                      : c.endpoints_note === "no_client_address"
+                        ? m.endpointsNoClientAddress()
+                        : c.endpoints_note === "not_registered"
+                          ? m.endpointsNotRegistered()
+                          : m.endpointsNotPublished()}
+                  </p>
+                {/if}
+                {#if available.length > 0 && needsRoots(c.endpoints)}
+                  <!-- computes section 10 "TLS in both forms": the install's roots, scoped to the one connection. -->
+                  <div class="row">
+                    <p class="muted">{m.rootsNote({ file: ROOTS_FILE })}</p>
+                    <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie), not a console route -->
+                    <a
+                      class="k-btn k-btn--sm"
+                      href="/api/v1/w/{encodeURIComponent(ws)}/trust-roots.pem"
+                      download={ROOTS_FILE}
+                    >
+                      {m.rootsDownload()}
+                    </a>
+                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                  </div>
+                {:else if available.length > 0 && c.endpoints.tls_root === "admin"}
+                  <p class="muted">{m.rootsAdmin()}</p>
+                {/if}
+                {#if available.length > 0}
+                  <div class="k-seg c-seg" role="group" aria-label={m.clientLabel()}>
+                    {#each available as k (k)}
+                      <button aria-pressed={shownClient === k} onclick={() => (picked = k)}>{clientLabel(k)}</button>
+                    {/each}
+                  </div>
+                  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+                  <pre
+                    class="k-code c-snippet"
+                    tabindex="0"
+                    aria-label={m.snippetLabel({ client: clientLabel(shownClient) })}>{text}</pre>
+                  <div class="row">
+                    <button class="k-btn k-btn--sm" onclick={() => copy(text)}>
+                      {copied === text ? m.copied() : m.copy()}
+                    </button>
+                    <span class="sr-only" aria-live="polite">{copied === text ? m.copied() : ""}</span>
+                    <span class="muted">
+                      {m.address()}
+                      <code>
+                        {shownClient === "pyspark"
+                          ? c.endpoints.spark_connect
+                          : shownClient === "mcp"
+                            ? c.endpoints.mcp
+                            : c.endpoints.flight_sql}
+                      </code>
+                    </span>
+                  </div>
+                {/if}
+                {#if c.state === "stopped"}<p class="muted">{m.notRunningNote()}</p>{/if}
+              </div>
+            </section>
+          {/if}
+        </div>
+      {/if}
+
+      {#if tab === "overview" || tab === "sessions"}
+        <section class="k-panel k-panel--flush" aria-labelledby="sessions-h">
+          <div class="k-panel-head">
+            <h2 id="sessions-h">{m.sessionsLabel()}</h2>
+            {#if sessions.data}<span class="muted">{sessions.data.items.length}</span>{/if}
+          </div>
+          {#if registered}
+            <div class="k-panel-body"><p>{m.viewRegistered({ view: m.tabSessions() })}</p></div>
+          {:else if sessionsView && !sessionsView.available}
+            <div class="k-panel-body">
+              <p>
+                {sessionsView.since
+                  ? m.viewTooOld({ view: m.tabSessions(), version: sessionsView.since })
+                  : m.viewMissing({ view: m.tabSessions() })}
+              </p>
+            </div>
+          {:else if !running}
+            <div class="k-panel-body">
+              <p>
+                {c.state === "stopped" ? m.sessionsStopped() : m.viewNotRunning({ state: stateView(c.state).word })}
+              </p>
+            </div>
+          {:else if sessions.isPending}
+            <div class="k-panel-body"><Loading lines={3} /></div>
+          {:else if sessions.isError}
+            <div class="k-panel-body">
+              <ErrorState read error={sessions.error} onRetry={() => sessions.refetch()} />
+            </div>
+          {:else if sessions.data.items.length === 0}
+            <Empty title={m.sessionsEmptyTitle()} body={m.sessionsEmptyBody()} icon="user" />
+          {:else}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.sessionsLabel()}>
+              <table class="k-grid k-grid--cards c-list">
+                <thead>
+                  <tr>
+                    <th>{m.colPerson()}</th>
+                    <th>{m.colClient()}</th>
+                    <th class="c-opt">{m.colCatalog()}</th>
+                    <th>{m.colIdleFor()}</th>
+                    <th><span class="sr-only">{m.colActions()}</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each sessions.data.items as s (s.id)}
+                    <tr>
+                      <td class="lead" data-label={m.colPerson()}>{who(s)}</td>
+                      <td data-label={m.colClient()}>{s.client_detail ?? s.client}</td>
+                      <td class="c-opt" data-label={m.colCatalog()}>{s.catalog ?? "—"}</td>
+                      <td data-label={m.colIdleFor()}>
+                        {s.running || !s.idle_since ? m.sessionRunning() : since(s.idle_since, now)}
+                      </td>
+                      <td data-label={m.colActions()}>
+                        {#if s.closable}
+                          <button
+                            class="k-btn k-btn--sm k-btn--ghost"
+                            aria-label={m.endSessionName({ name: who(s) })}
+                            disabled={close.isPending}
+                            onclick={() => close.mutate(s)}
+                          >
+                            {m.endSession()}
+                          </button>
+                        {/if}
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
+        </section>
+      {/if}
+
+      {#if tab === "workload"}
+        <Lazy load={workloadPanel}>
+          {#snippet children(WorkloadPanel)}
+            <WorkloadPanel {ws} compute={name} computeState={c.state} view={caps.data?.views.workload} />
+          {/snippet}
+        </Lazy>
+      {/if}
+
+      {#if tab === "advisor"}
+        <Lazy load={advisorPanel}>
+          {#snippet children(AdvisorPanel)}
+            <AdvisorPanel {ws} compute={name} computeState={c.state} view={caps.data?.views.advisor} />
+          {/snippet}
+        </Lazy>
+      {/if}
+
+      {#if tab === "events"}
+        <section class="k-panel k-panel--flush" aria-labelledby="events-h">
+          <div class="k-panel-head"><h2 id="events-h">{m.eventsLabel()}</h2></div>
+          {#if events.isPending}
+            <div class="k-panel-body"><Loading lines={3} /></div>
+          {:else if events.isError}
+            <div class="k-panel-body"><ErrorState read error={events.error} onRetry={() => events.refetch()} /></div>
+          {:else if events.data.items.length === 0}
+            <Empty title={m.eventsEmptyTitle()} body={m.eventsEmptyBody()} icon="hist" />
+          {:else}
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.eventsLabel()}>
+              <table class="k-grid k-grid--cards c-list">
+                <thead><tr><th>{m.colWhen()}</th><th>{m.colWhat()}</th><th class="c-opt">{m.colWho()}</th></tr></thead>
+                <tbody>
+                  {#each events.data.items as e (e.seq)}
+                    <tr>
+                      <td class="lead" data-label={m.colWhen()}><time datetime={e.at}>{dateTime(e.at)}</time></td>
+                      <td data-label={m.colWhat()}><code>{e.reason}</code> {e.message}</td>
+                      <td class="c-opt" data-label={m.colWho()}>{e.actor?.name ?? "—"}</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
+        </section>
+      {/if}
+
+      {#if tab === "settings"}
+        <section class="k-panel" aria-labelledby="settings-h">
+          <div class="k-panel-head"><h2 id="settings-h">{m.tabSettings()}</h2></div>
+          <div class="k-panel-body stack">
+            <dl class="kv">
+              <dt>{m.size()}</dt>
+              <dd>{sizeLine(c.size, sizes.data?.items, locale())}</dd>
+              <dt>{m.stopsWhenIdle()}</dt>
+              <dd>
+                {c.idle_timeout == null ? shared.idleNever() : minutesText(Math.round(c.idle_timeout / 60), true)}
+              </dd>
+              <dt>{m.engineChannel()}</dt>
+              <dd>{c.engine_setting}</dd>
+              <dt>{m.kind()}</dt>
+              <dd>{c.kind}</dd>
+            </dl>
+            {#if r.manage}
+              <div class="row">
+                <a class="k-btn" href={resolve("/(app)/w/[ws]/computes/[compute]/edit", { ws, compute: c.name })}>
+                  {m.settingsEdit()}
+                </a>
+                <button class="k-btn k-btn--danger" onclick={() => (deleteOpen = true)}>{m.deleteAction()}</button>
+              </div>
+            {/if}
+          </div>
+        </section>
+      {/if}
+    </div>
+
+    <Confirm
+      bind:open={stopOpen}
+      title={m.stopTitle({ name: c.name })}
+      action={m.stop()}
+      busy={lifecycle.isPending}
+      onconfirm={() => lifecycle.mutate("stop")}
+    >
+      {#if c.running_queries}<p>{m.stopRunning({ count: c.running_queries })}</p>{/if}
+      <p>{m.stopBody()}</p>
+    </Confirm>
+    <Confirm
+      bind:open={deleteOpen}
+      title={m.deleteTitle({ name: c.name })}
+      action={m.deleteAction()}
+      danger
+      busy={lifecycle.isPending}
+      typed={c.name}
+      typedLabel={m.deleteConfirmLabel()}
+      onconfirm={() => lifecycle.mutate("delete")}
+    >
+      <p>{m.deleteBody()}</p>
+    </Confirm>
+  {/if}
+</div>

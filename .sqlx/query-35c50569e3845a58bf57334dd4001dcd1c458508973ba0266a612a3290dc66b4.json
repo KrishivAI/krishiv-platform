@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state IN ('stopped', 'failed') AND local_uid IS NOT NULL AND local_uid_freed_at IS NULL AND NOT local_uid_held_back) AS \"freeing!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "freeing!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "35c50569e3845a58bf57334dd4001dcd1c458508973ba0266a612a3290dc66b4"
+}

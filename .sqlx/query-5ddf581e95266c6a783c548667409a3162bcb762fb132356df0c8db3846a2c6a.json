@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT coalesce(( SELECT state = 'failed' AND state_reason = 'local_users_exhausted' AND updated_at > now() - make_interval(secs => $4::bigint) FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 ORDER BY created_at DESC, id DESC LIMIT 1), false) AS \"held!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5ddf581e95266c6a783c548667409a3162bcb762fb132356df0c8db3846a2c6a"
+}

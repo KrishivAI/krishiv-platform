@@ -1,0 +1,1 @@
+- Internal: the `ui` workflow runs Playwright in three shards and a timing job after them, so the console suite fits the job time limit again.

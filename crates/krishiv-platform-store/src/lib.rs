@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Krishiv Platform store (layer 1): the only crate that holds a database pool.
+//!
+//! - [`Store`]: the four pools and the entry points: a workspace's or an organization's transaction, with the
+//!   tenancy settings already set, and the two named cross-organization entry points.
+//! - [`clock`]: the one clock of decisions, which a test can move.
+//! - [`install`]: the install's identity (organization id, region, cell), written once by `platformd init`.
+//! - [`roles`]: the five database roles and the SQL that makes them.
+//! - [`migrate`](mod@migrate): the embedded, forward-only migrations and the schema's compatibility row.
+//! - [`queue`]: leases with a fencing epoch, and the one housekeeping loop other areas register work in.
+//! - [`outbox`]: events appended in the change's transaction, the relay that gives them positions, reads after a
+//!   position and the removal of old rows.
+//! - [`listen`]: wake-ups from `LISTEN` for a loop that crosses organizations, with its own timer beside them.
+//! - [`records`]: the records tables' housekeeping work (the denial counter sweeps, the day partitions).
+
+pub mod clock;
+mod error;
+pub mod install;
+pub mod listen;
+pub mod migrate;
+pub mod onboarding;
+pub mod outbox;
+pub mod queue;
+pub mod records;
+pub mod roles;
+mod store;
+
+pub use error::StoreError;
+pub use listen::{OnPayload, Wakes};
+pub use store::{
+    AUTHORITY_FINGERPRINT_KEY, CrossOrgTx, HousekeepingTx, PositionTx, Store, StoreConfig, TenantTx,
+};

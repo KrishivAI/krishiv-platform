@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM org_operations WHERE (org_id, id) IN ( SELECT org_id, id FROM org_operations WHERE finished_at < to_timestamp($1::bigint / 1000000.0) LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4b2c4d43e7fd96786bac5244b2727737cca14947a5029621fad61a67b517658a"
+}

@@ -1,0 +1,8 @@
+# Files whose change is a policy change.
+/.github/          @techgopal
+/deny.toml         @techgopal
+/licensing.toml    @techgopal
+/LICENSE*          @techgopal
+/cla/              @techgopal
+/crates/*/migrations/ @techgopal
+/openapi.json      @techgopal

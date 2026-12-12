@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The statement routes' bodies ("The console's shapes for these routes"; the console's stub on
+//! `p1/ui-c-sql-editor`, `openapi.stub.json`: `StatementRequest`, `Statement`, `ResultPage`). Field names are the
+//! stub's. `Statement.submitted_at` is when `platformd` took the request (the row's commit); `started_at` when the
+//! engine took the operation.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use utoipa::ToSchema;
+
+/// `POST /statements`'s body. Its `Debug` leaves the text out.
+#[derive(Clone, PartialEq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunRequest {
+    /// The statement.
+    pub text: String,
+    /// The compute's name.
+    pub compute: String,
+    /// The session's current catalog.
+    #[serde(default)]
+    pub catalog: Option<String>,
+    /// The session's current schema.
+    #[serde(default)]
+    pub schema: Option<String>,
+    /// Named parameter values; not taken yet: a request with any is refused.
+    #[serde(default)]
+    pub parameters: Option<Map<String, Value>>,
+    /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
+    #[serde(default)]
+    pub wait_timeout: Option<u32>,
+}
+
+impl std::fmt::Debug for RunRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RunRequest")
+            .field("text_len", &self.text.len())
+            .field("compute", &self.compute)
+            .field("catalog", &self.catalog)
+            .field("schema", &self.schema)
+            .field("parameters", &self.parameters.as_ref().map(Map::len))
+            .field("wait_timeout", &self.wait_timeout)
+            .finish()
+    }
+}
+
+/// A statement's state on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WireState {
+    /// Committed; the compute is starting or the submit is under way.
+    Pending,
+    /// Submitted to its member.
+    Running,
+    /// Ended with a result.
+    Succeeded,
+    /// Ended with an error.
+    Failed,
+    /// Cancelled.
+    Cancelled,
+}
+
+/// Where in a statement's text its error is: 0-based offsets into the UTF-8 bytes of the text sent. Never empty
+/// (`start <= stop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StatementPosition {
+    /// The first byte.
+    pub start: u32,
+    /// The last byte, included.
+    pub stop: u32,
+}
+
+/// A failed statement's error: the class, its SQLSTATE, and a message for a person (the engine's while its member
+/// holds the result, else the platform's fixed text for the class).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StatementFailure {
+    /// The engine's or the platform's error class.
+    pub class: String,
+    /// Its SQLSTATE, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sqlstate: Option<String>,
+    /// Where in the text, when the engine names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub position: Option<StatementPosition>,
+    /// One sentence for a person.
+    pub message: String,
+}
+
+/// A statement as the routes answer it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StatementBody {
+    /// The statement's id (`stmt_...`).
+    pub id: String,
+    /// Its state.
+    pub state: WireState,
+    /// The compute's name.
+    pub compute: String,
+    /// When `platformd` took the request (RFC 3339).
+    #[schema(format = DateTime)]
+    pub submitted_at: String,
+    /// When the engine took the operation (RFC 3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(format = DateTime, nullable = false)]
+    pub started_at: Option<String>,
+    /// When it ended (RFC 3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(format = DateTime, nullable = false)]
+    pub finished_at: Option<String>,
+    /// Rows in the result once succeeded, when the engine says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub row_count: Option<u64>,
+    /// A failed statement's error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub error: Option<StatementFailure>,
+}
+
+/// One result column.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ResultColumn {
+    /// The name.
+    pub name: String,
+    /// The Spark SQL type name.
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// Whether it may hold NULL.
+    pub nullable: bool,
+}
+
+/// The page limits of an answer (the console's, stated in it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ResultLimits {
+    /// Rows a page holds at most.
+    pub rows: u32,
+    /// Bytes a page holds at most.
+    pub bytes: u64,
+}
+
+/// One JSON page of a result. Its `Debug` leaves the rows out.
+#[derive(Clone, PartialEq, Serialize, ToSchema)]
+pub struct ResultPage {
+    /// The columns.
+    pub columns: Vec<ResultColumn>,
+    /// The rows, values in column order. A cell is any JSON value: `null`, a boolean, a number, a string (a
+    /// 64-bit integer, a decimal, a date, a time or a timestamp), or JSON text of a nested value.
+    #[schema(value_type = Vec<Vec<Value>>)]
+    pub rows: Vec<Vec<Value>>,
+    /// The next page's token; absent after the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub next_page_token: Option<String>,
+    /// This page is one row over the page's byte limit.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub oversized_row: bool,
+    /// The limits of this answer.
+    pub limits: ResultLimits,
+}
+
+impl std::fmt::Debug for ResultPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResultPage")
+            .field("columns", &self.columns)
+            .field("rows", &self.rows.len())
+            .field("next_page_token", &self.next_page_token.is_some())
+            .field("oversized_row", &self.oversized_row)
+            .field("limits", &self.limits)
+            .finish()
+    }
+}
+
+/// `GET /statements/{statement}`'s query.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StateQuery {
+    /// Seconds to wait for a running statement to end, 0 to 30 (default 0).
+    #[serde(default)]
+    pub wait_timeout: Option<u32>,
+}
+
+/// `GET /statements/{statement}/result`'s query.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultQuery {
+    /// The page to read: a page's `next_page_token`; absent for the first page.
+    #[serde(default)]
+    pub page_token: Option<String>,
+}

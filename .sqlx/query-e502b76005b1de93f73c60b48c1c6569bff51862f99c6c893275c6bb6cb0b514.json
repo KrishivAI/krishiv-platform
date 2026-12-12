@@ -1,0 +1,152 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, kind, size, backend, spark_version, engine_setting, idle_timeout, desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", generation FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "size",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "size"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "backend",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "backend"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "spark_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "spark_version"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "engine_setting",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "engine_setting"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "idle_timeout",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "idle_timeout"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "desired_state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "desired_state"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "stop_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "stop_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "has_workload!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "generation",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "generation"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true,
+      null,
+      null,
+      false
+    ]
+  },
+  "hash": "e502b76005b1de93f73c60b48c1c6569bff51862f99c6c893275c6bb6cb0b514"
+}

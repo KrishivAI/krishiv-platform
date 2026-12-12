@@ -1,0 +1,16 @@
+{
+  "name": "krishiv-platform-ui",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.22.0",
+  "engines": {
+    "node": "26.13.1",
+    "pnpm": "12.22.0"
+  },
+  "scripts": {
+    "build": "pnpm --filter @krishiv-platform/console build",
+    "check": "pnpm --filter @krishiv-platform/console check",
+    "test:e2e": "pnpm --filter @krishiv-platform/console test:e2e",
+    "licences": "node scripts/check-licences.js"
+  }
+}

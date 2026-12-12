@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_members SET last_seen_at = to_timestamp($4::bigint / 1000000.0), idle_since = CASE WHEN NOT $5 THEN idle_since WHEN $6 THEN NULL ELSE GREATEST(COALESCE(idle_since, to_timestamp($4::bigint / 1000000.0)), to_timestamp($7::bigint / 1000000.0)) END WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('pending', 'queued', 'starting', 'running', 'draining')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Bool",
+        "Bool",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "0c4bcac93ffbab4177c0851f1bc04452a2c250e3a6ab88590c1eb7f7b9e10bd9"
+}

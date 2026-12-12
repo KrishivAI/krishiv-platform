@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Who calls: the verified platform token (TM10). The identity module verifies the signature, expiry and
+//! revocation behind [`TokenVerifier`]; this crate checks the audience, whole, and that the token's workspace
+//! is the address's. The token itself never leaves the role: platform calls name the principal, the OAuth
+//! client and the token's `jti` instead.
+
+use std::future::Future;
+
+use krishiv_platform_types::PrincipalRef;
+
+/// The audience an MCP token must carry for workspace `workspace_id`: `krishiv:ws:<id>:mcp` (TM10).
+#[must_use]
+pub fn mcp_audience(workspace_id: &str) -> String {
+    format!("krishiv:ws:{workspace_id}:mcp")
+}
+
+/// Whether `audience` is the MCP audience of `workspace_id`. Compared whole, never by prefix:
+/// `krishiv:ws:<id>` and `krishiv:ws:<id>:mcp:x` are refused.
+#[must_use]
+pub fn is_mcp_audience(audience: &str, workspace_id: &str) -> bool {
+    audience == mcp_audience(workspace_id)
+}
+
+/// A token the identity module verified (signature, expiry, revocation of its `jti`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct VerifiedToken {
+    /// The organization.
+    pub org_id: String,
+    /// The workspace's id.
+    pub workspace_id: String,
+    /// The workspace's name (an address may name the workspace by id or name, `api.md` root 1).
+    pub workspace_name: String,
+    /// Who the token is for: a person or an agent ((b)).
+    pub principal: PrincipalRef,
+    /// The OAuth client the token was issued to.
+    pub client_id: String,
+    /// The token's id.
+    pub jti: String,
+    /// The token's `aud`, as issued.
+    pub audience: String,
+}
+
+impl std::fmt::Debug for VerifiedToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VerifiedToken")
+            .field("org_id", &self.org_id)
+            .field("workspace_id", &self.workspace_id)
+            .field("principal", &self.principal)
+            .field("client_id", &self.client_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a bearer token is refused. The answer is the same `401` for each (no oracle); the reason is for metrics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TokenRefused {
+    /// No `Authorization: Bearer` header.
+    #[error("no bearer token")]
+    Missing,
+    /// Bad signature, expired, revoked, unknown or malformed.
+    #[error("the token is not valid")]
+    Invalid,
+    /// Valid, but its audience is not this workspace's MCP audience.
+    #[error("the token is for another audience")]
+    Audience,
+    /// Valid, but for another workspace than the address names.
+    #[error("the token is for another workspace")]
+    Workspace,
+}
+
+/// The identity module's verifier of platform tokens.
+pub trait TokenVerifier: Send + Sync + 'static {
+    /// Verifies `bearer` (the text after `Bearer `): signature, expiry, the live `jti`.
+    fn verify(
+        &self,
+        bearer: &str,
+    ) -> impl Future<Output = Result<VerifiedToken, TokenRefused>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audiences_are_compared_whole() {
+        assert!(is_mcp_audience("krishiv:ws:ws_1:mcp", "ws_1"));
+        for wrong in [
+            "krishiv:ws:ws_1",
+            "krishiv:ws:ws_1:mcp:x",
+            "krishiv:ws:ws_10:mcp",
+            "krishiv:ws:ws_1:MCP",
+            " krishiv:ws:ws_1:mcp",
+        ] {
+            assert!(!is_mcp_audience(wrong, "ws_1"), "{wrong}");
+        }
+    }
+}

@@ -1,0 +1,1 @@
+- Fixed: the console can add a passkey and sign in with one against platformd again: it takes the WebAuthn options out of the server's `{publicKey: …}` answer before handing them to the browser.

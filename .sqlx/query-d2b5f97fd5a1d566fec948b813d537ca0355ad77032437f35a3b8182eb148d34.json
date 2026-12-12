@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome, details) SELECT $1, $2, clock_timestamp(), gen_random_uuid(), 'platform', 'retention.apply', 'allowed', jsonb_build_object('rows', jsonb_object_agg(u.tbl, u.n)) FROM unnest($3::text[], $4::bigint[]) u (tbl, n)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "TextArray",
+        "Int8Array"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d2b5f97fd5a1d566fec948b813d537ca0355ad77032437f35a3b8182eb148d34"
+}

@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# Scheduled security checks on main. Nightly: `cargo deny check advisories`, opening (or commenting on) one
+# issue when it fails. Weekly: osv-scanner on every lock file, gitleaks and the private-terms search over the
+# whole history, zizmor with its online audits. Schedule and manual runs only, so vps2 is never started by a
+# stranger.
+name: security
+on:
+  schedule:
+    - cron: "17 3 * * *" # nightly
+    - cron: "41 4 * * 1" # weekly, Monday
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  advisories:
+    runs-on: [self-hosted, vps2]
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: cargo deny check advisories
+        id: deny
+        run: |
+          set -o pipefail
+          command -v cargo-deny >/dev/null || cargo install cargo-deny --locked
+          cargo deny check advisories 2>&1 | tee "$RUNNER_TEMP/deny.txt"
+      - name: open or update the advisories issue
+        if: failure() && steps.deny.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="cargo deny: advisories on main"
+          body=$(printf 'Nightly `cargo deny check advisories` failed: %s\n\n```\n%s\n```\n' "$RUN_URL" "$(tail -n 60 "$RUNNER_TEMP/deny.txt")")
+          number=$(gh issue list -R "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue comment "$number" -R "$REPO" --body "$body"
+          else
+            gh issue create -R "$REPO" --title "$title" --body "$body"
+          fi
+
+  osv:
+    if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, vps2]
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: osv-scanner on the lock files
+        run: '"$(.github/scripts/ci-tool.sh osv-scanner)" scan source --recursive .'
+
+  history:
+    if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, vps2]
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: gitleaks over the whole history
+        run: '"$(.github/scripts/ci-tool.sh gitleaks)" git --no-banner --redact'
+
+  history-terms:
+    # It holds the secret PRIVATE_TERMS; only schedule and dispatch start it, never a PR. A missing list warns.
+    if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, vps2]
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner (audit egress)
+        # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: private terms over the whole history
+        env:
+          KRISHIV_PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+        run: |
+          code=0
+          .github/scripts/private-terms.sh HEAD || code=$?
+          if [ "$code" = 3 ]; then
+            echo "::warning::PRIVATE_TERMS is not set: only the generic patterns were searched"
+          elif [ "$code" != 0 ]; then
+            exit "$code"
+          fi
+
+  zizmor:
+    if: github.event.schedule == '41 4 * * 1' || github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, vps2]
+    permissions:
+      contents: read
+      actions: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: zizmor with online audits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # renovate: datasource=pypi depName=zizmor
+        run: uvx zizmor@1.33.1 --min-severity low --config .github/zizmor.yml .github/workflows .github/actions

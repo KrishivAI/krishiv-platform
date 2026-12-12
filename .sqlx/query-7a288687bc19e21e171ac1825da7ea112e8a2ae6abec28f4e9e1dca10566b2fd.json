@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema) SELECT s.org, $1, coalesce(s.ws, $2), $3, $4, $5, $6, $7::text::jsonb, $8::text::jsonb, $9 FROM (SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid AS org, nullif(current_setting('krishiv.workspace_id', true), '')::uuid AS ws) s WHERE s.ws IS NULL OR $2::uuid IS NULL OR s.ws = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7a288687bc19e21e171ac1825da7ea112e8a2ae6abec28f4e9e1dca10566b2fd"
+}

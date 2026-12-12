@@ -1,0 +1,19 @@
+{
+  "title": "Confirm krishiv login",
+  "signedInAs": "Signed in as {name}",
+  "codeLabel": "Code shown in your terminal",
+  "codeHelp": "Check it matches the code in your terminal.",
+  "next": "Continue",
+  "from": "From {host}, address {address}, at {time}.",
+  "fromPlace": "From {host}, address {address}, near {place}, at {time}.",
+  "confirm": "Confirm sign-in",
+  "deny": "Deny, this was not me",
+  "denyNote": "Denying ends the request and records it in the audit log; your admin can see it.",
+  "confirmedTitle": "Confirmed",
+  "confirmedBody": "Go back to your terminal. You can close this tab.",
+  "deniedTitle": "Denied",
+  "deniedBody": "The terminal was not signed in. Your admin can see the request in the audit log.",
+  "expiredTitle": "This code has expired or was already used",
+  "expiredBody": "Run “krishiv login” again in your terminal for a new code.",
+  "loading": "Looking up the request…"
+}

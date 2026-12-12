@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The statement path's client of a member's engine (HQ1-1 slice 3): Spark Connect over gRPC to the member's
+//! in-cell address with the member certificate.
+//!
+//! **Why Spark Connect, not Flight SQL:** has `platformd` choose the session and operation ids, so a repeat resubmits the same operation and the engine
+//! attaches it to the one it has (another text under the id is `INVALID_HANDLE.OPERATION_ALREADY_EXISTS`), or answers `INVALID_HANDLE.OPERATION_ABANDONED`
+//! (the outcome is unknown). Spark Connect takes the client's ids (`ExecutePlanRequest.operation_id`, `ReattachExecute`, `ReleaseExecute`, `Interrupt` by
+//! id); the engine's Flight SQL mints them server-side (krishiv-engine `crates/krishiv-flight-sql/src/statement.rs`).
+//!
+//! The messages ([`proto`]) are written by hand, the subset this client uses (no vendored protos, no generated
+//! code); the calls ([`EngineClient`]) are tonic's `Grpc` with [`codec::ProstCodec`]. Layer 1: no store, no sqlx
+//! (`xtask/layers.toml`). `krishiv-platform-computes` implements its `StatementEngine` over it.
+//!
+//! [`admin`] is the compute manager's client of the same member's admin service (`krishiv.admin.v1` on the admin
+//! port): the readiness probe's `GetReadiness` and `GetVersion` and the idle stop's `ListQueries`.
+
+pub mod admin;
+pub mod client;
+pub mod codec;
+#[cfg(feature = "fake")]
+pub mod fake;
+pub mod proto;
+
+pub use admin::{AdminClient, Version};
+pub use client::{
+    APPLIED, CERTIFICATE_NAME, CERTIFICATE_REFUSED, CLIENT_TYPE, CallError, EngineClient,
+    EngineError, ErrorKept, Ids, OperationState, READ_ONLY, Release, TlsMaterial,
+};

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT EXISTS (SELECT 1 FROM workspace_members WHERE principal_id = $1) OR EXISTS (SELECT 1 FROM role_bindings WHERE principal_id = $1) AS \"sees!\", EXISTS (SELECT 1 FROM role_bindings WHERE principal_id = $1 AND role = 'admin') AS \"admin!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sees!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "admin!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "81587b09b46f90b40e880719e46d5b8a81c895b1e172aca0097d4d899abbc3e3"
+}

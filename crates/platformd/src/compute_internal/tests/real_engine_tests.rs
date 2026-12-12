@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! J6-E5 end to end against a real `krishiv server`: a member started with the settings
+//! [`catalog_settings`] gives it reads `samples.tpch` through the compute-internal listener, as the statement's
+//! owner, from the workspace's managed folder, in a session that only reads (the same files by their path are
+//! refused). The sample is installed into that folder from a TPC-H bundle;
+//! the member's token file holds a compute-internal token minted by the platform's `Signer`, and the listener
+//! checks it with the production verifier (`PlatformKeys` holding that signer's key), so the whole J6-E4 chain
+//! runs. Ignored by default (CI has no engine binary or `tpchgen-cli`); run it with an engine of krishiv-engine
+//! #1239, #1242 and the `USE` of a read-only session, built with `--features server,catalog-iceberg-rest,telemetry-logs`, a database as the other
+//! `platformd` tests take one, and `tpchgen-cli` on the path:
+//!
+//! ```text
+//! KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> \
+//!     cargo nextest run -p platformd --run-ignored only -E 'test(real_engine_tests)'
+//! ```
+//!
+//! The engine's ports are picked by binding and dropping `127.0.0.1:0`; another process can take one in between.
+//! Fine for an ignored local test; let the engine pick its ports before this runs in CI.
+
+use std::error::Error;
+use std::io::Write as _;
+use std::net::{SocketAddr, TcpListener};
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use krishiv_platform_api::Caller;
+use krishiv_platform_api::FrameConfig;
+use krishiv_platform_catalog::samples::bundle::DirBundle;
+use krishiv_platform_catalog::samples::install::install;
+use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
+use krishiv_platform_computes::statement_api::{
+    ConnectEngine, EngineFailure, Progress, READ_ONLY, StatementEngine, Submission, Submitted,
+    Target,
+};
+use krishiv_platform_engine_client::TlsMaterial;
+use krishiv_platform_identity::authority::{
+    Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS,
+};
+use krishiv_platform_identity::signer::Signer;
+use krishiv_platform_identity::verifier::PlatformKeys;
+use uuid::Uuid;
+
+use crate::compute_internal::{ICEBERG_ROOT, router_over};
+use crate::managed::{ManagedCommits, StorageRoot};
+use crate::mounts::iceberg_state;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const MEMBER: &str = "member-1";
+const LONG: Duration = Duration::from_secs(60);
+
+/// Removes the folder when the test ends.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The engine; killed when the test ends.
+struct Server {
+    child: Child,
+    address: SocketAddr,
+    log: PathBuf,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// One organization, workspace `w`, person `asha`, compute `c1`, and asha's running statement on `member`.
+async fn world(
+    db: &krishiv_platform_testkit::TestDb,
+    org: Uuid,
+    ws: Uuid,
+    asha: Uuid,
+    member: Uuid,
+) -> TestResult {
+    let compute = Uuid::new_v4();
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'a', 'a', 'a@x', 'a@x')",
+    )
+    .bind(org)
+    .bind(asha)
+    .execute(&mut *tx)
+    .await?;
+    let label = format!("l{}", ws.simple());
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, state) \
+         VALUES ($1, $2, 'w', 'w', $3, 'local', 'active')",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(&label)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = db.store.workspace(org, ws).await?;
+    // asha is the workspace's admin, as setup makes its first person: the sample installs as her, and the
+    // gate lets a workspace admin see and change everything in it.
+    for statement in [
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+         VALUES ($1, $2, $3, 'admin', $3)",
+    ] {
+        sqlx::query(statement)
+            .bind(org)
+            .bind(ws)
+            .bind(asha)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, owner_principal, created_by, idle_timeout) \
+         VALUES ($1, $2, $3, 'C1', 'c1', 'caaaaaaaaaaaaaaaaaaaaaaaab', 'shared', 'small', 'sql', 'local', '4.1', \
+         $4, $4, 1800)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(compute)
+    .bind(asha)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
+         member_id, session_id, operation_id, idempotency_key, request_hash, state, submitted_at, expires_at) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'console', $4, $5, gen_random_uuid(), gen_random_uuid(), \
+         'k0', sha256('r'::bytea), 'running', now(), now() + interval '1 hour')",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(asha)
+    .bind(compute)
+    .bind(member)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// TPC-H at scale 0.01 as Parquet, laid out as [`DirBundle`] reads it (`deploy/samples/build.sh`'s layout).
+fn bundle(dir: &Path) -> TestResult {
+    let tables = [
+        "customer", "lineitem", "nation", "orders", "part", "partsupp", "region", "supplier",
+    ];
+    let status = Command::new("tpchgen-cli")
+        .args(["parquet", "-s", "0.01", "--output-dir"])
+        .arg(dir)
+        .stdout(Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(format!("tpchgen-cli: {status}").into());
+    }
+    for table in tables {
+        std::fs::create_dir(dir.join(table))?;
+        std::fs::rename(
+            dir.join(format!("{table}.parquet")),
+            dir.join(table).join("part-0.parquet"),
+        )?;
+    }
+    Ok(())
+}
+
+/// Some Parquet file under `dir`.
+fn parquet_under(dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let mut folders = vec![dir.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "parquet") {
+                return Ok(path);
+            }
+        }
+    }
+    Err("no Parquet file was installed".into())
+}
+
+/// The compute-internal listener over `router`, on a loopback port.
+async fn listen(router: axum::Router) -> Result<SocketAddr, Box<dyn Error>> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, router).await;
+    });
+    Ok(address)
+}
+
+/// A member engine with the authority's server certificate, the member trust and the catalog `settings`, whose
+/// token file holds `token`.
+async fn start(
+    authority: &Authority,
+    dir: &Path,
+    settings: Vec<(String, String)>,
+    token: &str,
+) -> Result<Server, Box<dyn Error>> {
+    let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
+    let now = SystemTime::now();
+    let server = authority.issue_member_server(MEMBER, now)?;
+    let MemberTrust {
+        program_ca_pem,
+        settings: trust,
+    } = authority.member_trust(ROLE_STATEMENTS)?;
+    std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
+    let private = |name: &str, text: &str| -> std::io::Result<()> {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(dir.join(name))?
+            .write_all(text.as_bytes())
+    };
+    private("member.key", &server.key_pem)?;
+    private("member-token", token)?;
+    std::fs::write(dir.join("client-ca.pem"), program_ca_pem)?;
+    let client_ca = dir.join("client-ca.pem").display().to_string();
+    let token = format!("file:{}", dir.join("member-token").display());
+    let free = || TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
+    let (connect, admin) = (free()?, free()?);
+    let log = dir.join("log");
+    let out = std::fs::File::create(&log)?;
+    let mut command = Command::new(binary);
+    command
+        .arg("server")
+        .args(["--host", "127.0.0.1"])
+        .args(["--port", &admin.port().to_string()])
+        .args(["--connect-port", &connect.port().to_string()]);
+    let tls = [
+        (
+            "krishiv.server.tls.certFile".to_owned(),
+            dir.join("member.pem").display().to_string(),
+        ),
+        (
+            "krishiv.server.tls.keyFile".to_owned(),
+            dir.join("member.key").display().to_string(),
+        ),
+    ];
+    for (key, value) in tls.into_iter().chain(trust).chain(settings) {
+        // The backend's stand-ins: the client CA file and the member's token file.
+        let value = if key.ends_with(".token") {
+            token.clone()
+        } else {
+            value.replace(CLIENT_CA_PATH, &client_ca)
+        };
+        command.args(["--conf", &format!("{key}={value}")]);
+    }
+    let child = command
+        // JSON log records on stderr (an engine built with `telemetry-logs`): the catalog failure's detail.
+        .env("KRISHIV_LOG", "json")
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        .spawn()?;
+    let mut server = Server {
+        child,
+        address: connect,
+        log,
+    };
+    for _ in 0..300 {
+        if std::net::TcpStream::connect(connect).is_ok() {
+            return Ok(server);
+        }
+        if server.child.try_wait()?.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err(format!(
+        "the server did not listen: {}",
+        std::fs::read_to_string(&server.log)?
+    )
+    .into())
+}
+
+/// How a statement ended: run to its end, or refused by the engine before it ran (a parse or analysis
+/// error, which a catalog refusing the act-as is: the table is loaded during analysis).
+#[derive(Debug)]
+enum Outcome {
+    Ended(Progress),
+    Refused(EngineFailure),
+}
+
+/// Runs `text` as `principal` on `member` and waits for its end.
+async fn run(
+    authority: &Authority,
+    server: &Server,
+    member: Uuid,
+    principal: Uuid,
+    text: &str,
+) -> Result<Outcome, Box<dyn Error>> {
+    run_at(authority, server, member, principal, text, None, None).await
+}
+
+/// [`run`], with the request's `catalog` and `schema`.
+async fn run_at(
+    authority: &Authority,
+    server: &Server,
+    member: Uuid,
+    principal: Uuid,
+    text: &str,
+    catalog: Option<&str>,
+    schema: Option<&str>,
+) -> Result<Outcome, Box<dyn Error>> {
+    let program = authority.issue_program(ROLE_STATEMENTS, SystemTime::now())?;
+    let tls = TlsMaterial {
+        ca_pem: authority.root_pem().to_owned(),
+        cert_pem: program.chain_pem.clone(),
+        key_pem: program.key_pem.clone(),
+        domain: MEMBER.to_owned(),
+    };
+    let engine = ConnectEngine::new(Arc::new(move |_| Ok(tls.clone())), Duration::from_secs(1));
+    let submission = Submission {
+        target: Target {
+            member_id: member,
+            address: server.address.to_string(),
+            principal,
+            session_id: Uuid::new_v4(),
+            operation_id: Uuid::new_v4(),
+            engine_handle: None,
+        },
+        text: text.to_owned(),
+        catalog: catalog.map(str::to_owned),
+        schema: schema.map(str::to_owned),
+    };
+    match engine.submit(&submission).await? {
+        Submitted::Accepted { .. } => Ok(Outcome::Ended(
+            engine.progress(&submission.target, LONG).await?,
+        )),
+        Submitted::Refused(failure) => Ok(Outcome::Refused(failure)),
+        other => Err(format!(
+            "unexpected submit answer: {other:?}\n{}",
+            std::fs::read_to_string(&server.log).unwrap_or_default()
+        )
+        .into()),
+    }
+}
+
+/// A started member reads the installed sample through the listener as its statement's owner; another
+/// principal (no open statement on the member) is refused by the listener, so the engine refuses the
+/// statement in analysis with the catalog's failure.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and tpchgen-cli"]
+async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult {
+    let db = krishiv_platform_testkit::TestDb::new().await?;
+    let (org, ws, asha, member) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    world(&db, org, ws, asha, member).await?;
+    let base = Folder(std::env::temp_dir().join(format!("krishiv-e5-{}", Uuid::new_v4())));
+    let (lake, samples, engine_dir) = (
+        base.0.join("lake"),
+        base.0.join("bundle"),
+        base.0.join("engine"),
+    );
+    for dir in [&lake, &samples, &engine_dir] {
+        std::fs::create_dir_all(dir)?;
+    }
+    // The managed root must be its owner's only (`StorageRoot::prepare`).
+    std::fs::set_permissions(&lake, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    bundle(&samples)?;
+
+    // The managed folder, the samples installed into it as asha, and the listener over the same state.
+    let root = StorageRoot::parse(&format!("file://{}", lake.display()))?;
+    root.prepare()?;
+    let commits = ManagedCommits::new(&root);
+    let data = DirBundle::open(&samples, Arc::new(commits.writes()))?;
+    let state = iceberg_state(db.store.clone(), Arc::new(commits));
+    let caller = Caller {
+        org_id: org,
+        principal_id: asha,
+    };
+    install(&state, &caller, ws, Uuid::nil(), &data, "e5", None)
+        .await
+        .map_err(|f| format!("install: {:?}", f.error))?;
+    // The member's token, minted as the compute loop mints it, and the production verifier holding the signer's
+    // key (what `PlatformKeys::run` loads once the compute loop has published it).
+    let keys_dir = base.0.join("keys");
+    std::fs::create_dir_all(&keys_dir)?;
+    std::fs::set_permissions(
+        &keys_dir,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )?;
+    let (signer, _) = Signer::load_or_create(&keys_dir, SystemTime::now())?;
+    let token = signer.compute_internal_token(org, ws, member, SystemTime::now())?;
+    let keys = PlatformKeys::new();
+    let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
+    assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
+    let address = listen(router_over(state, keys, FrameConfig::default())?).await?;
+
+    // The member's settings, as the spec resolver makes them (its managed folder made first).
+    let mut folder = root
+        .folder()
+        .join("o")
+        .join(org.to_string())
+        .join("w")
+        .join(ws.to_string());
+    std::fs::create_dir_all(&folder)?;
+    folder.push("");
+    let made = catalog_settings(&CatalogInputs {
+        iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
+        workspace_name: "w",
+        catalogs: &[],
+        managed_folder: &folder,
+    })?;
+    let authority = Authority::create("e5-test", SystemTime::now())?;
+    let server = start(&authority, &engine_dir, made.settings, &token).await?;
+
+    let end = run(
+        &authority,
+        &server,
+        member,
+        asha,
+        "SELECT assert_true(count(*) = 25) FROM samples.tpch.nation",
+    )
+    .await?;
+    let log = || std::fs::read_to_string(&server.log).unwrap_or_default();
+    assert!(
+        matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
+        "{end:?}\n{}",
+        log()
+    );
+    // The rows themselves, from the managed folder's Parquet: a join of two sample tables.
+    let end = run(
+        &authority,
+        &server,
+        member,
+        asha,
+        "SELECT assert_true(count(*) = 5) FROM samples.tpch.region r \
+         JOIN (SELECT DISTINCT n_regionkey FROM samples.tpch.nation) n ON r.r_regionkey = n.n_regionkey",
+    )
+    .await?;
+    assert!(
+        matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
+        "{end:?}\n{}",
+        log()
+    );
+    // What a person sends to look around, and the request's `catalog` alone.
+    for (catalog, text) in [
+        (None, "SHOW CATALOGS"),
+        (None, "SHOW NAMESPACES IN samples"),
+        (None, "SHOW TABLES IN samples.tpch"),
+        (None, "DESCRIBE QUERY SELECT * FROM samples.tpch.nation"),
+        // The member's settings stay out of a statement's text.
+        (
+            None,
+            "SELECT assert_true('${krishiv.io.local.allowedRoots}' LIKE '%{krishiv.io%')",
+        ),
+        (None, "SELECT * FROM samples.tpch.nation LIMIT 10"),
+        (None, "EXPLAIN SELECT * FROM samples.tpch.nation"),
+        (Some("samples"), "SELECT count(*) FROM tpch.nation"),
+        (Some("samples"), "SELECT count(*) FROM samples.tpch.nation"),
+    ] {
+        let end = run_at(&authority, &server, member, asha, text, catalog, None).await?;
+        assert!(
+            matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
+            "{catalog:?} {text}: {end:?}\n{}",
+            log()
+        );
+    }
+    // With a `schema` the engine's `USE samples.tpch` is not supported of a declared catalog, whatever the session.
+    let end = run_at(
+        &authority,
+        &server,
+        member,
+        asha,
+        "SELECT count(*) FROM nation",
+        Some("samples"),
+        Some("tpch"),
+    )
+    .await?;
+    let Outcome::Refused(failure) = &end else {
+        return Err(format!("catalog and schema: {end:?}").into());
+    };
+    assert_eq!(failure.class, "KRISHIV_UNSUPPORTED_FEATURE", "{end:?}");
+    assert!(
+        failure.message.contains("Leave out `schema`"),
+        "{}",
+        failure.message
+    );
+    // The same table's files by their path, which the member itself may read, are not the person's to read.
+    let file = parquet_under(&lake)?;
+    for path in [file.as_path(), file.parent().unwrap_or(&file)] {
+        let text = format!("SELECT count(*) FROM parquet.`{}`", path.display());
+        let end = run(&authority, &server, member, asha, &text).await?;
+        let Outcome::Refused(failure) = &end else {
+            return Err(format!("{text} ran: {end:?}").into());
+        };
+        assert_eq!(failure.class, READ_ONLY, "{text}: {end:?}");
+    }
+    // A principal with no open statement on the member: the listener refuses the act-as.
+    let end = run(
+        &authority,
+        &server,
+        member,
+        Uuid::new_v4(),
+        "SELECT count(*) FROM samples.tpch.nation",
+    )
+    .await?;
+    let Outcome::Refused(failure) = &end else {
+        return Err(format!("the stranger's statement ran: {end:?}\n{}", log()).into());
+    };
+    assert_eq!(failure.class, "KRISHIV_CATALOG_FAILURE", "{end:?}");
+    // The engine's log names the listener's answer: refused for want of an open statement, not another fault.
+    assert!(
+        log().contains("runs no open statement on this member"),
+        "{}",
+        log()
+    );
+    Ok(())
+}

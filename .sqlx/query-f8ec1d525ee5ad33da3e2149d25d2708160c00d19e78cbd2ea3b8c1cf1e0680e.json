@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT\n             nullif(current_setting('krishiv.workspace_id', true), '') AS \"workspace_id?\",\n             (SELECT (extract(epoch FROM set_at) * 1000000)::bigint FROM install_settings WHERE key = 'org_id')\n               AS \"installed?\",\n             (SELECT (extract(epoch FROM created_at) * 1000000)::bigint FROM organizations\n               WHERE id = nullif(current_setting('krishiv.org_id', true), '')::uuid AND deleted_at IS NULL)\n               AS \"organization?\",\n             (SELECT (extract(epoch FROM min(at)) * 1000000)::bigint FROM audit_records\n               WHERE action = 'mcp_token.issue' AND outcome = 'allowed' AND principal_id = $1)\n               AS \"mcp_connected?\",\n             (SELECT (extract(epoch FROM min(at)) * 1000000)::bigint FROM audit_records\n               WHERE action = 'mcp_statement.run' AND outcome = 'allowed' AND principal_id = $1\n                 AND details ->> 'state' = 'finished')\n               AS \"first_query?\",\n             (SELECT (extract(epoch FROM s.finished_at) * 1000000)::bigint FROM sample_installs s\n               WHERE s.state = 'installed'\n                 AND EXISTS (SELECT 1 FROM objects o WHERE o.id = ANY(s.table_ids) AND o.deleted_at IS NULL))\n               AS \"data_connected?\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "workspace_id?",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "installed?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "organization?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "mcp_connected?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "first_query?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "data_connected?",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "f8ec1d525ee5ad33da3e2149d25d2708160c00d19e78cbd2ea3b8c1cf1e0680e"
+}

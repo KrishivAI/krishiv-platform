@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! `PATCH /computes/{compute}` and `DELETE /computes/{compute}` (CM-T11 slice 1c), both `MANAGE`, both with
+//! `If-Match` = the `generation` (stale: `412`; absent or `*`: the last write wins). Both lock the claim row, then
+//! the compute row ([`crate::claims`]' lock order), so a start or a pass in between waits.
+//!
+//! **`PATCH`** is a JSON merge patch (RFC 7396) of the editable fields: `idle_timeout`, `engine_setting`,
+//! `profile`, `limits` (merged by key, `null` removes one; the result is checked whole) and, for a `registered`
+//! compute, `url`, `flight_sql_url` (checked as at register; `flight_sql_url` `null` removes it) and
+//! `trusts_install_root`. A new `url` resets the health check (`not_checked` until the new address answers).
+//! `limits: null` removes every limit; an empty patch `{}` writes nothing. A `null` that cannot remove anything
+//! (`url`, `profile`, `engine_setting`, `trusts_install_root`) is `400` naming the field; `idle_timeout: null` is
+//! always on (a `registered` compute takes no idle timeout). Every other field (`name`, `kind`, `backend`, `size`:
+//! `:resize`) is refused naming it. A profile change without `idle_timeout` takes the new profile's rule when the
+//! old one does not fit it (a `batch` compute has none; one leaving `batch` gets the default) *(mine)*. The values
+//! apply to the next member: a running member keeps its engine and limits until it is replaced. `200` with the
+//! compute as `GET` answers it. The body is checked before the caller's rights, so a malformed body or a refused
+//! `null` is `400` even for a caller who would get `404`; neither answer says whether the compute exists (Opus
+//! 476ad1c18, nit 3).
+//!
+//! **`DELETE`** answers `204`: the compute is absent from that moment, stopped with `stop_reason` `Delete` and
+//! the start refusal `deleted`; the pass drains its members (due at once). An operation in flight on it ends
+//! `cancelled`. A workspace whose MCP compute it is (`workspace_agent_settings.default_mcp_compute_id`) names
+//! none after it.
+//!
+//! **Not here yet:** the `compute.update` and `compute.delete` audit records (AU-T5's helper, as for the actions);
+//! refusal of a delete while a job, pipeline or notebook default names the compute (`KRISHIV_COMPUTE_IN_USE` with
+//! the names): none of the three is stored on main yet, so nothing names a compute. Each check comes with its
+//! table: jobs.md` J1 (O11a, phase 2), pipelines with `pipelines.md` L1 (O15a, phase 3), a notebook's default
+//! compute with `notebooks.md`' notebook session (Fable a0f785a75, finding 7).
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use krishiv_platform_api::operation::Outcome;
+use krishiv_platform_api::{Caller, HttpError, IfMatch};
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_types::ApiError;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use super::act::find;
+use super::create::{
+    bad_field, engine_setting, idle_timeout, limits, present, refused_field, registered_idle,
+};
+use super::read::{one, workspace};
+use super::wire::Privilege;
+use super::{ComputeApi, caller, during, internal, invalid, object_body};
+use crate::claims::ComputeKey;
+use crate::operations;
+use crate::registered_url::{normalise_connect_url, normalise_flight_sql_url};
+use crate::settings::{IdleRule, Profile};
+use crate::{router_table, start};
+
+/// A `PATCH` body: the editable fields; any other is refused.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch {
+    #[serde(default, deserialize_with = "present")]
+    idle_timeout: Option<Option<u32>>,
+    #[serde(default, deserialize_with = "present")]
+    engine_setting: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    profile: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    limits: Option<Option<Map<String, Value>>>,
+    #[serde(default, deserialize_with = "present")]
+    url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    flight_sql_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    trusts_install_root: Option<Option<bool>>,
+}
+
+impl Patch {
+    /// `{}`: nothing to change, so nothing is written (the generation stays).
+    const fn is_empty(&self) -> bool {
+        self.idle_timeout.is_none()
+            && self.engine_setting.is_none()
+            && self.profile.is_none()
+            && self.limits.is_none()
+            && self.url.is_none()
+            && self.flight_sql_url.is_none()
+            && self.trusts_install_root.is_none()
+    }
+
+    /// The first field set to `null` that cannot be removed: a merge patch's `null` means remove, so it is
+    /// refused naming the field rather than read as "no change" (Fable b3a6c1fb3, nit 5). `idle_timeout: null`
+    /// and `flight_sql_url: null` do remove (no idle stop; no Flight SQL address); `limits` entries are merged.
+    fn kept_null(&self) -> Option<&'static str> {
+        [
+            ("engine_setting", matches!(self.engine_setting, Some(None))),
+            ("profile", matches!(self.profile, Some(None))),
+            ("url", matches!(self.url, Some(None))),
+            (
+                "trusts_install_root",
+                matches!(self.trusts_install_root, Some(None)),
+            ),
+        ]
+        .into_iter()
+        .find_map(|(field, null)| null.then_some(field))
+    }
+}
+
+/// The locked row's editable columns.
+struct Current {
+    generation: i64,
+    backend: String,
+    profile: String,
+    idle_timeout: Option<i32>,
+    engine_setting: String,
+    limits: Value,
+    url: Option<String>,
+    flight_sql_url: Option<String>,
+}
+
+/// The caller's access to the named compute: its id with `MANAGE`; `404` when absent or hidden, `403` without
+/// `MANAGE`.
+async fn managed(
+    api: &ComputeApi,
+    caller: &Caller,
+    workspace_id: Uuid,
+    name: &str,
+) -> Result<Uuid, HttpError> {
+    let compute_id = find(api, caller, workspace_id, name).await?;
+    let rights = api
+        .access
+        .privileges(caller, workspace_id, compute_id)
+        .await
+        .map_err(HttpError)?;
+    if !rights.contains(&Privilege::Use) {
+        return Err(HttpError(ApiError::not_found()));
+    }
+    if !rights.contains(&Privilege::Manage) {
+        return Err(HttpError(ApiError::permission_denied(
+            "You need MANAGE on this compute.",
+            serde_json::json!([]),
+        )));
+    }
+    Ok(compute_id)
+}
+
+/// Locks the claim row, then the live compute row; `404` when it was deleted since.
+async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError> {
+    sqlx::query_scalar!(
+        "SELECT 1 AS \"one!\" FROM compute_claims \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 FOR UPDATE",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(internal)?;
+    let row = sqlx::query!(
+        "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, url, flight_sql_url \
+         FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(internal)?
+    .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    Ok(Current {
+        generation: row.generation,
+        backend: row.backend,
+        profile: row.profile,
+        idle_timeout: row.idle_timeout,
+        engine_setting: row.engine_setting,
+        limits: row.limits,
+        url: row.url,
+        flight_sql_url: row.flight_sql_url,
+    })
+}
+
+fn generation(current: &Current) -> Result<u64, HttpError> {
+    u64::try_from(current.generation).map_err(internal)
+}
+
+/// The new idle column: as given, or kept when it still fits the profile, or the profile's rule.
+fn new_idle(
+    api: &ComputeApi,
+    before: Profile,
+    after: Profile,
+    stored: Option<i32>,
+    given: Option<Option<u32>>,
+) -> Result<Option<i32>, HttpError> {
+    if given.is_some() {
+        return idle_timeout(&api.rules, after, given);
+    }
+    let timed = |p: Profile| matches!(p.shipped_idle(), Some(IdleRule::After(_)));
+    if timed(before) == timed(after) {
+        Ok(stored)
+    } else {
+        idle_timeout(&api.rules, after, None)
+    }
+}
+
+/// `PATCH /api/v1/w/{ws}/computes/{compute}`.
+pub(super) async fn patch(
+    State(api): State<ComputeApi>,
+    caught: Option<Extension<Caller>>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    if_match: IfMatch,
+    body: Bytes,
+) -> Result<Response, HttpError> {
+    let caller = caller(caught)?;
+    let Path((ws, name)) = path.map_err(|r| invalid(r.body_text()))?;
+    let workspace_id = workspace(&ws)?;
+    let patch: Patch = object_body(
+        &body,
+        "a compute change (`idle_timeout`, `engine_setting`, `profile`, `limits`, `url`, `flight_sql_url`, \
+         `trusts_install_root`)",
+    )?;
+    if let Some(field) = patch.kept_null() {
+        return Err(bad_field(
+            field,
+            format!("`{field}` cannot be removed: give a value, or leave it out to keep it."),
+        ));
+    }
+    let compute_id = managed(&api, &caller, workspace_id, &name).await?;
+    let key = ComputeKey {
+        org_id: caller.org_id,
+        workspace_id,
+        compute_id,
+    };
+    let task_api = api.clone();
+    tokio::spawn(async move { write_patch(&task_api, &key, &if_match, patch).await })
+        .await
+        .map_err(|e| internal(during("the change's handler: ", &e)))??;
+    one(&api, &caller, workspace_id, &name, Some(compute_id)).await
+}
+
+async fn write_patch(
+    api: &ComputeApi,
+    key: &ComputeKey,
+    if_match: &IfMatch,
+    patch: Patch,
+) -> Result<(), HttpError> {
+    let mut tx = api
+        .store
+        .workspace(key.org_id, key.workspace_id)
+        .await
+        .map_err(internal)?;
+    let current = lock(&mut tx, key).await?;
+    if_match.check(generation(&current)?)?;
+    if patch.is_empty() {
+        return tx.rollback().await.map_err(internal);
+    }
+    let before = Profile::parse(&current.profile).map_err(internal)?;
+    let after = match patch.profile.flatten().as_deref() {
+        None => before,
+        Some(word) => Profile::parse(word)
+            .ok()
+            .filter(|p| *p != Profile::Pipeline)
+            .ok_or_else(|| {
+                bad_field(
+                    "profile",
+                    format!("Profile {word:?} is not one a compute takes: sql, notebook, batch or agent."),
+                )
+            })?,
+    };
+    let registered = current.backend == "registered";
+    let idle = if registered {
+        registered_idle(patch.idle_timeout)?
+    } else {
+        new_idle(api, before, after, current.idle_timeout, patch.idle_timeout)?
+    };
+    let engine = match patch.engine_setting.flatten().as_deref() {
+        Some(text) => engine_setting(&api.rules, text)?,
+        None => current.engine_setting,
+    };
+    let limits_after = match patch.limits {
+        None => current.limits,
+        // The merge patch's `null` for the whole object: every limit off.
+        Some(None) => limits(&Value::Object(Map::new()))?,
+        Some(Some(changes)) => {
+            let mut merged = match current.limits {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            };
+            for (k, v) in changes {
+                if v.is_null() {
+                    merged.remove(&k);
+                } else {
+                    merged.insert(k, v);
+                }
+            }
+            limits(&Value::Object(merged))?
+        }
+    };
+    let only_registered = [
+        ("url", patch.url.is_some()),
+        ("flight_sql_url", patch.flight_sql_url.is_some()),
+        ("trusts_install_root", patch.trusts_install_root.is_some()),
+    ];
+    if let Some((field, _)) = only_registered.iter().find(|(_, given)| *given)
+        && !registered
+    {
+        return Err(bad_field(
+            field,
+            format!("`{field}` is for a registered compute only."),
+        ));
+    }
+    let url = match patch.url.flatten().as_deref() {
+        Some(u) => Some(
+            normalise_connect_url(u)
+                .map_err(|e| refused_field(e.error_class(), e.field.as_str(), format!("{e}.")))?,
+        ),
+        None => current.url.clone(),
+    };
+    // A new address has not answered yet: the old server's check says nothing of it (Fable a0f785a75, finding 4).
+    let new_address = url != current.url;
+    let flight_sql_url = match patch.flight_sql_url {
+        Some(Some(u)) => Some(
+            normalise_flight_sql_url(&u)
+                .map_err(|e| refused_field(e.error_class(), e.field.as_str(), format!("{e}.")))?,
+        ),
+        Some(None) => None,
+        None => current.flight_sql_url,
+    };
+    sqlx::query!(
+        "UPDATE computes SET profile = $4, idle_timeout = $5, engine_setting = $6, limits = $7, url = $8, \
+                flight_sql_url = $9, trusts_install_root = coalesce($10, trusts_install_root), \
+                health_ok = health_ok AND NOT $11, \
+                health_checked_at = CASE WHEN $11 THEN NULL ELSE health_checked_at END, \
+                health_reason = CASE WHEN $11 THEN NULL ELSE health_reason END, \
+                generation = generation + 1, updated_at = now() \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+        after.as_str(),
+        idle,
+        engine,
+        limits_after,
+        url,
+        flight_sql_url,
+        patch.trusts_install_root.flatten(),
+        new_address,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    tx.commit().await.map_err(internal)
+}
+
+/// `DELETE /api/v1/w/{ws}/computes/{compute}`.
+pub(super) async fn delete(
+    State(api): State<ComputeApi>,
+    caught: Option<Extension<Caller>>,
+    path: Result<Path<(String, String)>, PathRejection>,
+    if_match: IfMatch,
+) -> Result<StatusCode, HttpError> {
+    let caller = caller(caught)?;
+    let Path((ws, name)) = path.map_err(|r| invalid(r.body_text()))?;
+    let workspace_id = workspace(&ws)?;
+    let compute_id = managed(&api, &caller, workspace_id, &name).await?;
+    let key = ComputeKey {
+        org_id: caller.org_id,
+        workspace_id,
+        compute_id,
+    };
+    tokio::spawn(async move { write_delete(&api, &key, &if_match).await })
+        .await
+        .map_err(|e| internal(during("the delete's handler: ", &e)))??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn write_delete(
+    api: &ComputeApi,
+    key: &ComputeKey,
+    if_match: &IfMatch,
+) -> Result<(), HttpError> {
+    let mut tx = api
+        .store
+        .workspace(key.org_id, key.workspace_id)
+        .await
+        .map_err(internal)?;
+    let current = lock(&mut tx, key).await?;
+    if_match.check(generation(&current)?)?;
+    let held = sqlx::query_scalar!(
+        "SELECT operation_id FROM compute_claims \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal)?
+    .flatten();
+    if let Some(op) = held {
+        operations::finish_open(&mut tx, key.workspace_id, op, &Outcome::Cancelled)
+            .await
+            .map_err(internal)?;
+        operations::clear(&mut tx, key).await.map_err(internal)?;
+    }
+    sqlx::query!(
+        "UPDATE computes SET deleted_at = now(), desired_state = 'stopped', stop_reason = 'Delete', \
+                start_refusal = 'deleted', generation = generation + 1, updated_at = now() \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    sqlx::query!(
+        "UPDATE compute_claims SET start_cause = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    // The workspace's MCP compute no longer names it.
+    sqlx::query!(
+        "UPDATE workspace_agent_settings SET default_mcp_compute_id = NULL, version = version + 1, set_at = now() \
+         WHERE org_id = $1 AND workspace_id = $2 AND default_mcp_compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
+    // Due at once, past a pass in flight, with the loops woken; the router's rows say `deleted` at this commit
+    // (Fable a0f785a75).
+    start::wake(&mut tx, key)
+        .await
+        .map_err(|e| internal(during("the delete's wake: ", &e)))?;
+    router_table::publish(&mut tx, key)
+        .await
+        .map_err(internal)?;
+    tx.commit().await.map_err(internal)
+}

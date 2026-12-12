@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE router_table_version SET v = v + 1 RETURNING v",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "v",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "router_table_version",
+            "name": "v"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2e3e80c9327c42d0d48d7f47d318ec049da0383b7934e0bd6642a08dead914c2"
+}

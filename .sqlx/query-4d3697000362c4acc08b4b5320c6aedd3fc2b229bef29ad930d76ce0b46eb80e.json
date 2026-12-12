@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE org_operations SET progress = $2::text::jsonb, version = version + 1 WHERE id = $1 AND state IN ('pending', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4d3697000362c4acc08b4b5320c6aedd3fc2b229bef29ad930d76ce0b46eb80e"
+}

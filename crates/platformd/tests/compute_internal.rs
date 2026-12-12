@@ -1,0 +1,342 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The compute-internal listener's router (J6-E4; Postgres): a refused or missing token is `401` with its cause
+//! logged, not answered; a verified member token reaches the act-as check and the catalog; nothing outside the
+//! Iceberg root is served.
+
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request as HttpRequest, StatusCode, header};
+use krishiv_platform_api::internal::{COMPUTE_INTERNAL_AUDIENCE, VerifyToken};
+use krishiv_platform_api::{ErrorLine, ErrorLog, FrameConfig};
+use platformd::compute_internal::{ICEBERG_ROOT, NoVerifier, router};
+use serde_json::{Value, json};
+use tower::ServiceExt as _;
+use uuid::Uuid;
+
+/// The engine client's act-as header (`act_as::ACT_AS_USER`).
+const ACT_AS_USER: &str = "x-krishiv-act-as-user";
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// One organization, workspace `w`, person `asha`, compute `c1`, and asha's statements on members in the given
+/// states (as `act_as`'s unit tests make it).
+struct World {
+    db: krishiv_platform_testkit::TestDb,
+    org: Uuid,
+    ws: Uuid,
+    asha: Uuid,
+    member: Uuid,
+}
+
+async fn world(states: &[(&str, Uuid)]) -> Result<World, Box<dyn std::error::Error>> {
+    let db = krishiv_platform_testkit::TestDb::new().await?;
+    let (org, ws, asha, compute) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'a', 'a', 'a@x', 'a@x')",
+    )
+    .bind(org)
+    .bind(asha)
+    .execute(&mut *tx)
+    .await?;
+    let label = format!("l{}", ws.simple());
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'w', 'w', $3, 'local')",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(&label)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, owner_principal, created_by, idle_timeout) \
+         VALUES ($1, $2, $3, 'C1', 'c1', 'caaaaaaaaaaaaaaaaaaaaaaaab', 'shared', 'small', 'sql', 'local', '4.1', \
+         $4, $4, 1800)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(compute)
+    .bind(asha)
+    .execute(&mut *tx)
+    .await?;
+    for (n, (state, member)) in states.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
+             member_id, session_id, operation_id, idempotency_key, request_hash, state, error_class, \
+             submitted_at, finished_at, expires_at) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'console', $4, $5, gen_random_uuid(), gen_random_uuid(), \
+             $6, sha256('r'::bytea), $7, CASE WHEN $7 = 'failed' THEN 'X' END, now(), \
+             CASE WHEN $7 IN ('pending', 'running') THEN NULL ELSE now() END, now() + interval '1 hour')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(asha)
+        .bind(compute)
+        .bind(member)
+        .bind(format!("k{n}"))
+        .bind(*state)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(World {
+        db,
+        org,
+        ws,
+        asha,
+        member: states.first().map_or_else(Uuid::new_v4, |s| s.1),
+    })
+}
+
+/// Gives the claims of a `compute` token of the world's member for the token text `good`, refuses the rest.
+#[derive(Clone)]
+struct Fixed {
+    claims: Value,
+}
+
+impl VerifyToken for Fixed {
+    fn verify(&self, token: &str) -> Result<Value, String> {
+        (token == "good")
+            .then(|| self.claims.clone())
+            .ok_or_else(|| "not the test's token".to_owned())
+    }
+}
+
+fn fixed(w: &World, kind: &str) -> Fixed {
+    Fixed {
+        claims: json!({
+            "aud": COMPUTE_INTERNAL_AUDIENCE,
+            "kind": kind,
+            "member_id": w.member,
+            "workspace_id": w.ws,
+            "org_id": w.org,
+        }),
+    }
+}
+
+async fn call(
+    app: &Router,
+    token: Option<&str>,
+    principal: Option<Uuid>,
+) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    let mut request =
+        HttpRequest::builder().uri(format!("{ICEBERG_ROOT}/v1/config?warehouse=w/main"));
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if let Some(principal) = principal {
+        request = request.header(ACT_AS_USER, principal.to_string());
+    }
+    let response = app.clone().oneshot(request.body(Body::empty())?).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 16).await?;
+    let body = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body)?
+    };
+    Ok((status, body))
+}
+
+/// With the stand-in verifier the listener is closed: no token and any token are `401` in the specification's
+/// body, with the frame's support id; the refusal's cause is logged under that id and is not in the body.
+#[tokio::test]
+async fn the_stand_in_verifier_refuses_every_token_and_logs_why() -> TestResult {
+    let w = world(&[("running", Uuid::new_v4())]).await?;
+    let lines: Arc<Mutex<Vec<ErrorLine>>> = Arc::default();
+    let kept = Arc::clone(&lines);
+    let frame = FrameConfig {
+        error_log: ErrorLog::new(move |line| {
+            if let Ok(mut lines) = kept.lock() {
+                lines.push(line.clone());
+            }
+        }),
+        ..FrameConfig::default()
+    };
+    let app = router(&w.db.store, NoVerifier, frame)?;
+    for (token, cause) in [
+        (None, "no internal token"),
+        (Some("good"), "the token was refused"),
+    ] {
+        let (status, body) = call(&app, token, Some(w.asha)).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{token:?}: {body}");
+        assert_eq!(body["error"]["type"], "NotAuthorizedException", "{body}");
+        let support_id = body["error"]["support_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("a support id: {body}"))?
+            .to_owned();
+        assert!(
+            !body.to_string().contains(cause),
+            "the cause is not answered: {body}"
+        );
+        let logged = lines.lock().map_err(|_| "the log")?.iter().any(|l| {
+            l.support_id == support_id && l.status == 401 && l.cause.as_str().contains(cause)
+        });
+        assert!(logged, "{token:?}: the cause `{cause}` under {support_id}");
+    }
+    Ok(())
+}
+
+/// A verified member token reaches the act-as check: refused without an open statement of the named
+/// principal, admitted with one (then asha's absent catalog `main` is `404`); a refused token and a collector's
+/// token never reach the catalog.
+#[tokio::test]
+async fn a_verified_compute_token_reaches_the_catalog_as_the_statements_owner() -> TestResult {
+    let w = world(&[("running", Uuid::new_v4())]).await?;
+    let app = router(&w.db.store, fixed(&w, "compute"), FrameConfig::default())?;
+    let (status, body) = call(&app, Some("good"), Some(w.asha)).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let (status, body) = call(&app, Some("good"), Some(Uuid::new_v4())).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(
+        body["error"]["krishiv_error_class"], "KRISHIV_CATALOG_PRINCIPAL_REQUIRED",
+        "{body}"
+    );
+    let (status, body) = call(&app, Some("good"), None).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, body) = call(&app, Some("bad"), Some(w.asha)).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let collector = router(&w.db.store, fixed(&w, "collector"), FrameConfig::default())?;
+    let (status, body) = call(&collector, Some("good"), Some(w.asha)).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    Ok(())
+}
+
+/// Only the root is served: another path of the listener is `404`, and a path that only starts like the root
+/// is not the catalog's.
+#[tokio::test]
+async fn nothing_outside_the_root_is_served() -> TestResult {
+    let w = world(&[]).await?;
+    let app = router(&w.db.store, fixed(&w, "compute"), FrameConfig::default())?;
+    for path in [
+        "/internal/compute/v1/icebergs/v1/config",
+        "/internal/v1/mcp/statements",
+        "/iceberg/v1/config",
+        "/api/v1/version",
+    ] {
+        let request = HttpRequest::builder()
+            .uri(path)
+            .header(header::AUTHORIZATION, "Bearer good")
+            .body(Body::empty())?;
+        let response = app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+    Ok(())
+}
+
+/// The production verifier end to end: the key set refuses the member's own token until the signer's key is
+/// published and loaded from `signing_keys` (`PlatformKeys::run_every`); then the token reaches the act-as check as
+/// the stand-in's does, and another install's token or a forged one is still `401`.
+#[tokio::test]
+async fn the_platform_key_set_admits_the_signers_member_token_once_published() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use krishiv_platform_identity::signer::{PLATFORM_ISSUER, Signer};
+    use krishiv_platform_identity::verifier::PlatformKeys;
+
+    let w = world(&[("running", Uuid::new_v4())]).await?;
+    let owner_only = |dir: &std::path::Path| -> std::io::Result<()> {
+        std::fs::create_dir(dir)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    };
+    let dir = std::env::temp_dir().join(format!("krishiv-ci-keys-{}", Uuid::new_v4()));
+    owner_only(&dir)?;
+    // Removed however the test ends.
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _gone = Gone(dir.clone());
+    let (signer, _) = Signer::load_or_create(&dir, SystemTime::now())?;
+    let token = signer.compute_internal_token(w.org, w.ws, w.member, SystemTime::now())?;
+
+    let keys = PlatformKeys::new();
+    let app = router(&w.db.store, keys.clone(), FrameConfig::default())?;
+    let loader = tokio::spawn(keys.clone().run_every(
+        w.db.store.clone(),
+        Duration::from_secs(3600),
+        Duration::from_millis(200),
+        |_| {},
+    ));
+    let (status, body) = call(&app, Some(&token), Some(w.asha)).await?;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "not published yet: {body}"
+    );
+
+    // Published as the compute loop does (`compute_loop::publish`), then loaded on request.
+    let not_before = signer
+        .not_before()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let mut tx = w.db.store.cross_organization().await?;
+    sqlx::query(
+        "SELECT signing_key_publish_current($1, $2, $3, to_timestamp($4::double precision))",
+    )
+    .bind(PLATFORM_ISSUER)
+    .bind(signer.kid())
+    .bind(signer.public_key())
+    .bind(not_before)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    keys.reload_soon();
+    let mut admitted = false;
+    for _ in 0..100 {
+        if call(&app, Some(&token), Some(w.asha)).await?.0 == StatusCode::NOT_FOUND {
+            admitted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    loader.abort();
+    assert!(
+        admitted,
+        "the loader reloads on request; then admitted, catalog absent"
+    );
+    let (status, body) = call(&app, Some(&token), Some(Uuid::new_v4())).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+
+    let other_dir = dir.join("other");
+    owner_only(&other_dir)?;
+    let (other, _) = Signer::load_or_create(&other_dir, SystemTime::now())?;
+    let foreign = other.compute_internal_token(w.org, w.ws, w.member, SystemTime::now())?;
+    let (status, body) = call(&app, Some(&foreign), Some(w.asha)).await?;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "another install's key: {body}"
+    );
+    let (head, rest) = token.split_once('.').ok_or("parts")?;
+    let (_, signature) = rest.split_once('.').ok_or("parts")?;
+    let forged = format!("{head}.e30.{signature}");
+    let (status, body) = call(&app, Some(&forged), Some(w.asha)).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "forged claims: {body}");
+    Ok(())
+}

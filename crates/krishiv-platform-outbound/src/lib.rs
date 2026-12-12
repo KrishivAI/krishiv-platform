@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Krishiv Platform's one client for an address taken from data: the OIDC discovery, key-set and token addresses,
+//! later webhooks and mail servers.
+//!
+//! [`address`] is the rule (only globally routable unicast, after unmapping; a named private host; the cell's
+//! ranges refused); [`resolve`] parses a URL, resolves its name once and judges every address, so the connection
+//! goes to the address that was checked; [`client`] sends one HTTP/1.1 request to that address (TLS with
+//! aws-lc-rs and the webpki roots, no redirect followed unless asked, a deadline and a body limit). `reqwest`
+//! anywhere else in the control plane is a `[forbidden]` line (`xtask/layers.toml`).
+
+pub mod address;
+pub mod client;
+pub mod resolve;
+
+pub use address::{Cidr, Class, Egress, classify};
+pub use client::{Client, Dial, Limits, Request, Response, TcpDial};
+pub use resolve::{Checked, OutboundError, Resolve, ResolveFuture, Rules, SystemResolver};

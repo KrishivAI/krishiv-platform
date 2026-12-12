@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# Security-sensitive paths. A PR that changes (adds, edits, deletes or moves) a path below needs a Fable diff review
+# of its current head before `gates-ready` passes: CONTRIBUTING.md "Security-sensitive paths". The gate reads this
+# file from the PR's base branch, so a PR cannot loosen it for itself. One glob a line, repository-relative: `**` any
+# number of folders, `*` within one name, `?` one character; a pattern that names a folder covers everything under
+# it; ASCII case is ignored. No negation. The globs are broad on purpose: a needless review is cheap, a missed one is
+# not. Add a pattern with the code it protects.
+
+# The check's own machinery: everything that decides what `cargo run -p xtask` does on the runner
+xtask
+Cargo.toml
+Cargo.lock
+.cargo
+rust-toolchain.toml
+**/build.rs
+.github/security-paths
+.github/CODEOWNERS
+.github/zizmor.yml
+.github/commit-identities
+.githooks
+deny.toml
+licensing.toml
+cla
+
+# CI and release
+.github/workflows
+.github/actions
+.github/scripts
+.github/semgrep
+
+# Sign-in, identity, sessions and credentials (crates and the console alike: every glob of a group is listed for both)
+crates/**/*auth*
+ui/**/*auth*
+crates/**/*identit*
+ui/**/*identit*
+crates/**/*session*
+ui/**/*session*
+crates/**/*login*
+ui/**/*login*
+crates/**/*logout*
+ui/**/*logout*
+crates/**/*sign_in*
+ui/**/*sign_in*
+crates/**/*signin*
+ui/**/*signin*
+crates/**/*sign-in*
+ui/**/*sign-in*
+crates/**/*oauth*
+ui/**/*oauth*
+crates/**/*oidc*
+ui/**/*oidc*
+crates/**/*saml*
+ui/**/*saml*
+crates/**/*sso*
+ui/**/*sso*
+crates/**/*ldap*
+ui/**/*ldap*
+crates/**/*scim*
+ui/**/*scim*
+crates/**/*jwt*
+ui/**/*jwt*
+crates/**/*token*
+ui/**/*token*
+crates/**/*password*
+ui/**/*password*
+crates/**/*credential*
+ui/**/*credential*
+crates/**/*cookie*
+ui/**/*cookie*
+crates/**/*csrf*
+ui/**/*csrf*
+crates/**/*cors*
+ui/**/*cors*
+crates/**/*mfa*
+ui/**/*mfa*
+crates/**/*totp*
+ui/**/*totp*
+crates/**/*webauthn*
+ui/**/*webauthn*
+crates/**/*passkey*
+ui/**/*passkey*
+crates/**/*impersonat*
+ui/**/*impersonat*
+
+# Access: grants, decisions, roles, policies, row security
+crates/**/*access*
+ui/**/*access*
+crates/**/*grant*
+ui/**/*grant*
+crates/**/*authz*
+ui/**/*authz*
+crates/**/*rbac*
+ui/**/*rbac*
+crates/**/*role*
+ui/**/*role*
+crates/**/*polic*
+ui/**/*polic*
+crates/**/*acl*
+ui/**/*acl*
+crates/**/*iam*
+ui/**/*iam*
+crates/**/*rls*
+ui/**/*rls*
+crates/**/*row_security*
+ui/**/*row_security*
+crates/**/*permission*
+ui/**/*permission*
+crates/**/*guard*
+ui/**/*guard*
+
+# Tenancy: who belongs to an organization is the tenancy boundary
+crates/**/*tenan*
+ui/**/*tenan*
+crates/**/*isolation*
+ui/**/*isolation*
+crates/**/*organi*
+ui/**/*organi*
+crates/**/*member*
+ui/**/*member*
+crates/**/*invit*
+ui/**/*invit*
+
+# Secrets, keys and crypto
+crates/**/*secret*
+ui/**/*secret*
+crates/**/*key*
+ui/**/*key*
+crates/**/*sign*
+ui/**/*sign*
+crates/**/*crypt*
+ui/**/*crypt*
+crates/**/*kms*
+ui/**/*kms*
+crates/**/*ticket*
+ui/**/*ticket*
+crates/**/*hmac*
+ui/**/*hmac*
+crates/**/*cert*
+ui/**/*cert*
+crates/**/*tls*
+ui/**/*tls*
+
+# The console's server side, its outside input and what runs in the page that holds the session
+ui/**/hooks.server.*
+ui/**/hooks.client.*
+ui/**/*.server.*
+ui/**/+server.*
+ui/**/package.json
+ui/**/*lock*
+ui/**/svelte.config.*
+ui/**/.npmrc
+package.json
+*lock*
+.npmrc
+# What can install scripts or patch a dependency without a lock-file change (nit)
+pnpm-workspace.yaml
+ui/**/pnpm-workspace.yaml
+.pnpmfile.cjs
+ui/**/.pnpmfile.cjs
+patches/**
+ui/**/patches/**
+
+# Which dependency updates are opened, and how
+renovate.json
+
+# The agents' deny rules for this repository
+.claude/settings.json
+
+# Migrations
+**/migrations
+
+# The store and its controls: pools, the row-security identity check, the migrator, install identity, the offline
+# query data the compile-time check trusts, and the testkit check that every tenant table has row security. Whole
+# folders, not name fragments, so a rename stays covered.
+crates/krishiv-platform-store
+crates/krishiv-platform-testkit
+.sqlx
+
+# Sandboxes and egress
+crates/**/*sandbox*
+crates/**/*egress*
+crates/**/*network*
+crates/**/*proxy*
+
+# Parsers of outside input
+crates/**/*parse*
+ui/**/*parse*
+crates/**/*webhook*
+ui/**/*webhook*
+crates/**/*upload*
+ui/**/*upload*
+crates/**/*import*
+ui/**/*import*
+crates/**/*decode*
+ui/**/*decode*
+crates/**/*deserial*
+ui/**/*deserial*

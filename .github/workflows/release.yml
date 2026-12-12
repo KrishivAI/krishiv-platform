@@ -1,0 +1,518 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# A release's files (the 0.1 security CI row, owner approved 2026-11-28 06:05): on a pushed tag `v*`, the build on the release runner `vps2-release` (decision B: org billing stopped
+# GitHub-hosted jobs; tag push only, never a pull request; each job empties its workspace and temp folder before and after; the build runs in a pinned Rust container, not with the runner
+# user's toolchain or the runners' PR target folders, and so is the image's sample bundle (tpchgen-cli.github/scripts/sample-bundle.sh) (the tag check's `cargo metadata --no-deps` uses the
+# runner user's rustup, with its own CARGO_HOME); that runner takes no other job, RELEASING.md "The release runner"), a Syft SBOM (SPDX JSON) of the source tree and of each file, a keyless
+# cosign signature bundle of every file, and a GitHub build-provenance attestation. The result is a **draft** GitHub release: the owner publishes it (publishing is a hard stop, CLAUDE.md).
+# The compose form's platformd image is built by `images` (crane, from the release archives) with the engine its computes run inside: the engine's own image, resolved by digest and checked
+# against the engine's GHCR provenance; `render` writes compose.yml and install.sh with every image by digest; `scans` runs the security scans with `require: true` (every target present,
+# every job run and green; `live` installs that bundle, runs a query on its default compute and scans it), and nothing is signed before they pass; `sign` signs the files and the platformd
+# image (cosign keyless) and attests both. The chart joins with its row. Only people with write access push tags, and the `v*` tag ruleset (owner setting) lets only the owner create one;
+# `build` also refuses a commit not on main. The build runs without the OIDC token: `sign` gets it and runs no repository code beyond the pinned ci-tool.sh. cosign keyless writes each
+# file's digest and this repository/tag identity to the public Rekor log when the draft is made, before the owner publishes (harmless once the repository is public; `scorecard` keeps a
+# private run from getting here, security-scans.yml).
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  scans:
+    # After `render`: `live` installs this release's own bundle and scans it; nothing is signed before every scan
+    # passed (`sign` needs this job).
+    needs: render
+    uses: ./.github/workflows/security-scans.yml
+    with:
+      require: true
+      bundle: release-bundle
+      bundle_files: ${{ needs.render.outputs.files }}
+      runner: '"ubuntu-24.04"'
+    # A ceiling for the called file's jobs, checked when the workflow loads, whatever a job's `if:` says: its
+    # `report` job asks for `issues: write`, so the call must grant it or no tag run starts (workflow-lint checks
+    # this). `report` only runs on a failed schedule, never from a tag; every other job gets only what it declares.
+    permissions:
+      contents: read
+      issues: write
+      security-events: write
+      id-token: write
+      actions: read
+      packages: read
+
+  build:
+    runs-on: vps2-release
+    outputs:
+      files: ${{ steps.digests.outputs.files }}
+    permissions:
+      contents: read
+    timeout-minutes: 150
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: clean workspace (before)
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: the tagged commit is on main
+        # A guard against our own mistakes (the tag ruleset is the boundary): the tag's own release.yml runs, so a
+        # branch could edit this step away.
+        # fetch-depth 0 already fetched every branch, so origin/main is here (no fetch: no credentials kept).
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG is on $GITHUB_SHA, which is not on main: a release is built from a reviewed commit"; exit 1; }
+      - name: runner set-up
+        # The runner user's rootless Docker for the pinned build below (./.github/actions/setup set it before).
+        # docker and jq are in /usr/bin.
+        run: |
+          sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+          if [ -S "$sock" ]; then echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"; fi
+      - name: the tag names the workspace version
+        # The runner user's rustup for `cargo metadata --no-deps` (reads the manifests, builds nothing), with a
+        # CARGO_HOME in the job's temp folder; not ./.github/actions/setup and its per-runner target folder.
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME="$RUNNER_TEMP/cargo-home"
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "platformd") | .version')
+          [ "v$version" = "$TAG" ] || { echo "::error::tag $TAG but platformd is $version"; exit 1; }
+      # In a pinned Node image, like platformd below: no setup action on the runner (the inert-release rule lists the
+      # actions a release may use). The image's Node is ui/.node-version (checked first); pnpm is ui/package.json's
+      # `packageManager`, installed with npm (Node 25+ ships no corepack), so a Node bump changes the image here too.
+      # The console's build lands in ui/apps/console/build for the container below, which mounts the workspace
+      # read-only. node_modules goes once the build is done, so nothing outside the repository's own files is left in
+      # the workspace that the source SBOM below (`syft scan dir:.`) would catalog.
+      - name: build the console (TA5.3 (a), compiled into platformd)
+        env:
+          NODE_IMAGE: node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
+        run: |
+          docker run --rm --pull=missing -v "$GITHUB_WORKSPACE/ui:/ui" -w /ui/apps/console -e CI=true "$NODE_IMAGE" sh -euc '
+            [ "$(node --version)" = "v$(cat /ui/.node-version)" ] || { echo "::error::image Node $(node --version), ui/.node-version $(cat /ui/.node-version)"; exit 1; }
+            npm install --global --no-fund --no-audit --loglevel=error "$(node -p "require(\"/ui/package.json\").packageManager")"
+            pnpm install --frozen-lockfile
+            pnpm build'
+          find "$GITHUB_WORKSPACE/ui" -name node_modules -type d -prune -exec rm -rf {} +
+      - name: build platformd (pinned container, x86_64 and aarch64)
+        env:
+          # build.rs refuses a binary without the console's files.
+          KRISHIV_CONSOLE_REQUIRE: "1"
+          # Debian bookworm: glibc 2.36, the release floor (RELEASING.md "glibc floor"); the check below holds it.
+          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+        # The workspace is mounted read-only; rootless Docker maps the container's root to the runner user. CARGO_HOME
+        # and the target folder are in the job's temp folder: nothing from the runner user's cargo or a PR job's
+        # build, and nothing the source SBOM below would catalog. Both architectures in one container, as
+        # release-bundle.yml's matrix does them (install.sh and the platformd image need both): aarch64 with Debian's
+        # cross gcc and libc and the Rust target. Those packages come from Debian at run time (apt checks their
+        # signatures): the image digest alone does not pin them, so the aarch64 build is not reproducible from the
+        # digest.
+        run: |
+          mkdir -p "$RUNNER_TEMP/rel"
+          docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/rel:/rel" -w /src -e KRISHIV_CONSOLE_REQUIRE \
+            -e CARGO_HOME=/rel/cargo -e CARGO_TARGET_DIR=/rel/target "$IMAGE" bash -euo pipefail -c '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+                gcc-aarch64-linux-gnu libc6-dev-arm64-cross > /dev/null
+              rustup target add aarch64-unknown-linux-gnu
+              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+              export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+              for arch in x86_64 aarch64; do
+                cargo build --release --locked -p platformd --features console --target "$arch-unknown-linux-gnu"
+                .github/scripts/glibc-floor.sh "/rel/target/$arch-unknown-linux-gnu/release/platformd" 2.36
+              done'
+          # x86_64 runs here; aarch64 cannot, so its ELF header names the machine (0xb7 = AArch64).
+          "$RUNNER_TEMP/rel/target/x86_64-unknown-linux-gnu/release/platformd"
+          [ "$(od -An -tx1 -j18 -N1 "$RUNNER_TEMP/rel/target/aarch64-unknown-linux-gnu/release/platformd" | tr -d ' ')" = b7 ] \
+            || { echo "::error::the aarch64 platformd is not an AArch64 binary"; exit 1; }
+      - name: package
+        # install.sh unpacks an archive and runs `platformd` from its top level, so the files sit at the root.
+        run: |
+          mkdir -p dist
+          for arch in x86_64 aarch64; do
+            name="platformd-${TAG#v}-$arch-unknown-linux-gnu"
+            mkdir "$RUNNER_TEMP/$name"
+            # THIRD-PARTY-NOTICES.txt: the npm packages in the console compiled into platformd (B14), also served
+            # at /THIRD-PARTY-NOTICES.txt.
+            cp "$RUNNER_TEMP/rel/target/$arch-unknown-linux-gnu/release/platformd" LICENSE LICENSE-APACHE NOTICE \
+              ui/apps/console/build/THIRD-PARTY-NOTICES.txt "$RUNNER_TEMP/$name/"
+            tar -C "$RUNNER_TEMP/$name" -czf "dist/$name.tar.gz" platformd LICENSE LICENSE-APACHE NOTICE THIRD-PARTY-NOTICES.txt
+          done
+          if [ -f openapi.json ]; then cp openapi.json dist/; fi
+      - name: source SBOM (Syft, SPDX JSON)
+        run: |
+          syft="$(.github/scripts/ci-tool.sh syft)"
+          "$syft" scan "dir:." --source-name krishiv-platform --source-version "${TAG#v}" \
+            -o "spdx-json=dist/krishiv-platform-${TAG#v}.source.spdx.json"
+          # The source tree only: no build output or vendored registry source (their lockfiles name crates that
+          # are not in our graph). The build keeps both in $RUNNER_TEMP; this holds it if a step ever moves them.
+          for d in .release-cargo target-release target; do
+            [ ! -e "$d" ] || { echo "::error::$d/ is in the workspace the source SBOM scans"; exit 1; }
+          done
+          if jq -r '.. | strings' "dist/krishiv-platform-${TAG#v}.source.spdx.json" \
+            | grep -E '(^|/)(\.release-cargo|target-release|target|\.cargo/registry)/'; then
+            echo "::error::the source SBOM catalogs build output or registry source (paths above)"; exit 1
+          fi
+      - name: SHA-256 of every file uploaded (the job output the next jobs check)
+        id: digests
+        run: |
+          { echo 'files<<DIGESTS_EOF'; .github/scripts/artifact-digests.sh emit dist; echo DIGESTS_EOF; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-unsigned
+          path: dist/
+          if-no-files-found: error
+      - name: clean workspace (after)
+        if: always()
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+  images:
+    # The compose form's two Krishiv images (platform 0.1 R1): platformd, assembled by crane from the release binaries
+    # (deploy/images/platformd-image.sh: no compiler, no Docker daemon), and the engine's compute image, resolved to
+    # its digest and accepted only with the engine's own GHCR provenance. The token's `packages: write` pushes
+    # `ghcr.io/krishivai/platformd:<version>` (and `-amd64`, `-arm64`) when the draft is made: a new GHCR package
+    # stays private until the owner makes it public, after publishing the release. No OIDC token here.
+    needs: build
+    runs-on: vps2-release
+    permissions:
+      contents: read
+      packages: write
+    # 45: the sample bundle's tpchgen-cli is built from crates.io in the job (sample-bundle.sh), a few minutes.
+    timeout-minutes: 45
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      PLATFORMD_REPO: ghcr.io/krishivai/platformd
+      COMPUTE_REPO: ghcr.io/krishivai/krishiv
+      ENGINE_REPO: KrishivAI/krishiv-engine
+    outputs:
+      platformd: ${{ steps.platformd.outputs.image }}
+      compute: ${{ steps.compute.outputs.image }}
+      engine: ${{ steps.compute.outputs.version }}
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: clean workspace (before)
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: the downloaded files are the uploaded files (digests, before any other step)
+        env:
+          EXPECTED: ${{ needs.build.outputs.files }}
+        run: .github/scripts/artifact-digests.sh verify "$RUNNER_TEMP/unsigned" "$EXPECTED"
+      - name: registry login
+        # The registry credential lives in the job's temp folder (emptied after), never in the runner user's
+        # ~/.docker; crane and gh read it through DOCKER_CONFIG.
+        run: |
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
+          crane="$(.github/scripts/ci-tool.sh crane)"
+          echo "CRANE=$crane" >> "$GITHUB_ENV"
+          DOCKER_CONFIG="$RUNNER_TEMP/docker" "$crane" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+      - name: runner set-up
+        # The runner user's rootless Docker for the sample bundle's pinned container (as `build` and `render`).
+        run: |
+          sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+          if [ -S "$sock" ]; then echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"; fi
+      - name: the sample bundle (pinned container)
+        # TPC-H SF 0.1 as Parquet (deploy/samples/build.sh): one bundle for both architectures, shipped in the image so
+        # loading the samples needs no network. tpchgen-cli is built in the pinned Rust container (the version ci-tool.sh
+        # pins), not by the runner user's toolchain; the dry run builds it the same way.
+        env:
+          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+        run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
+      - id: compute
+        name: the compute image (the pinned engine release, with its provenance)
+        # engine-version.toml names the engine release; its image's digest is accepted only with the build-provenance
+        # attestation the engine's publish-docker.yml pushed beside it.
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
+          [ -n "$version" ] || { echo "::error::engine-version.toml names no version"; exit 1; }
+          digest=$("$CRANE" digest "$COMPUTE_REPO:$version")
+          gh attestation verify "oci://$COMPUTE_REPO@$digest" -R "$ENGINE_REPO" --bundle-from-oci \
+            --signer-workflow "$ENGINE_REPO/.github/workflows/publish-docker.yml" --source-ref "refs/tags/v$version" > /dev/null
+          echo "image=$COMPUTE_REPO@$digest" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # What members of a local compute run, out of that digest: the platformd image carries it (platformd-image.sh
+          # layer 2), since platformd starts members in its own container and is given no Docker socket.
+          deploy/images/engine-files.sh "$COMPUTE_REPO@$digest" "$RUNNER_TEMP/engine"
+      - id: platformd
+        name: the platformd image (linux/amd64 and linux/arm64)
+        # The same bytes as the archives: each archive's platformd, unpacked into the folder the script reads, and the
+        # sample bundle and the engine above.
+        env:
+          ENGINE_VERSION: ${{ steps.compute.outputs.version }}
+          ENGINE_IMAGE: ${{ steps.compute.outputs.image }}
+        run: |
+          bin="$RUNNER_TEMP/bin"
+          for pair in x86_64:amd64 aarch64:arm64; do
+            mkdir -p "$bin/${pair#*:}"
+            tar -xzf "$RUNNER_TEMP/unsigned/platformd-${TAG#v}-${pair%%:*}-unknown-linux-gnu.tar.gz" -C "$bin/${pair#*:}" platformd THIRD-PARTY-NOTICES.txt
+          done
+          image=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" deploy/images/platformd-image.sh \
+            "$PLATFORMD_REPO" "${TAG#v}" "$GITHUB_SHA" "$bin" "$RUNNER_TEMP/samples" \
+            "$RUNNER_TEMP/engine" "$ENGINE_VERSION" "$ENGINE_IMAGE")
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Trivy on the release's images
+        # Every image the rendered compose.yml names, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as
+        # in security-scans.yml; .trivyignore holds exceptions. Registry auth comes from DOCKER_CONFIG above.
+        env:
+          PLATFORMD: ${{ steps.platformd.outputs.image }}
+          COMPUTE: ${{ steps.compute.outputs.image }}
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
+          TRIVY_SEVERITY: HIGH,CRITICAL
+          TRIVY_IGNORE_UNFIXED: "true"
+          TRIVY_EXIT_CODE: "1"
+        run: |
+          trivy="$(.github/scripts/ci-tool.sh trivy)"
+          third=$(sed -n 's/^\(postgres\|minio\) = "\(.*\)"$/\2/p' deploy/images/third-party.toml)
+          [ "$(echo "$third" | wc -l)" = 2 ] || { echo "::error::third-party.toml must pin postgres and minio"; exit 1; }
+          # The runner's platform (linux/amd64): the compute and third-party images need not have an arm64 variant.
+          for image in "$PLATFORMD" "$COMPUTE" $third; do
+            "$trivy" image --scanners vuln,secret "$image"
+          done
+      - name: clean workspace (after)
+        if: always()
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+  render:
+    # compose.yml and install.sh of this release (`cargo xtask install-bundle`): every image by digest, the archives'
+    # addresses and SHA-256. In the pinned Rust container, as `build` does, with the workspace mounted read-only.
+    needs: [build, images]
+    runs-on: vps2-release
+    outputs:
+      files: ${{ steps.digests.outputs.files }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.ref_name }}
+      REPO: ${{ github.repository }}
+      PLATFORMD: ${{ needs.images.outputs.platformd }}
+      IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: clean workspace (before)
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: ${{ runner.temp }}/unsigned
+      - name: the downloaded files are the uploaded files (digests, before any other step)
+        env:
+          EXPECTED: ${{ needs.build.outputs.files }}
+        run: .github/scripts/artifact-digests.sh verify "$RUNNER_TEMP/unsigned" "$EXPECTED"
+      - name: runner set-up
+        run: |
+          sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+          if [ -S "$sock" ]; then echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"; fi
+      - name: the release file
+        # The platformd image from `images`, the third-party pins from deploy/images/third-party.toml, and each
+        # archive at the address the published release serves it from.
+        run: |
+          mkdir -p "$RUNNER_TEMP/render/bundle"
+          v="${TAG#v}"
+          base="https://github.com/$REPO/releases/download/$TAG"
+          sum() { sha256sum "$RUNNER_TEMP/unsigned/$1" | cut -d' ' -f1; }
+          {
+            echo "version = \"$v\""
+            echo "compose_url = \"$base/compose.yml\""
+            echo "[images]"
+            echo "platformd = \"$PLATFORMD\""
+            grep -E '^(postgres|minio) = ' deploy/images/third-party.toml
+            for arch in x86_64 aarch64; do
+              archive="platformd-$v-$arch-unknown-linux-gnu.tar.gz"
+              echo "[binary.$arch]"
+              echo "url = \"$base/$archive\""
+              echo "sha256 = \"$(sum "$archive")\""
+            done
+          } > "$RUNNER_TEMP/render/release.toml"
+          cat "$RUNNER_TEMP/render/release.toml"
+      - name: render compose.yml and install.sh
+        run: |
+          docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/render:/rel" -w /src \
+            -e CARGO_HOME=/rel/cargo -e CARGO_TARGET_DIR=/rel/target "$IMAGE" \
+            cargo run --locked -q -p xtask -- install-bundle --release /rel/release.toml --out /rel/bundle
+      - name: SHA-256 of every file uploaded (the job output the next jobs check)
+        id: digests
+        run: |
+          { echo 'files<<DIGESTS_EOF'; .github/scripts/artifact-digests.sh emit "$RUNNER_TEMP/render/bundle"; echo DIGESTS_EOF; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/render/bundle/
+          if-no-files-found: error
+      - name: clean workspace (after)
+        if: always()
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+  sign:
+    # The OIDC token lives only here: no cargo, no build scripts, no repository code but the pinned ci-tool.sh.
+    # It also signs and attests the platformd image (`packages: write` to push both beside it in GHCR); the compute
+    # image is the engine's, signed and attested by the engine's own release.
+    needs: [build, images, render, scans]
+    runs-on: vps2-release
+    outputs:
+      files: ${{ steps.digests.outputs.files }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      packages: write
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      PLATFORMD: ${{ needs.images.outputs.platformd }}
+      PLATFORMD_REPO: ghcr.io/krishivai/platformd
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: clean workspace (before)
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/ci-tool.sh
+            .github/scripts/artifact-digests.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-unsigned
+          path: ${{ runner.temp }}/in-unsigned
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/in-bundle
+      - name: the downloaded files are the uploaded files (digests, before any other step)
+        # C-1: a refused mismatch, missing or extra file stops the job before anything is signed.
+        env:
+          UNSIGNED: ${{ needs.build.outputs.files }}
+          BUNDLE: ${{ needs.render.outputs.files }}
+        run: |
+          .github/scripts/artifact-digests.sh verify "$RUNNER_TEMP/in-unsigned" "$UNSIGNED"
+          .github/scripts/artifact-digests.sh verify "$RUNNER_TEMP/in-bundle" "$BUNDLE"
+          # N-1: a name in both sets would let the second copy replace the first unseen, so it is refused; the
+          # files in dist are counted after the copy and must be exactly the two verified sets.
+          both=$(comm -12 <(cd "$RUNNER_TEMP/in-unsigned" && printf '%s\n' * | LC_ALL=C sort) \
+                          <(cd "$RUNNER_TEMP/in-bundle" && printf '%s\n' * | LC_ALL=C sort))
+          [ -z "$both" ] || { echo "::error::in both release-unsigned and release-bundle: $both"; exit 1; }
+          mkdir dist
+          cp -- "$RUNNER_TEMP"/in-unsigned/* "$RUNNER_TEMP"/in-bundle/* dist/
+          want=$(( $(printf '%s\n' "$UNSIGNED" | wc -l) + $(printf '%s\n' "$BUNDLE" | wc -l) ))
+          have=$(find dist -mindepth 1 | wc -l)
+          [ "$have" -eq "$want" ] || { echo "::error::dist holds $have files after the copy, the digests name $want"; exit 1; }
+      - name: file SBOMs (Syft, SPDX JSON)
+        run: |
+          syft="$(.github/scripts/ci-tool.sh syft)"
+          for f in dist/*.tar.gz; do "$syft" scan "file:$f" -o "spdx-json=$f.spdx.json"; done
+      - name: checksums
+        run: (cd dist && sha256sum -- * > SHA256SUMS)
+      - name: cosign keyless signatures
+        run: |
+          cosign="$(.github/scripts/ci-tool.sh cosign)"
+          for f in dist/*; do "$cosign" sign-blob --yes --bundle "$f.sigstore.json" "$f" > /dev/null; done
+      - name: the platformd image's signature
+        # The registry credential in the job's temp folder (emptied after); attest-build-provenance below reads it
+        # through DOCKER_CONFIG to push the attestation beside the image.
+        run: |
+          case "$PLATFORMD" in "$PLATFORMD_REPO"@sha256:*) ;; *) echo "::error::images gave '$PLATFORMD'"; exit 1 ;; esac
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker"
+          cosign="$(.github/scripts/ci-tool.sh cosign)"
+          "$cosign" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+          "$cosign" sign --yes "$PLATFORMD" > /dev/null
+          echo "PLATFORMD_DIGEST=${PLATFORMD#*@}" >> "$GITHUB_ENV"
+      - name: build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: the platformd image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.PLATFORMD_REPO }}
+          subject-digest: ${{ env.PLATFORMD_DIGEST }}
+          push-to-registry: true
+      - name: SHA-256 of every file uploaded (the job output the next jobs check)
+        id: digests
+        run: |
+          { echo 'files<<DIGESTS_EOF'; .github/scripts/artifact-digests.sh emit dist; echo DIGESTS_EOF; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+      - name: clean workspace (after)
+        if: always()
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+
+  draft:
+    needs: [images, sign]
+    runs-on: vps2-release
+    permissions:
+      contents: write
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PLATFORMD: ${{ needs.images.outputs.platformd }}
+      COMPUTE: ${{ needs.images.outputs.compute }}
+      ENGINE: ${{ needs.images.outputs.engine }}
+    steps:
+      - name: Harden the runner (audit egress)
+        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - name: clean workspace (before)
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/artifact-digests.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: the downloaded files are the uploaded files (digests, before any other step)
+        env:
+          EXPECTED: ${{ needs.sign.outputs.files }}
+        run: .github/scripts/artifact-digests.sh verify dist "$EXPECTED"
+      - name: draft release (the owner publishes it)
+        run: |
+          gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" \
+            --notes "Draft of $TAG: files, SBOMs (SPDX JSON), cosign bundles (*.sigstore.json) and SHA256SUMS. Verify a file with: cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>; or gh attestation verify <file> -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG. Images (compose.yml names them by digest): platformd $PLATFORMD, verify with: cosign verify $PLATFORMD --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com; or gh attestation verify oci://$PLATFORMD -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG --bundle-from-oci. compute $COMPUTE is the engine's image (gh attestation verify oci://$COMPUTE -R KrishivAI/krishiv-engine --bundle-from-oci --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml --source-ref refs/tags/v$ENGINE)." \
+            dist/*
+      - name: clean workspace (after)
+        if: always()
+        run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +

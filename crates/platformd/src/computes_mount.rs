@@ -1,0 +1,325 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The compute routes' side in `platformd` (CM-T11): [`RoleComputes`], their [`ComputeAccess`] until ID1-6's
+//! decision exists, [`install_rules`], the install's rules for a create and an edit until `platformd.toml` has
+//! a computes section, and [`SetupComputes`], setup's compute `default`.
+//!
+//! **Privileges by role, fail closed.** A compute's rights are the router's minimal decision ([`RoleCheck`],
+//! `decide`'s rule 4) asked for each verb on the `compute` kind in the compute's workspace: the workspace
+//! `admin` holds `USE`, `RUN` and `MANAGE`; `operator` and `viewer` `USE` and `RUN`; a member with no role
+//! `USE`. The compute's owner (`owner_principal`, its creator) holds all three, the grants's setup paragraph
+//! gives a creator, which no table stores before ID1-6. Anyone else gets nothing, so the compute is absent to
+//! them. A store failure refuses the call (`500`), never grants.
+//!
+//! **Outside causes**: an open install has no plan, spending cap or quota, and no organization certificate rows
+//! (cloud), so those causes never hold; the operations organization is read again at each call.
+//!
+//! **Replaced when:** ID1-6's `decide` (grants, ownership, teams) answers [`ComputeAccess::privileges`]; the cloud's
+//! admin run state and `org_certificates` answer [`ComputeAccess::outside`]; `platformd.toml`'s computes section
+//! (sizes, idle maximum, backends) replaces [`install_rules`]. No compute backend runs in `platformd` yet, so a
+//! created compute stays `stopped` until the executor is mounted, and a `:start` or `:restart` answers `202` with
+//! an operation that stays `running` until then (Fable b3a6c1fb3 nit).
+
+use krishiv_platform_access::decide::RoleCheck;
+use krishiv_platform_api::Caller;
+use krishiv_platform_api::access::AccessCheck;
+use krishiv_platform_catalog::names;
+use krishiv_platform_computes::compute_api::{
+    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege,
+};
+use krishiv_platform_computes::local;
+use krishiv_platform_computes::settings::{IdleMaxTooShort, IdleRange, WorkspaceDefaults};
+use krishiv_platform_computes::sizes::SizeList;
+use krishiv_platform_computes::start::Outside;
+use krishiv_platform_identity::setup::SetupCompute;
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, PersonId, PlatformId, ServicePrincipalId, WorkspaceId,
+};
+use uuid::Uuid;
+
+/// The longest idle timeout an open install allows until `platformd.toml` sets its own: a day *(mine)*.
+pub(crate) const IDLE_MAX_SECONDS: u32 = 86_400;
+
+/// The Spark behaviour a new compute is written with (so an engine upgrade never moves it): the engine's own
+/// default today, `SparkVersion::V4_3` *(mine)*.
+pub(crate) const SPARK_VERSION: &str = "4.3";
+
+/// Setup's compute `default`, identity's [`SetupCompute`] over the compute routes' state:
+/// [`ComputeApi::make_default`] in the redeem's transaction. An install that offers no backend the platform
+/// starts makes none, and setup goes on.
+#[derive(Debug, Clone)]
+pub(crate) struct SetupComputes(ComputeApi);
+
+impl SetupComputes {
+    /// Over the compute routes' state.
+    pub(crate) fn new(api: ComputeApi) -> Self {
+        Self(api)
+    }
+}
+
+impl SetupCompute for SetupComputes {
+    fn make<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        org_id: Uuid,
+        workspace_id: Uuid,
+        owner: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async move {
+            self.0
+                .make_default(tx, org_id, workspace_id, owner)
+                .await
+                .map(|_| ())
+        })
+    }
+}
+
+/// The install's rules for a create and an edit: the shipped size list, idle up to [`IDLE_MAX_SECONDS`]
+/// with the shipped per-profile defaults, any engine setting of the right grammar, the `local` backend, and
+/// [`SPARK_VERSION`].
+///
+/// # Errors
+/// [`IdleMaxTooShort`] were [`IDLE_MAX_SECONDS`] below the one-minute floor (it is not; the config reader that
+/// replaces the constant refuses such a maximum the same way).
+pub(crate) fn install_rules() -> Result<ComputeRules, IdleMaxTooShort> {
+    Ok(ComputeRules {
+        sizes: SizeList::open_default(),
+        idle: IdleRange::up_to(IDLE_MAX_SECONDS)?,
+        idle_defaults: WorkspaceDefaults::default(),
+        engines: None,
+        backends: vec![local::KIND.to_owned()],
+        spark_version: SPARK_VERSION.to_owned(),
+        label: krishiv_platform_tenancy::label::new_label,
+    })
+}
+
+/// The compute routes' access until ID1-6 (see the module documentation).
+#[derive(Debug, Clone)]
+pub(crate) struct RoleComputes {
+    store: Store,
+    check: RoleCheck,
+}
+
+impl RoleComputes {
+    pub(crate) fn new(store: Store) -> Self {
+        Self {
+            check: RoleCheck::new(store.clone()),
+            store,
+        }
+    }
+
+    /// Whether the role decision lets `caller` hold `verb` on a compute of `workspace_id`.
+    async fn holds(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        verb: &'static str,
+    ) -> Result<bool, ApiError> {
+        let params = [(
+            "ws".to_owned(),
+            WorkspaceId::from_uuid(workspace_id).to_string(),
+        )];
+        match self
+            .check
+            .check(caller, verb, "compute", &compute_api::GET, &params)
+            .await
+        {
+            Ok(()) => Ok(true),
+            Err(e) if matches!(e.code(), ErrorCode::PermissionDenied | ErrorCode::NotFound) => {
+                Ok(false)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// The rights the caller's workspace roles give on every compute of `workspace_id`: empty without `USE`.
+    async fn by_role(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<Vec<Privilege>, ApiError> {
+        if !self.holds(caller, workspace_id, "use").await? {
+            return Ok(Vec::new());
+        }
+        self.beyond_use(caller, workspace_id).await
+    }
+
+    /// `USE` held: it, with `RUN` and `MANAGE` when the roles give them.
+    async fn beyond_use(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<Vec<Privilege>, ApiError> {
+        let mut held = vec![Privilege::Use];
+        if self.holds(caller, workspace_id, "run").await? {
+            held.push(Privilege::Run);
+        }
+        if self.holds(caller, workspace_id, "manage").await? {
+            held.push(Privilege::Manage);
+        }
+        Ok(held)
+    }
+
+    /// Which of `compute_ids` the caller owns, in one statement (a deleted compute has no owner: it is absent).
+    async fn owned(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        compute_ids: &[Uuid],
+    ) -> Result<Vec<Uuid>, StoreError> {
+        let mut tx = self.store.workspace(caller.org_id, workspace_id).await?;
+        let owned: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = ANY($3) \
+             AND owner_principal = $4 AND deleted_at IS NULL",
+        )
+        .bind(caller.org_id)
+        .bind(workspace_id)
+        .bind(compute_ids)
+        .bind(caller.principal_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(StoreError::Database)?;
+        tx.commit().await?;
+        Ok(owned)
+    }
+}
+
+fn failure(e: &StoreError) -> ApiError {
+    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+        .with_cause(krishiv_platform_api::store_cause(e))
+}
+
+impl ComputeAccess for RoleComputes {
+    fn name_key(&self, name: &str) -> String {
+        names::name_key(name)
+    }
+
+    fn privileges<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Privilege>, ApiError>> {
+        // One compute: an owner (with `USE`) holds everything, so `RUN` and `MANAGE` are checked only for a
+        // caller who does not own it (Opus 476ad1c18, nit 2).
+        Box::pin(async move {
+            if !self.holds(caller, workspace_id, "use").await? {
+                return Ok(Vec::new());
+            }
+            let owned = self
+                .owned(caller, workspace_id, std::slice::from_ref(&compute_id))
+                .await
+                .map_err(|e| failure(&e))?;
+            if owned.contains(&compute_id) {
+                return Ok(vec![Privilege::Use, Privilege::Run, Privilege::Manage]);
+            }
+            self.beyond_use(caller, workspace_id).await
+        })
+    }
+
+    /// The roles are read once for the page (three role checks) and the owners in one statement, whatever the
+    /// number of computes (Fable b3a6c1fb3, nit 4).
+    fn privileges_of<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        compute_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<Vec<Vec<Privilege>>, ApiError>> {
+        Box::pin(async move {
+            let by_role = self.by_role(caller, workspace_id).await?;
+            if by_role.is_empty() {
+                return Ok(vec![Vec::new(); compute_ids.len()]);
+            }
+            let owned = self
+                .owned(caller, workspace_id, compute_ids)
+                .await
+                .map_err(|e| failure(&e))?;
+            Ok(compute_ids
+                .iter()
+                .map(|id| {
+                    if owned.contains(id) {
+                        vec![Privilege::Use, Privilege::Run, Privilege::Manage]
+                    } else {
+                        by_role.clone()
+                    }
+                })
+                .collect())
+        })
+    }
+
+    fn principal<'a>(
+        &'a self,
+        org_id: Uuid,
+        principal_id: Uuid,
+    ) -> BoxFuture<'a, Result<ComputePrincipal, ApiError>> {
+        Box::pin(async move {
+            let row = read_principal(&self.store, org_id, principal_id)
+                .await
+                .map_err(|e| failure(&e))?;
+            Ok(match row {
+                Some((kind, name)) if kind == "service" => ComputePrincipal {
+                    kind: "service_principal".to_owned(),
+                    id: ServicePrincipalId::from_uuid(principal_id).to_string(),
+                    name,
+                },
+                Some((_, name)) => ComputePrincipal {
+                    kind: "person".to_owned(),
+                    id: PersonId::from_uuid(principal_id).to_string(),
+                    name,
+                },
+                // A principal removed since: named by its id, as identity names a removed one.
+                None => ComputePrincipal {
+                    kind: "person".to_owned(),
+                    id: PersonId::from_uuid(principal_id).to_string(),
+                    name: PersonId::from_uuid(principal_id).to_string(),
+                },
+            })
+        })
+    }
+
+    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(async move {
+            let operations = read_operations(&self.store, caller.org_id)
+                .await
+                .map_err(|e| failure(&e))?;
+            Ok(Outside {
+                plan: false,
+                spending_cap: false,
+                quota: false,
+                org_certificate_issued: true,
+                in_operations_workspace: operations,
+            })
+        })
+    }
+}
+
+/// The principal's kind and name, on the organization's pool.
+async fn read_principal(
+    store: &Store,
+    org_id: Uuid,
+    principal_id: Uuid,
+) -> Result<Option<(String, String)>, StoreError> {
+    let mut tx = store.organization(org_id).await?;
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT kind, name FROM principals WHERE id = $1")
+            .bind(principal_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(StoreError::Database)?;
+    tx.commit().await?;
+    Ok(row)
+}
+
+/// Whether the organization is the operations organization.
+async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError> {
+    let mut tx = store.organization(org_id).await?;
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM organizations WHERE id = $1")
+        .bind(org_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(StoreError::Database)?;
+    tx.commit().await?;
+    Ok(kind.as_deref() == Some("operations"))
+}

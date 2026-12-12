@@ -1,0 +1,25 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH cut AS (\n                   SELECT ((now() AT TIME ZONE 'UTC')::date - $2::integer)::timestamp AT TIME ZONE 'UTC' AS capped,\n                          ((now() AT TIME ZONE 'UTC')::date - $3::integer)::timestamp AT TIME ZONE 'UTC' AS uncapped,\n                          (SELECT x.position FROM org_audit_exports x\n                           WHERE x.org_id = $1 AND x.target = 'iceberg') AS cursor\n               )\n               SELECT count(*) AS \"held!\" FROM org_audit_records r, cut\n               WHERE r.org_id = $1 AND r.at < cut.capped AND r.at >= cut.uncapped\n                 AND NOT coalesce(r.position <= cut.cursor, false)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "held!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "98c3fed6773f9bf699e9b09d7edcd02fd62f1d764b1b58ddfd68ce9b9d0fc94b"
+}

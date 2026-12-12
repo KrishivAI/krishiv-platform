@@ -1,0 +1,155 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0-rc.1"
+edition = "2024"
+rust-version = "1.97"
+license = "AGPL-3.0-only"
+repository = "https://github.com/KrishivAI/krishiv-platform"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unreachable_pub = "warn"
+missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+# Exceptions only via `#[expect(lint, reason = "...")]`, never a bare `allow`.
+allow_attributes = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+# Every dependency is declared here, `default-features = false`. The engine
+# comes in as one pinned git revision, added with the first crate that needs
+# it, together with the `engine-pins` check that will refuse a second one.
+[workspace.dependencies]
+# Password hashing: argon2id, OWASP minimum read 2026-11-30. Result pages of the statement path: Arrow IPC
+# from the member's Spark Connect, read into JSON rows. At the engine's Arrow major (krishiv-engine's
+# workspace).
+arrow-array = { version = "60.2.0", default-features = false }
+arrow-ipc = { version = "60.2.0", default-features = false }
+arrow-schema = { version = "60.2.0", default-features = false }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
+axum = { version = "0.8.9", default-features = false }
+base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+bollard = { version = "0.22.0", default-features = false, features = ["pipe"] }
+getrandom = { version = "0.4.3", default-features = false }
+http-body = { version = "1.0", default-features = false }
+http-body-util = { version = "0.1.5", default-features = false }
+# The outbound client: hyper's HTTP/1 client connection over tokio-rustls with aws-lc-rs (no ring) and the
+# webpki roots; all were in the lock through axum, sqlx and tonic.
+hyper = { version = "1.13", default-features = false }
+hyper-util = { version = "0.1.21", default-features = false }
+tokio-rustls = { version = "0.26.6", default-features = false }
+webpki-roots = { version = "1.0.12", default-features = false }
+bytes = { version = "1.12", default-features = false }
+# JWS verification of an ID token: RS256 and ES256, no jsonwebtoken, no ring; already in the lock via rustls.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+# `tzdb-bundle-always`: a result page shows a timestamp in its IANA zone even in an image without zoneinfo
+# (jiff reads the system's copy first and falls back to the bundled one).
+jiff = { version = "0.2.38", default-features = false, features = [
+  "std",
+  "tz-system",
+  "tzdb-bundle-always",
+  "tzdb-zoneinfo",
+] }
+krishiv-platform-access = { path = "crates/krishiv-platform-access" }
+krishiv-platform-api = { path = "crates/krishiv-platform-api" }
+krishiv-platform-http = { path = "crates/krishiv-platform-http" }
+krishiv-platform-outbound = { path = "crates/krishiv-platform-outbound" }
+krishiv-platform-ext = { path = "crates/krishiv-platform-ext" }
+krishiv-platform-ext-tests = { path = "crates/krishiv-platform-ext-tests" }
+krishiv-platform-catalog = { path = "crates/krishiv-platform-catalog" }
+krishiv-platform-compute-backend = { path = "crates/krishiv-platform-compute-backend" }
+krishiv-platform-logring = { path = "crates/krishiv-platform-logring" }
+krishiv-platform-compute-conformance = { path = "crates/krishiv-platform-compute-conformance" }
+krishiv-platform-computes = { path = "crates/krishiv-platform-computes" }
+krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client" }
+krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
+krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }
+krishiv-platform-mcp-vocabulary = { path = "crates/krishiv-platform-mcp-vocabulary" }
+krishiv-platform-records = { path = "crates/krishiv-platform-records" }
+krishiv-platform-store = { path = "crates/krishiv-platform-store" }
+krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }
+krishiv-platform-tenancy = { path = "crates/krishiv-platform-tenancy" }
+krishiv-platform-testkit = { path = "crates/krishiv-platform-testkit" }
+krishiv-platform-types = { path = "crates/krishiv-platform-types" }
+# errno names only (the router's accept loop); already in the lockfile through tokio.
+libc = { version = "0.2.191", default-features = false }
+# `cargo xtask log-calls` reads sources as tokens, with their lines.
+proc-macro2 = { version = "1.0", default-features = false, features = ["span-locations"] }
+# Property tests (money rounding).
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+# The one exact decimal for prices (numeric(20,12)); serde is ours, as strings.
+rust_decimal = { version = "1.43", default-features = false, features = ["std"] }
+sqlx = { version = "0.9.1", default-features = false, features = [
+  "postgres",
+  "runtime-tokio",
+  "tls-rustls-aws-lc-rs",
+  "migrate",
+  "macros",
+  "uuid",
+] }
+thiserror = { version = "2.0", default-features = false }
+tokio = { version = "1.53", default-features = false }
+tower = { version = "0.5.3", default-features = false }
+# The one name fold (`krishiv-platform-types::names`, NFC on both sides of the lower case).
+unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
+url = { version = "2.5.9", default-features = false, features = ["std"] }
+# The engine's pins.
+tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["registry", "std"] }
+uuid = { version = "1.28", default-features = false }
+# Passkeys (ID1-2): no ring, no OpenSSL in its tree. The challenge state is kept in Postgres between begin and
+# finish, which needs `danger-allow-state-serialisation` (the state is never sent to the client); `conditional-ui`
+# is the passkey-alone sign-in (discoverable credentials, no address typed). Pinned exactly: a move off 0.6.2
+# needs a read of both serialised forms we store (the ceremony states in `passkey_ceremonies.state` and `Passkey`
+# in `credentials.secret`, whose `cred.counter` the second step reads) and of the `residentKey` the registration
+# options ask for (identity's `credential/passkey.rs` overrides it).
+webauthn-rs = { version = "=0.6.2", default-features = false, features = [
+  "conditional-ui",
+  "danger-allow-state-serialisation",
+] }
+# The identity tests' software authenticator signs with P-256 (already in webauthn-rs's tree; dev only).
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
+# The install authority's certificates (identity::authority); already in the tree through webauthn-rs.
+x509-cert = { version = "0.3.1", default-features = false, features = ["builder", "pem", "std"] }
+# The outbound client (above, with aws-lc-rs), and in tests the install authority's chains checked by the verifier the
+# engine uses.
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+# Deflate blocks of Iceberg manifests (catalog.md section 6.4 step 5); the pure-Rust backend.
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# OpenAPI from code: derives only; `utoipa-axum` is not used.
+utoipa = { version = "6.0", default-features = false, features = ["macros"] }
+socket2 = { version = "0.6.5", default-features = false }
+serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
+# Test-only scratch directories (unique names; 0700 set by the caller), never std::env::temp_dir() names (semgrep temp-dir).
+tempfile = { version = "3.27", default-features = false }
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "process", "thread"] }
+sha2 = { version = "0.11", default-features = false }
+# Wipes key material on drop (already in the tree through p256).
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+hmac = { version = "0.13", default-features = false }
+toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }
+# The statement path's Spark Connect client (krishiv-platform-engine-client; the engine's pins): gRPC over rustls
+# with aws-lc-rs, hand-written prost messages and codec (no prost derive, no tonic-prost: both pull anyhow).
+http = { version = "1.4", default-features = false }
+prost = { version = "0.14.4", default-features = false }
+tonic = { version = "0.14.8", default-features = false }
+# Tests only: the in-process fake engine's streams and service trait.
+tokio-stream = { version = "0.1.17", default-features = false }
+tower-service = { version = "0.3.3", default-features = false }
+
+[profile.dev]
+debug = "line-tables-only"

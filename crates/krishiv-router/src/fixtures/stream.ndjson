@@ -1,0 +1,8 @@
+{"version":10,"rows":[{"name":"fs.ws1.local.krishiv.test","org_id":"org1","workspace_id":"ws1","compute_id":"cmp1","state":"running","start_refusal":null,"wake":"on_connect","targets":[{"member_id":"mem1","address":"10.0.0.7","port":15002,"weight":0,"accepts_new":true,"proxy_protocol":false}],"allowlist_ref":null,"version":10},{"name":"sc.ws1.local.krishiv.test","org_id":"org1","workspace_id":"ws1","compute_id":"cmp1","state":"running","start_refusal":null,"wake":"on_connect","targets":[{"member_id":"mem1","address":"10.0.0.7","port":15002,"weight":0,"accepts_new":true,"proxy_protocol":false}],"allowlist_ref":null,"version":10}]}
+{"op":"heartbeat","version":10}
+{"op":"put","version":11,"row":{"name":"sc.ws1.local.krishiv.test","org_id":"org1","workspace_id":"ws1","compute_id":"cmp1","state":"stopped","start_refusal":"stopped_by_user","wake":"on_connect","targets":[],"allowlist_ref":null,"version":11}}
+{"op":"put","version":12,"row":{"name":"fs.ws1.local.krishiv.test","org_id":"org1","workspace_id":"ws1","compute_id":"cmp1","state":"stopped","start_refusal":"stopped_by_user","wake":"on_connect","targets":[],"allowlist_ref":null,"version":12}}
+{"op":"heartbeat","version":12}
+{"op":"put","version":13,"row":{"name":"x.ws2.local.krishiv.test","org_id":"org1","workspace_id":"ws2","compute_id":"cmp1","state":"running","start_refusal":null,"wake":"on_connect","targets":[{"member_id":"mem1","address":"10.0.0.7","port":15002,"weight":0,"accepts_new":true,"proxy_protocol":false}],"allowlist_ref":{"id":"al1","version":1,"mode":"allowlist"},"version":13}}
+{"op":"remove","version":14,"name":"x.ws2.local.krishiv.test"}
+{"op":"heartbeat","version":14}

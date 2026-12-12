@@ -1,0 +1,657 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The organization admin's routes (section 6a's table): people with their invitations, deactivation,
+//! reassignment and reset; teams and their members; service principals and their tokens; OIDC providers; the
+//! organization's settings. Every route asks for the organization admin role, but a team's members and a service
+//! principal's tokens, which also a holder of `MANAGE` on that team or service principal may call (the
+//! `org_grants` row). Role bindings and organization grants are the access crate's.
+
+use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::{Audit, Method, RouteEntry, VersionField};
+use serde::{Deserialize, Serialize};
+
+use crate::common::{
+    CreatedToken, NewToken, ORG_ADMIN, PrincipalRef, SERVICE_PRINCIPAL_MANAGE, Setting,
+    SettingValue, TEAM_MANAGE, Token,
+};
+
+/// A person's state (`principals.state`). There is no suspended state: a suspended person is `deactivated`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PersonState {
+    /// Added, invitation not accepted yet.
+    Pending,
+    /// Signs in.
+    Active,
+    /// Signs in no more; sessions and tokens are gone.
+    Deactivated,
+}
+
+/// A person of the organization.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct Person {
+    /// Its id.
+    pub id: krishiv_platform_types::PersonId,
+    /// The name.
+    pub name: String,
+    /// The address.
+    pub email: String,
+    /// The state.
+    pub state: PersonState,
+    /// Whether the person has no credential the organization's setting accepts and needs a reset.
+    pub needs_reset: bool,
+    /// Raised by every change; the `ETag`.
+    pub version: i64,
+    /// When the person was added (RFC 3339).
+    #[schema(format = DateTime)]
+    pub created_at: String,
+    /// When the person last signed in (RFC 3339; `principals.last_sign_in_at`, set by every session opened); absent
+    /// before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, format = DateTime)]
+    pub last_sign_in_at: Option<String>,
+    /// The teams the person is a member of, by name.
+    pub teams: Vec<TeamRef>,
+    /// The workspaces the person is a member of in their own right (not through a team), by name, with the role.
+    pub workspaces: Vec<WorkspaceRole>,
+}
+
+/// A team as a person's row names it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TeamRef {
+    /// Its id.
+    pub id: krishiv_platform_types::TeamId,
+    /// Its name.
+    pub name: String,
+}
+
+/// A workspace as a person's row names it, with the person's role there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct WorkspaceRole {
+    /// Its id.
+    pub id: krishiv_platform_types::WorkspaceId,
+    /// Its name.
+    pub name: String,
+    /// The strongest role bound there (`admin`, `operator`, `viewer`), or `member` for a member with none.
+    pub role: String,
+}
+
+/// `POST /api/v1/org/people`: adds a `pending` person and makes an invitation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewPerson {
+    /// The name.
+    pub name: String,
+    /// The address.
+    pub email: String,
+}
+
+/// A one-use code shown once to the admin: an invitation or a reset.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct OneUseCode {
+    /// The code, shown once.
+    pub code: krishiv_platform_types::Secret,
+    /// The page that takes it.
+    pub url: krishiv_platform_types::Secret,
+    /// When it ends (RFC 3339), 7 days on.
+    #[schema(format = DateTime)]
+    pub expires_at: String,
+}
+
+/// The answer of an add: the person and the invitation's code.
+#[derive(Debug, Clone, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct AddedPerson {
+    /// The `pending` person.
+    pub person: Person,
+    /// The invitation.
+    pub invitation: OneUseCode,
+}
+
+/// `PATCH /api/v1/org/people/{person}` (a JSON merge patch).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PersonPatch {
+    /// The new name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub name: Option<String>,
+}
+
+/// `POST /api/v1/org/people/{person}:deactivate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Deactivate {
+    /// The person or unmanaged service principal that becomes owner of everything the person owns; without it the
+    /// objects keep their owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reassign_to: Option<String>,
+}
+
+/// One object a person owns.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct OwnedObject {
+    /// The workspace it is in.
+    pub workspace: krishiv_platform_types::WorkspaceId,
+    /// Its kind (`job`, `compute`).
+    pub kind: String,
+    /// Its id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+}
+
+/// A team.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct Team {
+    /// Its id.
+    pub id: krishiv_platform_types::TeamId,
+    /// Its name, unique in the organization by its folded form.
+    pub name: String,
+    /// How many people and service principals are its members (the rows of `GET …/teams/{team}/members`).
+    pub member_count: i64,
+    /// The workspaces the team is a direct member of, by name, each with the strongest role bound to the team
+    /// there (`member` for none). A team never owns an object (an owner is a person or a service principal), so
+    /// it has no `owned` list and its delete asks for no new owner.
+    pub workspaces: Vec<WorkspaceRole>,
+    /// Raised by every change; the `ETag`.
+    pub version: i64,
+    /// When it was made (RFC 3339).
+    #[schema(format = DateTime)]
+    pub created_at: String,
+}
+
+/// The body that makes or renames a team, a service principal or an organization (a merge patch for a rename).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Named {
+    /// The name.
+    pub name: String,
+}
+
+/// A member of a team or of a workspace.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct Member {
+    /// The principal's id.
+    pub id: String,
+    /// The principal.
+    pub principal: PrincipalRef,
+    /// Its name.
+    pub name: String,
+    /// A person's address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub email: Option<String>,
+    /// When it was added (RFC 3339).
+    #[schema(format = DateTime)]
+    pub added_at: String,
+}
+
+/// The body that adds a member.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewMember {
+    /// The principal's id: a person or a service principal for a team; also a team for a workspace.
+    pub principal: String,
+}
+
+/// A service principal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ServicePrincipal {
+    /// Its id.
+    pub id: krishiv_platform_types::ServicePrincipalId,
+    /// Its name.
+    pub name: String,
+    /// Whether it is deactivated (`:deactivate`): its tokens were deleted and it is denied everything until
+    /// `:reactivate`.
+    pub deactivated: bool,
+    /// Raised by every change; the `ETag`.
+    pub version: i64,
+    /// When it was made (RFC 3339).
+    #[schema(format = DateTime)]
+    pub created_at: String,
+}
+
+/// An organization's OIDC provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct OidcProvider {
+    /// Its id.
+    pub id: krishiv_platform_types::OidcProviderId,
+    /// The name the sign-in page shows.
+    pub name: String,
+    /// The issuer.
+    pub issuer: String,
+    /// The client id.
+    pub client_id: String,
+    /// The client secret's reference, never the secret: `env:NAME` (the variable
+    /// `KRISHIV_PLATFORM_OIDC_SECRET_<organization id, 32 hex>_<NAME>`) or `file:NAME` (the file `<NAME>` in
+    /// the organization's directory under the install's secrets directory); `NAME` is 1 to 64 ASCII letters,
+    /// digits or `_`.
+    pub client_secret_ref: String,
+    /// Marked by an organization admin: the provider owns its address domains, so a token without
+    /// `email_verified` still binds a pending person (Entra and Okta tenants). Never for a
+    /// provider with open registration.
+    pub owns_email_domains: bool,
+    /// Whether the sign-in page offers it.
+    pub enabled: bool,
+    /// Raised by every change; the `ETag`.
+    pub version: i64,
+}
+
+/// The body that adds an OIDC provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewOidcProvider {
+    /// The name the sign-in page shows.
+    pub name: String,
+    /// The issuer.
+    pub issuer: String,
+    /// The client id.
+    pub client_id: String,
+    /// The client secret's reference: `env:NAME` (the variable `KRISHIV_PLATFORM_OIDC_SECRET_<organization id,
+    /// 32 hex>_<NAME>`) or `file:NAME` (the file `<NAME>` in the organization's directory under the install's
+    /// secrets directory); `NAME` is 1 to 64 ASCII letters, digits or `_`.
+    pub client_secret_ref: String,
+    /// The provider owns its address domains; `false` when absent.
+    #[serde(default)]
+    pub owns_email_domains: bool,
+}
+
+/// `PATCH /api/v1/org/oidc-providers/{provider}` (a JSON merge patch). Disabling the only provider of an
+/// organization admin under `oidc_only` is `409 admins_would_lose_access`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OidcProviderPatch {
+    /// The new name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub name: Option<String>,
+    /// The new client secret's reference, in one of the forms `NewOidcProvider` takes: `env:NAME` or `file:NAME`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub client_secret_ref: Option<String>,
+    /// Whether the provider owns its address domains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub owns_email_domains: Option<bool>,
+    /// On or off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub enabled: Option<bool>,
+}
+
+/// One check of a provider's test.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ProviderCheck {
+    /// What was checked (`discovery`, `key_set`).
+    pub check: String,
+    /// `ok`, or a reason word.
+    pub outcome: String,
+}
+
+impl ProviderCheck {
+    /// The check `check` with `outcome`.
+    #[must_use]
+    pub fn new(check: &str, outcome: &str) -> Self {
+        Self {
+            check: check.to_owned(),
+            outcome: outcome.to_owned(),
+        }
+    }
+}
+
+/// `POST /api/v1/org/oidc-providers/{provider}:test`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ProviderTest {
+    /// The checks, in the order run.
+    pub checks: Vec<ProviderCheck>,
+}
+
+const VERSIONED: VersionField = VersionField::Version;
+const BY_NAME: &[&str] = &["name", "id"];
+const BY_AGE: &[&str] = &["created_at", "id"];
+
+macro_rules! entry {
+    (holder $cred:ident, $(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr
+     $(, lists $order:expr)?) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, $cred, $audit)
+            .phase(1)
+            $(.lists($order))?
+            .doc($doc);
+    };
+    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry =
+            RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit).phase(1).doc($doc);
+    };
+    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, versioned) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
+            .phase(1)
+            .versioned(VERSIONED)
+            .doc($doc);
+    };
+    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, lists $order:expr) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
+            .phase(1)
+            .lists($order)
+            .doc($doc);
+    };
+}
+
+const fn doc(
+    operation_id: &'static str,
+    summary: &'static str,
+    request: Option<krishiv_platform_api::openapi::SchemaFn>,
+    answers: &'static [Answer],
+) -> Doc {
+    Doc {
+        operation_id,
+        summary,
+        request,
+        answers,
+    }
+}
+
+const DELETED: &[Answer] = &[Answer::empty(204, "Deleted.")];
+const DONE: &[Answer] = &[Answer::empty(204, "Done.")];
+
+entry!(
+    /// `GET /api/v1/org/people`.
+    PEOPLE, Get, "/api/v1/org/people", Audit::ReadNotRecorded,
+    doc("list_people", "The organization's people, by name.", None,
+        &[Answer::json(200, "One page.", page_of::<Person>)]),
+    lists BY_NAME
+);
+entry!(
+    /// `POST /api/v1/org/people`.
+    PERSON_ADD, Post, "/api/v1/org/people", Audit::Action("person.add"),
+    doc("add_person", "Adds a `pending` person and makes their invitation, shown once.",
+        Some(schema::<NewPerson>), &[Answer::json(201, "The person and the invitation.", schema::<AddedPerson>)])
+);
+entry!(
+    /// `GET /api/v1/org/people/{person}`.
+    PERSON, Get, "/api/v1/org/people/{person}", Audit::ReadNotRecorded,
+    doc("get_person", "One person.", None, &[Answer::json(200, "The person.", schema::<Person>)]),
+    versioned
+);
+entry!(
+    /// `PATCH /api/v1/org/people/{person}`.
+    PERSON_UPDATE, Patch, "/api/v1/org/people/{person}", Audit::Action("person.update"),
+    doc("update_person", "Renames a person.", Some(schema::<PersonPatch>),
+        &[Answer::json(200, "The person.", schema::<Person>)]),
+    versioned
+);
+entry!(
+    /// `POST /api/v1/org/people/{person}:deactivate`.
+    PERSON_DEACTIVATE, Post, "/api/v1/org/people/{person}:deactivate", Audit::Action("person.deactivate"),
+    doc("deactivate_person",
+        "Deactivates a person: sessions, tokens and MCP token ids go; optionally moves what they own. The caller \
+         themself is `400 deactivate_self`, the last organization admin `409 last_admin`.",
+        Some(schema::<Deactivate>), &[Answer::json(200, "The person.", schema::<Person>)])
+);
+entry!(
+    /// `POST /api/v1/org/people/{person}:reactivate`.
+    PERSON_REACTIVATE, Post, "/api/v1/org/people/{person}:reactivate", Audit::Action("person.reactivate"),
+    doc("reactivate_person", "Makes a deactivated person active again.", None,
+        &[Answer::json(200, "The person.", schema::<Person>)])
+);
+entry!(
+    /// `POST /api/v1/org/people/{person}:reset-credentials`.
+    PERSON_RESET, Post, "/api/v1/org/people/{person}:reset-credentials", Audit::Action("person.reset_credentials"),
+    doc("reset_person_credentials",
+        "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once.",
+        None, &[Answer::json(200, "The reset code.", schema::<OneUseCode>)])
+);
+entry!(
+    /// `POST /api/v1/org/people/{person}:reinvite`.
+    PERSON_REINVITE, Post, "/api/v1/org/people/{person}:reinvite", Audit::Action("person.reinvite"),
+    doc("reinvite_person",
+        "Makes a new invitation for a `pending` person and voids the earlier one; another state is \
+         `409 person_not_pending`.",
+        None, &[Answer::json(200, "The invitation.", schema::<OneUseCode>)])
+);
+entry!(
+    /// `GET /api/v1/org/people/{person}/owned`.
+    PERSON_OWNED, Get, "/api/v1/org/people/{person}/owned", Audit::ReadNotRecorded,
+    doc("list_person_owned", "What a person owns, for the reassignment of `:deactivate`.", None,
+        &[Answer::json(200, "One page.", page_of::<OwnedObject>)]),
+    lists &["workspace", "kind", "id"]
+);
+entry!(
+    /// `POST /api/v1/org/people/{person}/sessions:revoke-all`.
+    PERSON_REVOKE_ALL, Post, "/api/v1/org/people/{person}/sessions:revoke-all", Audit::Action("session.revoke_all"),
+    doc("revoke_person_sessions", "Ends another person's sessions and CLI tokens.", None, DONE)
+);
+
+entry!(
+    /// `GET /api/v1/org/teams`.
+    TEAMS, Get, "/api/v1/org/teams", Audit::ReadNotRecorded,
+    doc("list_teams", "The organization's teams, by name.", None,
+        &[Answer::json(200, "One page.", page_of::<Team>)]),
+    lists BY_NAME
+);
+entry!(
+    /// `POST /api/v1/org/teams`.
+    TEAM_CREATE, Post, "/api/v1/org/teams", Audit::Action("team.create"),
+    doc("create_team", "Makes a team.", Some(schema::<Named>), &[Answer::json(201, "The team.", schema::<Team>)])
+);
+entry!(
+    /// `GET /api/v1/org/teams/{team}`.
+    TEAM, Get, "/api/v1/org/teams/{team}", Audit::ReadNotRecorded,
+    doc("get_team", "One team.", None, &[Answer::json(200, "The team.", schema::<Team>)]),
+    versioned
+);
+entry!(
+    /// `PATCH /api/v1/org/teams/{team}`.
+    TEAM_UPDATE, Patch, "/api/v1/org/teams/{team}", Audit::Action("team.update"),
+    doc("update_team", "Renames a team.", Some(schema::<Named>), &[Answer::json(200, "The team.", schema::<Team>)]),
+    versioned
+);
+entry!(
+    /// `DELETE /api/v1/org/teams/{team}`.
+    TEAM_DELETE, Delete, "/api/v1/org/teams/{team}", Audit::Action("team.delete"),
+    doc("delete_team", "Deletes a team; its grants and bindings go with it.", None, DELETED),
+    versioned
+);
+entry!(
+    holder TEAM_MANAGE,
+    /// `GET /api/v1/org/teams/{team}/members`.
+    TEAM_MEMBERS, Get, "/api/v1/org/teams/{team}/members", Audit::ReadNotRecorded,
+    doc("list_team_members", "A team's members, by name.", None,
+        &[Answer::json(200, "One page.", page_of::<Member>)]),
+    lists BY_NAME
+);
+entry!(
+    holder TEAM_MANAGE,
+    /// `POST /api/v1/org/teams/{team}/members`.
+    TEAM_MEMBER_ADD, Post, "/api/v1/org/teams/{team}/members", Audit::Action("team.member_add"),
+    doc("add_team_member", "Adds a person or a service principal to a team.", Some(schema::<NewMember>),
+        &[Answer::json(201, "The member.", schema::<Member>)])
+);
+entry!(
+    holder TEAM_MANAGE,
+    /// `DELETE /api/v1/org/teams/{team}/members/{principal}`.
+    TEAM_MEMBER_REMOVE, Delete, "/api/v1/org/teams/{team}/members/{principal}", Audit::Action("team.member_remove"),
+    doc("remove_team_member", "Takes a principal out of a team.", None, DELETED)
+);
+
+entry!(
+    /// `GET /api/v1/org/service-principals`.
+    SERVICE_PRINCIPALS, Get, "/api/v1/org/service-principals", Audit::ReadNotRecorded,
+    doc("list_service_principals", "The organization's service principals, by name.", None,
+        &[Answer::json(200, "One page.", page_of::<ServicePrincipal>)]),
+    lists BY_NAME
+);
+entry!(
+    /// `POST /api/v1/org/service-principals`.
+    SERVICE_PRINCIPAL_CREATE, Post, "/api/v1/org/service-principals", Audit::Action("service_principal.create"),
+    doc("create_service_principal", "Makes a service principal.", Some(schema::<Named>),
+        &[Answer::json(201, "The service principal.", schema::<ServicePrincipal>)])
+);
+entry!(
+    /// `GET /api/v1/org/service-principals/{service_principal}`.
+    SERVICE_PRINCIPAL, Get, "/api/v1/org/service-principals/{service_principal}", Audit::ReadNotRecorded,
+    doc("get_service_principal", "One service principal.", None,
+        &[Answer::json(200, "The service principal.", schema::<ServicePrincipal>)]),
+    versioned
+);
+entry!(
+    /// `PATCH /api/v1/org/service-principals/{service_principal}`.
+    SERVICE_PRINCIPAL_UPDATE, Patch, "/api/v1/org/service-principals/{service_principal}",
+    Audit::Action("service_principal.update"),
+    doc("update_service_principal", "Renames a service principal.", Some(schema::<Named>),
+        &[Answer::json(200, "The service principal.", schema::<ServicePrincipal>)]),
+    versioned
+);
+entry!(
+    /// `POST /api/v1/org/service-principals/{service_principal}:deactivate` (ux-1's finding SP2).
+    SERVICE_PRINCIPAL_DEACTIVATE, Post, "/api/v1/org/service-principals/{service_principal}:deactivate",
+    Audit::Action("service_principal.deactivate"),
+    doc("deactivate_service_principal",
+        "Deactivates a service principal: its tokens and MCP token ids are deleted, and the decision denies it \
+         whatever it holds; an already deactivated one is answered as it is, with no record.",
+        None, &[Answer::json(200, "The service principal.", schema::<ServicePrincipal>)])
+);
+entry!(
+    /// `POST /api/v1/org/service-principals/{service_principal}:reactivate` (ux-1's finding SP2).
+    SERVICE_PRINCIPAL_REACTIVATE, Post, "/api/v1/org/service-principals/{service_principal}:reactivate",
+    Audit::Action("service_principal.reactivate"),
+    doc("reactivate_service_principal",
+        "Makes a deactivated service principal active again; its old tokens stay deleted, so it needs a new \
+         one. An active one is answered as it is, with no record.",
+        None, &[Answer::json(200, "The service principal.", schema::<ServicePrincipal>)])
+);
+entry!(
+    /// `DELETE /api/v1/org/service-principals/{service_principal}`.
+    SERVICE_PRINCIPAL_DELETE, Delete, "/api/v1/org/service-principals/{service_principal}",
+    Audit::Action("service_principal.delete"),
+    doc("delete_service_principal", "Deletes a service principal with its tokens, grants and bindings.", None,
+        DELETED),
+    versioned
+);
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `GET /api/v1/org/service-principals/{service_principal}/tokens`.
+    SERVICE_TOKENS, Get, "/api/v1/org/service-principals/{service_principal}/tokens", Audit::ReadNotRecorded,
+    doc("list_service_tokens", "A service principal's tokens, oldest first.", None,
+        &[Answer::json(200, "One page.", page_of::<Token>)]),
+    lists BY_AGE
+);
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `POST /api/v1/org/service-principals/{service_principal}/tokens`.
+    SERVICE_TOKEN_CREATE, Post, "/api/v1/org/service-principals/{service_principal}/tokens",
+    Audit::Action("token.create"),
+    doc("create_service_token", "Makes a service token; its secret is in this answer only.",
+        Some(schema::<NewToken>), &[Answer::json(201, "The token.", schema::<CreatedToken>)])
+);
+entry!(
+    holder SERVICE_PRINCIPAL_MANAGE,
+    /// `DELETE /api/v1/org/service-principals/{service_principal}/tokens/{token}`.
+    SERVICE_TOKEN_DELETE, Delete, "/api/v1/org/service-principals/{service_principal}/tokens/{token}",
+    Audit::Action("token.delete"),
+    doc("delete_service_token", "Ends a service token.", None, DELETED)
+);
+
+entry!(
+    /// `GET /api/v1/org/oidc-providers`.
+    OIDC_PROVIDERS, Get, "/api/v1/org/oidc-providers", Audit::ReadNotRecorded,
+    doc("list_oidc_providers", "The organization's OIDC providers, by name.", None,
+        &[Answer::json(200, "One page.", page_of::<OidcProvider>)]),
+    lists BY_NAME
+);
+entry!(
+    /// `POST /api/v1/org/oidc-providers`.
+    OIDC_PROVIDER_CREATE, Post, "/api/v1/org/oidc-providers", Audit::Action("oidc_provider.create"),
+    doc("create_oidc_provider", "Adds an OIDC provider.", Some(schema::<NewOidcProvider>),
+        &[Answer::json(201, "The provider.", schema::<OidcProvider>)])
+);
+entry!(
+    /// `GET /api/v1/org/oidc-providers/{provider}`.
+    OIDC_PROVIDER, Get, "/api/v1/org/oidc-providers/{provider}", Audit::ReadNotRecorded,
+    doc("get_oidc_provider", "One OIDC provider.", None,
+        &[Answer::json(200, "The provider.", schema::<OidcProvider>)]),
+    versioned
+);
+entry!(
+    /// `PATCH /api/v1/org/oidc-providers/{provider}`.
+    OIDC_PROVIDER_UPDATE, Patch, "/api/v1/org/oidc-providers/{provider}", Audit::Action("oidc_provider.update"),
+    doc("update_oidc_provider", "Changes an OIDC provider.", Some(schema::<OidcProviderPatch>),
+        &[Answer::json(200, "The provider.", schema::<OidcProvider>)]),
+    versioned
+);
+entry!(
+    /// `DELETE /api/v1/org/oidc-providers/{provider}`.
+    OIDC_PROVIDER_DELETE, Delete, "/api/v1/org/oidc-providers/{provider}", Audit::Action("oidc_provider.delete"),
+    doc("delete_oidc_provider",
+        "Deletes an OIDC provider; its subjects stay bound. `409 admins_would_lose_access` under `oidc_only`.",
+        None, DELETED),
+    versioned
+);
+entry!(
+    /// `POST /api/v1/org/oidc-providers/{provider}:test`.
+    OIDC_PROVIDER_TEST, Post, "/api/v1/org/oidc-providers/{provider}:test", Audit::Action("oidc_provider.test"),
+    doc("test_oidc_provider", "Runs the provider's discovery and key-set fetch; changes nothing.", None,
+        &[Answer::json(200, "Each check's outcome.", schema::<ProviderTest>)])
+);
+
+entry!(
+    /// `GET /api/v1/org/settings/{key}`.
+    SETTING, Get, "/api/v1/org/settings/{key}", Audit::ReadNotRecorded,
+    doc("get_org_setting", "One organization setting; a key not on the list is `404`.", None,
+        &[Answer::json(200, "The setting.", schema::<Setting>)]),
+    versioned
+);
+entry!(
+    /// `PUT /api/v1/org/settings/{key}`.
+    SETTING_PUT, Put, "/api/v1/org/settings/{key}", Audit::Action("org_setting.set"),
+    doc("set_org_setting",
+        "Sets one organization setting; a `sign_in.methods` that leaves an admin no way in is `409`.",
+        Some(schema::<SettingValue>), &[Answer::json(200, "The setting.", schema::<Setting>)]),
+    versioned
+);
+
+/// The organization admin's entries.
+pub(crate) fn entries() -> [&'static RouteEntry; 36] {
+    [
+        &PEOPLE,
+        &PERSON_ADD,
+        &PERSON,
+        &PERSON_UPDATE,
+        &PERSON_DEACTIVATE,
+        &PERSON_REACTIVATE,
+        &PERSON_RESET,
+        &PERSON_REINVITE,
+        &PERSON_OWNED,
+        &PERSON_REVOKE_ALL,
+        &TEAMS,
+        &TEAM_CREATE,
+        &TEAM,
+        &TEAM_UPDATE,
+        &TEAM_DELETE,
+        &TEAM_MEMBERS,
+        &TEAM_MEMBER_ADD,
+        &TEAM_MEMBER_REMOVE,
+        &SERVICE_PRINCIPALS,
+        &SERVICE_PRINCIPAL_CREATE,
+        &SERVICE_PRINCIPAL,
+        &SERVICE_PRINCIPAL_UPDATE,
+        &SERVICE_PRINCIPAL_DEACTIVATE,
+        &SERVICE_PRINCIPAL_REACTIVATE,
+        &SERVICE_PRINCIPAL_DELETE,
+        &SERVICE_TOKENS,
+        &SERVICE_TOKEN_CREATE,
+        &SERVICE_TOKEN_DELETE,
+        &OIDC_PROVIDERS,
+        &OIDC_PROVIDER_CREATE,
+        &OIDC_PROVIDER,
+        &OIDC_PROVIDER_UPDATE,
+        &OIDC_PROVIDER_DELETE,
+        &OIDC_PROVIDER_TEST,
+        &SETTING,
+        &SETTING_PUT,
+    ]
+}

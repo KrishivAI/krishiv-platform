@@ -1,0 +1,47 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH holders AS (\n               SELECT o.id AS org_id, '00000000-0000-0000-0000-000000000000'::uuid AS workspace_id\n               FROM organizations o\n               UNION ALL\n               SELECT w.org_id, w.id FROM workspaces w\n           ), next AS (\n               SELECT h.org_id, h.workspace_id FROM holders h\n               WHERE (h.org_id, h.workspace_id) > ($1::uuid, $2::uuid)\n                  OR ($3 AND (h.org_id, h.workspace_id) = ($1::uuid, $2::uuid))\n               ORDER BY h.org_id, h.workspace_id\n               LIMIT 1\n           )\n           SELECT n.org_id AS \"org_id!\", n.workspace_id AS \"workspace_id!\", c.class AS \"class!\",\n                  CASE WHEN x.held OR d.plan IS NULL THEN NULL\n                       WHEN x.setting IS NULL THEN d.days\n                       WHEN d.days IS NULL OR o.plan = 'open' THEN x.setting\n                       ELSE least(x.setting, d.days) END AS days\n           FROM next n\n           JOIN organizations o ON o.id = n.org_id\n           CROSS JOIN (VALUES ('audit'), ('history'), ('usage'), ('samples')) c (class)\n           LEFT JOIN records_retention_defaults d ON d.plan = o.plan AND d.class = c.class\n           LEFT JOIN org_retention_settings os ON os.org_id = n.org_id AND os.class = c.class\n           LEFT JOIN retention_settings ws\n               ON ws.org_id = n.org_id AND ws.workspace_id = n.workspace_id AND ws.class = c.class\n           CROSS JOIN LATERAL (\n               SELECT CASE WHEN coalesce(ws.days, os.days) IS NULL THEN NULL\n                           ELSE least(coalesce(ws.days, os.days), $4) END AS setting,\n                      EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = n.org_id AND h.lifted_at IS NULL) AS held\n           ) x",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "workspace_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "class!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "days",
+        "type_info": "Int4",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      null
+    ]
+  },
+  "hash": "09e0b7576bc9c1f2c784272080d45a1da9fcb34cb73535f4afcce705f5ed3520"
+}

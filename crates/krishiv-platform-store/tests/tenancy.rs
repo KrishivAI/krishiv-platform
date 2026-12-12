@@ -1,0 +1,1725 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The wall on a real Postgres (`tenancy.md` section 9 rows 2 and 3): a transaction with no setting sees and
+//! writes nothing; organization A neither reads nor changes B's rows, for every tenant table read from `pg_class`;
+//! the application role cannot get around the policies. Also the first migration's functions and the migrator's
+//! refusals.
+
+use std::collections::BTreeSet;
+use std::error::Error;
+
+use sqlx::{AssertSqlSafe, Connection, Executor, PgConnection, Row};
+use uuid::Uuid;
+
+use krishiv_platform_store::migrate::{self, Release};
+use krishiv_platform_store::outbox;
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_testkit::catalog::{POSITIONED, RELAY_COLUMNS};
+use krishiv_platform_testkit::{TEST_RELEASE, TestDb, catalog};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// The SQLSTATE a statement failed with, or `None` when it passed or failed outside the database.
+fn sqlstate<T>(result: Result<T, sqlx::Error>) -> Option<String> {
+    match result {
+        Err(sqlx::Error::Database(e)) => e.code().map(|c| c.into_owned()),
+        _ => None,
+    }
+}
+
+/// The acquire timeout of a test's own store whose connections are refused: the refusal comes at once, so a short
+/// wait keeps the test fast (sqlx's default is 30 s).
+const SHORT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Insufficient privilege, and a row refused by a policy's check: the wall's own answer.
+const DENIED: Option<&str> = Some("42501");
+
+/// A statement over names read from the catalogs, each quoted as an identifier.
+fn over(template: &str, table: &str, column: &str) -> AssertSqlSafe<String> {
+    let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
+    AssertSqlSafe(
+        template
+            .replace("{table}", &quote(table))
+            .replace("{col}", &quote(column)),
+    )
+}
+
+/// An `UPDATE` of one table with an assignment from [`TENANT_TABLES`] (test text, not input).
+fn update(table: &str, set: &str) -> AssertSqlSafe<String> {
+    AssertSqlSafe(format!("UPDATE \"{table}\" SET {set}"))
+}
+
+/// A positioned table's content columns: every column but the relay's, the only ones the application role may
+/// insert (`position_apply`).
+async fn content_columns(
+    conn: &mut PgConnection,
+    table: &str,
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let cols = sqlx::query_scalar(
+        "SELECT attname::text FROM pg_attribute \
+         WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped AND attname <> ALL($2) \
+         ORDER BY attnum",
+    )
+    .bind(table)
+    .bind(RELAY_COLUMNS.to_vec())
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(cols)
+}
+
+/// An `INSERT` of `cols` only, from a row as JSON (`$1`) with a new `id`, `subject_id` and `query_id` (`$2`, so no key refuses
+/// it; a key the table lacks is ignored) and the
+/// tenancy column `org_col` set to `$3` when it is not null (test text, not input).
+fn insert_content(table: &str, cols: &[String], org_col: &str) -> AssertSqlSafe<String> {
+    let list = cols
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    AssertSqlSafe(format!(
+        "INSERT INTO \"{table}\" ({list}) SELECT {list} FROM json_populate_record(NULL::\"{table}\", \
+         ($1::jsonb || jsonb_build_object('id', $2::uuid, 'subject_id', $2::uuid, 'query_id', $2::text, '{org_col}', \
+         coalesce($3::uuid, ($1::jsonb ->> '{org_col}')::uuid)))::json)"
+    ))
+}
+
+/// Two organizations with one workspace each, made through the store's own entry points.
+struct Fixture {
+    db: TestDb,
+    a: (Uuid, Uuid),
+    b: (Uuid, Uuid),
+    workspace_tables: BTreeSet<String>,
+}
+
+async fn fixture() -> Result<Fixture, Box<dyn Error>> {
+    let db = TestDb::new().await?;
+    let a = (Uuid::new_v4(), Uuid::new_v4());
+    let b = (Uuid::new_v4(), Uuid::new_v4());
+    // Each organization's row is written inside its own settings: the cross-organization role writes nothing with
+    // no holder set, and its `INSERT` on `organizations` is phase 4's.
+    for (org, label) in [(a.0, "a"), (b.0, "b")] {
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, $2, $2)")
+            .bind(org)
+            .bind(label)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+    }
+    for ((org, ws), label) in [(a, "ws-a"), (b, "ws-b")] {
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+            .bind(label)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, $3, $3, $3, 'local')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(label)
+        .execute(&mut *tx)
+        .await?;
+        // The API's tables (API0-2): an idempotency key and an organization operation, then a workspace one.
+        let principal = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO idempotency_keys \
+             (org_id, principal_id, key, request_hash, state, reservation_id, lease_until) \
+             VALUES ($1, $2, 'k', sha256('x'), 'reserved', $3, now())",
+        )
+        .bind(org)
+        .bind(principal)
+        .bind(Uuid::new_v4())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO org_operations (org_id, id, kind, target_type, target_id, created_by) \
+             VALUES ($1, $2, 'test', 'workspace', $3, $4)",
+        )
+        .bind(org)
+        .bind(Uuid::new_v4())
+        .bind(ws)
+        .bind(principal)
+        .execute(&mut *tx)
+        .await?;
+        // An organization table of API1-2: one event of the organization, so the loop sees own rows.
+        outbox::append(
+            &mut tx,
+            &outbox::NewEvent {
+                id: Uuid::new_v4(),
+                kind: "workspace.created".into(),
+                workspace_id: None,
+                subject_type: "workspace".into(),
+                subject_id: ws,
+                seq: 1,
+                actor: "{}".into(),
+                data: "{}".into(),
+                schema: 1,
+            },
+        )
+        .await?;
+        sqlx::query(
+            "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position) \
+             VALUES ($1, 'cmp-1', 'mem-1', 'events', '{\"generation\": 1, \"line\": 7}')",
+        )
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+        for statement in [
+            "INSERT INTO org_audit_records (org_id, at, id, source, action, outcome) \
+             VALUES ($1, now(), gen_random_uuid(), 'platform', 'workspace.create', 'allowed')",
+            "INSERT INTO org_audit_denial_counts (org_id, key_hash, minute, key_level, principal_id) \
+             VALUES ($1, sha256('p'::bytea), date_trunc('minute', now()), 'principal', 'p-1')",
+            "INSERT INTO org_retention_settings (org_id, class, days, set_by) VALUES ($1, 'audit', 90, 'p-1')",
+            "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', 'p-1')",
+            "INSERT INTO org_audit_exports (org_id, target, position) VALUES ($1, 'iceberg', 1)",
+        ] {
+            sqlx::query(statement).bind(org).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        let mut tx = db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "INSERT INTO operations (org_id, workspace_id, id, kind, target_type, target_id, created_by) \
+             VALUES ($1, $2, $3, 'test', 'workspace', $2, $4)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(Uuid::new_v4())
+        .bind(principal)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+             member_id, state, seq, ended_by) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-1', now(), 'mem-1', \
+             'finished', 3, 'engine')",
+        )
+        .bind(org)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, \
+             state, seq) VALUES ($1, $2, 'cmp-1', 'ses-1', 'q-2', 'mem-1', 'running', 2)",
+        )
+        .bind(org)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+        for statement in [
+            "INSERT INTO audit_records (org_id, workspace_id, at, id, source, action, outcome) \
+             VALUES ($1, $2, now(), gen_random_uuid(), 'platform', 'job.create', 'allowed')",
+            "INSERT INTO audit_denial_counts (org_id, workspace_id, key_hash, minute, key_level, name) \
+             VALUES ($1, $2, sha256('n'::bytea), date_trunc('minute', now()), 'workspace_name', 'ws')",
+            "INSERT INTO retention_settings (org_id, workspace_id, class, days, set_by) \
+             VALUES ($1, $2, 'history', 30, 'p-1')",
+            "INSERT INTO system_exports (org_id, workspace_id, table_name, position) \
+             VALUES ($1, $2, 'query_history', 1)",
+        ] {
+            sqlx::query(statement)
+                .bind(org)
+                .bind(ws)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        // Identity and access (SH1-1): a person and a team with a row in every organization table, then the
+        // person's rows in every workspace table. The catalog (CT-T1): a held old name of the workspace, then in the
+        // workspace a catalog, a schema and one object of each phase-1 kind with its kind row, the volume's with a
+        // file, a handle and a version (CT-T5); and the computes (CM-T1): in the workspace a compute with a member,
+        // an interval and an event.
+        let ids = |template: &str| {
+            AssertSqlSafe(
+                template
+                    .replace("{org}", &format!("'{org}'"))
+                    .replace("{ws}", &format!("'{ws}'"))
+                    .replace("{p}", &format!("'{principal}'"))
+                    .replace("{t}", &format!("'{}'", Uuid::new_v4())),
+            )
+        };
+        let mut tx = db.store.organization(org).await?;
+        (&mut *tx).execute(ids(IDENTITY_ORG_ROWS)).await?;
+        (&mut *tx).execute(ids(CATALOG_ORG_ROWS)).await?;
+        tx.commit().await?;
+        let mut tx = db.store.workspace(org, ws).await?;
+        (&mut *tx).execute(ids(IDENTITY_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
+        tx.commit().await?;
+    }
+    let workspace_tables = workspace_tables(&db).await?;
+    Ok(Fixture {
+        db,
+        a,
+        b,
+        workspace_tables,
+    })
+}
+
+/// One row of every organization table of identity and access (SH1-1): `{p}` a person, `{t}` a team.
+const IDENTITY_ORG_ROWS: &str = "\
+    INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+    VALUES ({org}, {p}, 'person', 'P', 'p', 'P@example.com', 'p@example.com'), \
+           ({org}, {t}, 'team', 'T', 't', NULL, NULL); \
+    INSERT INTO team_members (org_id, team_id, principal_id) VALUES ({org}, {t}, {p}); \
+    INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+    VALUES ({org}, gen_random_uuid(), {p}, 'password', '\\x00'); \
+    INSERT INTO oidc_providers (org_id, id, name, issuer, client_id, client_secret_ref) \
+    VALUES ({org}, gen_random_uuid(), 'idp', 'https://idp.example', 'c', 'secret/c'); \
+    INSERT INTO oidc_subjects (org_id, issuer, subject, principal_id) \
+    VALUES ({org}, 'https://idp.example', 's', {p}); \
+    INSERT INTO sessions (org_id, id, hash, principal_id, expires_at) \
+    VALUES ({org}, gen_random_uuid(), sha256('s'), {p}, now() + interval '1 hour'); \
+    INSERT INTO sign_in_steps (org_id, hash, principal_id, expires_at) \
+    VALUES ({org}, sha256('k'), {p}, now() + interval '5 minutes'); \
+    INSERT INTO passkey_ceremonies (org_id, id, kind, principal_id, state, expires_at) \
+    VALUES ({org}, gen_random_uuid(), 'register', {p}, '{}', now() + interval '5 minutes'); \
+    INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at) \
+    VALUES ({org}, gen_random_uuid(), sha256('t'), 'kp_', 'personal', {p}, 'n', now() + interval '1 day'); \
+    INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) \
+    VALUES ({org}, gen_random_uuid(), sha256('d'), sha256('u'), 'krishiv', now() + interval '10 minutes'); \
+    INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+    VALUES ({org}, gen_random_uuid(), 'team', 'x', 'MANAGE', '', {p}, {p}); \
+    INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ({org}, {p}, 'org_admin', {p}); \
+    INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
+    VALUES ({org}, sha256('i'), 'invite', {p}, {p}, now() + interval '7 days'); \
+    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step')";
+
+/// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
+const IDENTITY_WORKSPACE_ROWS: &str = "\
+    INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ({org}, {ws}, {p}, {p}); \
+    INSERT INTO member_preferences (org_id, workspace_id, principal_id, key, value) \
+    VALUES ({org}, {ws}, {p}, 'onboarding.dismissed', 'true'); \
+    INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'workspace', 'x', 'CREATE', 'compute', {p}, {p}); \
+    INSERT INTO grant_versions (org_id, workspace_id, object_type, object_id) VALUES ({org}, {ws}, 'workspace', 'x'); \
+    INSERT INTO workspace_permission_versions (org_id, workspace_id) VALUES ({org}, {ws}); \
+    INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+    VALUES ({org}, {ws}, {p}, 'admin', {p}); \
+    INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
+    INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
+    VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+
+/// The catalog's organization table (CT-T1): an old name of the workspace `{ws}`, held 90 days.
+const CATALOG_ORG_ROWS: &str = "\
+    INSERT INTO workspace_old_names (org_id, renamed_workspace_id, name_key, until) \
+    VALUES ({org}, {ws}, 'old', now() + interval '90 days')";
+
+/// One row of every workspace table of the catalog (CT-T1) and of the sample install (AO1-5), owned by the
+/// principal `{p}`.
+const CATALOG_WORKSPACE_ROWS: &str = "\
+    WITH c AS (INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'w', 'w', 'managed', 'workspace', {p}, {p}) RETURNING id), \
+         s AS (INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 'shared', 'shared', {p}, {p} FROM c RETURNING id) \
+    INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+    SELECT {org}, {ws}, gen_random_uuid(), s.id, k.kind, k.ns, k.kind, k.kind, {p}, {p} \
+    FROM s, (VALUES ('table', 'relation'), ('view', 'relation'), ('function', 'function'), ('volume', 'volume')) \
+            AS k (kind, ns); \
+    INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+    SELECT org_id, workspace_id, id, 'iceberg', 's3://x/t', true, {p} FROM objects WHERE kind = 'table'; \
+    INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) \
+    SELECT org_id, workspace_id, id, '{\"spark\": \"SELECT 1\"}', {p} FROM objects WHERE kind = 'view'; \
+    INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by) \
+    SELECT org_id, workspace_id, id, 'sql', '{}', '1', {p} FROM objects WHERE kind = 'function'; \
+    INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, created_by) \
+    SELECT org_id, workspace_id, id, 'managed', 's3://x/v', {p} FROM objects WHERE kind = 'volume'; \
+    INSERT INTO volume_files (org_id, workspace_id, id, volume_id, path, version_token) \
+    SELECT org_id, workspace_id, gen_random_uuid(), object_id, 'a.csv', gen_random_uuid() FROM volumes; \
+    INSERT INTO file_write_handles (org_id, workspace_id, id, file_id, principal_id, if_version, staging_key, \
+                                    expires_at, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, {p}, version_token, 'v/x/.staging/h', now(), {p} \
+    FROM volume_files; \
+    INSERT INTO file_versions (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 1, 'outside', true, 'copied', 'v/x/a.csv' \
+    FROM volume_files; \
+    INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
+    SELECT org_id, workspace_id, id, 1, 's3://x/t/m', {p} FROM objects WHERE kind = 'table'; \
+    INSERT INTO refused_commits (org_id, workspace_id, table_id, metadata_location, reason) \
+    SELECT org_id, workspace_id, id, 's3://x/t/r', 'dismissed' FROM objects WHERE kind = 'table'; \
+    INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 1, 'commit' FROM schemas; \
+    INSERT INTO sample_installs (org_id, workspace_id, state, operation_id, created_by) \
+    VALUES ({org}, {ws}, 'installing', gen_random_uuid(), {p})";
+
+/// One row of every workspace table of the computes (CM-T1, the claim CM-T4, a statement HQ1-1, a wake RT-T2, the
+/// workspace's MCP compute CM-T11), owned by `{p}`.
+const COMPUTE_WORKSPACE_ROWS: &str = "\
+    WITH c AS (INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, \
+                                     spark_version, owner_principal, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'default', 'default', 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', \
+                       'sql', 'local', '4.1', {p}, {p}) RETURNING id), \
+         k AS (INSERT INTO compute_claims (org_id, workspace_id, compute_id) SELECT {org}, {ws}, id FROM c), \
+         r AS (INSERT INTO router_rows (org_id, workspace_id, compute_id, name, content, version) \
+               SELECT {org}, {ws}, id, 'w', '{}', 1 FROM c), \
+         h AS (INSERT INTO router_changes (org_id, workspace_id, version, name) VALUES ({org}, {ws}, 1, 'w')), \
+         s AS (INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
+                                               session_id, operation_id, idempotency_key, request_hash, expires_at) \
+               SELECT {org}, {ws}, gen_random_uuid(), {p}, 'console', id, gen_random_uuid(), gen_random_uuid(), 'k', \
+                      decode(repeat('00', 32), 'hex'), now() FROM c), \
+         m AS (INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, start_cause, accepts_new) \
+               SELECT {org}, {ws}, gen_random_uuid(), id, 'small', 'start', true FROM c RETURNING id, compute_id), \
+         i AS (INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, \
+                                              started_at, billable, bill_reason, start_kind, start_path) \
+               SELECT {org}, {ws}, gen_random_uuid(), compute_id, 'default', id, 'small', now(), true, 'normal', \
+                      'person', 'cold' FROM m) \
+    INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, message, \
+                                actor, at) \
+    SELECT {org}, {ws}, gen_random_uuid(), compute_id, 'default', id, 1, 'Starting', 'x', 'platform', now() FROM m; \
+    INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started) \
+    SELECT {org}, {ws}, gen_random_uuid(), id, '192.0.2.1', true FROM computes \
+    WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
+    SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
+
+/// The tables whose `tenancy` policy reads the workspace setting.
+async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    let found: Vec<String> = sqlx::query_scalar(
+        "SELECT c.relname::text FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid \
+         JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = 'public' AND p.polname = 'tenancy' \
+         AND pg_get_expr(p.polqual, p.polrelid) LIKE '%krishiv.workspace_id%'",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    admin.close().await?;
+    Ok(found.into_iter().collect())
+}
+
+/// The tenant tables, kept by hand so a table that loses its row security is still tested (and fails): name,
+/// tenancy column, and an assignment of a constant to a writable column, which reads no column, so an `UPDATE`
+/// with it is under the table's `UPDATE` policy alone (a read of a column would add the `SELECT` policy). In the
+/// order a child follows its parent.
+const TENANT_TABLES: &[(&str, &str, &str)] = &[
+    ("organizations", "id", "name = 'renamed'"),
+    ("workspaces", "org_id", "name = 'renamed'"),
+    ("workspace_old_names", "org_id", "until = now()"),
+    ("catalogs", "org_id", "comment = 'renamed'"),
+    ("schemas", "org_id", "comment = 'renamed'"),
+    ("objects", "org_id", "comment = 'renamed'"),
+    ("tables", "org_id", "reconciling = true"),
+    ("views", "org_id", "security = 'invoker'"),
+    ("functions", "org_id", "security = 'invoker'"),
+    ("volumes", "org_id", "versions = true"),
+    ("volume_files", "org_id", "keeper_made = true"),
+    ("file_write_handles", "org_id", "replace_head = true"),
+    ("file_versions", "org_id", "checksum = 'renamed'"),
+    ("commit_log", "org_id", "support_id = 'renamed'"),
+    ("refused_commits", "org_id", "reason = 'renamed'"),
+    ("schema_byte_deltas", "org_id", "bytes = 0"),
+    ("computes", "org_id", "kind = 'job'"),
+    ("compute_members", "org_id", "address = 'x'"),
+    ("compute_intervals", "org_id", "billable = false"),
+    ("compute_events", "org_id", "message = 'renamed'"),
+    ("console_statements", "org_id", "page_cursor = 'renamed'"),
+    ("compute_wakes", "org_id", "at = now()"),
+    ("compute_claims", "org_id", "due_at = now()"),
+    ("workspace_agent_settings", "org_id", "set_at = now()"),
+    ("router_rows", "org_id", "content = '{}'"),
+    ("router_changes", "org_id", "content = '{}'"),
+    ("idempotency_keys", "org_id", "lease_until = now()"),
+    ("org_operations", "org_id", "kind = 'renamed'"),
+    ("operations", "org_id", "kind = 'renamed'"),
+    ("principals", "org_id", "name = 'renamed'"),
+    ("team_members", "org_id", "added_at = now()"),
+    ("workspace_members", "org_id", "added_at = now()"),
+    ("member_preferences", "org_id", "set_at = now()"),
+    ("credentials", "org_id", "name = 'renamed'"),
+    ("oidc_providers", "org_id", "name = 'renamed'"),
+    ("oidc_subjects", "org_id", "bound_at = now()"),
+    ("sessions", "org_id", "client = 'renamed'"),
+    ("sign_in_steps", "org_id", "tries = 1"),
+    ("passkey_ceremonies", "org_id", "kind = 'register'"),
+    ("api_tokens", "org_id", "name = 'renamed'"),
+    ("device_requests", "org_id", "polled_at = now()"),
+    ("grants", "org_id", "granted_at = now()"),
+    ("org_grants", "org_id", "granted_at = now()"),
+    ("grant_versions", "org_id", "version = 1"),
+    ("workspace_permission_versions", "org_id", "version = 1"),
+    ("role_bindings", "org_id", "bound_at = now()"),
+    ("org_role_bindings", "org_id", "bound_at = now()"),
+    ("invitations", "org_id", "expires_at = now()"),
+    ("org_settings", "org_id", "value = 'renamed'"),
+    ("workspace_settings", "org_id", "value = 'renamed'"),
+    ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
+    ("sample_installs", "org_id", "updated_at = now()"),
+    ("outbox", "org_id", "data = '{}'"),
+    ("query_history", "org_id", "cancel_reason = 'renamed'"),
+    ("query_live", "org_id", "task_key = 'renamed'"),
+    ("ingest_positions", "org_id", "stream = 'renamed'"),
+    ("audit_records", "org_id", "object_name = 'renamed'"),
+    ("org_audit_records", "org_id", "object_name = 'renamed'"),
+    ("audit_denial_counts", "org_id", "name = 'renamed'"),
+    ("org_audit_denial_counts", "org_id", "action = 'renamed'"),
+    ("retention_settings", "org_id", "set_by = 'renamed'"),
+    ("org_retention_settings", "org_id", "set_by = 'renamed'"),
+    ("legal_holds", "org_id", "reason = 'renamed'"),
+    ("org_audit_exports", "org_id", "state = 'renamed'"),
+    ("system_exports", "org_id", "state = 'renamed'"),
+];
+
+/// Sets the fixture's workspace of `org` in an organization transaction when `table` is a workspace table, as the
+/// store's workspace transaction does (`krishiv.workspace_id`, local to the transaction).
+async fn enter_workspace(
+    conn: &mut PgConnection,
+    f: &Fixture,
+    table: &str,
+    org: Uuid,
+) -> TestResult {
+    if f.workspace_tables.contains(table) {
+        let ws = if org == f.a.0 { f.a.1 } else { f.b.1 };
+        sqlx::query("SELECT set_config('krishiv.workspace_id', $1, true)")
+            .bind(ws.to_string())
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// [`TENANT_TABLES`], after checking it against the catalogs: every table of schema `public` that is not
+/// install-wide is on it, and each is under enabled and forced row security.
+async fn tenant_tables(db: &TestDb) -> Result<Vec<(String, String, String)>, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    let rows = sqlx::query(
+        "SELECT c.relname::text AS name, c.relrowsecurity AS rls, c.relforcerowsecurity AS forced \
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+         WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    admin.close().await?;
+    let mut found = Vec::new();
+    for r in &rows {
+        let name: String = r.try_get("name")?;
+        if catalog::INSTALL_WIDE.iter().any(|e| e.table == name) {
+            continue;
+        }
+        assert!(
+            r.try_get::<bool, _>("rls")? && r.try_get::<bool, _>("forced")?,
+            "{name}: a tenant table not under enabled and forced row security"
+        );
+        found.push(name);
+    }
+    let mut listed: Vec<String> = TENANT_TABLES.iter().map(|t| t.0.to_owned()).collect();
+    listed.sort();
+    assert_eq!(found, listed, "the tenant tables differ from TENANT_TABLES");
+    Ok(TENANT_TABLES
+        .iter()
+        .map(|(t, c, set)| ((*t).to_owned(), (*c).to_owned(), (*set).to_owned()))
+        .collect())
+}
+
+/// What a transaction with no organization may do to one table: see no row, change no row, insert none.
+async fn sees_and_writes_nothing(
+    conn: &mut PgConnection,
+    (table, column, set): (&str, &str, &str),
+    row: &str,
+    when: &str,
+) -> TestResult {
+    let n: i64 = sqlx::query_scalar(over("SELECT count(*) FROM {table}", table, column))
+        .fetch_one(&mut *conn)
+        .await?;
+    assert_eq!(n, 0, "{table} read on a {when} connection");
+    let updated = sqlx::query(update(table, set)).execute(&mut *conn).await;
+    let deleted = sqlx::query(over("DELETE FROM {table}", table, column))
+        .execute(&mut *conn)
+        .await;
+    for (what, done) in [("updated", updated), ("deleted from", deleted)] {
+        if POSITIONED.contains(&table) {
+            // The application role may not change a positioned table at all (`position_apply`).
+            assert_eq!(sqlstate(done).as_deref(), DENIED, "{table} {what}");
+        } else {
+            assert_eq!(
+                done?.rows_affected(),
+                0,
+                "{table} {what} on a {when} connection"
+            );
+        }
+    }
+    // One of the table's own rows, written back: refused by the policy's check, not by its key. A positioned
+    // table is written with its content columns only and a new id, so no column privilege refuses it first.
+    let inserted = if POSITIONED.contains(&table) {
+        let cols = content_columns(conn, table).await?;
+        sqlx::query(insert_content(table, &cols, column))
+            .bind(row)
+            .bind(Uuid::new_v4())
+            .bind(None::<Uuid>)
+            .execute(&mut *conn)
+            .await
+    } else {
+        sqlx::query(over(
+            "INSERT INTO {table} SELECT * FROM json_populate_record(NULL::{table}, $1::json)",
+            table,
+            column,
+        ))
+        .bind(row)
+        .execute(&mut *conn)
+        .await
+    };
+    assert_eq!(
+        sqlstate(inserted).as_deref(),
+        DENIED,
+        "{table}: an insert with no organization on a {when} connection"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_setting_sees_and_writes_nothing_on_a_fresh_and_a_reused_connection() -> TestResult {
+    let f = fixture().await?;
+    let tables = tenant_tables(&f.db).await?;
+    // A row of each table, read as the superuser (it bypasses row security).
+    let mut admin = f.db.connect_admin().await?;
+    let mut rows = Vec::new();
+    for (table, column, set) in &tables {
+        let row: String = sqlx::query_scalar(over(
+            "SELECT row_to_json(t)::text FROM {table} t LIMIT 1",
+            table,
+            column,
+        ))
+        .fetch_one(&mut admin)
+        .await?;
+        rows.push(((table.as_str(), column.as_str(), set.as_str()), row));
+    }
+    admin.close().await?;
+    let mut conn = f.db.connect(Role::App).await?;
+    // Fresh connection: the setting was never set, and reads as null.
+    let unset: Option<String> =
+        sqlx::query_scalar("SELECT current_setting('krishiv.org_id', true)")
+            .fetch_one(&mut conn)
+            .await?;
+    assert_eq!(unset, None);
+    for (table, row) in &rows {
+        sees_and_writes_nothing(&mut conn, *table, row, "fresh").await?;
+    }
+    // Reused connection: a transaction set organization A, then ended; the setting is now an empty string,
+    // which is what the policy's `nullif` is for (`''::uuid` raises).
+    let mut tx = conn.begin().await?;
+    sqlx::query("SELECT set_config('krishiv.org_id', $1, true)")
+        .bind(f.a.0.to_string())
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let empty: Option<String> =
+        sqlx::query_scalar("SELECT current_setting('krishiv.org_id', true)")
+            .fetch_one(&mut conn)
+            .await?;
+    assert_eq!(empty.as_deref(), Some(""));
+    for (table, row) in &rows {
+        sees_and_writes_nothing(&mut conn, *table, row, "reused").await?;
+    }
+    conn.close().await?;
+    Ok(())
+}
+
+/// How many rows of `table` carry `org`, read as the superuser (it bypasses row security), so the expected
+/// counts do not come from the policies under test. The caller's one `admin` connection serves every table: a
+/// connection for each count was most of its two callers' time.
+async fn rows_of(
+    admin: &mut PgConnection,
+    table: &str,
+    column: &str,
+    org: Uuid,
+) -> Result<u64, Box<dyn Error>> {
+    let n: i64 = sqlx::query_scalar(over(
+        "SELECT count(*) FROM {table} WHERE {col} = $1",
+        table,
+        column,
+    ))
+    .bind(org)
+    .fetch_one(admin)
+    .await?;
+    Ok(u64::try_from(n)?)
+}
+
+#[tokio::test]
+async fn a_neither_reads_nor_changes_b_in_any_tenant_table() -> TestResult {
+    let f = fixture().await?;
+    let mut admin = f.db.connect_admin().await?;
+    for (table, org_col, set) in tenant_tables(&f.db).await? {
+        for (me, other) in [(f.a.0, f.b.0), (f.b.0, f.a.0)] {
+            let own = rows_of(&mut admin, &table, &org_col, me).await?;
+            assert!(own > 0, "{table}: the fixture has no row of {me}");
+            let mut tx = f.db.store.organization(me).await?;
+            enter_workspace(&mut tx, &f, &table, me).await?;
+            let seen: Vec<Uuid> =
+                sqlx::query_scalar(over("SELECT {col} FROM {table}", &table, &org_col))
+                    .fetch_all(&mut *tx)
+                    .await?;
+            if table == "organizations" {
+                // The self-referencing policy: exactly one row, its own.
+                assert_eq!(seen, [me], "organizations: not exactly its own row");
+            }
+            assert!(
+                seen.iter().all(|o| *o == me),
+                "{table}: another organization's row seen"
+            );
+            assert_eq!(
+                u64::try_from(seen.len())?,
+                own,
+                "{table}: own rows not all seen"
+            );
+            if POSITIONED.contains(&table.as_str()) {
+                // Readable as its own organization's, and never changed by the application role.
+                let changed = sqlx::query(update(&table, &set)).execute(&mut *tx).await;
+                assert_eq!(sqlstate(changed).as_deref(), DENIED, "{table}: updated");
+                tx.rollback().await?;
+                // Its one write left, an insert of the content columns: allowed as its own organization's row,
+                // refused by the policy's check as the other's (the same columns, so not by a privilege).
+                let row: String = sqlx::query_scalar(over(
+                    "SELECT row_to_json(t)::text FROM {table} t WHERE {col} = $1 LIMIT 1",
+                    &table,
+                    &org_col,
+                ))
+                .bind(me)
+                .fetch_one(&mut admin)
+                .await?;
+                let mut tx = f.db.store.organization(me).await?;
+                enter_workspace(&mut tx, &f, &table, me).await?;
+                let cols = content_columns(&mut tx, &table).await?;
+                for (org, allowed) in [(me, true), (other, false)] {
+                    sqlx::query("SAVEPOINT insert_content")
+                        .execute(&mut *tx)
+                        .await?;
+                    let done = sqlx::query(insert_content(&table, &cols, &org_col))
+                        .bind(&row)
+                        .bind(Uuid::new_v4())
+                        .bind(org)
+                        .execute(&mut *tx)
+                        .await;
+                    if allowed {
+                        assert_eq!(done?.rows_affected(), 1, "{table}: own content insert");
+                    } else {
+                        assert_eq!(
+                            sqlstate(done).as_deref(),
+                            DENIED,
+                            "{table}: a row inserted into another organization"
+                        );
+                    }
+                    sqlx::query("ROLLBACK TO SAVEPOINT insert_content")
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                tx.rollback().await?;
+                continue;
+            }
+            // A bare update with no condition that reads no column: the `UPDATE` policy alone picks the rows,
+            // and it picks own rows only.
+            let changed = sqlx::query(update(&table, &set))
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            assert_eq!(changed, own, "{table}: update reached other rows");
+            // Writing a row of the other organization is refused by the policy's check.
+            let moved = sqlx::query(over("UPDATE {table} SET {col} = $1", &table, &org_col))
+                .bind(other)
+                .execute(&mut *tx)
+                .await;
+            assert_eq!(
+                sqlstate(moved).as_deref(),
+                DENIED,
+                "{table}: a row was moved into another organization"
+            );
+            tx.rollback().await?;
+        }
+    }
+    admin.close().await?;
+    Ok(())
+}
+
+/// Each organization of this fixture has one workspace, so the wall between two workspaces of one organization on a
+/// workspace table is the pgTAP suite's (`pgtap/tenancy_rls.sql`, workspaces `wa` and `wa2`), not this test's.
+#[tokio::test]
+async fn a_deletes_its_own_rows_only_in_every_tenant_table() -> TestResult {
+    let f = fixture().await?;
+    let tables = tenant_tables(&f.db).await?;
+    // A positioned table's rows are removed by the outbox removal alone (the cross-organization role,
+    // tests/outbox.rs); the superuser empties them here so no key of theirs refuses their parent's delete.
+    let mut admin = f.db.connect_admin().await?;
+    for table in POSITIONED {
+        sqlx::query(over("DELETE FROM {table}", table, "org_id"))
+            .execute(&mut admin)
+            .await?;
+    }
+    for (me, my_workspace) in [f.a, f.b] {
+        // A workspace transaction, so a workspace table's rows are seen too (each organization has one workspace).
+        let mut tx = f.db.store.workspace(me, my_workspace).await?;
+        // The count deleted is the count of own rows: a policy that admitted the other's rows would delete more.
+        // Children first, so no key refuses a parent's delete; rolled back at the end.
+        for (table, org_col, _) in tables.iter().rev() {
+            if POSITIONED.contains(&table.as_str()) {
+                // The application role may not delete from it at all (`position_apply`).
+                sqlx::query("SAVEPOINT positioned")
+                    .execute(&mut *tx)
+                    .await?;
+                let deleted = sqlx::query(over("DELETE FROM {table}", table, org_col))
+                    .execute(&mut *tx)
+                    .await;
+                assert_eq!(
+                    sqlstate(deleted).as_deref(),
+                    DENIED,
+                    "{table}: deleted from"
+                );
+                sqlx::query("ROLLBACK TO SAVEPOINT positioned")
+                    .execute(&mut *tx)
+                    .await?;
+                continue;
+            }
+            let own = rows_of(&mut admin, table, org_col, me).await?;
+            enter_workspace(&mut tx, &f, table, me).await?;
+            let deleted = sqlx::query(over("DELETE FROM {table}", table, org_col))
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            assert_eq!(deleted, own, "{table}: a delete by {me} took other rows");
+        }
+        tx.rollback().await?;
+    }
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cannot_point_a_foreign_key_at_a_row_of_b() -> TestResult {
+    // Every key carries the tenancy columns (the catalog check), and a key check is not under row security, so
+    // what stops A's row from naming B's is that the row itself must carry A.
+    let f = fixture().await?;
+    let mut tx = f.db.store.organization(f.a.0).await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'ws-x')")
+        .execute(&mut *tx)
+        .await?;
+    let pointed = sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'x', 'x', 'ws-x', 'local')",
+    )
+    .bind(f.b.0)
+    .bind(Uuid::new_v4())
+    .execute(&mut *tx)
+    .await;
+    assert_eq!(
+        sqlstate(pointed).as_deref(),
+        DENIED,
+        "a row of A pointed its organization key at B"
+    );
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_transaction_sees_its_workspace_and_the_root_sees_no_workspace_table()
+-> TestResult {
+    let f = fixture().await?;
+    let mut tx = f.db.store.workspace(f.a.0, f.a.1).await?;
+    let ws: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM workspaces")
+        .fetch_all(&mut *tx)
+        .await?;
+    assert_eq!(ws, vec![f.a.1]);
+    let set: String = sqlx::query_scalar("SELECT current_setting('krishiv.workspace_id', true)")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(set, f.a.1.to_string());
+    tx.commit().await?;
+    let mut tx = f.db.store.organization(f.b.0).await?;
+    let set: String = sqlx::query_scalar("SELECT current_setting('krishiv.workspace_id', true)")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(set, "", "an organization's root has no workspace set");
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM query_history")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(rows, 0, "an organization's root read a workspace table");
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_application_role_cannot_get_around_the_policies() -> TestResult {
+    let f = fixture().await?;
+    let mut conn = f.db.connect(Role::App).await?;
+    // With row security off, a query on a forced table raises for a role without BYPASSRLS.
+    conn.execute("SET row_security = off").await?;
+    assert_eq!(
+        sqlstate(conn.execute("SELECT count(*) FROM organizations").await).as_deref(),
+        DENIED
+    );
+    conn.execute("RESET row_security").await?;
+    for refused in [
+        "ALTER TABLE organizations DISABLE ROW LEVEL SECURITY",
+        "ALTER TABLE organizations NO FORCE ROW LEVEL SECURITY",
+        "DROP POLICY tenancy ON organizations",
+        "CREATE TABLE sneaky (id int)",
+        "SET ROLE krishiv_platform_owner",
+        "SET ROLE krishiv_platform_xorg",
+        "SELECT tenancy_apply('organizations', 'organization', 'id')",
+        "SELECT * FROM setup_links",
+        "SELECT signing_key_put('platform', 'k', '\\x00', 'current', now(), null)",
+        "INSERT INTO signing_keys VALUES ('platform', 'k', '\\x00', 'current', now(), null)",
+        "UPDATE schema_compat SET oldest_release = '0.0'",
+        "INSERT INTO relay_lease DEFAULT VALUES",
+        "SELECT * FROM relay_lease",
+        "SELECT * FROM endpoint_labels",
+        "TRUNCATE organizations",
+    ] {
+        assert_eq!(
+            sqlstate(conn.execute(refused).await).as_deref(),
+            DENIED,
+            "the application role ran, or failed for another reason: {refused}"
+        );
+    }
+    conn.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_role_of_the_five_can_set_role_to_another() -> TestResult {
+    let f = fixture().await?;
+    for from in Role::ALL {
+        let mut conn = f.db.connect(from).await?;
+        for to in Role::ALL.into_iter().filter(|to| *to != from) {
+            let statement = AssertSqlSafe(format!("SET ROLE {}", to.name()));
+            assert_eq!(
+                sqlstate(conn.execute(statement).await).as_deref(),
+                DENIED,
+                "{} could SET ROLE {}",
+                from.name(),
+                to.name()
+            );
+        }
+        conn.close().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_setup_link_is_redeemed_once_and_signing_key_put_refuses_files() -> TestResult {
+    let db = TestDb::new().await?;
+    let hash = [7_u8; 32];
+    let mut tx = db.store.cross_organization().await?;
+    sqlx::query("INSERT INTO setup_links (hash, kind, expires_at) VALUES ($1, 'setup', now() + interval '1 hour')")
+        .bind(&hash[..])
+        .execute(&mut *tx)
+        .await?;
+    let refused =
+        sqlx::query("SELECT signing_key_put('files', 'k1', '\\x01', 'current', now(), null)")
+            .execute(&mut *tx)
+            .await;
+    assert_eq!(
+        sqlstate(refused).as_deref(),
+        Some("23514"),
+        "signing_key_put took the issuer files"
+    );
+    tx.rollback().await?;
+
+    let mut tx = db.store.cross_organization().await?;
+    sqlx::query("INSERT INTO setup_links (hash, kind, expires_at) VALUES ($1, 'setup', now() + interval '1 hour')")
+        .bind(&hash[..])
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT signing_key_put('platform', 'k1', '\\x01', 'current', now(), null)")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let mut app = db.connect(Role::App).await?;
+    let first: Option<String> = sqlx::query_scalar("SELECT setup_link_redeem($1)")
+        .bind(&hash[..])
+        .fetch_one(&mut app)
+        .await?;
+    assert_eq!(first.as_deref(), Some("setup"));
+    let second: Option<String> = sqlx::query_scalar("SELECT setup_link_redeem($1)")
+        .bind(&hash[..])
+        .fetch_one(&mut app)
+        .await?;
+    assert_eq!(second, None, "a setup link was redeemed twice");
+    let keys: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM signing_keys WHERE issuer = 'platform'")
+            .fetch_one(&mut app)
+            .await?;
+    assert_eq!(keys, 1);
+    app.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_setup_link_expires_inside_a_long_transaction() -> TestResult {
+    // Postgres fixes `now()` at the transaction's start; the redeem function reads the clock itself.
+    let db = TestDb::new().await?;
+    let hash = [9_u8; 32];
+    let mut tx = db.store.cross_organization().await?;
+    sqlx::query(
+        "INSERT INTO setup_links (hash, kind, expires_at) VALUES ($1, 'recover', clock_timestamp() + interval '5 seconds')",
+    )
+    .bind(&hash[..])
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    // The transaction starts before the link expires, or the test would prove nothing.
+    let mut admin = db.connect_admin().await?;
+    let expires: String =
+        sqlx::query_scalar("SELECT expires_at::text FROM setup_links WHERE hash = $1")
+            .bind(&hash[..])
+            .fetch_one(&mut admin)
+            .await?;
+    admin.close().await?;
+    let mut app = db.connect(Role::App).await?;
+    let mut tx = app.begin().await?;
+    let started_before: bool = sqlx::query_scalar("SELECT now() < $1::timestamptz")
+        .bind(expires)
+        .fetch_one(&mut *tx)
+        .await?;
+    assert!(
+        started_before,
+        "the transaction started after the link expired"
+    );
+    sqlx::query("SELECT pg_sleep(5.1)")
+        .execute(&mut *tx)
+        .await?;
+    let late: Option<String> = sqlx::query_scalar("SELECT setup_link_redeem($1)")
+        .bind(&hash[..])
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(late, None, "an expired setup link was redeemed");
+    tx.rollback().await?;
+    app.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn migrate_reads_the_schema_under_the_migrators_lock() -> TestResult {
+    use sqlx::migrate::Migrate;
+    let db = TestDb::new().await?;
+    let mut owner = db.connect(Role::Owner).await?;
+    let mut admin = db.connect_admin().await?;
+    owner.lock().await?;
+    let options = db.options(Role::Owner);
+    // Both futures in this task: the run, and what waits until the run waits on the lock, then lets a newer
+    // release's schema land before releasing it.
+    let land = async {
+        let mut waiting = false;
+        for _ in 0..10_000 {
+            let n: i64 = sqlx::query_scalar(
+                // pg_locks is cluster-wide: other tests queue on the harness lock in `postgres`, so only
+                // this test's database (its name is unique to the test) counts.
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            )
+            .fetch_one(&mut admin)
+            .await?;
+            if n > 0 {
+                waiting = true;
+                break;
+            }
+        }
+        owner
+            .execute("UPDATE schema_compat SET schema_release = '0.3', oldest_release = '0.2'")
+            .await?;
+        owner.unlock().await?;
+        Ok::<bool, Box<dyn Error>>(waiting)
+    };
+    let (result, waiting) =
+        tokio::join!(migrate::migrate(&options, TEST_RELEASE, TEST_RELEASE), land);
+    assert!(waiting?, "migrate never waited on the migrator's lock");
+    assert!(
+        result.is_err_and(|e| e.to_string().contains("newer than this binary")),
+        "migrate read the schema's release before taking the lock"
+    );
+    owner.close().await?;
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn migrations_run_as_the_owner_only() -> TestResult {
+    let db = TestDb::empty().await?;
+    // Refused before sqlx makes its table: a superuser's run would leave `_sqlx_migrations` owned by the
+    // superuser, and every later run as the owner would fail on it.
+    for (options, who) in [
+        (db.admin_options(), "the superuser"),
+        (db.options(Role::App), "the application role"),
+    ] {
+        let refused = migrate::migrate(&options, TEST_RELEASE, TEST_RELEASE).await;
+        assert!(
+            refused.is_err_and(|e| e
+                .to_string()
+                .contains("migrations run as krishiv_platform_owner, not as")),
+            "a migration ran as {who}"
+        );
+        let mut admin = db.connect_admin().await?;
+        let made: bool =
+            sqlx::query_scalar("SELECT to_regclass('public._sqlx_migrations') IS NOT NULL")
+                .fetch_one(&mut admin)
+                .await?;
+        admin.close().await?;
+        assert!(!made, "a refused run as {who} left _sqlx_migrations");
+    }
+    migrate::migrate(&db.options(Role::Owner), TEST_RELEASE, TEST_RELEASE).await?;
+    // Again: nothing to apply, no failure.
+    migrate::migrate(&db.options(Role::Owner), TEST_RELEASE, TEST_RELEASE).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_role_check_names_a_missing_role() -> TestResult {
+    // Roles are the cluster's, so a test cannot drop one of the five: the check is tried on a list with a name
+    // that does not exist.
+    let db = TestDb::empty().await?;
+    let mut owner = db.connect(Role::Owner).await?;
+    let missing = migrate::missing_roles(
+        &mut owner,
+        &[
+            "krishiv_platform_owner",
+            "krishiv_platform_no_such_role",
+            "krishiv_platform_app",
+        ],
+    )
+    .await?;
+    assert_eq!(missing, ["krishiv_platform_no_such_role"]);
+    let none = migrate::missing_roles(&mut owner, &Role::ALL.map(Role::name)).await?;
+    assert!(none.is_empty());
+    owner.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn migrate_refuses_a_skipped_release_and_a_newer_schema() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut owner: PgConnection = db.connect(Role::Owner).await?;
+    owner
+        .execute("UPDATE schema_compat SET schema_release = '0.0', oldest_release = '0.0'")
+        .await?;
+    let skipped =
+        migrate::migrate(&db.options(Role::Owner), Release::new(0, 2), TEST_RELEASE).await;
+    assert!(skipped.is_err_and(|e| e.to_string().contains("install release 0.1 first")));
+    owner
+        .execute("UPDATE schema_compat SET schema_release = '0.3', oldest_release = '0.2'")
+        .await?;
+    let newer = migrate::migrate(&db.options(Role::Owner), TEST_RELEASE, TEST_RELEASE).await;
+    assert!(newer.is_err_and(|e| e.to_string().contains("newer than this binary")));
+    let found = migrate::schema_compat(&mut owner).await?;
+    assert!(found.is_some_and(|c| !c.admits(TEST_RELEASE)));
+    owner.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fill_as_the_owner_needs_no_force_around_it() -> TestResult {
+    // .1: forced row security binds the owner, which has no policy.
+    let f = fixture().await?;
+    let mut owner = f.db.connect(Role::Owner).await?;
+    let blind = owner
+        .execute("UPDATE organizations SET name = name")
+        .await?
+        .rows_affected();
+    assert_eq!(
+        blind, 0,
+        "the owner's fill saw rows under forced row security"
+    );
+    let mut tx = owner.begin().await?;
+    tx.execute("ALTER TABLE organizations NO FORCE ROW LEVEL SECURITY")
+        .await?;
+    let filled = tx
+        .execute("UPDATE organizations SET name = name")
+        .await?
+        .rows_affected();
+    tx.execute("ALTER TABLE organizations FORCE ROW LEVEL SECURITY")
+        .await?;
+    tx.commit().await?;
+    assert_eq!(filled, 2);
+    let forced: bool = sqlx::query_scalar(
+        "SELECT relforcerowsecurity FROM pg_class WHERE relname = 'organizations'",
+    )
+    .fetch_one(&mut owner)
+    .await?;
+    assert!(forced);
+    owner.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn init_keeps_the_install_identity_and_refuses_another_region() -> TestResult {
+    use krishiv_platform_store::install::{DEFAULT_LABEL, init_identity};
+    let db = TestDb::new().await?;
+    assert_eq!(db.store.oidc_state_key().await?, None);
+    let first = Uuid::new_v4();
+    let mut tx = db.store.cross_organization().await?;
+    let made = init_identity(&mut tx, first, Some("eu-1"), None).await?;
+    tx.commit().await?;
+    assert_eq!(
+        (made.org_id, made.region.as_str(), made.cell.as_str()),
+        (first, "eu-1", DEFAULT_LABEL)
+    );
+    // The first run draws the OIDC state key; the application role reads it.
+    let key = db
+        .store
+        .oidc_state_key()
+        .await?
+        .ok_or("init drew no state key")?;
+    assert_ne!(key, [0; 32]);
+    // A second run (or --recover) keeps the id, the stored values and the key.
+    let mut tx = db.store.cross_organization().await?;
+    let again = init_identity(&mut tx, Uuid::new_v4(), None, Some(DEFAULT_LABEL)).await?;
+    tx.commit().await?;
+    assert_eq!(again, made);
+    assert_eq!(db.store.oidc_state_key().await?, Some(key));
+    // Another region is refused with both values, and the stored one stays.
+    let mut tx = db.store.cross_organization().await?;
+    let refused = init_identity(&mut tx, Uuid::new_v4(), Some("us-1"), None).await;
+    assert!(
+        refused
+            .is_err_and(|e| e.to_string().contains("`eu-1`") && e.to_string().contains("`us-1`"))
+    );
+    drop(tx);
+    let mut app = db.connect(Role::App).await?;
+    let region: String =
+        sqlx::query_scalar("SELECT value FROM install_settings WHERE key = 'region'")
+            .fetch_one(&mut app)
+            .await?;
+    assert_eq!(region, "eu-1");
+    assert_eq!(
+        sqlstate(app.execute("UPDATE install_settings SET value = 'x'").await).as_deref(),
+        DENIED
+    );
+    app.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_temporary_table_does_not_shadow_a_definer_functions_table() -> TestResult {
+    // Unnamed in a `search_path`, `pg_temp` is searched first, and any role may make a temporary table: the
+    // functions name it last, so `setup_link_redeem` reads the real `setup_links`, and a trigger on the temporary
+    // table never runs as the owner.
+    let db = TestDb::new().await?;
+    let real = [9_u8; 32];
+    let mut tx = db.store.cross_organization().await?;
+    sqlx::query("INSERT INTO setup_links (hash, kind, expires_at) VALUES ($1, 'setup', now() + interval '1 hour')")
+        .bind(&real[..])
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let mut app = db.connect(Role::App).await?;
+    app.execute(
+        "CREATE TEMP TABLE setup_links (hash bytea, kind text, expires_at timestamptz, used_at timestamptz); \
+         GRANT ALL ON pg_temp.setup_links TO PUBLIC; \
+         CREATE TABLE pg_temp.seen (who text); GRANT ALL ON pg_temp.seen TO PUBLIC; \
+         CREATE FUNCTION pg_temp.note() RETURNS trigger LANGUAGE plpgsql AS \
+           'BEGIN INSERT INTO pg_temp.seen VALUES (current_user); RETURN NEW; END'; \
+         CREATE TRIGGER note BEFORE UPDATE ON pg_temp.setup_links \
+           FOR EACH ROW EXECUTE FUNCTION pg_temp.note(); \
+         INSERT INTO pg_temp.setup_links VALUES ('\\x01', 'setup', now() + interval '1 hour', NULL)",
+    )
+    .await?;
+    let forged: Option<String> = sqlx::query_scalar("SELECT setup_link_redeem('\\x01')")
+        .fetch_one(&mut app)
+        .await?;
+    assert_eq!(forged, None, "a link from a temporary table was redeemed");
+    let ran: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_temp.seen")
+        .fetch_one(&mut app)
+        .await?;
+    assert_eq!(
+        ran, 0,
+        "a trigger on the temporary table ran inside the definer function"
+    );
+    let redeemed: Option<String> = sqlx::query_scalar("SELECT setup_link_redeem($1)")
+        .bind(&real[..])
+        .fetch_one(&mut app)
+        .await?;
+    assert_eq!(redeemed.as_deref(), Some("setup"));
+    let ran: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_temp.seen")
+        .fetch_one(&mut app)
+        .await?;
+    assert_eq!(ran, 0);
+    app.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn signing_key_put_refuses_a_kid_held_by_another_key() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    sqlx::query("SELECT signing_key_put('platform', 'k1', '\\x01', 'next', now(), null)")
+        .execute(&mut *tx)
+        .await?;
+    // The same key again moves its state.
+    sqlx::query("SELECT signing_key_put('platform', 'k1', '\\x01', 'current', now(), null)")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let reused =
+        sqlx::query("SELECT signing_key_put('platform', 'k1', '\\x02', 'next', now(), null)")
+            .execute(&mut *tx)
+            .await;
+    assert_eq!(
+        sqlstate(reused).as_deref(),
+        Some("23505"),
+        "a kid held by another public key was accepted"
+    );
+    drop(tx);
+    let mut app = db.connect(Role::App).await?;
+    let (key, state): (Vec<u8>, String) = sqlx::query_as(
+        "SELECT public_key, state FROM signing_keys WHERE issuer = 'platform' AND kid = 'k1'",
+    )
+    .fetch_one(&mut app)
+    .await?;
+    assert_eq!((key.as_slice(), state.as_str()), (&[1_u8][..], "current"));
+    app.close().await?;
+    Ok(())
+}
+
+/// Validation: the statements about Postgres the first migration relies on, each tried.
+#[tokio::test]
+async fn the_postgres_statements_the_migration_relies_on() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut app = db.connect(Role::App).await?;
+    // An empty string is not a UUID: why the policy has `nullif` (the reused-connection case is
+    // `no_setting_sees_and_writes_nothing_on_a_fresh_and_a_reused_connection`).
+    assert_eq!(
+        sqlstate(app.execute("SELECT ''::uuid").await).as_deref(),
+        Some("22P02")
+    );
+    // The application role has `INSERT` only on `endpoint_labels`: `RETURNING` and an `ON CONFLICT` with a
+    // target need `SELECT`; a bare `ON CONFLICT DO NOTHING` does not, and tells only what the plain insert's
+    // unique violation tells.
+    app.execute("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'taken')")
+        .await?;
+    assert_eq!(
+        sqlstate(
+            app.execute("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'taken')")
+                .await
+        )
+        .as_deref(),
+        Some("23505")
+    );
+    for refused in [
+        "INSERT INTO endpoint_labels (region, label) VALUES ('local', 'new-1') RETURNING label",
+        "INSERT INTO endpoint_labels (region, label) VALUES ('local', 'new-2') \
+         ON CONFLICT (region, label) DO NOTHING",
+    ] {
+        assert_eq!(
+            sqlstate(app.execute(refused).await).as_deref(),
+            DENIED,
+            "{refused}"
+        );
+    }
+    let bare = app
+        .execute("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'taken') ON CONFLICT DO NOTHING")
+        .await?
+        .rows_affected();
+    assert_eq!(bare, 0);
+    app.close().await?;
+    // `SELECT ... FOR UPDATE` needs `UPDATE` on one column: the position role's `UPDATE (holder)` takes the
+    // lease row's lock, and no other column of it.
+    let mut tx = db.store.position().await?;
+    let holder: Option<String> = sqlx::query_scalar("SELECT holder FROM relay_lease FOR UPDATE")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(holder, None);
+    sqlx::query("UPDATE relay_lease SET holder = 'relay-1'")
+        .execute(&mut *tx)
+        .await?;
+    let other = sqlx::query("UPDATE relay_lease SET expires_at = now()")
+        .execute(&mut *tx)
+        .await;
+    assert_eq!(sqlstate(other).as_deref(), DENIED);
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn signing_key_put_never_moves_a_key_back() -> TestResult {
+    //  rules 1 and 2: `next`, `current`, `previous`, `retired`, never back.
+    let db = TestDb::new().await?;
+    let put = |state: &'static str, retired: &'static str| {
+        AssertSqlSafe(format!(
+            "SELECT signing_key_put('platform', 'k1', '\\x01', '{state}', now(), {retired})"
+        ))
+    };
+    let mut tx = db.store.cross_organization().await?;
+    for (state, retired) in [
+        ("next", "null"),
+        ("current", "null"),
+        ("current", "null"),
+        ("previous", "null"),
+    ] {
+        tx.execute(put(state, retired)).await?;
+    }
+    tx.commit().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let back = tx.execute(put("current", "null")).await;
+    assert_eq!(
+        sqlstate(back).as_deref(),
+        Some("23514"),
+        "previous -> current was accepted"
+    );
+    drop(tx);
+    let mut tx = db.store.cross_organization().await?;
+    tx.execute(put("retired", "'2026-01-01T00:00:00Z'")).await?;
+    // The same state again keeps the first `retired_at`.
+    tx.execute(put("retired", "'2027-01-01T00:00:00Z'")).await?;
+    tx.commit().await?;
+    for state in ["current", "previous", "next"] {
+        let mut tx = db.store.cross_organization().await?;
+        let back = tx.execute(put(state, "null")).await;
+        assert_eq!(
+            sqlstate(back).as_deref(),
+            Some("23514"),
+            "retired -> {state} was accepted"
+        );
+    }
+    let mut app = db.connect(Role::App).await?;
+    let (state, retired): (String, String) = sqlx::query_as(
+        "SELECT state, (retired_at AT TIME ZONE 'UTC')::date::text FROM signing_keys \
+         WHERE issuer = 'platform' AND kid = 'k1'",
+    )
+    .fetch_one(&mut app)
+    .await?;
+    app.close().await?;
+    assert_eq!(
+        (state.as_str(), retired.as_str()),
+        ("retired", "2026-01-01")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_whose_options_are_another_roles_serves_nothing() -> TestResult {
+    // Fable review da670b741 finding 1: the three URLs of a quick start are often one superuser's.
+    let db = TestDb::new().await?;
+    db.store.verify().await?;
+    let store = krishiv_platform_store::Store::connect_lazy(&krishiv_platform_store::StoreConfig {
+        app: db.admin_options(),
+        cross_org: db.options(Role::CrossOrg),
+        position: db.options(Role::Position),
+        housekeeping: db.options(Role::Housekeeping),
+        app_max_connections: 1,
+        cross_org_max_connections: 1,
+        acquire_timeout: SHORT_WAIT,
+    });
+    let refused = store.verify().await;
+    assert!(
+        matches!(&refused, Err(krishiv_platform_store::StoreError::Schema(text))
+            if text.contains("the krishiv_platform_app pool") && text.contains("not as krishiv_platform_app")),
+        "the admin's options were served as the application role: {refused:?}"
+    );
+    assert!(
+        store.organization(Uuid::new_v4()).await.is_err(),
+        "a tenant transaction opened on the admin's connection"
+    );
+    // The application role's options in the cross-organization pool are refused too.
+    let swapped =
+        krishiv_platform_store::Store::connect_lazy(&krishiv_platform_store::StoreConfig {
+            app: db.options(Role::App),
+            cross_org: db.options(Role::App),
+            position: db.options(Role::Position),
+            housekeeping: db.options(Role::Housekeeping),
+            app_max_connections: 1,
+            cross_org_max_connections: 1,
+            acquire_timeout: SHORT_WAIT,
+        });
+    assert!(
+        matches!(swapped.verify().await, Err(krishiv_platform_store::StoreError::Schema(text))
+            if text.contains("the krishiv_platform_xorg pool")),
+        "the application role served as the cross-organization role"
+    );
+    // And the cross-organization role's in the housekeeping pool (AU-T8's fourth pool).
+    let swapped =
+        krishiv_platform_store::Store::connect_lazy(&krishiv_platform_store::StoreConfig {
+            app: db.options(Role::App),
+            cross_org: db.options(Role::CrossOrg),
+            position: db.options(Role::Position),
+            housekeeping: db.options(Role::CrossOrg),
+            app_max_connections: 1,
+            cross_org_max_connections: 1,
+            acquire_timeout: SHORT_WAIT,
+        });
+    assert!(
+        matches!(swapped.verify().await, Err(krishiv_platform_store::StoreError::Schema(text))
+            if text.contains("the krishiv_platform_housekeeping pool")),
+        "the cross-organization role served as the housekeeping role"
+    );
+    assert!(
+        swapped.partition_housekeeping().await.is_err(),
+        "a housekeeping transaction opened on the cross-organization role's connection"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_role_altered_to_bypass_row_security_is_refused() -> TestResult {
+    // Fable review da670b741 finding 1: the bootstrap changes nothing on a role that exists. The role is altered
+    // for real (migrate and the pools use their own sessions), so no other database test runs meanwhile.
+    let db = TestDb::altering_roles().await?;
+    let mut admin = db.connect_admin().await?;
+    admin
+        .execute("ALTER ROLE krishiv_platform_app BYPASSRLS")
+        .await?;
+    let store = krishiv_platform_store::Store::connect_lazy(&krishiv_platform_store::StoreConfig {
+        app: db.options(Role::App),
+        cross_org: db.options(Role::CrossOrg),
+        position: db.options(Role::Position),
+        housekeeping: db.options(Role::Housekeeping),
+        app_max_connections: 1,
+        cross_org_max_connections: 1,
+        acquire_timeout: SHORT_WAIT,
+    });
+    let by_store = store.verify().await;
+    let by_migrate = migrate::migrate(&db.options(Role::Owner), TEST_RELEASE, TEST_RELEASE).await;
+    admin
+        .execute("ALTER ROLE krishiv_platform_app NOBYPASSRLS")
+        .await?;
+    admin.close().await?;
+    assert!(
+        matches!(&by_store, Err(krishiv_platform_store::StoreError::Schema(text))
+            if text.contains("bypasses row security")),
+        "the store served a role that bypasses row security: {by_store:?}"
+    );
+    assert!(
+        matches!(&by_migrate, Err(krishiv_platform_store::StoreError::Schema(text))
+            if text.contains("krishiv_platform_app: bypasses row security")),
+        "migrate ran with a role that bypasses row security: {by_migrate:?}"
+    );
+    // Altered back, both pass again (the pool's refused connection was closed, not kept).
+    store.verify().await?;
+    migrate::migrate(&db.options(Role::Owner), TEST_RELEASE, TEST_RELEASE).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_role_granted_another_role_after_migrate_is_refused_at_start() -> TestResult {
+    // Review 9e8c41a06 finding 1: a policy or grant `TO` the cross-organization role applies to every member of it,
+    // so a membership granted on a running install must stop the store at start, not only at the next migrate.
+    let db = TestDb::altering_roles().await?;
+    let mut admin = db.connect_admin().await?;
+    admin
+        .execute("GRANT krishiv_platform_xorg TO krishiv_platform_app")
+        .await?;
+    let store = krishiv_platform_store::Store::connect_lazy(&krishiv_platform_store::StoreConfig {
+        app: db.options(Role::App),
+        cross_org: db.options(Role::CrossOrg),
+        position: db.options(Role::Position),
+        housekeeping: db.options(Role::Housekeeping),
+        app_max_connections: 1,
+        cross_org_max_connections: 1,
+        acquire_timeout: SHORT_WAIT,
+    });
+    let refused = store.verify().await;
+    admin
+        .execute("REVOKE krishiv_platform_xorg FROM krishiv_platform_app")
+        .await?;
+    admin.close().await?;
+    assert!(
+        matches!(&refused, Err(krishiv_platform_store::StoreError::Schema(text))
+            if text.contains("the krishiv_platform_app pool")
+                && text.contains("is a member of krishiv_platform_xorg")),
+        "the store served a role that holds the cross-organization role: {refused:?}"
+    );
+    store.verify().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_concurrent_later_state_of_the_same_key_is_refused_for_the_right_reason() -> TestResult {
+    // Review 9e8c41a06 nit: B's pre-check sees no row, A commits the same key as `current` first, and B's `next`
+    // then loses the conflict; the refusal must say "never goes back", not "held by another public key".
+    let db = TestDb::new().await?;
+    let mut a = db.store.cross_organization().await?;
+    sqlx::query("SELECT signing_key_put('platform', 'race', '\\x02', 'current', now(), null)")
+        .execute(&mut *a)
+        .await?;
+    let store = db.store.clone();
+    let b = tokio::spawn(async move {
+        let mut tx = store.cross_organization().await?;
+        let put =
+            sqlx::query("SELECT signing_key_put('platform', 'race', '\\x02', 'next', now(), null)")
+                .execute(&mut *tx)
+                .await;
+        tx.rollback().await?;
+        Ok::<_, krishiv_platform_store::StoreError>(put.map(|_| ()))
+    });
+    // Commit A only once B waits on A's row, so B's pre-check has run and seen nothing.
+    let mut admin = db.connect_admin().await?;
+    let mut waiting = false;
+    for _ in 0..500 {
+        let n: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%''race''%next%'",
+        )
+        .fetch_one(&mut admin)
+        .await?;
+        if n > 0 {
+            waiting = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    a.commit().await?;
+    let put = b.await??;
+    admin.close().await?;
+    assert!(waiting, "B never waited on A's row");
+    let message = match &put {
+        Err(sqlx::Error::Database(e)) => e.message().to_owned(),
+        other => format!("{other:?}"),
+    };
+    assert!(
+        message.contains("never goes back"),
+        "the refusal named the wrong reason: {message}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_limited_to_no_workspace_is_refused() -> TestResult {
+    // "Every workspace" is null only: an empty array would read as no workspace to `= ANY(workspace_ids)`
+    // and as every workspace to the list.
+    let f = fixture().await?;
+    let mut tx = f.db.store.organization(f.a.0).await?;
+    let person: Uuid =
+        sqlx::query_scalar("SELECT id FROM principals WHERE kind = 'person' LIMIT 1")
+            .fetch_one(&mut *tx)
+            .await?;
+    let insert = |hash: &'static str, workspaces: Option<Vec<Uuid>>| {
+        sqlx::query(
+            "INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at, workspace_ids) \
+             VALUES ($1, $2, sha256(convert_to($3, 'UTF8')), 'kp_', 'personal', $4, 'n', now() + interval '1 day', $5)",
+        )
+        .bind(f.a.0)
+        .bind(Uuid::new_v4())
+        .bind(hash)
+        .bind(person)
+        .bind(workspaces)
+    };
+    insert("every", None).execute(&mut *tx).await?;
+    insert("one", Some(vec![f.a.1])).execute(&mut *tx).await?;
+    let mut savepoint = sqlx::Acquire::begin(&mut *tx).await?;
+    let empty = insert("none", Some(Vec::new()))
+        .execute(&mut *savepoint)
+        .await;
+    savepoint.rollback().await?;
+    assert_eq!(
+        sqlstate(empty).as_deref(),
+        Some("23514"),
+        "an empty workspace list was stored"
+    );
+    let null_element = sqlx::query(
+        "INSERT INTO api_tokens (org_id, id, hash, prefix, kind, principal_id, name, expires_at, workspace_ids) \
+         VALUES ($1, $2, sha256(convert_to('null', 'UTF8')), 'kp_', 'personal', $3, 'n', now() + interval '1 day', \
+         ARRAY[NULL]::uuid[])",
+    )
+    .bind(f.a.0)
+    .bind(Uuid::new_v4())
+    .bind(person)
+    .execute(&mut *tx)
+    .await;
+    assert_eq!(
+        sqlstate(null_element).as_deref(),
+        Some("23514"),
+        "a workspace list with a null was stored"
+    );
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn credentials_hold_one_password_one_seed_and_unique_passkey_ids() -> TestResult {
+    // a passkey's credential id is a unique column, and a principal has at most one password and one
+    // one-time-code seed.
+    let f = fixture().await?;
+    let mut tx = f.db.store.organization(f.a.0).await?;
+    let people: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT $1, gen_random_uuid(), 'service', n, n FROM unnest(ARRAY['cred-x', 'cred-y']) AS n RETURNING id",
+    )
+    .bind(f.a.0)
+    .fetch_all(&mut *tx)
+    .await?;
+    let (x, y) = (people[0], people[1]);
+    let insert = |principal: Uuid, kind: &'static str, credential_id: Option<&'static [u8]>| {
+        sqlx::query(
+            "INSERT INTO credentials (org_id, id, principal_id, kind, secret, credential_id) \
+             VALUES ($1, gen_random_uuid(), $2, $3, '\\x00', $4)",
+        )
+        .bind(f.a.0)
+        .bind(principal)
+        .bind(kind)
+        .bind(credential_id)
+    };
+    for kind in ["password", "totp"] {
+        insert(x, kind, None).execute(&mut *tx).await?;
+        let mut savepoint = sqlx::Acquire::begin(&mut *tx).await?;
+        let second = insert(x, kind, None).execute(&mut *savepoint).await;
+        assert_eq!(
+            sqlstate(second).as_deref(),
+            Some("23505"),
+            "a second {kind} was stored"
+        );
+        savepoint.rollback().await?;
+    }
+    // Recovery codes and passkeys: many per principal.
+    insert(x, "recovery", None).execute(&mut *tx).await?;
+    insert(x, "recovery", None).execute(&mut *tx).await?;
+    insert(x, "passkey", Some(b"key-1"))
+        .execute(&mut *tx)
+        .await?;
+    insert(x, "passkey", Some(b"key-2"))
+        .execute(&mut *tx)
+        .await?;
+    let refused: [(Uuid, &'static str, Option<&'static [u8]>, &str); 3] = [
+        (y, "passkey", Some(b"key-1"), "23505"),
+        (y, "passkey", None, "23514"),
+        (y, "password", Some(b"key-3"), "23514"),
+    ];
+    for (principal, kind, id, state) in refused {
+        let mut savepoint = sqlx::Acquire::begin(&mut *tx).await?;
+        let result = insert(principal, kind, id).execute(&mut *savepoint).await;
+        assert_eq!(
+            sqlstate(result).as_deref(),
+            Some(state),
+            "{kind} with {id:?}"
+        );
+        savepoint.rollback().await?;
+    }
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
+    // the role the loops run as reads the identity tables' ids and expiries of every organization, never a
+    // secret or its hash.
+    let f = fixture().await?;
+    for (table, secret, listed) in [
+        ("credentials", "secret", "kind"),
+        ("credentials", "parameters", "principal_id"),
+        ("oidc_providers", "client_secret_ref", "id"),
+        ("oidc_providers", "client_id", "id"),
+        ("sessions", "hash", "expires_at"),
+        ("sign_in_steps", "hash", "expires_at"),
+        ("passkey_ceremonies", "state", "expires_at"),
+        ("passkey_ceremonies", "step_hash", "principal_id"),
+        ("api_tokens", "hash", "expires_at"),
+        ("api_tokens", "prefix", "principal_id"),
+        ("device_requests", "device_hash", "expires_at"),
+        ("device_requests", "user_hash", "principal_id"),
+        ("device_requests", "address", "id"),
+        ("invitations", "hash", "used_at"),
+    ] {
+        let mut tx = f.db.store.cross_organization().await?;
+        let read = sqlx::query(AssertSqlSafe(format!("SELECT {secret} FROM {table}")))
+            .fetch_all(&mut *tx)
+            .await;
+        assert_eq!(
+            sqlstate(read).as_deref(),
+            DENIED,
+            "{table}.{secret} was read"
+        );
+        tx.rollback().await?;
+        let mut tx = f.db.store.cross_organization().await?;
+        sqlx::query(AssertSqlSafe(format!(
+            "SELECT org_id, {listed} FROM {table}"
+        )))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+    }
+    Ok(())
+}

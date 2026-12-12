@@ -1,0 +1,252 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependency updates (a 7-day cooldown, exact versions plus the lock file, TA6a.3). The console's part (ui/) from UI-A1; the Rust, container and CI-tool parts from PF0-6. Security updates skip the cooldown and the schedule.",
+  "extends": [
+    "config:recommended",
+    ":pinAllExceptPeerDependencies"
+  ],
+  "rangeStrategy": "pin",
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "timezone": "Europe/Berlin",
+  "schedule": [
+    "* 0-6 * * 1"
+  ],
+  "prConcurrentLimit": 5,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": [
+      "* 0-6 * * 1"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "Svelte, SvelteKit and Vite move together: the kit patch (ui/patches) and the CSP hash test must pass on the set.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "svelte",
+        "svelte-check",
+        "/^@sveltejs\\//",
+        "vite",
+        "/^vite-/",
+        "vitest",
+        "/^@vitest\\//",
+        "eslint-plugin-svelte",
+        "prettier-plugin-svelte",
+        "@testing-library/svelte",
+        "@tanstack/svelte-query"
+      ],
+      "groupName": "svelte, sveltekit and vite"
+    },
+    {
+      "description": "Lint and types tools.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "eslint",
+        "@eslint/js",
+        "typescript-eslint",
+        "typescript",
+        "globals",
+        "prettier"
+      ],
+      "groupName": "lint and types"
+    },
+    {
+      "description": "TypeScript 7 (the native compiler) waits until svelte-check and typescript-eslint accept it (their peer ranges stop at 6).",
+      "matchPackageNames": [
+        "typescript"
+      ],
+      "allowedVersions": "<7"
+    },
+    {
+      "description": "Node and its types follow the active LTS line; a new LTS major is a reviewed change, not a weekly bump.",
+      "matchPackageNames": [
+        "node",
+        "@types/node"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "The pnpm version in packageManager and engines.",
+      "matchPackageNames": [
+        "pnpm"
+      ],
+      "groupName": "pnpm"
+    },
+    {
+      "description": "Pinned actions by digest, with the cooldown like everything else.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "github actions",
+      "pinDigests": true
+    },
+    {
+      "description": "Rust crates: the requirement in [workspace.dependencies] moves with the lock file (cargo has no `pin`).",
+      "matchManagers": [
+        "cargo"
+      ],
+      "rangeStrategy": "bump"
+    },
+    {
+      "description": "Rust crates: minor and patch grouped weekly, Cargo.toml requirement and lock file together.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "rust crates (minor and patch)"
+    },
+    {
+      "description": "tonic and prost share a prost major (as the engine).",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "/^tonic(-.*)?$/",
+        "/^prost(-.*)?$/"
+      ],
+      "groupName": "tonic and prost"
+    },
+    {
+      "description": "A Rust major is its own PR: the dependency policy and the engine pins (TA3.9) are read again.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Arrow, Iceberg and the telemetry crates follow the pinned engine (TA3.9, the engine-pins check), never on their own.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "/^arrow/",
+        "/^parquet$/",
+        "/^iceberg/",
+        "/^opentelemetry/",
+        "/^tracing-opentelemetry$/"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "The Rust toolchain (rust-toolchain.toml) moves on its own, reviewed: clippy's new lints land with it.",
+      "matchDepNames": [
+        "rust"
+      ],
+      "groupName": "rust toolchain",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Container images (Dockerfiles, compose) pinned by digest; the CI Postgres has its own rule below.",
+      "matchManagers": [
+        "dockerfile",
+        "docker-compose"
+      ],
+      "pinDigests": true,
+      "groupName": "container images"
+    },
+    {
+      "description": "CI tools pinned in ci-tool.sh and the workflows (gitleaks, typos, osv-scanner, cargo-machete, taplo, zizmor, markdownlint-cli2).",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "groupName": "ci tools"
+    },
+    {
+      "description": "Playwright moves with its pinned image (ui/apps/console/scripts/e2e-container.sh, TA6.18); the screenshots are taken again in the PR; after the ci tools rule, whose custom.regex manager also reads the image, so the image keeps this group.",
+      "matchPackageNames": [
+        "@playwright/test",
+        "mcr.microsoft.com/playwright"
+      ],
+      "groupName": "playwright"
+    },
+    {
+      "description": "The CI Postgres (ci.yml, the row-security tests' server), tag and digest together; after the ci tools rule so it keeps its own group. Major 16 only: the engine image pins the same major.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "postgres"
+      ],
+      "allowedVersions": "<17",
+      "pinDigests": true,
+      "groupName": "container images"
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "description": "Security fast lane: a fix for a published advisory on a dependency named in a manifest opens at once (no cooldown, any time), as its own PR labelled security, with only the lock file moved where the requirement allows it, so the PR can use the fast lane. Until the security-review gate accepts an Opus record for such a PR it still needs the Fable review. Renovate writes the advisory ids into the PR body only (the title gets [SECURITY]); the fast lane reads the id from the title, so a maintainer adds it there by hand. A transitive (lock-file-only) crate gets no Renovate PR: the weekly osv-scanner and cargo-deny find it. These settings are forced on the advisory's rule, so an advisory on an engine-pinned crate (arrow, parquet, iceberg, the telemetry crates) opens a PR too, which the engine-pins check then refuses. GitHub's alerts are off in this repository, so the OSV lookup below is the source.",
+    "enabled": true,
+    "minimumReleaseAge": null,
+    "schedule": [
+      "at any time"
+    ],
+    "labels": [
+      "security"
+    ],
+    "prCreation": "immediate",
+    "dependencyDashboardApproval": false,
+    "rangeStrategy": "update-lockfile",
+    "groupName": null
+  },
+  "osvVulnerabilityAlerts": true,
+  "enabledManagers": [
+    "cargo",
+    "npm",
+    "github-actions",
+    "dockerfile",
+    "docker-compose",
+    "custom.regex",
+    "nodenv"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Pinned CI tools: `# renovate: datasource=... depName=...` above the line that names the version (.github/scripts/ci-tool.sh, workflow steps). A release binary's SHA-256 in ci-tool.sh must be updated in the same PR (the install fails on a mismatch).",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/",
+        "/^\\.github/scripts/ci-tool\\.sh$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s*\\n[^\\n]*?(?<currentValue>\\d+\\.\\d+\\.\\d+)"
+      ],
+      "extractVersionTemplate": "^v?(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "The Playwright image of the e2e run (TA6.18), tag and digest together; grouped with @playwright/test by the playwright rule.",
+      "managerFilePatterns": [
+        "/^ui/apps/console/scripts/e2e-container\\.sh$/"
+      ],
+      "matchStrings": [
+        "IMAGE=\"(?<depName>mcr\\.microsoft\\.com/playwright):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "autoReplaceStringTemplate": "IMAGE=\"{{{depName}}}:{{{newValue}}}@{{{newDigest}}}\""
+    },
+    {
+      "customType": "regex",
+      "description": "The CI Postgres image (ci.yml, the database tests), tag and digest together; grouped by the CI Postgres rule.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/ci\\.yml$/"
+      ],
+      "matchStrings": [
+        "image=\"(?<depName>postgres):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "autoReplaceStringTemplate": "image=\"{{{depName}}}:{{{newValue}}}@{{{newDigest}}}\""
+    }
+  ]
+}

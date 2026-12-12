@@ -1,0 +1,11 @@
+# osv-scanner reads this beside Cargo.lock (the `osv` job of ci.yml, security.yml's weekly scan).
+# Each ignore says why it does not apply and when it is looked at again; the reason is reviewed (Fable) on the PR that adds it.
+
+[[IgnoredVulns]]
+# "chrono is unmaintained" (informational, every version). chrono is in Cargo.lock only because serde_with (through
+# webauthn-rs, the passkeys of ID1-2) names it in a weak feature (`chrono_0_4?/alloc`), which Cargo locks without
+# enabling (rust-lang/cargo#10801): `cargo tree -i chrono --all-features --target all` prints nothing, so it is never
+# built. Our code uses jiff, and deny.toml bans chrono as a dependency of anything we build.
+id = "RUSTSEC-2026-0543"
+effectiveUntil = 2027-03-06T00:00:00Z
+reason = "chrono is locked by a weak feature of serde_with (webauthn-rs) and never built; informational (unmaintained)"

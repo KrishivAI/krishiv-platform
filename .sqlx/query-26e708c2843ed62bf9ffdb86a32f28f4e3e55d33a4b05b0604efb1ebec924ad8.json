@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH s AS (\n               SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid AS org_id,\n                      nullif(current_setting('krishiv.workspace_id', true), '')::uuid AS workspace_id\n           )\n           SELECT CASE WHEN s.workspace_id IS NULL THEN os.days ELSE ws.days END AS own_days,\n                  CASE WHEN s.workspace_id IS NULL THEN os.set_by ELSE ws.set_by END AS own_set_by,\n                  CASE WHEN s.workspace_id IS NULL THEN os.version ELSE ws.version END AS own_version,\n                  CASE WHEN x.held OR d.plan IS NULL THEN NULL\n                       WHEN x.setting IS NULL THEN d.days\n                       WHEN d.days IS NULL OR o.plan = 'open' THEN x.setting\n                       ELSE least(x.setting, d.days) END AS days,\n                  CASE WHEN d.days IS NULL OR o.plan = 'open' THEN $2 ELSE least(d.days, $2) END AS \"bound!\",\n                  x.held AS \"held!\"\n           FROM s\n           JOIN organizations o ON o.id = s.org_id\n           LEFT JOIN workspaces w ON w.org_id = s.org_id AND w.id = s.workspace_id\n           LEFT JOIN records_retention_defaults d ON d.plan = o.plan AND d.class = $1\n           LEFT JOIN org_retention_settings os ON os.org_id = s.org_id AND os.class = $1\n           LEFT JOIN retention_settings ws\n               ON ws.org_id = s.org_id AND ws.workspace_id = s.workspace_id AND ws.class = $1\n           CROSS JOIN LATERAL (\n               SELECT CASE WHEN coalesce(ws.days, os.days) IS NULL THEN NULL\n                           ELSE least(coalesce(ws.days, os.days), $2) END AS setting,\n                      EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = s.org_id AND h.lifted_at IS NULL) AS held\n           ) x\n           WHERE s.workspace_id IS NULL OR w.id IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "own_days",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "own_set_by",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "own_version",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "days",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "bound!",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "held!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "26e708c2843ed62bf9ffdb86a32f28f4e3e55d33a4b05b0604efb1ebec924ad8"
+}

@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The client against the in-process fake engine (`krishiv_platform_engine_client::fake`): what each call sends,
+//! and how each engine answer (and each non-answer) comes back.
+
+use std::error::Error;
+
+use krishiv_platform_engine_client::fake::{self, Fake};
+use krishiv_platform_engine_client::proto::ExecutePlanResponse;
+use krishiv_platform_engine_client::{
+    AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
+    Release, Version,
+};
+use tokio_stream::StreamExt as _;
+use tonic::Code;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+async fn serve() -> Result<(Fake, EngineClient), Box<dyn Error>> {
+    let (fake, address) = fake::serve().await?;
+    let client = EngineClient::connect_lazy(&address.to_string(), None)?;
+    Ok((fake, client))
+}
+
+const IDS: Ids<'static> = Ids {
+    session_id: "0193a9a0-0000-7000-8000-000000000001",
+    operation_id: "0193a9a0-0000-7000-8000-000000000002",
+    user_id: "0193a9a0-0000-7000-8000-0000000000aa",
+    groups: &["team a,b", "zürich"],
+};
+
+async fn ids_of(stream: tonic::codec::Streaming<ExecutePlanResponse>) -> Vec<Result<String, Code>> {
+    stream
+        .map(|r| r.map(|r| r.response_id).map_err(|s| s.code()))
+        .collect::<Vec<_>>()
+        .await
+}
+
+fn refused(r: Result<impl std::fmt::Debug, CallError>) -> Result<EngineError, Box<dyn Error>> {
+    match r {
+        Err(CallError::Engine(e)) => Ok(e),
+        other => Err(format!("expected an engine error, got {other:?}").into()),
+    }
+}
+
+#[tokio::test]
+async fn submit_sends_the_ids_the_user_and_reattachable() -> TestResult {
+    let (fake, client) = serve().await?;
+    let stream = client.execute_sql(IDS, "SELECT 1", true).await?;
+    assert_eq!(
+        ids_of(stream).await,
+        vec![Ok("r1".into()), Ok("r2".into()), Ok("r3".into())]
+    );
+    let st = fake.lock();
+    assert_eq!(
+        st.executes,
+        vec![(IDS.user_id.to_owned(), Some(CLIENT_TYPE.to_owned()), true)]
+    );
+    assert!(st.ops.contains_key(IDS.operation_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeat_attaches_another_text_is_refused_and_after_release_abandoned() -> TestResult {
+    let (_fake, client) = serve().await?;
+    drop(client.execute_sql(IDS, "SELECT 1", true).await?);
+    let again = client.execute_sql(IDS, "SELECT 1", true).await?;
+    assert_eq!(
+        ids_of(again).await,
+        vec![Ok("r1".into()), Ok("r2".into()), Ok("r3".into())]
+    );
+    let again = refused(client.execute_sql(IDS, "SELECT 2", true).await)?;
+    assert!(
+        again.is("INVALID_HANDLE.OPERATION_ALREADY_EXISTS"),
+        "{again:?}"
+    );
+    assert!(again.is("INVALID_HANDLE"));
+    assert!(!again.is("INVALID_HAND"));
+    client.release(IDS, Release::All).await?;
+    let after = refused(client.execute_sql(IDS, "SELECT 1", true).await)?;
+    assert!(after.is("INVALID_HANDLE.OPERATION_ABANDONED"), "{after:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_engine_error_keeps_class_state_and_id_and_finds_its_position() -> TestResult {
+    let (_fake, client) = serve().await?;
+    let e = refused(client.execute_sql(IDS, "SELEX 1", true).await)?;
+    assert_eq!(e.class.as_deref(), Some("PARSE_SYNTAX_ERROR"));
+    assert_eq!(e.sqlstate.as_deref(), Some("42601"));
+    assert_eq!(e.error_id.as_deref(), Some("err-1"));
+    assert_eq!(e.message, "syntax error at 'SELEX'");
+    assert!(
+        !format!("{e:?}").contains("SELEX"),
+        "the message is never in Debug"
+    );
+    assert_eq!(
+        client.error_details(IDS, "err-1").await?.position,
+        Some((0, 4))
+    );
+    assert_eq!(
+        client.error_details(IDS, "other").await?,
+        ErrorKept::default()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_status_without_error_info_is_no_answer() -> TestResult {
+    let (_fake, client) = serve().await?;
+    match client.execute_sql(IDS, "NO INFO", true).await {
+        Err(CallError::NoAnswer(m)) => {
+            assert!(m.as_str().contains("Unavailable"), "{}", m.as_str())
+        }
+        other => return Err(format!("{other:?}").into()),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreachable_member_is_no_answer() -> TestResult {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    drop(listener);
+    let client = EngineClient::connect_lazy(&address.to_string(), None)?;
+    let answer = client.status(IDS).await;
+    assert!(
+        matches!(&answer, Err(CallError::NoAnswer(m)) if m.as_str().ends_with("connection: connection refused")),
+        "{answer:?}"
+    );
+    assert!(matches!(
+        EngineClient::connect_lazy("bad address with spaces", None),
+        Err(CallError::NoAnswer(_))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn status_answers_each_state_and_unknown() -> TestResult {
+    let (_fake, client) = serve().await?;
+    assert_eq!(client.status(IDS).await?, OperationState::Unknown);
+    drop(client.execute_sql(IDS, "SELECT 1", true).await?);
+    assert_eq!(client.status(IDS).await?, OperationState::Succeeded);
+    let other = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-000000000003",
+        ..IDS
+    };
+    drop(client.execute_sql(other, "RUNNING", true).await?);
+    assert_eq!(client.status(other).await?, OperationState::Running);
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupt_says_whether_it_reached_a_running_operation() -> TestResult {
+    let (_fake, client) = serve().await?;
+    assert!(!client.interrupt(IDS).await?, "unknown");
+    drop(client.execute_sql(IDS, "RUNNING", true).await?);
+    assert!(client.interrupt(IDS).await?);
+    assert_eq!(client.status(IDS).await?, OperationState::Cancelled);
+    assert!(!client.interrupt(IDS).await?, "already ended");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cut_stream_resumes_by_reattach_after_the_last_response() -> TestResult {
+    let (fake, client) = serve().await?;
+    let first = ids_of(client.execute_sql(IDS, "CUT", true).await?).await;
+    assert_eq!(first, vec![Ok("r1".into()), Err(Code::Unavailable)]);
+    let rest = ids_of(client.reattach(IDS, Some("r1")).await?).await;
+    assert_eq!(rest, vec![Ok("r2".into()), Ok("r3".into())]);
+    let all = ids_of(client.reattach(IDS, None).await?).await;
+    assert_eq!(all.len(), 3);
+    client.release(IDS, Release::Until("r2")).await?;
+    assert_eq!(fake.lock().reattaches, vec![Some("r1".to_owned()), None]);
+    assert_eq!(fake.lock().releases, vec![Some("r2".to_owned())]);
+    let gone = refused(client.reattach(IDS, Some("nope")).await)?;
+    assert!(gone.is("INVALID_CURSOR"));
+    let unknown = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-00000000000f",
+        ..IDS
+    };
+    assert!(
+        refused(client.reattach(unknown, None).await)?.is("INVALID_HANDLE.OPERATION_NOT_FOUND")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_response_over_4_mib_is_read() -> TestResult {
+    let (_fake, client) = serve().await?;
+    let ids = ids_of(client.execute_sql(IDS, "BIG", true).await?).await;
+    assert_eq!(ids.len(), 3, "{ids:?}");
+    assert!(ids.iter().all(Result::is_ok), "{ids:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_released_session_frees_its_place_and_an_error_class_comes_by_its_id() -> TestResult {
+    let (fake, client) = serve().await?;
+    fake.lock().session_limit = Some(1);
+    drop(client.execute_sql(IDS, "SELECT 1", true).await?);
+    let next = Ids {
+        session_id: "0193a9a0-0000-7000-8000-000000000009",
+        operation_id: "0193a9a0-0000-7000-8000-00000000000a",
+        ..IDS
+    };
+    let full = refused(client.execute_sql(next, "SELECT 1", true).await)?;
+    assert!(full.is("KRISHIV_SESSION_LIMIT"));
+    client.release_session(IDS).await?;
+    assert!(refused(client.status(IDS).await)?.is("INVALID_HANDLE.SESSION_CLOSED"));
+    client.release_session(IDS).await?;
+    drop(client.execute_sql(next, "SELECT 1", true).await?);
+    let long = refused(
+        client
+            .execute_sql(
+                Ids {
+                    operation_id: "0193a9a0-0000-7000-8000-00000000000b",
+                    ..next
+                },
+                "LONG ERROR",
+                true,
+            )
+            .await,
+    )?;
+    assert_eq!(
+        (long.class.as_deref(), long.sqlstate.as_deref()),
+        (None, Some("42703"))
+    );
+    let kept = client
+        .error_details(next, long.error_id.as_deref().unwrap_or_default())
+        .await?;
+    assert_eq!(
+        kept.class.as_deref(),
+        Some("UNRESOLVED_COLUMN.WITH_SUGGESTION")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_call_acts_for_the_ids_person_and_a_session_is_only_theirs() -> TestResult {
+    let (fake, client) = serve().await?;
+    drop(client.execute_sql(IDS, "RUNNING", true).await?);
+    drop(client.reattach(IDS, None).await?);
+    client.release(IDS, Release::Until("r1")).await?;
+    client.status(IDS).await?;
+    client.interrupt(IDS).await?;
+    client.error_details(IDS, "err-1").await?;
+    client.release_session(IDS).await?;
+    let who = format!("{}|team%20a%2Cb,z%C3%BCrich", IDS.user_id);
+    // Eight for seven calls: the plan's confirmation is a call of its own.
+    assert_eq!(fake.lock().identities, vec![who; 8]);
+
+    let (_fake, client) = serve().await?;
+    drop(client.execute_sql(IDS, "RUNNING", true).await?);
+    for other in [
+        Ids {
+            user_id: "0193a9a0-0000-7000-8000-0000000000bb",
+            ..IDS
+        },
+        Ids { groups: &[], ..IDS },
+    ] {
+        assert!(refused(client.status(other).await)?.is("INVALID_HANDLE.SESSION_NOT_FOUND"));
+    }
+    Ok(())
+}
+
+/// Every RPC asks for a session that only reads, the one before a plan included.
+#[tokio::test]
+async fn every_call_asks_for_a_read_only_session() -> TestResult {
+    let (fake, client) = serve().await?;
+    drop(client.execute_sql(IDS, "RUNNING", true).await?);
+    let own = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-00000000000c",
+        ..IDS
+    };
+    drop(client.set_current_catalog(own, "c").await?);
+    drop(client.reattach(IDS, None).await?);
+    client.release(IDS, Release::Until("r1")).await?;
+    client.status(IDS).await?;
+    client.interrupt(IDS).await?;
+    client.error_details(IDS, "err-1").await?;
+    client.release_session(IDS).await?;
+    let sent = fake.lock().read_only.clone();
+    assert_eq!(sent, vec![Some("true".to_owned()); 10]);
+    Ok(())
+}
+
+/// An engine that does not know the header (0.3.1) is sent no plan, and no answer of it is used.
+#[tokio::test]
+async fn an_engine_that_confirms_nothing_gets_no_text_and_no_answer_of_it_is_used() -> TestResult {
+    let (fake, client) = serve().await?;
+    drop(client.execute_sql(IDS, "RUNNING", true).await?);
+    {
+        let mut st = fake.lock();
+        st.no_read_only = true;
+        st.queries.clear();
+        st.executes.clear();
+    }
+    let unconfirmed = |what: &str, e: Option<CallError>| {
+        assert!(matches!(e, Some(CallError::NotReadOnly)), "{what}: {e:?}");
+    };
+    let new = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-00000000000d",
+        ..IDS
+    };
+    unconfirmed(
+        "a statement",
+        client.execute_sql(new, "SELECT 1", true).await.err(),
+    );
+    unconfirmed(
+        "a refused one",
+        client.execute_sql(new, "SELEX 1", true).await.err(),
+    );
+    unconfirmed(
+        "a catalog",
+        client.set_current_catalog(new, "c").await.err(),
+    );
+    {
+        let st = fake.lock();
+        assert!(st.queries.is_empty() && st.executes.is_empty() && st.catalogs.is_empty());
+    }
+    unconfirmed("pages", client.reattach(IDS, None).await.err());
+    unconfirmed("a status", client.status(IDS).await.err());
+    unconfirmed("an interrupt", client.interrupt(IDS).await.err());
+    unconfirmed("an engine error", client.reattach(new, None).await.err());
+    // A refusal of the caller itself comes before any session: it keeps its class.
+    fake.lock().refuse_status = true;
+    assert!(refused(client.status(IDS).await)?.refuses_caller());
+    assert!(refused(client.execute_sql(new, "SELECT 1", true).await)?.refuses_caller());
+    assert!(fake.lock().queries.is_empty());
+    Ok(())
+}
+
+/// The admin client reads the fake's admin answers: readiness, the member id only from the revision that has the
+/// field (below it the field is absent, never an empty id), and busy while an operation runs.
+#[tokio::test]
+async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_queries() -> TestResult
+{
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    fake.lock().admin = fake::Admin {
+        revision: 4,
+        member_id: "ignored below 5".into(),
+        not_ready: true,
+    };
+    assert!(!admin.ready().await?);
+    assert_eq!(
+        admin.version().await?,
+        Version {
+            version: "0.3.1".into(),
+            admin_v1_revision: 4,
+            member_id: None,
+        }
+    );
+    fake.lock().admin = fake::Admin {
+        revision: 5,
+        member_id: String::new(),
+        not_ready: false,
+    };
+    assert!(admin.ready().await?);
+    assert_eq!(admin.version().await?.member_id, Some(String::new()));
+    fake.lock().admin.member_id = "m-1".into();
+    assert_eq!(admin.version().await?.member_id.as_deref(), Some("m-1"));
+
+    assert!(!admin.busy().await?);
+    let client = EngineClient::connect_lazy(&address.to_string(), None)?;
+    drop(client.execute_sql(IDS, "RUNNING", true).await?);
+    assert!(admin.busy().await?);
+    assert!(client.interrupt(IDS).await?);
+    assert!(!admin.busy().await?);
+    Ok(())
+}
+
+/// No server at the address: every admin call is no answer, never an engine error.
+#[tokio::test]
+async fn an_admin_call_to_nothing_is_no_answer() -> TestResult {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let address = listener.local_addr()?;
+    drop(listener);
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    assert!(matches!(admin.ready().await, Err(CallError::NoAnswer(_))));
+    assert!(matches!(admin.version().await, Err(CallError::NoAnswer(_))));
+    Ok(())
+}

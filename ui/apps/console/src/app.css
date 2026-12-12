@@ -1,0 +1,243 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv authors */
+/* The console's own layout rules on top of the copied tokens and components (src/lib/ui, PROVENANCE there). */
+
+/* SvelteKit's route announcer, visually hidden from our stylesheet: the patch in ui/patches removes its inline
+   style attribute, which `style-src 'self'` would block (TA5.2 test, 2026-11-27). */
+#svelte-announcer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+  width: 1px;
+  height: 1px;
+}
+
+/* U6 touch targets on a phone: every control at least 44 px (the gate fails under 40 px). Zero specificity, so a
+   component's own rule wins. */
+@media (max-width: 767px), (pointer: coarse) {
+  :where(a[href], button) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+.k-skip {
+  position: absolute;
+  top: -200px;
+  left: var(--space-2);
+  z-index: var(--z-toast);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+.k-skip:focus {
+  top: var(--space-2);
+}
+.k-main:focus {
+  outline: none;
+}
+
+/* A menu button's menu, under its button. */
+.k-dd {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+.k-dd-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: var(--z-pop, 50);
+  max-width: min(320px, calc(100vw - 16px));
+}
+.k-dd-menu.end {
+  right: 0;
+}
+.k-dd-menu.start {
+  left: 0;
+}
+.k-menu [role="menuitemradio"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.k-menu a[role="menuitem"] {
+  text-decoration: none;
+}
+.k-menu [role^="menuitem"]:hover,
+.k-menu [role^="menuitem"]:focus-visible {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.k-menu [role="menuitemradio"][aria-checked="true"] {
+  color: var(--text);
+  font-weight: 600;
+}
+.k-menu [role="menuitemradio"][aria-checked="true"]::after {
+  content: "✓";
+  margin-left: auto;
+}
+.k-avatar-btn {
+  padding: 0;
+}
+
+/* The palette as a native modal dialog (focus stays inside, Escape closes). */
+dialog.k-palette {
+  margin: 12vh auto auto;
+  padding: 0;
+  color: var(--text);
+}
+dialog.k-palette::backdrop {
+  background: var(--scrim);
+}
+.k-palette li.it {
+  cursor: pointer;
+}
+
+.k-loading {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  max-width: 56ch;
+}
+.k-stale {
+  display: flex;
+  grid-area: strip;
+}
+.k-form {
+  display: grid;
+  gap: var(--space-4);
+}
+.k-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  font: var(--t-data);
+  font-family: var(--font-mono);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.k-secret {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+/* Overrides of the copied components that U6's gate needs. */
+/* The closed drawer is hidden, not only moved off-screen: its links must not take Tab focus while closed. */
+@media (max-width: 767px) {
+  .k-app:not([data-nav="open"]) .k-nav {
+    visibility: hidden;
+    transition:
+      transform var(--dur-2) var(--ease),
+      visibility 0s linear var(--dur-2);
+  }
+}
+/* 1024-1279 px: the search box is 200 px, too narrow for its label, which would be cut short; it shows the icon
+   and the key, as under 1024 px (the label stays its accessible name). */
+@media (max-width: 1279px) {
+  .k-search .ph {
+    display: none;
+  }
+  .k-search {
+    width: auto;
+  }
+}
+/* The initials are drawn, not text: the button's name is the person's full name (WCAG 2.5.3 label in name). */
+.k-avatar::before {
+  content: attr(data-initials);
+}
+
+/* Pages before sign-in (sign-in.html, setup.html, invite.html, device.html). `.auth-or` and `.auth-foot` are the
+   wireframes' pages.css rules, not yet in @krishiv/ui; the rest are the console's. */
+.auth-or {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.auth-or::before,
+.auth-or::after {
+  content: "";
+  height: 1px;
+  background: var(--border);
+}
+.auth-foot {
+  display: grid;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+.auth-choice {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.auth-choice legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+}
+/* On a form with fields above it, the choice is its own framed group, set apart from the field help. */
+.auth-choice--framed {
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.auth-choice--framed legend {
+  padding: 0 var(--space-1);
+}
+.auth-choice .k-check {
+  min-height: var(--ctl-h-touch);
+}
+/* Where a multi-page flow is (setup: account, second step, recovery codes), a short line above the title. */
+.auth-step {
+  margin: 0 0 var(--space-1);
+  color: var(--muted);
+  font-size: 13px;
+}
+/* The second step's switch between the app's code and a recovery code, under the field it changes. */
+.auth-switch {
+  display: flex;
+  width: fit-content;
+}
+.auth-secret {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.auth-codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px 14px;
+  list-style: none;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.auth-list {
+  margin: 0;
+  padding-left: 20px;
+}

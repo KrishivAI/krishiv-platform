@@ -1,0 +1,259 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- Members: who is in the workspace and their role here, Add members (people, teams and service principals of
+     the organization not in it yet; AddMembers.svelte), and Remove (asks first). Changing one's own
+     role or leaving asks too: it may end the page. -->
+<script lang="ts">
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { api, ApiError, body } from "#lib/api/client.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
+  import * as m from "#lib/i18n/gen/access.ts";
+  import { keys } from "#lib/query.ts";
+  import { meQuery } from "#lib/session.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import { filterRows, kindWord, membersQuery, ROLES, roleWord, type Row, rolesQuery, rows } from "./model.ts";
+
+  let { ws }: { ws: string } = $props();
+  const client = useQueryClient();
+  const me = createQuery(() => meQuery());
+  const members = createQuery(() => membersQuery(ws));
+  const roles = createQuery(() => rolesQuery(ws));
+  const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
+
+  let search = $state("");
+  const all = $derived(rows(members.data ?? [], roles.data ?? []));
+  const shown = $derived(filterRows(all, search));
+  let done = $state("");
+
+  // A membership or a role changes the two lists, what anyone may do here, and the organization's pages of them.
+  const refresh = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: keys.accessMembers(ws) }),
+      client.invalidateQueries({ queryKey: keys.accessRoles(ws) }),
+      client.invalidateQueries({ queryKey: keys.grantAll(ws) }),
+      client.invalidateQueries({ queryKey: keys.personAll() }),
+      client.invalidateQueries({ queryKey: keys.teamAll() }),
+    ]);
+
+  const putRole = async (principal: string, role: string) =>
+    body(
+      await api.PUT("/api/v1/w/{ws}/role-bindings/{principal}", {
+        params: { path: { ws, principal } },
+        body: { roles: role === "" ? [] : [role as (typeof ROLES)[number]] },
+      }),
+    );
+
+  type RoleChange = { row: Row; role: string };
+  const setRole = createMutation(() => ({
+    mutationFn: ({ row, role }: RoleChange) => putRole(row.id, role),
+    onMutate: () => {
+      done = "";
+    },
+    onSuccess: (_: unknown, { row, role }: RoleChange) => {
+      done = m.roleChanged({ name: row.name, role: roleWord(role) });
+      if (row.id === me.data?.id) void client.invalidateQueries({ queryKey: keys.capabilities(ws) });
+    },
+    onSettled: refresh,
+  }));
+  let ownRole = $state<RoleChange | undefined>();
+  let ownOpen = $state(false);
+  function pickRole(row: Row, select: HTMLSelectElement) {
+    const role = select.value;
+    // The list says the role once the server has it; until then the select shows what was read.
+    select.value = row.role;
+    if (role === row.role) return;
+    if (row.id === me.data?.id) {
+      ownRole = { row, role };
+      ownOpen = true;
+    } else setRole.mutate({ row, role });
+  }
+
+  // The Add form is loaded when opened (U5's budget).
+  let adding = $state(false);
+  const addForm = () => import("./AddMembers.svelte");
+
+  let leaving = $state<Row | undefined>();
+  let leaveOpen = $state(false);
+  const leave = createMutation(() => ({
+    mutationFn: async (row: Row) => {
+      await api.DELETE("/api/v1/w/{ws}/members/{principal}", { params: { path: { ws, principal: row.id } } });
+    },
+    onMutate: () => {
+      done = "";
+    },
+    onSuccess: (_: void, row: Row) => {
+      done = m.removed({ name: row.name });
+      if (row.id === me.data?.id) void client.invalidateQueries({ queryKey: keys.capabilities(ws) });
+    },
+    onSettled: () => {
+      leaveOpen = false;
+      return refresh();
+    },
+  }));
+</script>
+
+<div class="a-bar">
+  <div class="k-input-icon">
+    <Icon name="search" />
+    <input
+      class="k-input"
+      type="search"
+      bind:value={search}
+      placeholder={m.searchPlaceholder()}
+      aria-label={m.search()}
+    />
+  </div>
+  {#if !adding}
+    <button class="k-btn k-btn--primary" onclick={() => (adding = true)}><Icon name="plus" />{m.addMembers()}</button>
+  {/if}
+</div>
+{#if done}
+  <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
+{/if}
+{#if setRole.isError}
+  <ErrorState
+    error={setRole.error}
+    title={m.roleFailed({ name: setRole.variables?.row.name ?? "", reason: reason(setRole.error) })}
+  />
+{/if}
+{#if leave.isError}
+  <ErrorState
+    error={leave.error}
+    title={m.removeFailed({ name: leave.variables?.name ?? "", reason: reason(leave.error) })}
+  />
+{/if}
+
+{#if adding && members.data}
+  <Lazy load={addForm}>
+    {#snippet children(AddMembers)}
+      <AddMembers
+        {ws}
+        members={members.data}
+        {putRole}
+        {refresh}
+        onadded={(text) => (done = text)}
+        onclose={() => (adding = false)}
+      />
+    {/snippet}
+  </Lazy>
+{/if}
+
+{#if members.isPending || roles.isPending}
+  <Loading lines={4} />
+{:else if members.isError}
+  <ErrorState read error={members.error} onRetry={() => members.refetch()} />
+{:else if roles.isError}
+  <ErrorState read error={roles.error} onRetry={() => roles.refetch()} />
+{:else if all.length === 0}
+  <p class="muted">{m.noMembers()}</p>
+{:else if shown.length === 0}
+  <Empty title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="users" />
+{:else}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.membersLabel({ ws })}>
+    <table class="k-grid k-grid--cards">
+      <thead>
+        <tr>
+          <th>{m.colMember()}</th>
+          <th>{m.colKind()}</th>
+          <th>{m.colRole()}</th>
+          <th><span class="sr-only">{m.colActions()}</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {#each shown as r (r.id)}
+          <tr>
+            <td class="lead" data-label={m.colMember()}>
+              <span class="a-who">
+                <span>{r.name}</span>
+                {#if r.email}<span class="a-email">{r.email}</span>{/if}
+              </span>
+            </td>
+            <td data-label={m.colKind()}>{kindWord(r.kind)}</td>
+            <td data-label={m.colRole()}>
+              {#if r.orgAdmin || !r.member}
+                {roleWord(r.orgAdmin ? "org_admin" : r.role)}
+              {:else}
+                <span class="k-select-wrap">
+                  <select
+                    class="k-select"
+                    aria-label={m.roleOf({ name: r.name })}
+                    value={r.role}
+                    disabled={setRole.isPending}
+                    onchange={(e) => pickRole(r, e.currentTarget)}
+                  >
+                    <option value="">{roleWord("")}</option>
+                    {#each ROLES as role (role)}<option value={role}>{roleWord(role)}</option>{/each}
+                    {#if r.role !== "" && !(ROLES as readonly string[]).includes(r.role)}
+                      <option value={r.role}>{r.role}</option>
+                    {/if}
+                  </select><Icon name="cd" small />
+                </span>
+                {#if r.also.length > 0}
+                  <span class="a-email">{m.alsoRoles({ roles: r.also.map(roleWord).join(", ") })}</span>
+                {/if}
+              {/if}
+            </td>
+            <td data-label={m.colActions()}>
+              {#if r.member}
+                <button
+                  class="k-btn k-btn--sm"
+                  aria-label={m.removeName({ name: r.name, ws })}
+                  disabled={leave.isPending}
+                  onclick={() => {
+                    leaving = r;
+                    leaveOpen = true;
+                  }}
+                >
+                  {m.remove()}
+                </button>
+              {/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+{/if}
+<dl class="a-levels">
+  <dt>{m.roleViewer()}</dt>
+  <dd>{m.viewerMeaning()}</dd>
+  <dt>{m.roleOperator()}</dt>
+  <dd>{m.operatorMeaning()}</dd>
+  <dt>{m.roleAdmin()}</dt>
+  <dd>{m.adminMeaning()}</dd>
+</dl>
+
+{#if leaving}
+  {@const r = leaving}
+  <Confirm
+    bind:open={leaveOpen}
+    title={m.removeTitle({ name: r.name, ws })}
+    action={m.remove()}
+    danger
+    busy={leave.isPending}
+    onconfirm={() => leave.mutate(r)}
+  >
+    <p>{m.removeBody({ name: r.name })}</p>
+  </Confirm>
+{/if}
+{#if ownRole}
+  {@const change = ownRole}
+  <Confirm
+    bind:open={ownOpen}
+    title={m.ownRoleTitle()}
+    action={m.ownRoleAction()}
+    danger
+    busy={setRole.isPending}
+    onconfirm={() => {
+      ownOpen = false;
+      setRole.mutate(change);
+    }}
+  >
+    <p>{m.ownRoleBody({ ws })}</p>
+  </Confirm>
+{/if}

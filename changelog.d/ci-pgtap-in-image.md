@@ -1,0 +1,1 @@
+- Internal: CI installs pgTAP while building a run-owned Postgres image, not into the running server.

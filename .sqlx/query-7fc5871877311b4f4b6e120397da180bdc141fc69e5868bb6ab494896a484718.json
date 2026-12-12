@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE console_statements SET state = $4, error_class = $5, error = $6, finished_at = to_timestamp($7::bigint / 1000000.0), updated_at = to_timestamp($7::bigint / 1000000.0), expires_at = greatest(expires_at, to_timestamp($8::bigint / 1000000.0)) WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'running'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Jsonb",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7fc5871877311b4f4b6e120397da180bdc141fc69e5868bb6ab494896a484718"
+}

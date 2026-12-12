@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT local_uid AS \"uid!\" FROM compute_members WHERE local_uid IS NOT NULL AND local_uid_freed_at IS NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "uid!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "local_uid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "b4d3f3291046ca2aca92ec23ceaa6754708360a50dd584ba69b04fbe5889e83a"
+}

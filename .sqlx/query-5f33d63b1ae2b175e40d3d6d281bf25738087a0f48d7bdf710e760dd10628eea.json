@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.name, m.address FROM computes c LEFT JOIN compute_members m ON m.org_id = c.org_id AND m.workspace_id = c.workspace_id AND m.compute_id = c.id AND m.id = $4 AND m.state NOT IN ('stopped', 'failed') WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "address",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "address"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "5f33d63b1ae2b175e40d3d6d281bf25738087a0f48d7bdf710e760dd10628eea"
+}

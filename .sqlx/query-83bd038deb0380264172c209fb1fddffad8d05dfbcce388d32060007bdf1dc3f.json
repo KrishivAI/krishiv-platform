@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE idempotency_keys SET request_hash = sha256($4), state = 'reserved', reservation_id = $5, lease_until = to_timestamp($6::bigint::float8 / 1000000), status = NULL, location = NULL, etag = NULL, answer = NULL, created_at = now() WHERE org_id = $1 AND principal_id = $2 AND key = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "83bd038deb0380264172c209fb1fddffad8d05dfbcce388d32060007bdf1dc3f"
+}

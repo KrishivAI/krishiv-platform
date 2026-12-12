@@ -1,0 +1,1 @@
+- Internal: CI on a pull request leaves out the slow database and compute tests, three tenant-isolation test files among them; they run after the merge and in a new nightly run on main.

@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// A query's record as the Query page and the SQL editor's Plan tab read it (GetQuery shape), made from the served
+// `GET …/queries/{query_id}`. The served record holds the outcome and the numbers; the plan, the profile, the
+// advisor's line and the error's message are the engine's (`GetQuery`) and no route serves them yet, so they are
+// null here and the pages say "not recorded". No messages: the SQL editor imports this module, which must not pull
+// the Queries pages' messages into its chunk.
+import { api, body } from "#lib/api/client.ts";
+import type { components } from "#lib/api/schema.gen.ts";
+import type { QuerySource } from "./model.ts";
+
+export type QueryRecord = components["schemas"]["QueryRecord"];
+export type QueryError = components["schemas"]["QueryError"];
+export type OperatorTime = components["schemas"]["OperatorTime"];
+export type PlanNode = components["schemas"]["PlanNode"];
+
+/** The page's view of one query. */
+export type QueryDetail = {
+  id: string;
+  state: string;
+  plan: PlanNode[] | null;
+  plan_pending: boolean;
+  title: string | null;
+  text: string | null;
+  person: string | null;
+  source: QuerySource;
+  source_name: string | null;
+  source_link: string | null;
+  compute: string;
+  session: string;
+  compute_present: boolean;
+  engine_version: string | null;
+  submitted_at: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  wall_ms: number | null;
+  cpu_ms: number | null;
+  bytes_read: number | null;
+  rows: number | null;
+  peak_memory_bytes: number | null;
+  spill_bytes: number | null;
+  cost_credits: number | null;
+  error: QueryError | null;
+  profile: OperatorTime[] | null;
+  advice: string | null;
+};
+
+const SOURCES: readonly string[] = ["sql_editor", "notebook", "job_run", "bi_tool", "agent", "other"];
+const ms = (ns: number | null | undefined) => (ns == null ? null : Math.round(ns / 1_000_000));
+
+/**
+ * The served record as the page's view; `computeName` names the compute while it exists, and `computePresent` is
+ * false once the workspace's computes are read and the record's compute is not among them.
+ */
+export function detailOf(r: QueryRecord, computeName?: string, computePresent = true): QueryDetail {
+  return {
+    id: r.query_id,
+    state: r.state,
+    plan: null,
+    plan_pending: false,
+    title: null,
+    text: r.statement_text ?? null,
+    person: r.principal_name ?? r.principal_id ?? null,
+    source: (SOURCES.includes(r.source) ? r.source : "other") as QuerySource,
+    source_name: r.actor_name ?? null,
+    source_link: null,
+    compute: computeName ?? r.compute_name ?? r.compute_id,
+    session: r.session_id,
+    compute_present: computePresent,
+    engine_version: null,
+    submitted_at: r.submitted_at ?? null,
+    started_at: r.started_at ?? null,
+    ended_at: r.ended_at ?? null,
+    wall_ms: ms(r.wall_ns),
+    cpu_ms: ms(r.cpu_ns),
+    bytes_read: r.bytes_scanned ?? null,
+    rows: r.rows_read ?? null,
+    peak_memory_bytes: r.peak_memory_bytes ?? null,
+    spill_bytes: r.spill_bytes ?? null,
+    cost_credits: null,
+    error: r.error_class ? { error_class: r.error_class, message: "" } : null,
+    profile: null,
+    advice: null,
+  };
+}
+
+/** One query by the engine's id: the running or queued one, else the newest that ended (the server's rule). */
+export async function readRecord(ws: string, id: string): Promise<QueryRecord> {
+  return body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: id } } }));
+}

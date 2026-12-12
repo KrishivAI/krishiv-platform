@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! What the Iceberg routes ask of the access checker: whether the caller sees an object (hidden means absent)
+//! and whether it holds a verb on it. The decision function is identity's (ID1-6), a module crate this one never
+//! depends on, so `platformd` implements [`Gate`] over it; the tests implement it over a fixed list.
+//!
+//! A [`View`] is made for one request and dropped with it: it never answers a later request, so a `MANAGE`
+//! decision made through it is never one the checker's cache served across requests. Its methods are
+//! synchronous because a list filters its candidates in rounds inside one statement loop; an implementation
+//! reads the caller's grants on the workspace once, when [`Gate::view`] makes it (`decide_many`'s one read).
+//!
+//! A bearer token's cap (its scope and workspace limit) is not the gate's: the routes apply it before and beside
+//! the view ([`crate::iceberg::cap`]), so a gate answers with the holder's grants and never widens a token.
+
+use std::future::Future;
+use std::pin::Pin;
+
+use krishiv_platform_api::Caller;
+use uuid::Uuid;
+
+use crate::iceberg::error::IcebergError;
+use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow};
+
+/// The kinds a `CREATE` verb names on this surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// `CREATE SCHEMA`, on a catalog.
+    Schema,
+    /// `CREATE TABLE`, on a schema.
+    Table,
+}
+
+/// A verb of the access model that a route asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Verb {
+    /// `USE`.
+    Use,
+    /// `READ`.
+    Read,
+    /// `WRITE`.
+    Write,
+    /// `CREATE <kind>`.
+    Create(Kind),
+    /// `MANAGE`.
+    Manage,
+}
+
+/// An object a route asks about, with the objects above it (visibility needs `USE` on each).
+#[derive(Debug, Clone, Copy)]
+pub enum Object<'a> {
+    /// A catalog.
+    Catalog(&'a CatalogRow),
+    /// A schema in its catalog.
+    Schema {
+        /// The catalog.
+        catalog: &'a CatalogRow,
+        /// The schema.
+        schema: &'a SchemaRow,
+    },
+    /// A table in its schema.
+    Table {
+        /// The catalog.
+        catalog: &'a CatalogRow,
+        /// The schema.
+        schema: &'a SchemaRow,
+        /// The table.
+        table: &'a TableRow,
+    },
+}
+
+/// The caller's access in one workspace, for one request.
+pub trait View: Send + Sync {
+    /// Whether the caller sees the object: some verb on it and `USE` on every object above
+    /// it. A hidden object is answered as absent.
+    fn sees(&self, object: Object<'_>) -> bool;
+
+    /// Whether the caller holds `verb` on the object (`MANAGE` covers the verbs below it, rule 3).
+    fn may(&self, verb: Verb, object: Object<'_>) -> bool;
+
+    /// The workspace's permission version the view was read at: a load's `ETag` covers it, so a grant change
+    /// ends every `304`.
+    fn permission_version(&self) -> i64;
+}
+
+/// A future that answers a [`View`].
+pub type ViewFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Option<Box<dyn View>>, IcebergError>> + Send + 'a>>;
+
+/// Makes the caller's [`View`] of a workspace.
+pub trait Gate: Send + Sync {
+    /// The caller's view of the workspace for this request, or `None` when the caller does not see the
+    /// workspace. The routes answer `None` as an absent warehouse, and refuse a workspace that is deleted or not
+    /// `active` themselves, whatever this answers.
+    ///
+    /// **The view is built from a read made for this request** (the principal's and its teams' grants in the
+    /// workspace), never from the replica's decision cache: [`View::may`] answers `MANAGE` decisions, which rule 8
+    /// never serves from a cache, and the view cannot tell which verbs it will be asked.
+    fn view<'a>(&'a self, caller: &'a Caller, workspace_id: Uuid) -> ViewFuture<'a>;
+}

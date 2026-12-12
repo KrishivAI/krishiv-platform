@@ -1,0 +1,908 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! An in-process Spark Connect server over the same messages, for tests (feature `fake`; never in a product
+//! build). The SQL text picks the behaviour: `SELEX 1` (and schema `refused`) is refused (`PARSE_SYNTAX_ERROR`,
+//! position 0..4 by `FetchErrorDetails`, after one in a view's text), `NO INFO` answers a status without `ErrorInfo`, `RUNNING` stays running until
+//! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CUT` cuts its first
+//! stream after one response, `SLOW` answers its first response after [`SLOW`] (and is cancelled when the call is
+//! dropped before it), `READ PATH` is refused as a read-only session refuses, ``USE `lake`.`sales` `` as of a
+//! declared catalog, `LONG ERROR` is refused without `errorClass`, `BIG` sends a 5 MiB batch; anything else succeeds with two batches and `result_complete`. A repeat of a held
+//! operation id attaches when its text is the same, else answers `OPERATION_ALREADY_EXISTS`; of a released one,
+//! `OPERATION_ABANDONED`.
+//!
+//! The admin service's `GetVersion`, `GetReadiness` and `ListQueries` (the compute manager's calls) answer
+//! [`State::admin`], with `ListQueries` counting the running operations.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::convert::Infallible;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+
+use crate::client::{ACT_AS_GROUPS, ACT_AS_USER, APPLIED, READ_ONLY};
+use crate::codec::ProstCodec;
+use crate::proto::{
+    AdminQuery, Any, ArrowBatch, ERROR_INFO_TYPE_URL, ErrorDetails, ErrorInfo, ExecutePlanRequest,
+    ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetReadinessRequest,
+    GetReadinessResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
+    GetVersionResponse, InterruptRequest, InterruptResponse, ListQueriesRequest,
+    ListQueriesResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
+    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, QueryContext,
+    ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
+    ReleaseSessionResponse, ResultComplete, RpcStatus, SparkThrowable,
+};
+use prost::Message as _;
+use tonic::body::Body;
+use tonic::metadata::MetadataMap;
+use tonic::server::{Grpc, NamedService, ServerStreamingService, UnaryService};
+use tonic::{Code, Request, Response, Status};
+
+type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+type Responses =
+    Pin<Box<dyn tokio_stream::Stream<Item = Result<ExecutePlanResponse, Status>> + Send>>;
+
+/// One operation the fake engine holds.
+#[derive(Debug, Clone)]
+pub struct Op {
+    /// Its SQL text.
+    pub text: String,
+    /// Its responses, in order.
+    pub responses: Vec<ExecutePlanResponse>,
+    /// Its `OPERATION_STATE_*`.
+    pub state: i32,
+    /// Released (`ReleaseExecute` all).
+    pub released: bool,
+    /// The class and SQLSTATE a reattach ends with (a failed operation).
+    pub error: Option<(String, String)>,
+    /// Its session.
+    pub session: String,
+    /// When its last stream ended (every stream here ends at once, unless `open`).
+    pub detached: Instant,
+    /// The engine's retry buffer in bytes (`None`: every response is kept). As the engine's (`replay.rs`
+    /// `evict_before`), a response taken from a stream drops the responses before it past this many bytes; one
+    /// dropped is `INVALID_CURSOR.POSITION_NOT_AVAILABLE` to a reattach.
+    pub retry_buffer: Option<usize>,
+    /// The index of its first response still held.
+    pub first: usize,
+    /// A reattach's stream stays open after its responses while the operation runs, as the engine's waits for the
+    /// next one (`false`: it ends at once).
+    pub open: bool,
+}
+
+impl Op {
+    /// Its responses from `from` on, as a stream would send them, ending with its error.
+    fn items(&mut self, from: usize) -> Vec<Result<ExecutePlanResponse, Status>> {
+        self.detached = Instant::now();
+        if from < self.first {
+            return vec![Err(engine_error(
+                "INVALID_CURSOR.POSITION_NOT_AVAILABLE",
+                "HY109",
+                "the response is no longer held",
+            ))];
+        }
+        let mut items: Vec<_> = self.responses[from..].iter().cloned().map(Ok).collect();
+        if let Some((class, state)) = &self.error {
+            items.truncate(1);
+            items.push(Err(engine_error(class, state, "division by zero")));
+        }
+        items
+    }
+
+    /// The response at `index` was taken from a stream: the ones before it past the retry buffer are dropped.
+    fn consumed(&mut self, index: usize) {
+        let Some(buffer) = self.retry_buffer else {
+            return;
+        };
+        let mut total = 0;
+        let mut i = index;
+        while i > self.first && total < buffer {
+            i -= 1;
+            total += self.responses[i].encoded_len();
+        }
+        if total >= buffer {
+            self.first = self.first.max(i);
+        }
+    }
+}
+
+/// What the fake engine holds and what it was sent.
+#[derive(Debug, Default)]
+pub struct State {
+    /// The operations, by id.
+    pub ops: HashMap<String, Op>,
+    /// `(user_id, client_type, reattachable)` of every ExecutePlan.
+    pub executes: Vec<(String, Option<String>, bool)>,
+    /// The sessions it holds.
+    pub sessions: HashSet<String>,
+    /// The most sessions it holds (`None`: no limit); one more is `KRISHIV_SESSION_LIMIT`.
+    pub session_limit: Option<usize>,
+    /// How long an operation stays with no stream attached: past it, a running one is cancelled and any one is
+    /// abandoned, as the engine's maintenance does (`None`: never).
+    pub detached_timeout: Option<Duration>,
+    /// Who each session is bound to: the act-as user and groups of the call that opened it.
+    pub owners: HashMap<String, String>,
+    /// The act-as identity (`user|groups`, as sent) of every call.
+    pub identities: Vec<String>,
+    /// An engine without read-only sessions (0.3.1): it ignores the request header and confirms nothing.
+    pub no_read_only: bool,
+    /// The [`READ_ONLY`] value of every Spark Connect call, as sent.
+    pub read_only: Vec<Option<String>>,
+    /// `GetStatus` is refused (an engine error that names no session).
+    pub refuse_status: bool,
+    /// Every session released.
+    pub released_sessions: Vec<String>,
+    /// Every catalog made current.
+    pub catalogs: Vec<String>,
+    /// The SQL text of every ExecutePlan.
+    pub queries: Vec<String>,
+    /// `last_response_id` of every reattach.
+    pub reattaches: Vec<Option<String>>,
+    /// A reattach after this response id is taken and never answered, as a stalled engine's.
+    pub stalled_after: Option<String>,
+    /// Every release: `None` for all, else the response id.
+    pub releases: Vec<Option<String>>,
+    /// The admin service's answers (`GetVersion`, `GetReadiness`; `ListQueries` counts the running operations).
+    pub admin: Admin,
+}
+
+/// What the fake's admin service answers.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Admin {
+    /// `GetVersion`'s `admin_v1_revision`.
+    pub revision: i64,
+    /// `GetVersion`'s `member_id`.
+    pub member_id: String,
+    /// `GetReadiness` answers not ready.
+    pub not_ready: bool,
+}
+
+impl State {
+    /// The engine's maintenance, run before each call that looks at an operation.
+    fn maintain(&mut self) {
+        let Some(timeout) = self.detached_timeout else {
+            return;
+        };
+        for op in self.ops.values_mut().filter(|o| !o.released) {
+            if op.detached.elapsed() >= timeout {
+                if op.state == OPERATION_STATE_RUNNING {
+                    op.state = OPERATION_STATE_CANCELLED;
+                }
+                op.released = true;
+            }
+        }
+    }
+}
+
+/// How late `SLOW` answers its first response.
+pub const SLOW: Duration = Duration::from_millis(600);
+
+/// The fake engine; clones share its state.
+#[derive(Debug, Clone, Default)]
+pub struct Fake(Arc<Mutex<State>>);
+
+/// A status as the engine sends one: `ErrorInfo` with `errorClass`, `sqlState` and `errorId` `err-1`.
+#[must_use]
+pub fn engine_error(class: &str, sqlstate: &str, message: &str) -> Status {
+    let mut metadata = BTreeMap::new();
+    metadata.insert("errorClass".to_owned(), class.to_owned());
+    metadata.insert("sqlState".to_owned(), sqlstate.to_owned());
+    metadata.insert("errorId".to_owned(), "err-1".to_owned());
+    let info = ErrorInfo {
+        reason: "org.apache.spark.SparkSQLException".to_owned(),
+        domain: "org.apache.spark".to_owned(),
+        metadata,
+    };
+    let rpc = RpcStatus {
+        code: Code::Internal as i32,
+        message: message.to_owned(),
+        details: vec![Any {
+            type_url: ERROR_INFO_TYPE_URL.to_owned(),
+            value: info.encode_to_vec(),
+        }],
+    };
+    Status::with_details(Code::Internal, message, rpc.encode_to_vec().into())
+}
+
+/// An error whose parameters are too long for `ErrorInfo`: no `errorClass`; `FetchErrorDetails` of `err-2` has it.
+fn long_error() -> Status {
+    let info = ErrorInfo {
+        metadata: BTreeMap::from([
+            ("sqlState".to_owned(), "42703".to_owned()),
+            ("errorId".to_owned(), "err-2".to_owned()),
+        ]),
+        ..ErrorInfo::default()
+    };
+    let rpc = RpcStatus {
+        code: Code::Internal as i32,
+        message: "long".to_owned(),
+        details: vec![Any {
+            type_url: ERROR_INFO_TYPE_URL.to_owned(),
+            value: info.encode_to_vec(),
+        }],
+    };
+    Status::with_details(Code::Internal, "long", rpc.encode_to_vec().into())
+}
+
+fn response(op: &str, id: &str, rows: Option<i64>) -> ExecutePlanResponse {
+    ExecutePlanResponse {
+        session_id: "s".to_owned(),
+        operation_id: op.to_owned(),
+        response_id: id.to_owned(),
+        server_side_session_id: "server".to_owned(),
+        arrow_batch: rows.map(|row_count| ArrowBatch {
+            row_count,
+            data: vec![1, 2, 3],
+            start_offset: None,
+        }),
+        result_complete: rows.is_none().then_some(ResultComplete {}),
+        schema: None,
+    }
+}
+
+/// The act-as identity of a call: `user|groups`.
+fn identity(metadata: &MetadataMap) -> Option<String> {
+    let one = |name: &str| metadata.get(name).and_then(|v| v.to_str().ok());
+    Some(format!("{}|{}", one(ACT_AS_USER)?, one(ACT_AS_GROUPS)?))
+}
+
+impl Fake {
+    /// What the engine's layer decides before a call: a call acts for someone, a session belongs to who opened it,
+    /// and a released session stays closed (`ReleaseSession` of it is no error).
+    fn admit<T>(&self, request: &Request<T>, session: &str, releases: bool) -> Result<(), Status> {
+        let Some(identity) = identity(request.metadata()) else {
+            return Err(engine_error(
+                "KRISHIV_AUTH_IMPERSONATION_DENIED",
+                "42501",
+                "no act-as metadata",
+            ));
+        };
+        let mut st = self.lock();
+        st.identities.push(identity.clone());
+        if !releases && st.released_sessions.iter().any(|s| s == session) {
+            return Err(engine_error(
+                "INVALID_HANDLE.SESSION_CLOSED",
+                "HY000",
+                "closed",
+            ));
+        }
+        if st.owners.get(session).is_some_and(|o| *o != identity) {
+            return Err(engine_error(
+                "INVALID_HANDLE.SESSION_NOT_FOUND",
+                "HY000",
+                "not found",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Binds a session to who opened it.
+    fn bind<T>(&self, request: &Request<T>, session: &str) {
+        if let Some(identity) = identity(request.metadata()) {
+            self.lock()
+                .owners
+                .entry(session.to_owned())
+                .or_insert(identity);
+        }
+    }
+
+    /// Its state, to read what was sent or to change what it holds.
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        match self.0.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    fn execute(&self, r: ExecutePlanRequest) -> Result<Responses, Status> {
+        let mut st = self.lock();
+        let reattachable = r
+            .request_options
+            .iter()
+            .any(|o| o.reattach_options.as_ref().is_some_and(|a| a.reattachable));
+        let user = r
+            .user_context
+            .as_ref()
+            .map(|u| u.user_id.clone())
+            .unwrap_or_default();
+        st.executes
+            .push((user, r.client_type.clone(), reattachable));
+        let op = r.operation_id.clone().unwrap_or_default();
+        st.maintain();
+        if !st.sessions.contains(&r.session_id)
+            && st.session_limit.is_some_and(|n| st.sessions.len() >= n)
+        {
+            return Err(engine_error("KRISHIV_SESSION_LIMIT", "53000", "too many"));
+        }
+        st.sessions.insert(r.session_id.clone());
+        let root = r.plan.and_then(|p| p.root).unwrap_or_default();
+        if let Some(known) = st.ops.get_mut(&op) {
+            if known.released {
+                return Err(engine_error(
+                    "INVALID_HANDLE.OPERATION_ABANDONED",
+                    "HY000",
+                    "abandoned",
+                ));
+            }
+            if root.sql.as_ref().is_none_or(|sql| sql.query != known.text) {
+                return Err(engine_error(
+                    "INVALID_HANDLE.OPERATION_ALREADY_EXISTS",
+                    "HY000",
+                    "exists",
+                ));
+            }
+            let items = known.items(0);
+            return Ok(self.stream(op, 0, items, false));
+        }
+        if let Some(set) = root.catalog.and_then(|c| c.set_current_catalog) {
+            st.catalogs.push(set.catalog_name);
+            return Ok(Box::pin(tokio_stream::iter([Ok(response(
+                &op, "c1", None,
+            ))])));
+        }
+        let query = root.sql.map(|sql| sql.query).unwrap_or_default();
+        st.queries.push(query.clone());
+        match query.as_str() {
+            "SELEX 1" | "USE SCHEMA `refused`" => {
+                return Err(engine_error(
+                    "PARSE_SYNTAX_ERROR",
+                    "42601",
+                    "syntax error at 'SELEX'",
+                ));
+            }
+            "READ PATH" => {
+                return Err(engine_error(
+                    "KRISHIV_MCP_STATEMENT_NOT_ALLOWED",
+                    "42501",
+                    "this statement is of class READ of a path.",
+                ));
+            }
+            "USE `lake`.`sales`" => {
+                return Err(engine_error(
+                    "KRISHIV_UNSUPPORTED_FEATURE",
+                    "0A000",
+                    "USE of a namespace in the declared catalog `lake` is not supported.",
+                ));
+            }
+            "LONG ERROR" => return Err(long_error()),
+            "NO INFO" => return Err(Status::unavailable("connection reset")),
+            _ => {}
+        }
+        let mut responses = vec![
+            response(&op, "r1", Some(2)),
+            response(&op, "r2", Some(3)),
+            response(&op, "r3", None),
+        ];
+        if query == "BIG"
+            && let Some(batch) = responses.first_mut().and_then(|r| r.arrow_batch.as_mut())
+        {
+            batch.data = vec![7; 5 << 20];
+        }
+        let (state, error) = match query.as_str() {
+            "RUNNING" | "SLOW" => (OPERATION_STATE_RUNNING, None),
+            "FAIL LATER" => (
+                OPERATION_STATE_FAILED,
+                Some(("DIVIDE_BY_ZERO".to_owned(), "22012".to_owned())),
+            ),
+            _ => (OPERATION_STATE_SUCCEEDED, None),
+        };
+        st.ops.insert(
+            op,
+            Op {
+                text: query.clone(),
+                responses: responses.clone(),
+                state,
+                released: false,
+                error,
+                session: r.session_id,
+                detached: Instant::now(),
+                retry_buffer: None,
+                first: 0,
+                open: false,
+            },
+        );
+        let items: Vec<Result<ExecutePlanResponse, Status>> = if query == "CUT" {
+            vec![
+                Ok(responses[0].clone()),
+                Err(Status::unavailable("stream cut")),
+            ]
+        } else {
+            responses.into_iter().map(Ok).collect()
+        };
+        Ok(Box::pin(tokio_stream::iter(items)))
+    }
+
+    /// Whether the call of `method` just taken is a reattach after [`State::stalled_after`].
+    fn stalled(&self, method: &str) -> bool {
+        let st = self.lock();
+        method == "reattach"
+            && st.stalled_after.is_some()
+            && st.reattaches.last() == Some(&st.stalled_after)
+    }
+
+    fn reattach(&self, r: ReattachExecuteRequest) -> Result<Responses, Status> {
+        let mut st = self.lock();
+        st.maintain();
+        st.reattaches.push(r.last_response_id.clone());
+        let Some(op) = st.ops.get_mut(&r.operation_id).filter(|o| !o.released) else {
+            return Err(engine_error(
+                "INVALID_HANDLE.OPERATION_NOT_FOUND",
+                "HY000",
+                "not found",
+            ));
+        };
+        let from = match &r.last_response_id {
+            None => 0,
+            Some(id) => match op.responses.iter().position(|x| &x.response_id == id) {
+                Some(i) => i + 1,
+                None => {
+                    return Err(engine_error(
+                        "INVALID_CURSOR.POSITION_NOT_FOUND",
+                        "HY109",
+                        "never sent",
+                    ));
+                }
+            },
+        };
+        let items = op.items(from);
+        let open = op.open && op.state == OPERATION_STATE_RUNNING;
+        drop(st);
+        Ok(self.stream(r.operation_id, from, items, open))
+    }
+
+    /// `items`, the responses of `op` from `from` on: each one taken from the stream is consumed
+    /// ([`Op::consumed`]). An `open` stream then waits, never ending.
+    fn stream(
+        &self,
+        op: String,
+        from: usize,
+        items: Vec<Result<ExecutePlanResponse, Status>>,
+        open: bool,
+    ) -> Responses {
+        use tokio_stream::StreamExt as _;
+        let fake = self.clone();
+        let sent = tokio_stream::iter(items.into_iter().enumerate()).map(move |(k, item)| {
+            if item.is_ok()
+                && let Some(o) = fake.lock().ops.get_mut(&op)
+            {
+                o.consumed(from + k);
+            }
+            item
+        });
+        if open {
+            Box::pin(sent.chain(tokio_stream::pending()))
+        } else {
+            Box::pin(sent)
+        }
+    }
+}
+
+macro_rules! unary_svc {
+    ($name:ident, $req:ty, $resp:ty, $body:expr) => {
+        struct $name(Fake);
+        impl UnaryService<$req> for $name {
+            type Response = $resp;
+            type Future = BoxFuture<Result<Response<$resp>, Status>>;
+            fn call(&mut self, request: Request<$req>) -> Self::Future {
+                let fake = self.0.clone();
+                let f: fn(&Fake, $req) -> Result<$resp, Status> = $body;
+                let releases = std::any::type_name::<$req>().ends_with("ReleaseSessionRequest");
+                let answer = fake
+                    .admit(&request, &request.get_ref().session_id, releases)
+                    .and_then(|()| f(&fake, request.into_inner()))
+                    .map(Response::new);
+                Box::pin(async move { answer })
+            }
+        }
+    };
+}
+
+macro_rules! stream_svc {
+    ($name:ident, $req:ty, $method:ident) => {
+        struct $name(Fake);
+        impl ServerStreamingService<$req> for $name {
+            type Response = ExecutePlanResponse;
+            type ResponseStream = Responses;
+            type Future = BoxFuture<Result<Response<Responses>, Status>>;
+            fn call(&mut self, request: Request<$req>) -> Self::Future {
+                let answer = self
+                    .0
+                    .admit(&request, &request.get_ref().session_id, false)
+                    .and_then(|()| self.0.$method(request.into_inner()))
+                    .map(Response::new);
+                let stalled = self.0.stalled(stringify!($method));
+                Box::pin(async move {
+                    if stalled {
+                        std::future::pending::<()>().await;
+                    }
+                    answer
+                })
+            }
+        }
+    };
+}
+
+/// Cancels and removes a `SLOW` operation whose call is dropped before its first response, as the engine's
+/// registration does.
+struct Registered(Fake, Option<String>);
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        if let Some(id) = self.1.take()
+            && let Some(op) = self.0.lock().ops.get_mut(&id)
+        {
+            op.state = OPERATION_STATE_CANCELLED;
+            op.released = true;
+        }
+    }
+}
+
+struct ExecuteSvc(Fake);
+impl ServerStreamingService<ExecutePlanRequest> for ExecuteSvc {
+    type Response = ExecutePlanResponse;
+    type ResponseStream = Responses;
+    type Future = BoxFuture<Result<Response<Responses>, Status>>;
+    fn call(&mut self, request: Request<ExecutePlanRequest>) -> Self::Future {
+        let fake = self.0.clone();
+        let admitted = fake.admit(&request, &request.get_ref().session_id, false);
+        if admitted.is_ok() {
+            fake.bind(&request, &request.get_ref().session_id);
+        }
+        let request = request.into_inner();
+        let slow = request
+            .plan
+            .as_ref()
+            .and_then(|p| p.root.as_ref())
+            .and_then(|r| r.sql.as_ref())
+            .is_some_and(|s| s.query == "SLOW");
+        let op = request.operation_id.clone();
+        Box::pin(async move {
+            let answer = admitted
+                .and_then(|()| fake.execute(request))
+                .map(Response::new);
+            if slow && answer.is_ok() {
+                let mut registered = Registered(fake, op);
+                tokio::time::sleep(SLOW).await;
+                registered.1 = None;
+            }
+            answer
+        })
+    }
+}
+
+stream_svc!(ReattachSvc, ReattachExecuteRequest, reattach);
+unary_svc!(
+    ReleaseSvc,
+    ReleaseExecuteRequest,
+    ReleaseExecuteResponse,
+    |fake, r| {
+        let mut st = fake.lock();
+        st.releases
+            .push(r.release_until.as_ref().map(|u| u.response_id.clone()));
+        if r.release_all.is_some()
+            && let Some(op) = st.ops.get_mut(&r.operation_id)
+        {
+            op.released = true;
+        }
+        Ok(ReleaseExecuteResponse {
+            session_id: r.session_id,
+            operation_id: Some(r.operation_id),
+        })
+    }
+);
+unary_svc!(
+    InterruptSvc,
+    InterruptRequest,
+    InterruptResponse,
+    |fake, r| {
+        let mut st = fake.lock();
+        let Some(id) = r.operation_id else {
+            return Err(Status::invalid_argument("no operation id"));
+        };
+        let mut interrupted_ids = Vec::new();
+        if let Some(op) = st
+            .ops
+            .get_mut(&id)
+            .filter(|o| o.state == OPERATION_STATE_RUNNING)
+        {
+            op.state = OPERATION_STATE_CANCELLED;
+            interrupted_ids.push(id);
+        }
+        Ok(InterruptResponse {
+            session_id: r.session_id,
+            interrupted_ids,
+        })
+    }
+);
+unary_svc!(
+    SessionSvc,
+    ReleaseSessionRequest,
+    ReleaseSessionResponse,
+    |fake, r| {
+        let mut st = fake.lock();
+        st.sessions.remove(&r.session_id);
+        st.ops.retain(|_, op| op.session != r.session_id);
+        st.released_sessions.push(r.session_id.clone());
+        Ok(ReleaseSessionResponse {
+            session_id: r.session_id,
+        })
+    }
+);
+unary_svc!(StatusSvc, GetStatusRequest, GetStatusResponse, |fake, r| {
+    let mut st = fake.lock();
+    if st.refuse_status {
+        return Err(engine_error(
+            "KRISHIV_AUTH_IMPERSONATION_DENIED",
+            "42501",
+            "refused",
+        ));
+    }
+    st.maintain();
+    let ids = r
+        .operation_status
+        .map(|s| s.operation_ids)
+        .unwrap_or_default();
+    let operation_statuses = ids
+        .into_iter()
+        .map(|id| {
+            let state = st.ops.get(&id).map_or(1, |o| o.state);
+            OperationStatus {
+                operation_id: id,
+                state,
+            }
+        })
+        .collect();
+    Ok(GetStatusResponse {
+        session_id: r.session_id,
+        operation_statuses,
+    })
+});
+unary_svc!(
+    DetailsSvc,
+    FetchErrorDetailsRequest,
+    FetchErrorDetailsResponse,
+    |_, r| {
+        let error_class = match r.error_id.as_str() {
+            "err-1" => None,
+            "err-2" => Some("UNRESOLVED_COLUMN.WITH_SUGGESTION".to_owned()),
+            _ => return Ok(FetchErrorDetailsResponse::default()),
+        };
+        Ok(FetchErrorDetailsResponse {
+            root_error_idx: Some(0),
+            errors: vec![ErrorDetails {
+                spark_throwable: Some(SparkThrowable {
+                    error_class,
+                    query_contexts: vec![
+                        QueryContext {
+                            object_type: "VIEW".to_owned(),
+                            start_index: 70,
+                            stop_index: 74,
+                            context_type: 0,
+                        },
+                        QueryContext {
+                            object_type: String::new(),
+                            start_index: 0,
+                            stop_index: 4,
+                            context_type: 0,
+                        },
+                    ],
+                }),
+            }],
+        })
+    }
+);
+
+struct VersionSvc(Fake);
+impl UnaryService<GetVersionRequest> for VersionSvc {
+    type Response = GetVersionResponse;
+    type Future = BoxFuture<Result<Response<GetVersionResponse>, Status>>;
+    fn call(&mut self, _request: Request<GetVersionRequest>) -> Self::Future {
+        let admin = self.0.lock().admin.clone();
+        Box::pin(async move {
+            Ok(Response::new(GetVersionResponse {
+                version: "0.3.1".into(),
+                admin_v1_revision: admin.revision,
+                preview: true,
+                member_id: admin.member_id,
+            }))
+        })
+    }
+}
+
+struct ReadinessSvc(Fake);
+impl UnaryService<GetReadinessRequest> for ReadinessSvc {
+    type Response = GetReadinessResponse;
+    type Future = BoxFuture<Result<Response<GetReadinessResponse>, Status>>;
+    fn call(&mut self, _request: Request<GetReadinessRequest>) -> Self::Future {
+        let ready = !self.0.lock().admin.not_ready;
+        Box::pin(async move { Ok(Response::new(GetReadinessResponse { ready })) })
+    }
+}
+
+struct QueriesSvc(Fake);
+impl UnaryService<ListQueriesRequest> for QueriesSvc {
+    type Response = ListQueriesResponse;
+    type Future = BoxFuture<Result<Response<ListQueriesResponse>, Status>>;
+    fn call(&mut self, request: Request<ListQueriesRequest>) -> Self::Future {
+        let page = usize::try_from(request.get_ref().page_size).unwrap_or(0);
+        let mut state = self.0.lock();
+        state.maintain();
+        let running = state
+            .ops
+            .values()
+            .filter(|o| o.state == OPERATION_STATE_RUNNING)
+            .count();
+        let queries = vec![AdminQuery {}; running.min(page)];
+        Box::pin(async move { Ok(Response::new(ListQueriesResponse { queries })) })
+    }
+}
+
+/// The fake's admin service: the same dispatch by method name, under `krishiv.admin.v1.AdminService`.
+#[derive(Clone)]
+struct AdminService(Fake);
+
+impl NamedService for AdminService {
+    const NAME: &'static str = "krishiv.admin.v1.AdminService";
+}
+
+impl tower_service::Service<http::Request<Body>> for AdminService {
+    type Response = http::Response<Body>;
+    type Error = Infallible;
+    type Future = BoxFuture<Result<http::Response<Body>, Infallible>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        self.0.poll_ready(cx)
+    }
+
+    fn call(&mut self, req: http::Request<Body>) -> Self::Future {
+        self.0.call(req)
+    }
+}
+
+impl NamedService for Fake {
+    const NAME: &'static str = "spark.connect.SparkConnectService";
+}
+
+impl tower_service::Service<http::Request<Body>> for Fake {
+    type Response = http::Response<Body>;
+    type Error = Infallible;
+    type Future = BoxFuture<Result<http::Response<Body>, Infallible>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: http::Request<Body>) -> Self::Future {
+        let fake = self.clone();
+        Box::pin(async move {
+            let method = req
+                .uri()
+                .path()
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            // As the engine's layer: every answer to a request whose header was applied carries the confirmation.
+            let connect = req.uri().path().starts_with("/spark.connect.");
+            let asked = req.headers().get(READ_ONLY).cloned();
+            let applied = connect && asked.as_ref().is_some_and(|v| v == "true") && {
+                !fake.lock().no_read_only
+            };
+            if connect {
+                let sent = asked.and_then(|v| v.to_str().ok().map(str::to_owned));
+                fake.lock().read_only.push(sent);
+            }
+            let mut answer = match method.as_str() {
+                "ExecutePlan" => {
+                    Grpc::new(ProstCodec::default())
+                        .server_streaming(ExecuteSvc(fake), req)
+                        .await
+                }
+                "ReattachExecute" => {
+                    Grpc::new(ProstCodec::default())
+                        .server_streaming(ReattachSvc(fake), req)
+                        .await
+                }
+                "ReleaseExecute" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(ReleaseSvc(fake), req)
+                        .await
+                }
+                "Interrupt" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(InterruptSvc(fake), req)
+                        .await
+                }
+                "GetStatus" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(StatusSvc(fake), req)
+                        .await
+                }
+                "ReleaseSession" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(SessionSvc(fake), req)
+                        .await
+                }
+                "FetchErrorDetails" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(DetailsSvc(fake), req)
+                        .await
+                }
+                "GetVersion" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(VersionSvc(fake), req)
+                        .await
+                }
+                "GetReadiness" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(ReadinessSvc(fake), req)
+                        .await
+                }
+                "ListQueries" => {
+                    Grpc::new(ProstCodec::default())
+                        .unary(QueriesSvc(fake), req)
+                        .await
+                }
+                _ => Status::unimplemented(method).into_http(),
+            };
+            if applied {
+                answer
+                    .headers_mut()
+                    .insert(READ_ONLY, http::HeaderValue::from_static(APPLIED));
+            }
+            Ok(answer)
+        })
+    }
+}
+
+/// Serves a fresh fake on a loopback port over TLS: `chain_pem` and `key_pem` its server certificate, and client
+/// certificates required under `client_ca_pem`. The server runs until the runtime ends.
+///
+/// # Errors
+/// The port could not be bound, or the TLS material was refused.
+pub async fn serve_tls(
+    chain_pem: &str,
+    key_pem: &str,
+    client_ca_pem: &str,
+) -> std::io::Result<(Fake, SocketAddr)> {
+    use tonic::transport::{Certificate, Identity, ServerTlsConfig};
+    let fake = Fake::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let tls = ServerTlsConfig::new()
+        .identity(Identity::from_pem(chain_pem, key_pem))
+        .client_ca_root(Certificate::from_pem(client_ca_pem));
+    let mut builder = tonic::transport::Server::builder()
+        .tls_config(tls)
+        .map_err(std::io::Error::other)?;
+    let svc = fake.clone();
+    tokio::spawn(async move {
+        builder
+            .add_service(AdminService(svc.clone()))
+            .add_service(svc)
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
+            .await
+    });
+    Ok((fake, address))
+}
+
+/// Serves a fresh fake on a loopback port; the server runs until the runtime ends.
+///
+/// # Errors
+/// The port could not be bound.
+pub async fn serve() -> std::io::Result<(Fake, SocketAddr)> {
+    let fake = Fake::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let svc = fake.clone();
+    tokio::spawn(async move {
+        tonic::transport::Server::builder()
+            .add_service(AdminService(svc.clone()))
+            .add_service(svc)
+            .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
+            .await
+    });
+    Ok((fake, address))
+}

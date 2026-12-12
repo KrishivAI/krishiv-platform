@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) SELECT $1, $2, id, id FROM principals WHERE id = $3 AND kind = 'person' AND EXISTS (SELECT 1 FROM workspaces WHERE org_id = $1 AND id = $2 AND state = 'creating') ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "736cda6bca1610e3bff96601bc87b100b2bc90c56be0a37daaf293bf55666868"
+}

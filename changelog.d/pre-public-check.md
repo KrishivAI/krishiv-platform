@@ -1,0 +1,1 @@
+- Added: `TRADEMARKS.md`, how the Krishiv name and logo may be used.

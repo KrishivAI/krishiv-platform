@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// The catalog tree's shared state, given to every row through context: which nodes are open (a node's children are
+// read the first time it opens) and which row holds the roving tabindex.
+import { getContext, setContext } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
+
+export class TreeState {
+  /** Keys of the open nodes. */
+  readonly expanded = new SvelteSet<string>();
+  /** Key of the row that takes Tab focus; the first row when unset. */
+  active = $state<string | undefined>(undefined);
+  /** Rows on the page; a row counts itself while mounted, so the tree checks `active` again as levels load or close. */
+  rows = $state(0);
+
+  toggle(key: string): void {
+    if (!this.expanded.delete(key)) this.expanded.add(key);
+  }
+}
+
+const KEY = Symbol("catalog-tree");
+
+export const setTree = (state: TreeState): TreeState => setContext(KEY, state);
+export const getTree = (): TreeState => getContext<TreeState>(KEY);

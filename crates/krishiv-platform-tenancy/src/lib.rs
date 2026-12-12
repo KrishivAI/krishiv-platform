@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Krishiv Platform tenancy module (`tenancy.md` sections 5 to 7; TN1-1): the handlers of the workspace
+//! lifecycle (create as an organization operation, list, get, rename, delete with a grace period, `:restore`,
+//! `:retry`), the runner of `workspace.create` ([`runner`]), the organization ([`org`]) and a workspace's
+//! settings ([`settings`]). The route entries and wire shapes stay in `krishiv-platform-identity::tenancy`
+//! (SH1-1); `platformd` mounts these handlers on those entries with [`mount`].
+
+mod common;
+pub mod label;
+pub mod names;
+pub mod org;
+pub mod runner;
+pub mod settings;
+pub mod workspaces;
+
+use axum::extract::FromRef;
+use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
+use krishiv_platform_identity::tenancy::{
+    ORG, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE, WORKSPACE_DELETE,
+    WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
+};
+use krishiv_platform_store::Store;
+
+/// The eleven entries [`mount`] mounts, for a router's table that holds only mounted modules' entries
+/// (`platformd serve`: [`krishiv_platform_api::ApiRouter::finish`] refuses an unmounted one).
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    vec![
+        &ORG,
+        &ORG_UPDATE,
+        &WORKSPACES,
+        &WORKSPACE_CREATE,
+        &WORKSPACE,
+        &WORKSPACE_UPDATE,
+        &WORKSPACE_DELETE,
+        &WORKSPACE_RESTORE,
+        &WORKSPACE_RETRY,
+        &SETTING,
+        &SETTING_PUT,
+    ]
+}
+
+/// Mounts the eleven tenancy entries (the organization, the seven workspace ones, the setting's two) on `router`.
+///
+/// # Errors
+/// [`MountError`] when an entry is not in the router's table or is mounted already.
+pub fn mount<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    Store: FromRef<S>,
+{
+    workspaces::mount(router)
+        .and_then(org::mount)
+        .and_then(settings::mount)
+}

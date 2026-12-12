@@ -1,0 +1,3 @@
+- Fixed: `krishiv setup --print` after setup is done answers `setup already done` instead of printing a dead link.
+- Fixed: in the single-binary form, `krishiv status --json` (and so `install.sh`'s last line) answers I5's line instead of `--form is required`; `--form` defaults to `binary`.
+- Added: the single-binary form answers `krishiv setup --open` and `krishiv setup --print` (`platformd setup`), with the compose form's lines and exit codes: the browser check before any link is made, the link only in the opener's argv.

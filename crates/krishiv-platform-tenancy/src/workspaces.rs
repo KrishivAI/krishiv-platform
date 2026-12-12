@@ -1,0 +1,868 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The workspace lifecycle (`tenancy.md` section 6, F 30): create as an organization operation, list, get,
+//! rename, delete with a grace period, `:restore` and `:retry`. Every statement runs in the organization root's
+//! transaction (`Store::organization`), where `workspaces` and `org_operations` are visible.
+//!
+//! **Who sees a workspace.** An organization admin (`org_role_bindings`, role `org_admin`) sees every workspace, a
+//! `deleting` one too (by id, or the list with `state=deleting`). Any other caller sees the live workspaces it is a
+//! member of (`workspace_members`) or holds a role on (`role_bindings`: a role is a set of grants on the workspace,
+//! and a service principal holds one with no membership row, as the runner makes for a service creator), and a
+//! hidden one is `404`. Only a direct binding counts: a role held through a team is not read until `decide`
+//! replaces this. Both are workspace tables, so they are read in the workspace's own transaction, one per candidate
+//! (the list reads candidates in keyset batches and stops once its page is full); the batch decision `decide_many`
+//! replaces that loop when it exists.
+//!
+//! **Who changes one.** Create, delete, `:restore` and `:retry` are an organization admin's (`ORG_ADMIN`); a
+//! rename (`WS_ADMIN`) is also the workspace's admin's (`role_bindings`, role `admin`, rule 2). Anyone else gets
+//! `403` on a workspace it sees and `404` on one it does not. The check reads the organization's transaction,
+//! rolls it back, then the workspace's; the write opens its own transaction after, so a request holds one
+//! connection at a time. The write finds the row by the id the check allowed and locks it (`FOR UPDATE`) before
+//! the `If-Match` and state checks, so two changes of one version cannot both pass.
+//!
+//! **What waits for other rows.** The `workspace.created` event is written here; the catalog's and storage's
+//! steps, the move to `active`, the 10-minute failure rule and the creator's admin binding are the operation's
+//! runner ([`crate::runner`]). The purge is the housekeeping loop's.
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{FromRef, Path, RawQuery, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
+use krishiv_platform_api::operation::{self, ResourceRef, Scope};
+use krishiv_platform_api::page;
+use krishiv_platform_api::{
+    ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError,
+};
+use krishiv_platform_identity::org::Named;
+use krishiv_platform_identity::tenancy::{
+    WORKSPACE, WORKSPACE_CREATE, WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY,
+    WORKSPACE_UPDATE, WORKSPACES, Workspace, WorkspaceState,
+};
+use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{
+    ApiError, ErrorCode, Page, PageSize, PageToken, PlatformId, WorkspaceId,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::common::{
+    caller, denied, internal, is_org_admin, not_found, not_json, out_of_range, region, sql_error,
+    store_error, time_text,
+};
+use crate::label::new_label;
+use crate::names::workspace_name_key;
+
+/// The grace period of a deleted workspace (section 6, 7 days, *mine* in the spec).
+pub const GRACE_DAYS: i64 = 7;
+
+/// Draws of a new label before giving up (a taken label of 129 random bits is not expected even once).
+const LABEL_TRIES: usize = 3;
+
+/// Mounts the seven workspace entries on `router`.
+///
+/// # Errors
+/// [`MountError`] when an entry is not in the router's table or is mounted already.
+pub fn mount<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    Store: FromRef<S>,
+{
+    router
+        .mount(&WORKSPACES, list)
+        .and_then(|r| r.mount(&WORKSPACE_CREATE, create))
+        .and_then(|r| r.mount(&WORKSPACE, get))
+        .and_then(|r| r.mount(&WORKSPACE_UPDATE, rename))
+        .and_then(|r| r.mount(&WORKSPACE_DELETE, delete))
+        .and_then(|r| r.mount(&WORKSPACE_RESTORE, restore))
+        .and_then(|r| r.mount(&WORKSPACE_RETRY, retry))
+}
+
+/// A `workspaces` row as the API reads it.
+#[derive(Debug, Clone)]
+pub(crate) struct Row {
+    pub(crate) id: Uuid,
+    name: String,
+    endpoint_label: String,
+    pub(crate) state: String,
+    version: i64,
+    pub(crate) created_at: i64,
+    deleted_at: Option<i64>,
+    purge_after: Option<i64>,
+}
+
+impl Row {
+    pub(crate) fn live(&self) -> bool {
+        self.deleted_at.is_none()
+    }
+
+    fn to_api(&self) -> Result<Workspace, HttpError> {
+        let state = match self.state.as_str() {
+            "creating" => WorkspaceState::Creating,
+            "active" => WorkspaceState::Active,
+            "deleting" => WorkspaceState::Deleted,
+            other => {
+                return Err(internal(
+                    Cause::new("a stored workspace state `")
+                        .plain(other)
+                        .words("`"),
+                ));
+            }
+        };
+        Ok(Workspace {
+            id: WorkspaceId::from_uuid(self.id),
+            name: self.name.clone(),
+            endpoint_label: self.endpoint_label.clone(),
+            state,
+            version: self.version,
+            created_at: time_text(self.created_at)?,
+            deleted_at: self.deleted_at.map(time_text).transpose()?,
+            purge_at: self.purge_after.map(time_text).transpose()?,
+        })
+    }
+
+    fn answer(&self) -> Result<Response, HttpError> {
+        let version = u64::try_from(self.version).map_err(out_of_range)?;
+        Ok((ETag(version), ApiJson(self.to_api()?)).into_response())
+    }
+}
+
+async fn by_id(tx: &mut TenantTx, id: Uuid) -> Result<Option<Row>, HttpError> {
+    sqlx::query_as!(
+        Row,
+        "SELECT id, name, endpoint_label, state, version, \
+         (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", \
+         (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
+         (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after \
+         FROM workspaces WHERE id = $1",
+        id,
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)
+}
+
+/// The row `id` names, locked for the change that follows (`FOR UPDATE`): a concurrent rename or delete waits
+/// for this transaction, so the `If-Match` version checked on the row is the one the write replaces.
+async fn locked_by_id(tx: &mut TenantTx, id: Uuid) -> Result<Option<Row>, HttpError> {
+    sqlx::query_as!(
+        Row,
+        "SELECT id, name, endpoint_label, state, version, \
+         (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", \
+         (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
+         (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after \
+         FROM workspaces WHERE id = $1 FOR UPDATE",
+        id,
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)
+}
+
+async fn live_by_key(tx: &mut TenantTx, key: &str) -> Result<Option<Row>, HttpError> {
+    sqlx::query_as!(
+        Row,
+        "SELECT id, name, endpoint_label, state, version, \
+         (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", \
+         (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
+         (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after \
+         FROM workspaces WHERE name_key = $1 AND deleted_at IS NULL",
+        key,
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)
+}
+
+/// The row `{ws}` names: an id (any state) or a live workspace's name (section 3 rule 5).
+async fn resolve(tx: &mut TenantTx, ws: &str) -> Result<Option<Row>, HttpError> {
+    match ws.parse::<WorkspaceId>() {
+        Ok(id) => by_id(tx, id.as_uuid()).await,
+        Err(_) => live_by_key(tx, &ws.to_ascii_lowercase()).await,
+    }
+}
+
+/// The caller's rows in a workspace: whether it sees it (a member, or any role bound to it directly), and whether
+/// it holds the workspace's `admin` role (`role_bindings`; a team's binding is not read). Read in the workspace's
+/// own transaction, which is the only one held.
+async fn membership(
+    store: &Store,
+    caller: Caller,
+    workspace: Uuid,
+) -> Result<(bool, bool), HttpError> {
+    let mut tx = store
+        .workspace(caller.org_id, workspace)
+        .await
+        .map_err(store_error)?;
+    let found = sqlx::query!(
+        "SELECT EXISTS (SELECT 1 FROM workspace_members WHERE principal_id = $1) \
+         OR EXISTS (SELECT 1 FROM role_bindings WHERE principal_id = $1) AS \"sees!\", \
+         EXISTS (SELECT 1 FROM role_bindings WHERE principal_id = $1 AND role = 'admin') AS \"admin!\"",
+        caller.principal_id,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(sql_error)?;
+    tx.rollback().await.map_err(store_error)?;
+    Ok((found.sees, found.admin))
+}
+
+/// Whether the caller sees `row` (module doc). Call it with no other transaction open: it takes a connection.
+pub(crate) async fn visible(
+    store: &Store,
+    caller: Caller,
+    admin: bool,
+    row: &Row,
+) -> Result<bool, HttpError> {
+    if admin {
+        return Ok(true);
+    }
+    Ok(row.live() && membership(store, caller, row.id).await?.0)
+}
+
+/// What the caller is to a workspace it sees ([`standing`]).
+pub(crate) struct Standing {
+    /// The workspace's row as read.
+    pub(crate) row: Row,
+    /// The caller is an organization admin.
+    pub(crate) org_admin: bool,
+    /// The caller holds the workspace's `admin` role (read only for a caller that is not an organization admin).
+    pub(crate) ws_admin: bool,
+}
+
+impl Standing {
+    /// An organization admin, or the workspace's admin: who the entries that name `WS_ADMIN` let in.
+    pub(crate) fn manages(&self) -> bool {
+        self.org_admin || self.ws_admin
+    }
+}
+
+/// The caller's standing on the workspace `{ws}` names, `None` when it does not see it (module doc). The
+/// organization's transaction is rolled back before the workspace's opens, so one request never holds two of
+/// the pool's connections at once; a change opens its own transaction after this.
+pub(crate) async fn standing(
+    store: &Store,
+    caller: Caller,
+    ws: &str,
+) -> Result<Option<Standing>, HttpError> {
+    let mut tx = store
+        .organization(caller.org_id)
+        .await
+        .map_err(store_error)?;
+    let org_admin = is_org_admin(&mut tx, caller.principal_id).await?;
+    let row = resolve(&mut tx, ws).await?;
+    tx.rollback().await.map_err(store_error)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    if org_admin {
+        return Ok(Some(Standing {
+            row,
+            org_admin,
+            ws_admin: false,
+        }));
+    }
+    if !row.live() {
+        return Ok(None);
+    }
+    let (sees, ws_admin) = membership(store, caller, row.id).await?;
+    Ok(sees.then_some(Standing {
+        row,
+        org_admin,
+        ws_admin,
+    }))
+}
+
+/// For a change of `{ws}`: `404` when the caller does not see it (hidden means absent), else `403
+/// permission_denied` unless it is an organization admin, or (`ws_admin`, the entries that name `WS_ADMIN`) the
+/// workspace's admin. The router checks no credential, so every handler calls this before it writes. Returns the
+/// id of the workspace it allowed: the write finds its row by that id, never by `{ws}` again (a name can move to
+/// another workspace between the check and the write).
+async fn require_admin(
+    store: &Store,
+    caller: Caller,
+    ws: &str,
+    ws_admin: bool,
+    what: &str,
+) -> Result<Uuid, HttpError> {
+    let standing = standing(store, caller, ws).await?.ok_or_else(not_found)?;
+    let allowed = if ws_admin {
+        standing.manages()
+    } else {
+        standing.org_admin
+    };
+    if allowed {
+        return Ok(standing.row.id);
+    }
+    Err(denied(what))
+}
+
+/// Whether a live workspace other than `except` has `key`.
+async fn name_taken(tx: &mut TenantTx, key: &str, except: Option<Uuid>) -> Result<bool, HttpError> {
+    let taken = sqlx::query_scalar!(
+        "SELECT EXISTS (SELECT 1 FROM workspaces WHERE name_key = $1 AND deleted_at IS NULL \
+         AND id IS DISTINCT FROM $2) AS \"taken!\"",
+        key,
+        except,
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    Ok(taken)
+}
+
+fn name_conflict(name: &str) -> HttpError {
+    HttpError(
+        ApiError::new(
+            ErrorCode::Conflict,
+            format!("A workspace named `{name}` exists."),
+        )
+        .with_hint("Choose another name."),
+    )
+}
+
+/// Writes one `workspace.<change>` event, its `seq` the row's new version.
+async fn event(
+    tx: &mut TenantTx,
+    caller: Caller,
+    kind: &str,
+    row: &Row,
+    data: Value,
+) -> Result<(), HttpError> {
+    outbox::append(
+        tx,
+        &NewEvent {
+            id: Uuid::now_v7(),
+            kind: kind.to_owned(),
+            workspace_id: None,
+            subject_type: "workspace".to_owned(),
+            subject_id: row.id,
+            seq: row.version,
+            actor: json!({ "principal": caller.principal_id.to_string() }).to_string(),
+            data: data.to_string(),
+            schema: 1,
+        },
+    )
+    .await
+    .map_err(store_error)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListQuery {
+    page_size: Option<u32>,
+    page_token: Option<PageToken>,
+    state: Option<String>,
+}
+
+/// `GET /api/v1/org/workspaces`: by `name` (byte order), then `id`; `state=deleting` lists the deleted ones (an
+/// organization admin's view; anyone else gets an empty page).
+async fn list(
+    State(store): State<Store>,
+    who: Option<Extension<Caller>>,
+    RawQuery(raw): RawQuery,
+    ApiQuery(query): ApiQuery<ListQuery>,
+) -> Result<Response, HttpError> {
+    let caller = caller(who)?;
+    let deleting = match query.state.as_deref() {
+        None => false,
+        Some("deleting") => true,
+        Some(_) => {
+            return Err(HttpError(ApiError::invalid_fields(
+                "Unknown state filter.",
+                vec![krishiv_platform_types::FieldProblem {
+                    field: "state".to_owned(),
+                    problem: "is not `deleting`".to_owned(),
+                }],
+            )));
+        }
+    };
+    let size = usize::try_from(PageSize::new(query.page_size)?.get()).unwrap_or(usize::MAX);
+    let filters = page::filters_of(raw.as_deref());
+    let now = jiff::Timestamp::now();
+    let (after_name, after_id) = match &query.page_token {
+        Some(token) => {
+            let key = page::decode(token, &filters, now)?;
+            let text = |at: usize| key.get(at).and_then(Value::as_str).map(str::to_owned);
+            let id = text(1)
+                .and_then(|t| t.parse::<WorkspaceId>().ok())
+                .map(|id| id.as_uuid());
+            match (text(0), id) {
+                (Some(name), Some(id)) => (Some(name), Some(id)),
+                _ => return Err(internal("a page token without its key")),
+            }
+        }
+        None => (None, None),
+    };
+    let mut tx = store
+        .organization(caller.org_id)
+        .await
+        .map_err(store_error)?;
+    let admin = is_org_admin(&mut tx, caller.principal_id).await?;
+    tx.rollback().await.map_err(store_error)?;
+    let mut items: Vec<Workspace> = Vec::new();
+    if deleting && !admin {
+        return Ok(ApiJson(Page::last(items)).into_response());
+    }
+    // Candidates come in keyset batches (no SQL limit of the page's size: rows the caller does not see would
+    // push visible ones out); the loop stops once the page and one visible row after it are found.
+    let batch = size.saturating_add(1);
+    let limit = i64::try_from(batch).map_err(out_of_range)?;
+    let (mut after_name, mut after_id) = (after_name, after_id);
+    let mut more = false;
+    let mut last: Option<(String, Uuid)> = None;
+    'batches: loop {
+        let mut tx = store
+            .organization(caller.org_id)
+            .await
+            .map_err(store_error)?;
+        let rows = sqlx::query_as!(
+            Row,
+            "SELECT id, name, endpoint_label, state, version, \
+             (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", \
+             (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
+             (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after \
+             FROM workspaces \
+             WHERE (deleted_at IS NOT NULL) = $1 \
+             AND ($2::text IS NULL OR (name COLLATE \"C\", id) > ($2 COLLATE \"C\", $3::uuid)) \
+             ORDER BY name COLLATE \"C\", id LIMIT $4",
+            deleting,
+            after_name,
+            after_id,
+            limit,
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.rollback().await.map_err(store_error)?;
+        let full = rows.len() == batch;
+        let end = rows.last().map(|row| (row.name.clone(), row.id));
+        for row in rows {
+            if !visible(&store, caller, admin, &row).await? {
+                continue;
+            }
+            if items.len() == size {
+                more = true;
+                break 'batches;
+            }
+            last = Some((row.name.clone(), row.id));
+            items.push(row.to_api()?);
+        }
+        match end {
+            Some((name, id)) if full => (after_name, after_id) = (Some(name), Some(id)),
+            _ => break,
+        }
+    }
+    let page = match last.filter(|_| more) {
+        Some((name, id)) => Page::with_next(
+            items,
+            page::encode(
+                vec![json!(name), json!(WorkspaceId::from_uuid(id).to_string())],
+                &filters,
+                now,
+            ),
+        ),
+        None => Page::last(items),
+    };
+    Ok(ApiJson(page).into_response())
+}
+
+/// `POST /api/v1/org/workspaces`: the name's checks first (nothing is written for a refused name), then the
+/// label, the `creating` row, the organization operation and the `workspace.created` event, in one transaction;
+/// `202` with the operation.
+async fn create(
+    State(store): State<Store>,
+    who: Option<Extension<Caller>>,
+    IdempotentRequest(reservation): IdempotentRequest,
+    ApiJson(body): ApiJson<Named>,
+) -> Result<Response, HttpError> {
+    let caller = caller(who)?;
+    let key = workspace_name_key(&body.name)?;
+    let mut tx = store
+        .organization(caller.org_id)
+        .await
+        .map_err(store_error)?;
+    if !is_org_admin(&mut tx, caller.principal_id).await? {
+        return Err(denied("make a workspace"));
+    }
+    if name_taken(&mut tx, &key, None).await? {
+        return Err(name_conflict(&body.name));
+    }
+    let region = region(&mut tx, caller.org_id).await?;
+    let mut label = None;
+    for _ in 0..LABEL_TRIES {
+        let candidate = new_label();
+        // The application role has `INSERT` only: a taken label answers no row (tenancy.md section 5).
+        let inserted = sqlx::query!(
+            "INSERT INTO endpoint_labels (region, label) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            region,
+            candidate,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(sql_error)?
+        .rows_affected();
+        if inserted == 1 {
+            label = Some(candidate);
+            break;
+        }
+    }
+    let label = label.ok_or_else(|| internal("no free endpoint label"))?;
+    let id = Uuid::now_v7();
+    let row = sqlx::query_as!(
+        Row,
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, created_by) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7) \
+         RETURNING id, name, endpoint_label, state, version, \
+         (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", \
+         (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
+         (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after",
+        caller.org_id,
+        id,
+        body.name,
+        key,
+        label,
+        region,
+        caller.principal_id,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| unique_name(e, &body.name))?;
+    let op = operation::create(
+        &mut tx,
+        caller.org_id,
+        Scope::Organization,
+        "workspace.create",
+        ResourceRef::of(WorkspaceId::from_uuid(id)),
+        caller.principal_id,
+    )
+    .await
+    .map_err(HttpError)?;
+    event(
+        &mut tx,
+        caller,
+        "workspace.created",
+        &row,
+        json!({ "state": "creating", "operation": op.id.to_string() }),
+    )
+    .await?;
+    let answer = StoredAnswer::new(
+        StatusCode::ACCEPTED,
+        serde_json::to_value(&op).map_err(not_json)?,
+    )
+    .location(format!("/api/v1/org/operations/{}", op.id));
+    idempotency::commit(tx, reservation.as_ref(), &answer)
+        .await
+        .map_err(HttpError)?;
+    Ok(answer.into_response())
+}
+
+/// A unique violation on the live-name index (a create or rename that raced another) is `409`.
+fn unique_name(error: sqlx::Error, name: &str) -> HttpError {
+    let live_name = error
+        .as_database_error()
+        .is_some_and(|d| d.constraint() == Some("workspaces_live_name"));
+    if live_name {
+        name_conflict(name)
+    } else {
+        sql_error(error)
+    }
+}
+
+/// `GET /api/v1/org/workspaces/{ws}`.
+async fn get(
+    State(store): State<Store>,
+    who: Option<Extension<Caller>>,
+    Path(ws): Path<String>,
+) -> Result<Response, HttpError> {
+    let caller = caller(who)?;
+    let mut tx = store
+        .organization(caller.org_id)
+        .await
+        .map_err(store_error)?;
+    let admin = is_org_admin(&mut tx, caller.principal_id).await?;
+    let row = resolve(&mut tx, &ws).await?.ok_or_else(not_found)?;
+    tx.rollback().await.map_err(store_error)?;
+    if !visible(&store, caller, admin, &row).await? {
+        return Err(not_found());
+    }
+    row.answer()
+}
+
+/// The live row `id` names, locked for a change; `404` for none or a deleted one, `409 not_ready` while
+/// `creating`.
+async fn live_for_change(tx: &mut TenantTx, id: Uuid) -> Result<Row, HttpError> {
+    let row = locked_by_id(tx, id)
+        .await?
+        .filter(Row::live)
+        .ok_or_else(not_found)?;
+    if row.state == "creating" {
+        return Err(HttpError(ApiError::new(
+            ErrorCode::NotReady,
+            "The workspace is still being made.",
+        )));
+    }
+    Ok(row)
+}
+
+/// `PATCH /api/v1/org/workspaces/{ws}`: a rename, with the create's name checks (section 6).
+async fn rename(
+    State(store): State<Store>,
+    who: Option<Extension<Caller>>,
+    Path(ws): Path<String>,
+    if_match: IfMatch,
+    ApiJson(body): ApiJson<Named>,
+) -> Result<Response, HttpError> {
+    let caller = caller(who)?;
+    let key = workspace_name_key(&body.name)?;
+    let id = require_admin(&store, caller, &ws, true, "rename a workspace").await?;
+    let mut tx = store
+        .organization(caller.org_id)
+        .await
+        .map_err(store_error)?;
+    let row = live_for_change(&mut tx, id).await?;
+    if_match.check(u64::try_from(row.version).map_err(out_of_range)?)?;
+    if name_taken(&mut tx, &key, Some(row.id)).await? {
+        return Err(name_conflict(&body.name));
+    }
+    let row = sqlx::query_as!(
+        Row,
+        "UPDATE workspaces SET name = $2, name_key = $3, version = version + 1 WHERE id = $1 \
+         RETURNING id, name, endpoint_label, state, version, \
+         (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", \
+         (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
+         (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after",
+        row.id,
+        body.name,
+        key,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| unique_name(e, &body.name))?;
+    event(
+        &mut tx,
+        caller,
+        "workspace.renamed",
+        &row,
+        json!({ "name": row.name }),
+    )
+    .await?;
+    tx.commit().await.map_err(store_error)?;
+    row.answer()
+}
+
+/// `DELETE /api/v1/org/workspaces/{ws}`: `deleting`, `deleted_at` now, `purge_after` the grace period on; the
+/// name is free at once (the live-name index skips the row).
+async fn delete(
+    State(store): State<Store>,
+    who: Option<Extension<Caller>>,
+    Path(ws): Path<String>,
+    if_match: IfMatch,
+) -> Result<StatusCode, HttpError> {
+    let caller = caller(who)?;
+    let id = require_admin(&store, caller, &ws, false, "delete a workspace").await?;
+    let mut tx = store
+        .organization(caller.org_id)
+        .await
+        .map_err(store_error)?;
+    let row = live_for_change(&mut tx, id).await?;
+    if_match.check(u64::try_from(row.version).map_err(out_of_range)?)?;
+    let row = sqlx::query_as!(
+        Row,
+        "UPDATE workspaces SET state = 'deleting', deleted_at = now(), \
+         purge_after = now() + make_interval(days => $2::int), version = version + 1 WHERE id = $1 \
+         RETURNING id, name, endpoint_label, state, version, \
+         (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", \
+         (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
+         (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after",
+        row.id,
+        i32::try_from(GRACE_DAYS).map_err(out_of_range)?,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(sql_error)?;
+    let purge_at = row.purge_after.map(time_text).transpose()?;
+    event(
+        &mut tx,
+        caller,
+        "workspace.deleted",
+        &row,
+        json!({ "purge_at": purge_at }),
+    )
+    .await?;
+    tx.commit().await.map_err(store_error)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The optional body of `:restore`: a new name when the old one was taken since the delete.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreBody {
+    name: Option<String>,
+}
+
+/// `POST /api/v1/org/workspaces/{ws}:restore`: a deleted workspace inside its grace period comes back `active`;
+/// `409 conflict` when a live workspace has its name now, and the request is sent again with `name`.
+async fn restore(
+    State(store): State<Store>,
+    who: Option<Extension<Caller>>,
+    IdempotentRequest(reservation): IdempotentRequest,
+    Path(ws): Path<String>,
+    body: Bytes,
+) -> Result<Response, HttpError> {
+    let caller = caller(who)?;
+    let body: RestoreBody = if body.is_empty() {
+        RestoreBody::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|e| {
+            HttpError(
+                ApiError::new(
+                    ErrorCode::InvalidRequest,
+                    "The body is not a restore request.",
+                )
+                .with_cause(
+                    Cause::new("the body does not parse at line ")
+                        .number(e.line())
+                        .words(", column ")
+                        .number(e.column()),
+                ),
+            )
+        })?
+    };
+    let renamed = match &body.name {
+        Some(name) => Some((name.clone(), workspace_name_key(name)?)),
+        None => None,
+    };
+    let id = require_admin(&store, caller, &ws, false, "restore a workspace").await?;
+    let mut tx = store
+        .organization(caller.org_id)
+        .await
+        .map_err(store_error)?;
+    // Only an id names a deleted workspace; a name finds live ones alone (`require_admin` resolved it).
+    let row = locked_by_id(&mut tx, id)
+        .await?
+        .filter(|r| !r.live())
+        .ok_or_else(not_found)?;
+    // `clock_timestamp()`, not `now()`: the lock above may have waited past `purge_after`, and `now()` is the
+    // transaction's start.
+    let in_grace = sqlx::query_scalar!(
+        "SELECT purge_after > clock_timestamp() AS \"in_grace!\" FROM workspaces WHERE id = $1",
+        row.id,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(sql_error)?;
+    if !in_grace {
+        return Err(not_found());
+    }
+    let (name, key) = renamed.unwrap_or_else(|| (row.name.clone(), row.name.to_ascii_lowercase()));
+    if name_taken(&mut tx, &key, Some(row.id)).await? {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::Conflict,
+                format!("A workspace named `{name}` exists."),
+            )
+            .with_hint("Restore it with another `name`."),
+        ));
+    }
+    let row = sqlx::query_as!(
+        Row,
+        "UPDATE workspaces SET state = 'active', deleted_at = NULL, purge_after = NULL, name = $2, \
+         name_key = $3, version = version + 1 WHERE id = $1 \
+         RETURNING id, name, endpoint_label, state, version, \
+         (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_at!\", \
+         (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
+         (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after",
+        row.id,
+        name,
+        key,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| unique_name(e, &name))?;
+    event(
+        &mut tx,
+        caller,
+        "workspace.restored",
+        &row,
+        json!({ "name": row.name }),
+    )
+    .await?;
+    let answer = StoredAnswer::new(
+        StatusCode::OK,
+        serde_json::to_value(row.to_api()?).map_err(not_json)?,
+    )
+    .etag(format!("\"{}\"", row.version));
+    idempotency::commit(tx, reservation.as_ref(), &answer)
+        .await
+        .map_err(HttpError)?;
+    Ok(answer.into_response())
+}
+
+/// `POST /api/v1/org/workspaces/{ws}:retry`: a new `workspace.create` operation for a workspace still
+/// `creating` (section 6, D 9) whose last create ended; `409 not_ready` while one is open, `409 conflict` for any
+/// other state.
+async fn retry(
+    State(store): State<Store>,
+    who: Option<Extension<Caller>>,
+    IdempotentRequest(reservation): IdempotentRequest,
+    Path(ws): Path<String>,
+) -> Result<Response, HttpError> {
+    let caller = caller(who)?;
+    let id = require_admin(&store, caller, &ws, false, "retry a workspace").await?;
+    let mut tx = store
+        .organization(caller.org_id)
+        .await
+        .map_err(store_error)?;
+    let row = locked_by_id(&mut tx, id)
+        .await?
+        .filter(Row::live)
+        .ok_or_else(not_found)?;
+    if row.state != "creating" {
+        return Err(HttpError(ApiError::new(
+            ErrorCode::Conflict,
+            "Only a workspace that is still being made can be retried.",
+        )));
+    }
+    // One open create a workspace (the runner's module doc): a retry waits for the open one to end.
+    let open = sqlx::query_scalar!(
+        "SELECT EXISTS (SELECT 1 FROM org_operations WHERE kind = 'workspace.create' AND target_id = $1 \
+         AND state IN ('pending', 'running')) AS \"open!\"",
+        row.id,
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(sql_error)?;
+    if open {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::NotReady,
+                "A create of the workspace is still running.",
+            )
+            .with_hint("Retry once its operation has ended."),
+        ));
+    }
+    let op = operation::create(
+        &mut tx,
+        caller.org_id,
+        Scope::Organization,
+        "workspace.create",
+        ResourceRef::of(WorkspaceId::from_uuid(row.id)),
+        caller.principal_id,
+    )
+    .await
+    .map_err(HttpError)?;
+    let answer = StoredAnswer::new(
+        StatusCode::ACCEPTED,
+        serde_json::to_value(&op).map_err(not_json)?,
+    )
+    .location(format!("/api/v1/org/operations/{}", op.id));
+    idempotency::commit(tx, reservation.as_ref(), &answer)
+        .await
+        .map_err(HttpError)?;
+    Ok(answer.into_response())
+}

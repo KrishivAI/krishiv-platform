@@ -1,0 +1,2 @@
+- Added: the compose install makes the five database roles, each with its own password and secret file; no file holds a URL of the database admin.
+- Changed: the compose install runs `platformd serve` (listeners set by `KRISHIV_LISTEN_PUBLIC` / `KRISHIV_LISTEN_OPS`) and migrates the database with `platformd migrate` before it starts, on every install and `--reuse`, in a one-off container that alone holds the migration owner's URL; a failed migration prints its last lines.

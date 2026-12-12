@@ -1,0 +1,18 @@
+Krishiv platform
+Copyright 2026 Krishiv authors
+
+Licensed under the GNU Affero General Public License version 3 (LICENSE), except the
+Apache-2.0 islands listed in licensing.toml (LICENSE-APACHE).
+
+Copied from krishiv-engine (https://github.com/KrishivAI/krishiv-engine, Apache-2.0):
+- xtask/src/layering.rs (the layer check)
+- .github/scripts/check-ai-attribution.sh
+
+openapi.json, when present, is published under Apache-2.0.
+
+The console compiled into platformd includes npm packages under their own licences and the Red Hat
+Display, Text and Mono fonts under the SIL Open Font License 1.1; the build writes them with their
+licence texts (and each package's NOTICE file) to THIRD-PARTY-NOTICES.txt, which platformd serves at
+/THIRD-PARTY-NOTICES.txt and each release archive and the platformd image carry.
+
+The name "Krishiv" and the Krishiv logo are trademarks; TRADEMARKS.md says how they may be used.

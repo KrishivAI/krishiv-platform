@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The statement routes' engine (HQ1-2b): a [`ConnectEngine`] presenting `platformd`'s program certificate (role
+//! `statements`, from the install authority, [`InstallAuthority::program_certificate`]) to each member, anchored
+//! at the install root, checking the member's server name [`member_server_name`]. Never plain gRPC.
+//!
+//! **Before the certificate exists** (no authority directory, or no install before `platformd admin init`) every
+//! call is answered [`NO_ENGINE`] and nothing reaches a member, as before HQ1-2b. The first call after `init` reads
+//! the certificate ([`InstallAuthority::program_certificate`] makes the authority then) and builds the engine,
+//! which is kept for the life of the process: its kept operations are one map. A certificate read that fails is
+//! logged and answered [`NO_READ`] (not [`NO_ENGINE`]: one is configured, it could not be read). Until the engine
+//! is built, a read that found no certificate (or failed) is not tried again for [`RETRY_AFTER`]: the calls in
+//! between answer as that read did, without a store read or a log line, so the polls of many clients make one read
+//! and one line in that time.
+//!
+//! **Renewal:** the material is asked for at each call ([`TlsSource`]), so a renewed program certificate
+//! ([`ProgramCertificate::current`]) is presented from the next call on; a renewal that fails past the current
+//! certificate's end is that call's no-answer.
+//!
+//! The same engine is the housekeeping's [`EngineReattach`](krishiv_platform_computes::statement_api::EngineReattach)
+//! (`serve` registers it), so a process that took over another's rows asks their members with the same material.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use krishiv_platform_computes::statement_api::{
+    CancelAnswer, ConnectEngine, KEEP_EVERY, NoAnswer, PageLimits, PageRead, Progress, ResultTypes,
+    StatementEngine, Submission, Submitted, Target, TlsSource,
+};
+use krishiv_platform_engine_client::TlsMaterial;
+use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use tokio::sync::OnceCell;
+use uuid::Uuid;
+
+use crate::install_authority::InstallAuthority;
+use crate::log_text::log_error;
+use crate::serve::log;
+
+/// The answer while `platformd` has no program certificate to present.
+pub const NO_ENGINE: &str = "no program certificate is configured for the members' engines";
+
+/// The answer while the last read of the program certificate failed (a database or file error; the log has the
+/// cause).
+pub const NO_READ: &str =
+    "the program certificate could not be read; the platform log has the cause";
+
+/// The answer when the program certificate cannot be renewed past its end.
+pub const NO_RENEWAL: &str = "the program certificate has ended and could not be renewed";
+
+fn no_engine() -> NoAnswer {
+    NoAnswer(NO_ENGINE.into())
+}
+
+fn no_read() -> NoAnswer {
+    NoAnswer(NO_READ.into())
+}
+
+/// The DNS name of member `member`'s server certificate: CS17's one name `m-<member id>`. The start path that
+/// issues it is row J6-A2's (`local::admin_probe::server_name`), not on this branch; whichever of the two lands
+/// second replaces this function with a call to that one, so the format has one owner.
+#[must_use]
+pub fn member_server_name(member: Uuid) -> String {
+    format!("m-{member}")
+}
+
+/// The material for each member from `certificate`: the install root as the trust anchor, the current program
+/// certificate (renewed when due) and the member's server name.
+pub fn tls_source(certificate: Arc<ProgramCertificate>) -> TlsSource {
+    Arc::new(move |member| {
+        let issued = certificate.current(SystemTime::now()).map_err(|e| {
+            log("statement_engine", &format!("program certificate: {e}"));
+            NoAnswer(NO_RENEWAL.into())
+        })?;
+        Ok(TlsMaterial {
+            ca_pem: certificate.authority().root_pem().to_owned(),
+            cert_pem: issued.chain_pem,
+            key_pem: issued.key_pem,
+            domain: member_server_name(member),
+        })
+    })
+}
+
+/// The statement engine over the install authority (see the module documentation).
+pub struct ProgramEngine {
+    authority: Option<Arc<InstallAuthority>>,
+    keep_every: Duration,
+    retry_after: Duration,
+    /// No certificate read before this (set when a read found none or failed).
+    not_before: Mutex<Option<Instant>>,
+    /// Whether the last certificate read failed (answered [`NO_READ`] until the next read).
+    read_failed: AtomicBool,
+    engine: OnceCell<ConnectEngine>,
+}
+
+/// How long a certificate read that found none, or failed, is not repeated.
+pub const RETRY_AFTER: Duration = Duration::from_secs(5);
+
+impl std::fmt::Debug for ProgramEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProgramEngine")
+            .field("authority", &self.authority.is_some())
+            .field("built", &self.engine.initialized())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProgramEngine {
+    /// Over `authority` (`None`: no authority directory, every call is [`NO_ENGINE`]).
+    #[must_use]
+    pub fn new(authority: Option<Arc<InstallAuthority>>) -> Self {
+        Self::with(authority, KEEP_EVERY, RETRY_AFTER)
+    }
+
+    /// As [`ProgramEngine::new`], keeping operations every `keep_every` and reading the certificate again
+    /// `retry_after` after a read that found none.
+    #[must_use]
+    pub fn with(
+        authority: Option<Arc<InstallAuthority>>,
+        keep_every: Duration,
+        retry_after: Duration,
+    ) -> Self {
+        Self {
+            authority,
+            keep_every,
+            retry_after,
+            not_before: Mutex::new(None),
+            read_failed: AtomicBool::new(false),
+            engine: OnceCell::new(),
+        }
+    }
+
+    /// Whether a read may be made now; if so, the next one waits [`Self::retry_after`] unless this one succeeds.
+    fn may_read(&self) -> bool {
+        let now = Instant::now();
+        let mut not_before = self
+            .not_before
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if not_before.is_some_and(|t| now < t) {
+            return false;
+        }
+        // An overflowing wait (a huge `retry_after`) is no wait rather than a panic.
+        *not_before = now.checked_add(self.retry_after);
+        true
+    }
+
+    /// The engine, built at the first call that finds the program certificate.
+    async fn engine(&self) -> Result<&ConnectEngine, NoAnswer> {
+        if let Some(engine) = self.engine.get() {
+            return Ok(engine);
+        }
+        let Some(authority) = &self.authority else {
+            return Err(no_engine());
+        };
+        if !self.may_read() {
+            return Err(if self.read_failed.load(Ordering::Relaxed) {
+                no_read()
+            } else {
+                no_engine()
+            });
+        }
+        let certificate = match authority.program_certificate().await {
+            Ok(Some(certificate)) => certificate,
+            Ok(None) => {
+                self.read_failed.store(false, Ordering::Relaxed);
+                return Err(no_engine());
+            }
+            Err(e) => {
+                self.read_failed.store(true, Ordering::Relaxed);
+                log_error("statement_engine", Some("program certificate"), &e);
+                return Err(no_read());
+            }
+        };
+        Ok(self
+            .engine
+            .get_or_init(|| async { ConnectEngine::new(tls_source(certificate), self.keep_every) })
+            .await)
+    }
+}
+
+impl StatementEngine for ProgramEngine {
+    fn submit<'a>(
+        &'a self,
+        submission: &'a Submission,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async move { self.engine().await?.submit(submission).await })
+    }
+
+    fn progress<'a>(
+        &'a self,
+        target: &'a Target,
+        wait: Duration,
+    ) -> BoxFuture<'a, Result<Progress, NoAnswer>> {
+        Box::pin(async move { self.engine().await?.progress(target, wait).await })
+    }
+
+    fn page<'a>(
+        &'a self,
+        target: &'a Target,
+        cursor: Option<&'a str>,
+        types: Option<&'a ResultTypes>,
+        limits: PageLimits,
+    ) -> BoxFuture<'a, Result<PageRead, NoAnswer>> {
+        Box::pin(async move {
+            self.engine()
+                .await?
+                .page(target, cursor, types, limits)
+                .await
+        })
+    }
+
+    fn release<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Ok(engine) = self.engine().await {
+                engine.release(target).await;
+            }
+        })
+    }
+
+    fn cancel<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>> {
+        Box::pin(async move { self.engine().await?.cancel(target).await })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target() -> Target {
+        Target {
+            member_id: Uuid::new_v4(),
+            address: "127.0.0.1:1".to_owned(),
+            principal: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            operation_id: Uuid::new_v4(),
+            engine_handle: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn without_an_authority_every_call_is_no_engine() {
+        let engine = ProgramEngine::new(None);
+        let target = target();
+        let none = Err(no_engine());
+        assert_eq!(engine.progress(&target, Duration::ZERO).await, none);
+        assert_eq!(engine.cancel(&target).await.map(|_| ()), Err(no_engine()));
+        engine.release(&target).await;
+        assert!(!engine.engine.initialized(), "no engine is built");
+    }
+
+    #[test]
+    fn the_material_is_the_program_certificate_under_the_root_for_the_members_name()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use krishiv_platform_identity::authority::{Authority, ROLE_STATEMENTS};
+        let now = SystemTime::now();
+        let authority = Arc::new(Authority::create("install", now)?);
+        let certificate = Arc::new(ProgramCertificate::new(
+            Arc::clone(&authority),
+            ROLE_STATEMENTS,
+            now,
+        )?);
+        let source = tls_source(Arc::clone(&certificate));
+        let member = Uuid::new_v4();
+        let material = source(member)?;
+        let issued = certificate.current(now)?;
+        assert_eq!(material.ca_pem, authority.root_pem());
+        assert_eq!(material.cert_pem, issued.chain_pem);
+        assert_eq!(material.key_pem, issued.key_pem);
+        assert_eq!(material.domain, format!("m-{member}"));
+        assert_eq!(source(Uuid::nil())?.domain, member_server_name(Uuid::nil()));
+        Ok(())
+    }
+
+    #[test]
+    fn an_overflowing_retry_wait_is_no_wait() {
+        let engine = ProgramEngine::with(None, KEEP_EVERY, Duration::MAX);
+        assert!(engine.may_read());
+        assert!(engine.may_read(), "no wait, no panic");
+        let waiting = ProgramEngine::with(None, KEEP_EVERY, Duration::from_secs(3600));
+        assert!(waiting.may_read());
+        assert!(!waiting.may_read());
+    }
+
+    #[test]
+    fn the_server_name_is_the_members() {
+        let member = Uuid::from_u128(0x1234);
+        assert_eq!(
+            member_server_name(member),
+            "m-00000000-0000-0000-0000-000000001234"
+        );
+    }
+}

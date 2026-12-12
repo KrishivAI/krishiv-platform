@@ -1,0 +1,338 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! What a client names on the Iceberg REST surface: the `warehouse` string, the namespace (one level
+//! here) and the list pages' tokens.
+
+use uuid::Uuid;
+
+use crate::iceberg::error::IcebergError;
+
+/// The level separator of a namespace in a path (the specification's default `%1F`).
+pub const NAMESPACE_SEPARATOR: char = '\u{1f}';
+
+/// The catalog part of a warehouse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogRef {
+    /// A catalog by name.
+    Named(String),
+    /// The alias `workspace`: the workspace's default catalog.
+    Workspace,
+    /// The alias `me`: the `users` catalog, which holds each person's schema.
+    Me,
+}
+
+/// A parsed `warehouse`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Warehouse {
+    /// `<workspace>/<catalog>`.
+    Catalog {
+        /// The workspace's name.
+        workspace: String,
+        /// The catalog.
+        catalog: CatalogRef,
+    },
+    /// `share:<name>` (no share is served in phase 1).
+    Share(String),
+}
+
+impl Warehouse {
+    /// Parses a warehouse. The workspace's name ends at the first `/`; the rest is the catalog's name, any character
+    /// allowed. The aliases compare.2's fold, as names do.
+    ///
+    /// # Errors
+    /// [`IcebergError::NoSuchWarehouse`] for a string of neither form: a client cannot name anything by it.
+    pub fn parse(warehouse: &str) -> Result<Self, IcebergError> {
+        if let Some(share) = warehouse.strip_prefix("share:") {
+            return Ok(Self::Share(share.to_owned()));
+        }
+        let absent = || IcebergError::NoSuchWarehouse(warehouse.to_owned());
+        let (workspace, catalog) = warehouse.split_once('/').ok_or_else(absent)?;
+        if workspace.is_empty() || catalog.is_empty() {
+            return Err(absent());
+        }
+        let catalog = match crate::names::name_key(catalog).as_str() {
+            "workspace" => CatalogRef::Workspace,
+            "me" => CatalogRef::Me,
+            _ => CatalogRef::Named(catalog.to_owned()),
+        };
+        Ok(Self::Catalog {
+            workspace: workspace.to_owned(),
+            catalog,
+        })
+    }
+}
+
+/// A warehouse's `prefix`, the first path segment of every call after `getConfig`: the workspace's id and the
+/// catalog's, `<workspace id>.<catalog id>` in the hyphenated form. Both are ids, so the prefix survives a rename
+/// of either; the workspace's is in it because a catalog's row is read in its workspace's transaction and a
+/// personal token reaches every workspace of the organization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prefix {
+    /// The workspace.
+    pub workspace_id: Uuid,
+    /// The catalog.
+    pub catalog_id: Uuid,
+}
+
+impl Prefix {
+    /// The prefix's text.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        format!("{}.{}", self.workspace_id, self.catalog_id)
+    }
+
+    /// Parses a prefix; only the form [`Prefix::encode`] writes is one.
+    ///
+    /// # Errors
+    /// [`IcebergError::NoSuchWarehouse`] for any other text: it names nothing.
+    pub fn parse(text: &str) -> Result<Self, IcebergError> {
+        let absent = || IcebergError::NoSuchWarehouse(text.to_owned());
+        let (workspace, catalog) = text.split_once('.').ok_or_else(absent)?;
+        let prefix = Self {
+            workspace_id: Uuid::parse_str(workspace).map_err(|_| absent())?,
+            catalog_id: Uuid::parse_str(catalog).map_err(|_| absent())?,
+        };
+        if prefix.encode() != text {
+            return Err(absent());
+        }
+        Ok(prefix)
+    }
+}
+
+/// The one level of a namespace named in a path (already percent-decoded).
+///
+/// # Errors
+/// [`IcebergError::NestedNamespace`] for more than one level; [`IcebergError::BadRequest`] for an empty one.
+pub fn namespace_from_path(segment: &str) -> Result<String, IcebergError> {
+    let levels: Vec<String> = segment
+        .split(NAMESPACE_SEPARATOR)
+        .map(str::to_owned)
+        .collect();
+    namespace_from_levels(&levels)
+}
+
+/// The one level of a namespace given as its levels (a request body, the `parent` of a list).
+///
+/// # Errors
+/// [`IcebergError::NestedNamespace`] for more than one level; [`IcebergError::BadRequest`] for none or an empty
+/// one.
+pub fn namespace_from_levels(levels: &[String]) -> Result<String, IcebergError> {
+    match levels {
+        [] => Err(IcebergError::BadRequest("the namespace is empty".into())),
+        [one] if one.is_empty() => Err(IcebergError::BadRequest("the namespace is empty".into())),
+        [one] => Ok(one.clone()),
+        more => Err(IcebergError::NestedNamespace(more.join("."))),
+    }
+}
+
+/// The page size when the client names none. Clients that do not follow `next-page-token` still see up to the
+/// most a page holds.
+pub const DEFAULT_PAGE_SIZE: usize = 1_000;
+/// The most a page holds.
+pub const MAX_PAGE_SIZE: usize = 1_000;
+
+/// The page size of a list: the client's `pageSize`, at most [`MAX_PAGE_SIZE`].
+///
+/// # Errors
+/// [`IcebergError::BadRequest`] for a size below 1.
+pub fn page_size(asked: Option<i64>) -> Result<usize, IcebergError> {
+    match asked {
+        None => Ok(DEFAULT_PAGE_SIZE),
+        Some(n) if n < 1 => Err(IcebergError::BadRequest(format!(
+            "pageSize is at least 1; it is {n}"
+        ))),
+        Some(n) => Ok(usize::try_from(n).map_or(MAX_PAGE_SIZE, |n| n.min(MAX_PAGE_SIZE))),
+    }
+}
+
+/// A list's position: the last returned row's `name_key`, bound to the list's scope (the catalog for namespaces,
+/// the schema for tables) so a token from one list is refused by another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageToken {
+    /// The list's scope.
+    pub scope: Uuid,
+    /// The last returned row's key.
+    pub after: String,
+}
+
+impl PageToken {
+    /// The opaque token: hex of `<scope>` and the key.
+    #[must_use]
+    pub fn encode(&self) -> String {
+        let mut bytes = self.scope.as_bytes().to_vec();
+        bytes.extend_from_slice(self.after.as_bytes());
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    /// Reads a token of the list of `scope`.
+    ///
+    /// # Errors
+    /// [`IcebergError::BadRequest`] for a token this server did not make for this list.
+    pub fn decode(token: &str, scope: Uuid) -> Result<Self, IcebergError> {
+        let refused = || IcebergError::BadRequest("the page token is not one of this list".into());
+        // One form per token: lower-case hex digits only (no sign, no upper case).
+        if !token.len().is_multiple_of(2)
+            || !token
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(refused());
+        }
+        let bytes = (0..token.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&token[i..i + 2], 16))
+            .collect::<Result<Vec<u8>, _>>()
+            .map_err(|_| refused())?;
+        let (id, key) = bytes.split_at_checked(16).ok_or_else(refused)?;
+        let found = Uuid::from_slice(id).map_err(|_| refused())?;
+        let after = String::from_utf8(key.to_vec()).map_err(|_| refused())?;
+        // A key no row can hold (U+0000 and the rest of `Name::lookup`'s refusals) is no position of this list.
+        if found != scope || after.is_empty() || crate::names::Name::lookup(&after).is_none() {
+            return Err(refused());
+        }
+        Ok(Self { scope, after })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prefix_reads_back_only_in_its_own_form() {
+        let prefix = Prefix {
+            workspace_id: Uuid::new_v4(),
+            catalog_id: Uuid::new_v4(),
+        };
+        let text = prefix.encode();
+        assert_eq!(Prefix::parse(&text).ok(), Some(prefix));
+        let simple = format!(
+            "{}.{}",
+            prefix.workspace_id.simple(),
+            prefix.catalog_id.simple()
+        );
+        for other in [
+            simple.as_str(),
+            &text.to_uppercase(),
+            &prefix.catalog_id.to_string(),
+            &format!("{text}."),
+            "",
+            ".",
+        ] {
+            assert!(
+                matches!(Prefix::parse(other), Err(IcebergError::NoSuchWarehouse(_))),
+                "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_warehouse_is_a_workspace_and_a_catalog() -> Result<(), IcebergError> {
+        assert_eq!(
+            Warehouse::parse("acme/churn_lab")?,
+            Warehouse::Catalog {
+                workspace: "acme".into(),
+                catalog: CatalogRef::Named("churn_lab".into()),
+            }
+        );
+        assert_eq!(
+            Warehouse::parse("acme/a/b")?,
+            Warehouse::Catalog {
+                workspace: "acme".into(),
+                catalog: CatalogRef::Named("a/b".into()),
+            }
+        );
+        assert_eq!(Warehouse::parse("share:s")?, Warehouse::Share("s".into()));
+        for bad in ["acme", "/acme", "acme/", ""] {
+            assert!(
+                matches!(Warehouse::parse(bad), Err(IcebergError::NoSuchWarehouse(_))),
+                "{bad}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_aliases_fold_as_names_do() -> Result<(), IcebergError> {
+        for (text, alias) in [
+            ("a/workspace", CatalogRef::Workspace),
+            ("a/WORKSPACE", CatalogRef::Workspace),
+            ("a/me", CatalogRef::Me),
+            ("a/Me", CatalogRef::Me),
+        ] {
+            assert_eq!(
+                Warehouse::parse(text)?,
+                Warehouse::Catalog {
+                    workspace: "a".into(),
+                    catalog: alias,
+                },
+                "{text}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_namespace_has_one_level() -> Result<(), IcebergError> {
+        assert_eq!(namespace_from_path("sales")?, "sales");
+        assert!(matches!(
+            namespace_from_path("a\u{1f}b"),
+            Err(IcebergError::NestedNamespace(n)) if n == "a.b"
+        ));
+        assert!(matches!(
+            namespace_from_path(""),
+            Err(IcebergError::BadRequest(_))
+        ));
+        assert!(matches!(
+            namespace_from_levels(&[]),
+            Err(IcebergError::BadRequest(_))
+        ));
+        assert_eq!(namespace_from_levels(&["x.y".into()])?, "x.y");
+        Ok(())
+    }
+
+    #[test]
+    fn page_sizes_are_capped() -> Result<(), IcebergError> {
+        assert_eq!(page_size(None)?, DEFAULT_PAGE_SIZE);
+        assert_eq!(page_size(Some(2))?, 2);
+        assert_eq!(page_size(Some(5_000))?, MAX_PAGE_SIZE);
+        assert!(page_size(Some(0)).is_err());
+        assert!(page_size(Some(-1)).is_err());
+        Ok(())
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    #[test]
+    fn a_token_is_read_back_only_by_its_own_list() -> Result<(), IcebergError> {
+        let scope = Uuid::new_v4();
+        let token = PageToken {
+            scope,
+            after: "sälës".into(),
+        };
+        assert_eq!(PageToken::decode(&token.encode(), scope)?, token);
+        assert!(PageToken::decode(&token.encode(), Uuid::new_v4()).is_err());
+        let upper = token.encode().to_uppercase();
+        let nul = format!("{}00", hex(scope.as_bytes()));
+        let signed = format!("{}+a", hex(scope.as_bytes()));
+        for bad in [
+            "",
+            "zz",
+            "abc",
+            "00",
+            upper.as_str(),
+            nul.as_str(),
+            signed.as_str(),
+        ] {
+            assert!(PageToken::decode(bad, scope).is_err(), "{bad}");
+        }
+        let empty = PageToken {
+            scope,
+            after: String::new(),
+        };
+        assert!(PageToken::decode(&empty.encode(), scope).is_err());
+        Ok(())
+    }
+}

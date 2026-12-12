@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv authors */
+/* Workspace settings (wireframe settings.html): one column of panels, read at a comfortable width. */
+.s-form {
+  max-width: 44rem;
+}
+.s-form fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}

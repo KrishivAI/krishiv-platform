@@ -1,0 +1,121 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.kind, c.backend, c.endpoint_label, c.desired_state, c.stop_reason, c.start_refusal, c.deleted_at IS NOT NULL AS \"deleted!\", w.endpoint_label AS workspace_label, w.region FROM computes c JOIN workspaces w ON w.org_id = c.org_id AND w.id = c.workspace_id WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "backend",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "backend"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "endpoint_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "endpoint_label"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "desired_state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "desired_state"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "stop_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "stop_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "start_refusal",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "start_refusal"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "deleted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "workspace_label",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workspaces",
+            "name": "endpoint_label"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "region",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "workspaces",
+            "name": "region"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      null,
+      false,
+      false
+    ]
+  },
+  "hash": "9874d7d3aacc90956e64b8ea61e48d43cf94fc593e9448550c6cb2bb968e0902"
+}

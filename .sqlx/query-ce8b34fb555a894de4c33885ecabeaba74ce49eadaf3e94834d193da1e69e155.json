@@ -1,0 +1,64 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT ON (local_uid) local_uid AS \"uid!\", org_id, workspace_id, compute_id FROM compute_members WHERE local_uid_freed_at IS NOT NULL AND NOT (local_uid = ANY($1)) ORDER BY local_uid, local_uid_freed_at DESC",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "uid!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "local_uid"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "workspace_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "workspace_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "compute_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "compute_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ce8b34fb555a894de4c33885ecabeaba74ce49eadaf3e94834d193da1e69e155"
+}

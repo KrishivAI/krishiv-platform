@@ -1,0 +1,15 @@
+[files]
+extend-exclude = ["*.lock", ".sqlx/", "openapi.json"]
+
+[default.extend-words]
+# POSIX open flag `O_WRONLY` (rustix `OFlags::WRONLY`), not a misspelling.
+WRONLY = "WRONLY"
+# The `flate2` crate (deflate streams), not a misspelling of "flat".
+flate = "flate"
+# COSE, CBOR Object Signing and Encryption (RFC 9052): the key format of a WebAuthn credential, not "case".
+COSE = "COSE"
+cose = "cose"
+
+[default.extend-identifiers]
+# `CapInh`, the inheritable capability set field of `/proc/<pid>/status`, not a misspelling.
+CapInh = "CapInh"

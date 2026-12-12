@@ -1,0 +1,38 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT removed_through, removing_through FROM outbox_floor FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "removed_through",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "outbox_floor",
+            "name": "removed_through"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "removing_through",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "outbox_floor",
+            "name": "removing_through"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "0f465a59a89d49f8d7d031f883981e05ea848de7dd2f00e35e242301c92045be"
+}

@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT tbl AS \"tbl!\", day::text AS \"day!\" FROM records_partition_candidates()",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "tbl!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "day!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "f721689d27fc3a4d8200280960617e0609fd5aa8909cacb604f431ea1c11c273"
+}

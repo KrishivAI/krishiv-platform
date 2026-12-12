@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# Issue forms only; Discussions are off.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/KrishivAI/krishiv-platform/security/advisories/new
+    about: Report privately, as SECURITY.md describes. Please do not open a public issue.
+  - name: An engine (query, SQL or Spark compatibility) problem
+    url: https://github.com/KrishivAI/krishiv-engine/issues/new/choose
+    about: Problems in query results or Spark compatibility belong to the engine's repository.

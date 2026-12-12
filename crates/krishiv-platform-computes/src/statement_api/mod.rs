@@ -1,0 +1,446 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The temporary statement routes (task HQ1-1 slice 2): run, state, one JSON page of the result, cancel.
+//! Removed with [`crate::statements`] when a branch of the statement API lands.
+//!
+//! **What a call does:** the authentication layer has put the [`Caller`] in the request (none is `401`), and the
+//! router's access check has decided `USE` on the path's workspace (every route, `WORKSPACE_USE`); the run route
+//! resolves the compute by name, asks [`StatementAccess::run`] for `RUN` on it (hidden means absent: `404`; denied
+//! `403`), commits the row `pending` ([`crate::statements::insert`]; a repeat finds it), then runs the start gate,
+//! whose refusal ends a row that names no member with the refusal's class and a fixed text, so a repeat answers it
+//! (a row with a member may have run and is answered as it is; and a repeat past the window's edge, one submit's
+//! bound before its end, asks no gate and submits nothing). Then it hands the submit to a task of its own, which
+//! submits at once to a serving member or waits for the start (polling [`crate::statements::waiting_for_start`], no
+//! write a poll) and ends the row `KRISHIV_STATEMENT_NOT_RUN` before the resubmit window closes
+//! ([`crate::statements::not_run`]). The task outlives the request, so the console's `wait_timeout: 0` answers the
+//! id at once; it keeps the text in memory only, so a replica that dies before the submit leaves a row with no
+//! member, which the housekeeping ends `NOT_RUN`. The other routes read only the caller's own rows (another
+//! person's id is `404`).
+//!
+//! **`Idempotency-Key`:** the frame's middleware reserves it (a second request while the first runs is `409`); the
+//! route never commits it there, so the middleware frees it after the answer and a repeat reaches the route, where
+//! the row is the key's record (and submit again with the same ids inside the window; another request `422
+//! idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
+//!
+//! **No rows are kept**: a page goes from the engine to the answer; the row keeps the cursor. The engine's
+//! message is answered, never stored ([`EngineFailure::message`]).
+//!
+//! **The engine:** [`ConnectEngine`] is [`StatementEngine`] over Spark Connect (Flight SQL mints the operation
+//! ids itself, so it cannot repeat or reattach under the row's ids; `krishiv-platform-engine-client`).
+//! [`EngineReattach`] is the housekeeping's [`Reattach`](crate::statements::Reattach) over the same engine.
+//!
+//! **Not here yet** (later slices of HQ1-1): Arrow IPC pages (and [`ConnectEngine`]'s `page`), `download`, `:estimate`, `:complete`, the `statement.state` event, the
+//! `query.cancel` audit record (AU-T4b's writer). `platformd`
+//! mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
+
+mod connect;
+mod engine;
+mod housekeeping;
+mod read;
+mod rows;
+mod run;
+mod wire;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::FromRef;
+use axum::extract::rejection::PathRejection;
+use axum::{Extension, extract::Path};
+use krishiv_platform_api::{
+    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
+    openapi::{Answer, Doc, schema},
+    store_cause,
+};
+use krishiv_platform_store::clock::Clock;
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId, WorkspaceId};
+use serde_json::Value;
+use uuid::Uuid;
+
+pub use connect::{
+    ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, KEEP_EVERY,
+    PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, READ_ONLY, READ_ONLY_MESSAGE, STATEMENT_GROUPS,
+    TlsSource,
+};
+pub use engine::{
+    CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL, Page,
+    PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine, Submission,
+    Submitted, Target,
+};
+pub use housekeeping::EngineReattach;
+pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
+pub use rows::{ResultTypes, STORED_TYPES_MAX};
+pub use wire::{
+    ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
+    StatementFailure, StatementPosition, WireState,
+};
+
+use crate::start::Outside;
+use crate::statements::{
+    self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, ROW_TOO_LARGE, Statement, StatementState,
+};
+
+/// A wait's longest (`wait_timeout`, HQ4).
+pub const MAX_WAIT_SECONDS: u32 = 30;
+
+/// The run route's wait when the request names none (HQ4).
+pub const DEFAULT_RUN_WAIT_SECONDS: u32 = 10;
+
+/// A wait is cut here, inside the frame's 30 s request deadline, so the answer is the route's and not the
+/// deadline's.
+pub const WAIT_CAP: Duration = Duration::from_secs(25);
+
+/// How often a waiting call reads its row again (the route table's "at most 1 a second").
+pub const ROW_POLL: Duration = Duration::from_secs(1);
+
+/// How often the submit task asks whether the compute it waits on serves.
+pub const START_POLL: Duration = Duration::from_secs(1);
+
+/// The longest page token taken (a token is the engine's cursor, as the last page answered it).
+pub const MAX_PAGE_TOKEN: usize = 1024;
+
+/// The caller's `RUN` on a compute, as the access checker answers.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunDecision {
+    /// The caller holds `RUN` on the compute.
+    Allowed,
+    /// The caller does not see the compute (or its workspace): answered as absent.
+    Hidden,
+    /// The caller sees the compute but lacks `RUN`: the checker's chain.
+    Denied {
+        /// Why (the access checker's chain).
+        chain: Value,
+    },
+}
+
+/// What the statement routes ask outside the compute manager: the decision function (identity's, a module crate
+/// this one never depends on), the catalog's name key, and the start gate's outside causes. `platformd` implements
+/// it; the tests over a fixed list.
+pub trait StatementAccess: Send + Sync {
+    /// The key a compute name is unique by.
+    fn name_key(&self, name: &str) -> String;
+
+    /// The caller's `RUN` on the compute. A [`RunDecision::Denied`] answer has been recorded (the `compute.run`
+    /// `denied` audit record, carrying `support`, the request's support id); when it cannot be, the answer is
+    /// an `unavailable` error.
+    fn run<'a>(
+        &'a self,
+        caller: &'a Caller,
+        support: Option<&'a str>,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
+
+    /// The start gate's outside causes for the caller's organization: the admin run state, the
+    /// certificate, the operations workspace.
+    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>>;
+}
+
+/// What the routes share.
+#[derive(Clone)]
+pub struct StatementApi {
+    /// The store.
+    pub store: Store,
+    /// The access checker's side.
+    pub access: Arc<dyn StatementAccess>,
+    /// The members' engines.
+    pub engine: Arc<dyn StatementEngine>,
+    /// The clock of decisions (the window, the expiry).
+    pub clock: Arc<dyn Clock>,
+    /// [`START_POLL`]; shorter in tests.
+    pub start_poll: Duration,
+    /// [`ROW_POLL`]; shorter in tests.
+    pub row_poll: Duration,
+}
+
+impl std::fmt::Debug for StatementApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StatementApi")
+            .field("store", &self.store)
+            .field("clock", &self.clock)
+            .field("start_poll", &self.start_poll)
+            .field("row_poll", &self.row_poll)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StatementApi {
+    /// The routes' state with the default polls.
+    #[must_use]
+    pub fn new(
+        store: Store,
+        access: Arc<dyn StatementAccess>,
+        engine: Arc<dyn StatementEngine>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            store,
+            access,
+            engine,
+            clock,
+            start_poll: START_POLL,
+            row_poll: ROW_POLL,
+        }
+    }
+}
+
+/// What the router's access check decides before every statement route (the api crate's
+/// [`krishiv_platform_api::access::AccessCheck`] reads only the path, as its operations routes do): `use` on the path's
+/// workspace. The finer decisions need what the path does not name, so the handlers make them after it: `RUN` on
+/// the compute the body names ([`StatementAccess::run`]) and, for a statement, its own person only (anyone else
+/// `404`, which is not a verb of the access model).
+const WORKSPACE_USE: Credential = Credential::Needs {
+    verb: "use",
+    resource_kind: "workspace",
+};
+
+/// The audit action of a statement run: `RUN` on the compute (a data decision's `<object_kind>.<privilege>`).
+pub const RUN_ACTION: &str = "compute.run";
+
+/// `POST /api/v1/w/{ws}/statements`. Its record is `compute.run`, written for a refusal only (`403`, by the
+/// [`StatementAccess`] in the decision's transaction): an allowed run is a data access, recorded as its
+/// `query_history` row, not in the audit log. When the action registry.6's enforcing test land (AU-T4b),
+/// this route goes on their "denied only" list (queue row J6-C-AU-REG).
+pub static RUN: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/statements",
+    WORKSPACE_USE,
+    Audit::Action(RUN_ACTION),
+)
+.phase(1)
+.preview()
+.cost(1, 8)
+.doc(Doc {
+    operation_id: "run_statement",
+    summary: "Runs a statement on a compute, starting it when stopped (temporary: the statements API replaces it).",
+    request: Some(schema::<RunRequest>),
+    answers: &[Answer::json(
+        200,
+        "The statement, as it is when the wait ends.",
+        schema::<StatementBody>,
+    )],
+});
+
+/// `GET /api/v1/w/{ws}/statements/{statement}`.
+pub static STATE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/statements/{statement}",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.preview()
+.cost(1, 4)
+.doc(Doc {
+    operation_id: "get_statement",
+    summary: "The statement's state; waits up to `wait_timeout` seconds for a running one to end (temporary: the statements API replaces it).",
+    request: None,
+    answers: &[Answer::json(200, "The statement.", schema::<StatementBody>)],
+});
+
+/// `GET /api/v1/w/{ws}/statements/{statement}/result`.
+pub static RESULT: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/statements/{statement}/result",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.preview()
+.cost(1, 3)
+.doc(Doc {
+    operation_id: "get_statement_result",
+    summary: "One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it).",
+    request: None,
+    answers: &[Answer::json(200, "The page.", schema::<ResultPage>)],
+});
+
+/// `POST /api/v1/w/{ws}/statements/{statement}:cancel`.
+pub static CANCEL: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/statements/{statement}:cancel",
+    WORKSPACE_USE,
+    Audit::Action("query.cancel"),
+)
+.phase(1)
+.preview()
+.cost(1, 3)
+.doc(Doc {
+    operation_id: "cancel_statement",
+    summary: "Cancels the statement; a statement that has ended is answered as it is (temporary: the statements API replaces it).",
+    request: None,
+    answers: &[Answer::json(200, "The statement.", schema::<StatementBody>)],
+});
+
+/// The routes' entries, for the route table `platformd` assembles.
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    vec![&RUN, &STATE, &RESULT, &CANCEL]
+}
+
+/// Mounts the routes on a router whose state gives a [`StatementApi`].
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    StatementApi: FromRef<S>,
+{
+    router
+        .mount(&RUN, run::run)?
+        .mount(&STATE, read::state)?
+        .mount(&RESULT, read::result)?
+        .mount(&CANCEL, read::cancel)
+}
+
+type Caught = Option<Extension<Caller>>;
+
+fn caller(caught: Caught) -> Result<Caller, HttpError> {
+    caught.map(|Extension(c)| c).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to run statements.",
+        ))
+    })
+}
+
+fn invalid(message: impl Into<String>) -> HttpError {
+    HttpError(ApiError::new(ErrorCode::InvalidRequest, message))
+}
+
+/// A store's failure as `500 internal`, its cause without the store's text.
+fn store_internal(error: StoreError) -> HttpError {
+    internal(store_cause(&error))
+}
+
+fn internal(cause: impl Into<Cause>) -> HttpError {
+    HttpError(
+        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause),
+    )
+}
+
+fn workspace(text: &str) -> Result<Uuid, HttpError> {
+    text.parse::<WorkspaceId>()
+        .map(|w| w.as_uuid())
+        .map_err(|e| invalid(e.to_string()))
+}
+
+fn statement_id(text: &str) -> Result<Uuid, HttpError> {
+    text.parse::<StatementId>()
+        .map(|s| s.as_uuid())
+        .map_err(|e| invalid(e.to_string()))
+}
+
+/// The `{ws}` and `{statement}` of a statement's path, and the caller as the rows' owner.
+fn statement_path(
+    caught: Caught,
+    path: Result<Path<(String, String)>, PathRejection>,
+) -> Result<(Owner, Uuid), HttpError> {
+    let caller = caller(caught)?;
+    let Path((ws, id)) = path.map_err(|r| invalid(r.body_text()))?;
+    let owner = Owner {
+        org_id: caller.org_id,
+        workspace_id: workspace(&ws)?,
+        principal: caller.principal_id,
+    };
+    Ok((owner, statement_id(&id)?))
+}
+
+/// A `wait_timeout` as a duration: 0 to [`MAX_WAIT_SECONDS`], cut at [`WAIT_CAP`].
+fn wait(seconds: Option<u32>, default: u32) -> Result<Duration, HttpError> {
+    let seconds = seconds.unwrap_or(default);
+    if seconds > MAX_WAIT_SECONDS {
+        return Err(invalid(format!(
+            "wait_timeout is 0 to {MAX_WAIT_SECONDS} seconds."
+        )));
+    }
+    Ok(Duration::from_secs(u64::from(seconds)).min(WAIT_CAP))
+}
+
+/// The platform's fixed sentence for a stored failure whose engine message is not at hand.
+fn fixed_message(class: &str, error: Option<&Value>) -> String {
+    if let Some(m) = error.and_then(|e| e.get("message")).and_then(Value::as_str) {
+        return m.to_owned();
+    }
+    match class {
+        OUTCOME_UNKNOWN => {
+            "The statement was submitted and may have run: check its effect before running it \
+                            again."
+                .to_owned()
+        }
+        NOT_RUN => statements::NOT_RUN_MESSAGE.to_owned(),
+        READ_ONLY => READ_ONLY_MESSAGE.to_owned(),
+        ENGINE_NOT_READ_ONLY => ENGINE_NOT_READ_ONLY_MESSAGE.to_owned(),
+        MEMBER_LOST => "The compute member that ran the statement is gone.".to_owned(),
+        ROW_TOO_LARGE => {
+            "A row of the result is larger than the console reads; read it through a notebook or \
+                          a client of the compute."
+                .to_owned()
+        }
+        _ => "The statement failed on its compute; its message is no longer available.".to_owned(),
+    }
+}
+
+/// The answer's error of a `failed` row: its class, SQLSTATE and position, and `message` when the engine's is at hand.
+fn failure(s: &Statement, message: Option<String>) -> Option<StatementFailure> {
+    if s.state != StatementState::Failed {
+        return None;
+    }
+    let class = s.error_class.clone().unwrap_or_default();
+    let sqlstate = s
+        .error
+        .as_ref()
+        .and_then(|e| e.get("sqlstate"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let offset = |key: &str| {
+        let value = s.error.as_ref()?.get(key)?.as_u64()?;
+        u32::try_from(value).ok()
+    };
+    let position = offset("start")
+        .zip(offset("stop"))
+        .filter(|(start, stop)| start <= stop)
+        .map(|(start, stop)| StatementPosition { start, stop });
+    let message = message.unwrap_or_else(|| fixed_message(&class, s.error.as_ref()));
+    Some(StatementFailure {
+        class,
+        sqlstate,
+        position,
+        message,
+    })
+}
+
+const fn wire_state(state: StatementState) -> WireState {
+    match state {
+        StatementState::Pending => WireState::Pending,
+        StatementState::Running => WireState::Running,
+        StatementState::Succeeded => WireState::Succeeded,
+        // A console row is never `not_started` (the table refuses it); the routes read console rows only.
+        StatementState::Failed | StatementState::NotStarted => WireState::Failed,
+        StatementState::Cancelled => WireState::Cancelled,
+    }
+}
+
+/// What a route learned beyond the row: the engine's message of a failure, the result's row count.
+#[derive(Debug, Default)]
+struct Live {
+    message: Option<String>,
+    row_count: Option<u64>,
+}
+
+fn body(s: &Statement, compute: &str, live: Live) -> StatementBody {
+    StatementBody {
+        id: StatementId::from_uuid(s.id).to_string(),
+        state: wire_state(s.state),
+        compute: compute.to_owned(),
+        submitted_at: s.created_at.to_string(),
+        started_at: s.submitted_at.map(|t| t.to_string()),
+        finished_at: s.finished_at.map(|t| t.to_string()),
+        row_count: live.row_count,
+        error: failure(s, live.message),
+    }
+}

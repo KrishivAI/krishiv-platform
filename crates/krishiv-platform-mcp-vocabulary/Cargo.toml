@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Krishiv authors
+[package]
+name = "krishiv-platform-mcp-vocabulary"
+description = "The MCP tool vocabulary 0.x as data: Apache-2.0, so the engine's krishiv-mcp-vocabulary (MCP-E1) takes it over at 1.0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

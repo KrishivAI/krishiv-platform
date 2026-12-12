@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! `krishiv-logwriter <ring dir> [--kind log|event]`: the log writer process (`sandboxes.md`, "The log
+//! writer"). The binary is a one-line `main` over [`main`] in the crate that installs it (computes' `src/bin`),
+//! so that crate's tests can run it.
+//!
+//! The launch step makes the ring's directory with [`crate::make_ring_dir`] (a `mkdir` that fails when it
+//! exists), then starts the writer as `platformd`'s user with the member's or sandbox's output pipe as its standard
+//! input. The writer leaves `platformd`'s session first (`setsid`), so it outlives `platformd` as the member does
+//! and no signal to `platformd`'s group or terminal reaches it. It creates the segment files exclusively (a ring
+//! has one writer), writes standard input into the ring until the pipe ends, writes the clean-end mark and exits 0.
+//!
+//! Exit codes: 0 clean end; 2 usage; 3 the segment files exist (a second writer); 4 the ring could not be started;
+//! 5 the pipe failed or the last header was not written (no clean-end mark: the writer reads as lost).
+
+use std::ffi::OsString;
+use std::io::{self, Read};
+use std::path::PathBuf;
+
+use crate::RingKind;
+use crate::writer::RingWriter;
+
+/// Exit code: usage.
+pub const USAGE: u8 = 2;
+/// Exit code: the segment files exist.
+pub const EXISTS: u8 = 3;
+/// Exit code: the ring could not be started.
+pub const NOT_STARTED: u8 = 4;
+/// Exit code: the pipe failed or the clean-end mark was not written.
+pub const LOST: u8 = 5;
+
+/// Runs the writer over standard input; `args` without the program name. Returns the exit code.
+#[must_use]
+pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
+    let mut args = args.into_iter();
+    let Some(dir) = args.next().map(PathBuf::from) else {
+        return usage();
+    };
+    let kind = match (args.next(), args.next(), args.next()) {
+        (None, None, None) => RingKind::Log,
+        (Some(flag), Some(value), None) if flag == "--kind" && value == "log" => RingKind::Log,
+        (Some(flag), Some(value), None) if flag == "--kind" && value == "event" => RingKind::Event,
+        _ => return usage(),
+    };
+    // Already a group leader only when started so; any other error leaves it in `platformd`'s session, which
+    // is reported and does not stop the writer (losing output would be worse).
+    if let Err(e) = rustix::process::setsid() {
+        eprintln!("krishiv-logwriter: setsid: {e}");
+    }
+    let mut writer = match RingWriter::create(&dir, kind) {
+        Ok(w) => w,
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            eprintln!(
+                "krishiv-logwriter: {} holds a ring: a ring is never written by a second writer",
+                dir.display()
+            );
+            return EXISTS;
+        }
+        Err(e) => {
+            eprintln!(
+                "krishiv-logwriter: starting the ring in {}: {e}",
+                dir.display()
+            );
+            return NOT_STARTED;
+        }
+    };
+    let mut input = io::stdin().lock();
+    let mut buf = vec![0u8; 64 << 10];
+    loop {
+        match input.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => writer.push(&buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                eprintln!("krishiv-logwriter: reading the pipe: {e}");
+                return LOST;
+            }
+        }
+    }
+    match writer.finish() {
+        Ok(_) => 0,
+        Err(e) => {
+            eprintln!("krishiv-logwriter: writing the clean-end mark: {e}");
+            LOST
+        }
+    }
+}
+
+fn usage() -> u8 {
+    eprintln!("usage: krishiv-logwriter <ring dir> [--kind log|event]");
+    USAGE
+}

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH due AS (\n                   SELECT c.key_hash, c.minute FROM audit_denial_counts c\n                   WHERE c.minute <= clock_timestamp() - interval '3 minutes'\n                   ORDER BY c.minute, c.key_hash\n                   LIMIT $1\n               ), gone AS (\n                   DELETE FROM audit_denial_counts c USING due\n                   WHERE c.key_hash = due.key_hash AND c.minute = due.minute\n                   RETURNING c.*\n               ), summaries AS (\n                   INSERT INTO audit_records (org_id, workspace_id, at, id, source, principal_id, client_ip, action,\n                                              object_id, object_name, outcome, reason_class, details, repeat_count)\n                   SELECT g.org_id, g.workspace_id, clock_timestamp(), gen_random_uuid(), 'platform', g.principal_id,\n                          g.source_address, g.action, g.object_id, g.name, 'denied',\n                          coalesce(g.reason_class,\n                                   CASE g.key_level WHEN 'workspace_name' THEN 'many_sources' ELSE 'many_attempts' END),\n                          jsonb_strip_nulls(jsonb_build_object(\n                              'minute', g.minute, 'key_level', g.key_level, 'last_record_id', g.last_record_id)),\n                          g.count - g.rows_written\n                   FROM gone g WHERE g.count > g.rows_written\n               )\n               SELECT count(*) AS \"swept!\" FROM gone",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "swept!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "c1412d62bf7868c0ded7a6055e50b9bea98aad699ed064819aceab2b421aed13"
+}

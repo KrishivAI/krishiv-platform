@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT removed_through FROM outbox_floor",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "removed_through",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "outbox_floor",
+            "name": "removed_through"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6a1c72baea8b47f9fd202dd5139ee9cfc2b68d0c2120a201f2259c74863872e5"
+}

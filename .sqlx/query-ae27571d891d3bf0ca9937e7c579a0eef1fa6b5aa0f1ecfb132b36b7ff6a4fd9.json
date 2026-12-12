@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM idempotency_keys WHERE (org_id, principal_id, key) IN ( SELECT org_id, principal_id, key FROM idempotency_keys WHERE created_at < to_timestamp($1::bigint / 1000000.0) AND lease_until < to_timestamp($2::bigint / 1000000.0) LIMIT $3)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ae27571d891d3bf0ca9937e7c579a0eef1fa6b5aa0f1ecfb132b36b7ff6a4fd9"
+}

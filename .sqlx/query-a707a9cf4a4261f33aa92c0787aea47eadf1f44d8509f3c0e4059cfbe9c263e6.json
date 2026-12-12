@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH gone AS (DELETE FROM compute_wakes WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND at <= now() - make_interval(secs => $4)) SELECT count(*) AS \"all!\", count(*) FILTER (WHERE source_addr = $6::text::inet AND at > now() - make_interval(secs => $5)) AS \"source!\", count(*) FILTER (WHERE started AND at > now() - make_interval(secs => $7)) AS \"recent!\" FROM compute_wakes WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND at > now() - make_interval(secs => $4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "all!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "source!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "recent!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Float8",
+        "Float8",
+        "Text",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "a707a9cf4a4261f33aa92c0787aea47eadf1f44d8509f3c0e4059cfbe9c263e6"
+}

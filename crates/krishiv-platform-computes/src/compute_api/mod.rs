@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The compute routes (task CM-T11): slice 1a, the reads. `GET /computes` (then id; filters `kind` and `state`)
+//! and `GET /computes/{compute}` (`{compute}` is the name, matched by its `name_key`).
+//!
+//! **What a call does:** the authentication layer has put the [`Caller`] in the request (none is `401`) and the
+//! router's access check has decided `use` on the path's workspace (every route, as the statement routes). Each
+//! compute is then asked of [`ComputeAccess::privileges`]: without `USE` it is absent (`404`, or left out of the
+//! list: hidden means absent), and the rights answered are the item's `privileges`, from the same decision.
+//!
+//! **No cache**: most fields are derived and change with no change of the row, so both reads send `Cache-Control:
+//! no-store`, ignore `If-None-Match` and never answer `304`; the single read sends the `generation` as its `ETag`,
+//! for `If-Match` only.
+//!
+//! **Router off only:** the router is not on main, so `endpoints` are the router-off form (the `client_endpoints`
+//! of the member that takes new sessions, `port` null) and `wake` is null. `running_queries` and `queued_queries`
+//! are null until AU-T2's `query_live` is on main; `floor_replace` is null until's wait columns are; `mcp` and
+//! `month_credits` (cloud) are absent.
+//!
+//! **Actions** (slice 1b, the `act` module): `:start` (`RUN`), `:stop` and `:restart` (`MANAGE`) answer `202` with the
+//! operation, which the reconcile pass ends ([`crate::operations`]). They take an `Idempotency-Key`.
+//!
+//! **Create** (slice 1c, the `create` module): `POST /computes` (`create` on a `compute` of the workspace, the
+//! router's check) answers `201` with the compute; the install's rules for it are [`ComputeRules`].
+//!
+//! **Edit and delete** (slice 1c, the `edit` module): `PATCH` (a merge patch of the editable fields) and
+//! `DELETE` (`204`), both `MANAGE` with `If-Match` = the `generation`.
+//!
+//! **Sizes** (the `sizes` module): `GET /compute-sizes`, the install's list ([`ComputeRules::sizes`]).
+//!
+//! **Setup's compute** (slice 1d, the `setup` module): [`ComputeApi::make_default`] makes the compute `default`
+//! in setup's redeem transaction.
+//!
+//! `platformd` mounts these routes once its [`ComputeAccess`] exists over the decision function (ID1-6).
+
+mod act;
+mod create;
+mod edit;
+mod read;
+mod setup;
+mod sizes;
+mod wire;
+
+use std::sync::Arc;
+
+use axum::extract::FromRef;
+use krishiv_platform_api::operation::Operation;
+use krishiv_platform_api::{
+    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, QueryParam, RouteEntry,
+    VersionField, database_cause,
+    openapi::{Answer, Doc, schema},
+    store_cause,
+};
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{ApiError, ErrorCode};
+use uuid::Uuid;
+
+use crate::engine::EngineCatalog;
+use crate::settings::{IdleRange, WorkspaceDefaults};
+use crate::sizes::SizeList;
+use crate::start::Outside;
+
+pub use create::{
+    ComputeCreate, KRISHIV_COMPUTE_BACKEND_UNAVAILABLE, KRISHIV_COMPUTE_ENGINE_SETTING_INVALID,
+    KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE, KRISHIV_COMPUTE_NAME_RESERVED,
+    KRISHIV_COMPUTE_NAME_TAKEN,
+};
+pub use setup::{SETUP_COMPUTE, SetupCompute};
+pub use sizes::{ComputeSize, ComputeSizeList};
+pub use wire::{
+    Compute, ComputeLimits, ComputeList, ComputePatch, ComputePrincipal, Endpoints, EndpointsNote,
+    FloorReplace, LastFailure, Privilege, TlsRoot,
+};
+
+/// What the compute routes ask outside the compute manager: the decision function (identity's, a module crate
+/// this one never depends on), the catalog's name key, and principals' names. `platformd` implements it; the
+/// tests over a fixed list.
+pub trait ComputeAccess: Send + Sync {
+    /// The key a compute name is unique by.
+    fn name_key(&self, name: &str) -> String;
+
+    /// The caller's rights on the compute; without [`Privilege::Use`] the compute is hidden (absent). The
+    /// compute's owner (`owner_principal`, its creator) must hold all three: the create answers `USE`, `RUN` and
+    /// `MANAGE` without asking, and nothing in this crate records a grant, so a later `GET` must agree with it.
+    fn privileges<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Privilege>, ApiError>>;
+
+    /// [`ComputeAccess::privileges`] of each of `compute_ids` (in that order), for a list page: an access that
+    /// reads facts shared by the computes of one workspace (the caller's roles) reads them once per page, not once
+    /// per compute (Fable b3a6c1fb3, nit 4). The default asks [`ComputeAccess::privileges`] for each.
+    fn privileges_of<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace_id: Uuid,
+        compute_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<Vec<Vec<Privilege>>, ApiError>> {
+        Box::pin(async move {
+            let mut all = Vec::with_capacity(compute_ids.len());
+            for id in compute_ids {
+                all.push(self.privileges(caller, workspace_id, *id).await?);
+            }
+            Ok(all)
+        })
+    }
+
+    /// A principal of the caller's organization with its name (a removed one as identity names it).
+    fn principal<'a>(
+        &'a self,
+        org_id: Uuid,
+        principal_id: Uuid,
+    ) -> BoxFuture<'a, Result<ComputePrincipal, ApiError>>;
+
+    /// The start gate's outside causes for the caller's organization: the admin run state, the
+    /// certificate, the operations workspace. Asked by `:start`, `:stop` and `:restart`.
+    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>>;
+}
+
+/// The install's rules for a create and an edit (`platformd.toml`'s, read at start).
+#[derive(Debug, Clone)]
+pub struct ComputeRules {
+    /// The size list.
+    pub sizes: SizeList,
+    /// The allowed idle range.
+    pub idle: IdleRange,
+    /// The idle defaults per profile (the install's until a workspace setting stores its own).
+    pub idle_defaults: WorkspaceDefaults,
+    /// The admin's engine list; `None` checks only the setting's grammar.
+    pub engines: Option<EngineCatalog>,
+    /// The backends the install offers for a create, the default first.
+    pub backends: Vec<String>,
+    /// The Spark version a new compute answers as.
+    pub spark_version: String,
+    /// A new `endpoint_label` (lower-case base 32, 26 characters; the tenancy crate's `new_label`, which this
+    /// crate does not depend on).
+    pub label: fn() -> String,
+}
+
+/// What the routes share.
+#[derive(Clone)]
+pub struct ComputeApi {
+    /// The store.
+    pub store: Store,
+    /// The access checker's side.
+    pub access: Arc<dyn ComputeAccess>,
+    /// The install's rules for a create and an edit.
+    pub rules: Arc<ComputeRules>,
+}
+
+impl std::fmt::Debug for ComputeApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ComputeApi")
+            .field("store", &self.store)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ComputeApi {
+    /// The routes' state.
+    #[must_use]
+    pub fn new(store: Store, access: Arc<dyn ComputeAccess>, rules: ComputeRules) -> Self {
+        Self {
+            store,
+            access,
+            rules: Arc::new(rules),
+        }
+    }
+}
+
+/// What the router's access check decides before every compute route: `use` on the path's workspace. The rights
+/// on one compute need its row, so the handlers ask [`ComputeAccess::privileges`] after it.
+const WORKSPACE_USE: Credential = Credential::Needs {
+    verb: "use",
+    resource_kind: "workspace",
+};
+
+/// `GET /api/v1/w/{ws}/computes`.
+pub static LIST: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 4)
+.lists(&["name", "id"])
+.query(&[
+    QueryParam::optional("kind", "Only computes of this kind."),
+    QueryParam::one_of("state", "Only computes in this state.", &read::STATE_WORDS),
+    QueryParam::one_of(
+        "usable",
+        "`1`: the console picker's form (only the computes the caller may USE already).",
+        &["1"],
+    ),
+])
+.doc(Doc {
+    operation_id: "list_computes",
+    summary: "The computes the caller may USE (hidden means absent), by name; filters `kind` and `state`.",
+    request: None,
+    answers: &[Answer::json(200, "A page of computes.", schema::<ComputeList>)],
+});
+
+/// `GET /api/v1/w/{ws}/compute-sizes`.
+pub static SIZES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/compute-sizes",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "list_compute_sizes",
+    summary: "The install's compute sizes in the admin's order, each with `available` (a create takes only those).",
+    request: None,
+    answers: &[Answer::json(200, "The sizes.", schema::<ComputeSizeList>)],
+});
+
+/// `POST /api/v1/w/{ws}/computes` (the policy check is phase 2's H3).
+pub static CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes",
+    Credential::Needs {
+        verb: "create",
+        resource_kind: "compute",
+    },
+    Audit::Action("compute.create"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "create_compute",
+    summary: "Creates a compute, or registers a server with `backend: registered`; it starts stopped.",
+    request: Some(schema::<ComputeCreate>),
+    answers: &[Answer::json(201, "The compute.", schema::<Compute>)],
+});
+
+/// `GET /api/v1/w/{ws}/computes/{compute}`.
+pub static GET: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 2)
+.versioned(VersionField::Generation)
+.doc(Doc {
+    operation_id: "get_compute",
+    summary: "One compute by name (USE; hidden means absent). `ETag` is the generation, for `If-Match` only.",
+    request: None,
+    answers: &[Answer::json(200, "The compute.", schema::<Compute>)],
+});
+
+/// `PATCH /api/v1/w/{ws}/computes/{compute}`.
+pub static PATCH: RouteEntry = RouteEntry::new(
+    Method::Patch,
+    "/api/v1/w/{ws}/computes/{compute}",
+    WORKSPACE_USE,
+    Audit::Action("compute.update"),
+)
+.phase(1)
+.versioned(VersionField::Generation)
+.doc(Doc {
+    operation_id: "update_compute",
+    summary: "Edits a compute (MANAGE): a merge patch of `idle_timeout`, `engine_setting`, `profile`, `limits` \
+              and a registered compute's URLs; `If-Match` takes the `generation` (stale: `412`).",
+    request: Some(schema::<ComputePatch>),
+    answers: &[Answer::json(200, "The compute.", schema::<Compute>)],
+});
+
+/// `DELETE /api/v1/w/{ws}/computes/{compute}`.
+pub static DELETE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/computes/{compute}",
+    WORKSPACE_USE,
+    Audit::Action("compute.delete"),
+)
+.phase(1)
+.versioned(VersionField::Generation)
+.doc(Doc {
+    operation_id: "delete_compute",
+    summary: "Deletes a compute (MANAGE): absent at once, its members drain; `If-Match` takes the `generation`.",
+    request: None,
+    answers: &[Answer::empty(204, "Deleted.")],
+});
+
+/// `POST /api/v1/w/{ws}/computes/{compute}:start`.
+pub static START: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}:start",
+    WORKSPACE_USE,
+    Audit::Action("compute.start"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "start_compute",
+    summary: "Asks the compute to start (RUN): `202` with the operation once the ask is accepted; the members \
+              start when the reconcile loop runs; `409` with the start gate's word when a cause holds.",
+    request: None,
+    answers: &[Answer::json(202, "The start's operation.", schema::<Operation>)],
+});
+
+/// `POST /api/v1/w/{ws}/computes/{compute}:stop`.
+pub static STOP: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}:stop",
+    WORKSPACE_USE,
+    Audit::Action("compute.stop"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "stop_compute",
+    summary: "Asks the compute to stop (MANAGE): `202` with the operation; its members drain when the reconcile \
+              loop runs; only `:start` starts it again.",
+    request: None,
+    answers: &[Answer::json(
+        202,
+        "The stop's operation.",
+        schema::<Operation>,
+    )],
+});
+
+/// `POST /api/v1/w/{ws}/computes/{compute}:restart`.
+pub static RESTART: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}:restart",
+    WORKSPACE_USE,
+    Audit::Action("compute.restart"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "restart_compute",
+    summary: "Asks a compute that runs to restart (MANAGE): `202` with the operation (the one in flight when a \
+              restart is already asked); the reconcile loop drains its members, then starts a new one.",
+    request: None,
+    answers: &[Answer::json(
+        202,
+        "The restart's operation.",
+        schema::<Operation>,
+    )],
+});
+
+/// The routes' entries, for the route table `platformd` assembles.
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    vec![
+        &LIST, &CREATE, &GET, &PATCH, &DELETE, &START, &STOP, &RESTART, &SIZES,
+    ]
+}
+
+/// Mounts the routes on a router whose state gives a [`ComputeApi`].
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    ComputeApi: FromRef<S>,
+{
+    router
+        .mount(&LIST, read::list)?
+        .mount(&CREATE, create::create)?
+        .mount(&GET, read::get)?
+        .mount(&PATCH, edit::patch)?
+        .mount(&DELETE, edit::delete)?
+        .mount(&START, act::start)?
+        .mount(&STOP, act::stop)?
+        .mount(&RESTART, act::restart)?
+        .mount(&SIZES, sizes::list)
+}
+
+fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {
+    caught.map(|axum::Extension(c)| c).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to read computes.",
+        ))
+    })
+}
+
+/// A JSON object body decoded as `T`: serde decodes a struct from an array by position as well, so a body that is
+/// not an object (after leading white space) is refused first, with `what` naming the expected body.
+fn object_body<T: serde::de::DeserializeOwned>(body: &[u8], what: &str) -> Result<T, HttpError> {
+    if body.trim_ascii_start().first() != Some(&b'{') {
+        return Err(invalid(format!(
+            "The body is not {what}: a JSON object is needed."
+        )));
+    }
+    serde_json::from_slice(body).map_err(|e| invalid(format!("The body is not {what}: {e}.")))
+}
+
+fn invalid(message: impl Into<String>) -> HttpError {
+    HttpError(ApiError::new(ErrorCode::InvalidRequest, message))
+}
+
+fn internal(failure: impl Failure) -> HttpError {
+    HttpError(
+        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
+            .with_cause(failure.cause()),
+    )
+}
+
+/// A failure a route answers `500 internal` for: its cause, without the failure's text (which may hold a
+/// stored value).
+trait Failure {
+    /// The cause the error line keeps.
+    fn cause(&self) -> Cause;
+}
+
+impl Failure for Cause {
+    fn cause(&self) -> Cause {
+        self.clone()
+    }
+}
+
+impl Failure for &'static str {
+    fn cause(&self) -> Cause {
+        Cause::new(self)
+    }
+}
+
+impl Failure for StoreError {
+    fn cause(&self) -> Cause {
+        store_cause(self)
+    }
+}
+
+impl Failure for sqlx::Error {
+    fn cause(&self) -> Cause {
+        database_cause(self)
+    }
+}
+
+impl Failure for serde_json::Error {
+    fn cause(&self) -> Cause {
+        Cause::new("JSON: ")
+            .words(match self.classify() {
+                serde_json::error::Category::Io => "i/o",
+                serde_json::error::Category::Syntax => "a syntax error",
+                serde_json::error::Category::Data => "a value of the wrong shape",
+                serde_json::error::Category::Eof => "the text ends early",
+            })
+            .words(" at line ")
+            .number(self.line())
+            .words(" column ")
+            .number(self.column())
+    }
+}
+
+impl Failure for tokio::task::JoinError {
+    fn cause(&self) -> Cause {
+        Cause::new(if self.is_panic() {
+            "panicked"
+        } else {
+            "cancelled"
+        })
+    }
+}
+
+impl Failure for crate::start::AskError {
+    fn cause(&self) -> Cause {
+        match self {
+            Self::Refused(refusal) => Cause::new("refused: ").words(refusal.error_class()),
+            Self::NotFound => Cause::new("no such compute"),
+            Self::NotRunning => Cause::new("the compute is stopped"),
+            Self::Store(e) => store_cause(e),
+        }
+    }
+}
+
+/// A failure with what failed in front: `the delete's wake: ` and its cause.
+fn during(what: &'static str, failure: &impl Failure) -> Cause {
+    Cause::new(what).cause(&failure.cause())
+}
+
+impl Failure for crate::ParseError {
+    fn cause(&self) -> Cause {
+        Cause::new("a stored ")
+            .words(self.what)
+            .words(" ")
+            .plain(&self.word)
+            .words(" names no known value")
+    }
+}
+
+impl Failure for crate::settings::LimitsError {
+    fn cause(&self) -> Cause {
+        let cause = Cause::new("stored limits: ");
+        match self {
+            Self::Malformed(_) => cause.words("malformed"),
+            Self::Zero(field) => cause.words(field).words(" is zero"),
+            Self::NeedsEngine { field, .. } => cause.words(field).words(" needs the engine"),
+        }
+    }
+}
+
+impl Failure for jiff::Error {
+    fn cause(&self) -> Cause {
+        Cause::new("a time out of range")
+    }
+}
+
+impl Failure for std::num::TryFromIntError {
+    fn cause(&self) -> Cause {
+        Cause::new("a number out of range")
+    }
+}

@@ -1,0 +1,49 @@
+{
+  "stateRunning": "[Rüññîñg ·]",
+  "stateStarting": "[Štártîñg ··]",
+  "stateQueued": "[Qüéüéd ·]",
+  "stateUpgrading": "[Üpgrádîñg ··]",
+  "stateStopping": "[Štöppîñg ··]",
+  "stateFailedRestarting": "[Fáîléd, réštártîñg ······]",
+  "stateFailed": "[Fáîléd ·]",
+  "stateStopped": "[Štöppéd ·]",
+  "refusalPlan": "[Yöür pláñ döéš ñöt állöw thîš çömpüté tö štárt. ·················]",
+  "refusalSpendingCap": "[Thé örgáñîzátîöñ réáçhéd îtš špéñdîñg çáp. ···············]",
+  "refusalQuota": "[Thé îñštáll'š çömpüté büdgét îš üšéd üp. ··············]",
+  "refusalCrashLoop": "[Ît fáîléd šévérál tîméš îñ á röw. Löök át îtš évéñtš, théñ štárt ît ágáîñ. ····························]",
+  "refusalCertificateUnavailable": "[Îtš çértîfîçáté îš ñöt áváîláblé ýét. ·············]",
+  "refusalStoppedByUser": "[Šöméöñé štöppéd ît. Ît štártš ágáîñ öñlý wîth Štárt. ···················]",
+  "sizeLine": "[{size}, {cpu} vÇPÜ, {memory} ··········]",
+  "credits": {
+    "one": "[{count} çrédît ····]",
+    "other": "[{count} çrédîtš ····]"
+  },
+  "idleAfter": "[áftér {duration} ·····]",
+  "idleIn": "[îñ {duration} ····]",
+  "idleNever": "[Ñévér ·]",
+  "minutes": {
+    "one": "[{count} mîñ ···]",
+    "other": "[{count} mîñ ···]"
+  },
+  "hours": {
+    "one": "[{count} höür ···]",
+    "other": "[{count} höürš ····]"
+  },
+  "durationHm": "[{h} h {min} mîñ ····]",
+  "minutesLong": {
+    "one": "[{count} mîñüté ····]",
+    "other": "[{count} mîñütéš ····]"
+  },
+  "pickerLabel": "[{name} {meta}. Çháñgé çömpüté ··········]",
+  "pickerHeading": "[Çömpütéš ýöü máý üšé ······]",
+  "pickerPrice": "[{price} áñ höür ····]",
+  "pickerManage": "[Máñágé çömpütéš ····]",
+  "pickerMeta": "[{size}, {state} ····]",
+  "stateUnreachable": "[Üñréáçháblé ···]",
+  "healthNotChecked": "[ñöt çhéçkéd ýét ····]",
+  "healthDns": "[îtš ñámé döéš ñöt réšölvé ········]",
+  "healthConnectionRefused": "[çöññéçtîöñ réfüšéd ······]",
+  "healthTimeout": "[ñö áñšwér îñ tîmé ·····]",
+  "healthTlsRefused": "[îtš çértîfîçáté wáš réfüšéd ·········]",
+  "healthBadAnswer": "[áñ üñéxpéçtéd áñšwér ······]"
+}

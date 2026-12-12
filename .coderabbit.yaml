@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Krishiv platform (KrishivAI/krishiv-platform). Same policy as the engine: reviews are PACED, not automatic.
+language: en-US
+tone_instructions: "Be concise and technical. Flag security, tenancy isolation, access-check and data-loss issues first; skip style nits that rustfmt, clippy, eslint or prettier already enforce."
+early_access: false
+reviews:
+  profile: assertive
+  request_changes_workflow: false
+  high_level_summary: false
+  high_level_summary_in_walkthrough: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: true
+  sequence_diagrams: false
+  changed_files_summary: true
+  suggested_labels: false
+  suggested_reviewers: false
+  path_filters:
+    - "!**/*.lock"
+    - "!**/generated/**"
+    - "!ui/apps/console/src/lib/api/schema.d.ts"
+    - "!**/*.snap"
+  path_instructions:
+    - path: "crates/**/*.rs"
+      instructions: |
+        Report only correctness, security, licence and reproducibility issues. Check: every request is scoped to its
+        organization and workspace (no query without the tenant key; Postgres row-level security stays on); every
+        access decision goes through the access checker and writes an audit record; no secret, token or password in
+        logs, errors or responses; errors use the platform error object; no blocking calls inside async code;
+        SQL only through sqlx with bound parameters.
+    - path: "crates/**/migrations/**"
+      instructions: |
+        Migrations must be forward-only, safe to run while the previous version serves (expand then contract), with
+        row-level security on every tenant table. Flag data loss and long locks on large tables.
+    - path: "ui/**"
+      instructions: |
+        Svelte 5 console. Check: no inline scripts (CSP script-src 'self'); no secrets in the browser; every API call
+        through the generated client; accessible (labels, focus, keyboard); light and dark; the design system's tokens,
+        not hard-coded colours. Skip formatting nits.
+    - path: "**/tests/**"
+      instructions: "Tests must be deterministic and must not hide failures (no retries that mask a bug, no skipped assertions)."
+    - path: ".github/workflows/**"
+      instructions: "Pinned actions by SHA, least-privilege permissions, no secrets to pull requests from forks, self-hosted runner labels only for trusted events."
+    - path: "**/*.md"
+      instructions: "Check that docs match the code in this PR; flag claims of features that do not exist."
+  auto_review:
+    # Paced, not automatic: a maintainers' pacer script asks for ONE platform review an hour (laptop cron :20,
+    # REPOS=KrishivAI/krishiv-platform) with `@coderabbitai review` on the most important open PR whose head it has not
+    # reviewed. Lanes do not comment `@coderabbitai review` themselves.
+    enabled: false
+    drafts: false
+    base_branches: ["main"]
+    auto_incremental_review: false
+  finishing_touches:
+    docstrings:
+      enabled: false
+    unit_tests:
+      enabled: false
+chat:
+  auto_reply: true

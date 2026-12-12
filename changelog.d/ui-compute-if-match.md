@@ -1,0 +1,1 @@
+- Fixed: saving a compute's edit and deleting a compute send `If-Match` as the quoted `ETag` (`"7"`); the console sent the bare `generation`, which platformd refuses with `400 invalid_request`. A compute's `generation` is an integer, as platformd sends it.

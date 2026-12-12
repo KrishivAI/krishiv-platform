@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE audit_records o SET position = v.p, positioned_at = statement_timestamp() FROM unnest($1::bigint[], $2::bigint[]) AS v(ord, p) WHERE o.insert_order = v.ord AND o.position IS NULL AND o.at >= to_timestamp($3::bigint / 1000000.0) AND o.at < to_timestamp($4::bigint / 1000000.0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8Array",
+        "Int8Array",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ebd7af7747e8b1b730fe8bc1bab1ab2a7d42d0f05f23050adbaf50e8506c416b"
+}

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# Checks the message before the commit exists, so a refused line rarely reaches the remote (CI checks what git
+# recorded again, from `git log --format=%B`). A hook cannot see the cleanup mode: through the editor git drops the
+# comment lines and the verbose diff below the scissors line, with `git commit -m` / `-F` it records both. So the
+# comment lines are checked too (git's own template lines never match), and only the part below the scissors line
+# is left out, since a diff of this rule's own files would match (Fable fa3f2e4, nit 2). The status lines of git's
+# template name files, `<char><TAB>modified: <path>` or `<char><TAB><path>`, so a staged file called "Generated
+# with ..." would match: comment lines that start with the comment char and a tab are left out too (git writes
+# them, a person's own comment starts with a space).
+set -euo pipefail
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+char=$(git config --get core.commentChar || echo '#')
+[ "$char" = auto ] && char='#'
+awk -v s="$char ------------------------ >8 ------------------------" -v t="$char	" \
+  '$0 == s { exit } index($0, t) == 1 { next } { print }' "$1" >"$tmp"
+root=$(git rev-parse --show-toplevel)
+"$root/.github/scripts/check-ai-attribution.sh" --message-file "$tmp"
+# Author, committer and Signed-off-by are exactly one of the two pairs.
+"$root/.github/scripts/check-identity.sh" --message-file "$tmp"

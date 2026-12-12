@@ -1,0 +1,170 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv authors */
+/* People (wireframe people.html): the state chips beside the search, a name over its email, the Add form and the
+   once-shown invitation links. */
+.p-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-block-end: var(--space-3);
+}
+.p-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.p-search input {
+  width: 16rem;
+  max-width: 100%;
+}
+.p-who {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.p-email {
+  color: var(--muted);
+  font-weight: normal;
+}
+.p-form {
+  max-width: 40rem;
+}
+.p-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.p-links .stack {
+  flex: 1;
+  min-width: 0;
+}
+.p-link-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.p-link-list li {
+  display: grid;
+  gap: var(--space-1);
+}
+.p-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.p-link-row input {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+/* A state and its "Needs a new sign-in" stay together, also in a card's right-hand column. */
+.p-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+/* One workspace and role per line. */
+.p-roles {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A team name links to the team: at least 24 px each way, the WCAG 2.2 target size; on a phone 44 px tall, a touch
+   target (U6). */
+.p-roles a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 24px;
+  min-inline-size: 24px;
+}
+@media (max-width: 767px) {
+  .p-roles a {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+}
+/* Six columns do not fit a tablet: from 768 to 1023 px the list is cards too, as `.k-grid--cards` makes it below
+   768 px (the same rules, ui.css). */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .p-list thead,
+  .p-list thead th {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .p-list,
+  .p-list tbody,
+  .p-list tr,
+  .p-list td {
+    display: block;
+    width: 100%;
+  }
+  .p-list tr {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .p-list tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .p-list td {
+    height: auto;
+    border: 0;
+    padding: 2px 0;
+    white-space: normal;
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    text-align: right;
+  }
+  .p-list td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font: 500 13px/20px var(--font-text);
+    text-align: left;
+  }
+  .p-list td.lead {
+    display: block;
+    text-align: left;
+    padding-bottom: 6px;
+  }
+  .p-list td.lead::before {
+    display: none;
+  }
+}
+.p-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* The person page (wireframe person.html): panels below the two columns. */
+.p-section {
+  margin-top: var(--space-4);
+}
+/* A table that ends the panel keeps the panel's rounded corners. */
+.p-section > .k-grid-wrap--bare:last-child {
+  border-radius: 0 0 calc(var(--radius-md) - 1px) calc(var(--radius-md) - 1px);
+}
+.p-form fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.p-join-teams {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.p-join-ws {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-3);
+}

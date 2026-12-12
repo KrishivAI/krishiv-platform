@@ -1,0 +1,16 @@
+# Files generated from the code. Each is committed, never edited by hand, and compared with what its command
+# writes; `check` fails when they differ. `cargo xtask generated` runs every `check` (the `generated` gate job, and
+# `cargo xtask precheck`). Commands are `cargo xtask <command>` only, run without a shell, and `check` is
+# `generate` plus `--check`.
+
+[[file]]
+path = "compat.json"
+generate = "cargo xtask compat"
+check = "cargo xtask compat --check"
+spec = "phase-0 section 8.2, TA6.24"
+
+[[file]]
+path = "docs/reference/platform-metrics.md"
+generate = "cargo xtask metrics-reference"
+check = "cargo xtask metrics-reference --check"
+spec = "observability section 5.2, TA6.23"

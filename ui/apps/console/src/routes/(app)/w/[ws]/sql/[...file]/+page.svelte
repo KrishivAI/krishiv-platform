@@ -1,0 +1,898 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- SQL editor, `/w/{ws}/sql` and `/w/{ws}/sql/{file}` (wireframe sql-editor.html; UI1-5a: editor, run, cancel, grid).
+     Run (Ctrl Enter) sends the statement, or the selection, to the compute of the picker through `platformd`'s
+     temporary statement routes (computes section 10, BP4, task HQ1-1; this page never talks to a compute directly while
+     they are the path). The state follows `statement.state` on the workspace stream; Cancel is there from the first
+     moment; the rows are read a page at a time as the grid scrolls, up to the console's hold. Without a compute the
+     person may use, the editor is read-only and Run is absent. UI1-5b: before a run the plan's estimate is read; past
+     the workspace's threshold (UI8, default 10 GB) the page shows it and asks once for that text on that compute; a
+     finished run shows its cost when the install prices computes. The text is a file of My files: `/w/{ws}/sql/{file}`
+     opens one, every edit is written 2 s after the last keystroke, and a new query becomes "Untitled.sql" (or the first
+     free "Untitled n.sql") on its first save, the address following it. A file someone else saved since it was opened
+     stops the saving until the person opens their version or saves theirs as a copy. Download (CSV, Parquet) is a
+     link to the rows path for the whole result, which the browser writes to disk as it arrives (audited
+     `result.download`); a result truncated at the console's hold offers it as "download all". A finished result has tabs: Results (the grid), Plan (the query record's plan, read
+     when the tab opens) and Messages (the statement's steps and figures). File tabs over the editor hold the open
+     files (and the new query); the list and the tab that showed are remembered per workspace, so `/w/{ws}/sql`
+     opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. -->
+<script module lang="ts">
+  // A new query's text until its first save makes it a file, per workspace, kept across navigation within the
+  // console. Not in browser storage: SQL may hold what storage must not.
+  const drafts: Record<string, string> = {};
+  // The new query's autosave per workspace while it has no file yet, kept beside `drafts`: a first save still in
+  // flight when the person leaves the page (or the workspace) and comes back must not be followed by a second
+  // "Untitled n.sql" of the same text.
+  const draftSaves: Record<string, Autosave> = {};
+  // The pages showing now: a draft's first save that answers after its page is gone tells them the tab's new name
+  // (workspace, the tab's old path, its file), so a later page that holds the tabs in memory does not write the
+  // old name back over the remembered one.
+  const tabRenames: ((w: string, from: string, to: string) => void)[] = [];
+</script>
+
+<script lang="ts">
+  import { SvelteSet } from "svelte/reactivity";
+  import "#lib/sql/sql.css";
+  import { tick, untrack } from "svelte";
+  import { beforeNavigate, goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
+  import { getLive } from "#lib/api/live.svelte.ts";
+  import ComputePicker from "#lib/computes/ComputePicker.svelte";
+  import Dropdown from "#lib/frame/Dropdown.svelte";
+  import { storedChoice } from "#lib/computes/current.svelte.ts";
+  import { price } from "#lib/computes/model.ts";
+  import { pickCompute } from "#lib/computes/picker.ts";
+  import { computeSizesQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as m from "#lib/i18n/gen/sql.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { keys } from "#lib/query.ts";
+  import {
+    askKey,
+    canRun,
+    CONFIRM_ABOVE_BYTES,
+    costText,
+    dataBytes,
+    decimalBytes,
+    DOWNLOAD_FORMATS,
+    downloadHref,
+    downloadName,
+    durationText,
+    editorPosition,
+    elapsedMs,
+    errorPosition,
+    failureBody,
+    heldRows,
+    HOLD_ROWS,
+    isTerminal,
+    needsConfirm,
+    progressText,
+    runText,
+    shouldReadMore,
+  } from "#lib/sql/model.ts";
+  import { readFile, writeFile } from "#lib/sql/files.ts";
+  import {
+    cancelStatement,
+    completeStatement,
+    estimateStatement,
+    resultQuery,
+    runStatement,
+    statementQuery,
+  } from "#lib/sql/queries.ts";
+  import { Autosave, encodePath, pathProblem, tabName, type SaveState } from "#lib/sql/saved.ts";
+  import FileTabs from "#lib/sql/FileTabs.svelte";
+  import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
+  import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
+  import CatalogTree from "#lib/catalog/CatalogTree.svelte";
+  import ResultGrid from "#lib/sql/ResultGrid.svelte";
+  import ResultTabs from "#lib/sql/ResultTabs.svelte";
+  import SqlEditor from "#lib/sql/SqlEditor.svelte";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+
+  const ws = $derived(page.params.ws ?? "");
+  const client = useQueryClient();
+  const live = getLive();
+  $effect(() => live?.watch(["statement.state", "compute.state"]));
+
+  const usable = createQuery(() => usableComputesQuery(ws));
+  const sizes = createQuery(() => computeSizesQuery(ws));
+  const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws)));
+  const noCompute = $derived(usable.isSuccess && compute === null);
+  const cost = $derived(price(sizes.data?.items.find((z) => z.name === compute?.size)));
+
+  let editor = $state<SqlEditor>();
+  // The catalog side: a tree row's name goes in at the cursor; open or closed is remembered. Under 768 px it stacks
+  // above the editor (sql.css) and starts closed until the person opens it.
+  let side = $state(sqlSideOpen(window.matchMedia("(max-width: 767px)").matches));
+  let showSide = $state<HTMLButtonElement>();
+  let hideSide = $state<HTMLButtonElement>();
+  // The button pressed goes away with the side it toggled: the focus moves to the one that replaces it.
+  async function toggleSide(): Promise<void> {
+    side = !side;
+    rememberSqlSide(side);
+    await tick();
+    (side ? hideSide : showSide)?.focus();
+  }
+  let hasSelection = $state(false);
+
+  // The tab's file: `file` is the route's path in My files, "" for a new query.
+  const file = $derived(page.params.file ?? "");
+  let saveState = $state<SaveState>("idle");
+  let opening = $state(false);
+  let missing = $state(false);
+  let openError = $state<unknown>();
+  let save: Autosave | undefined;
+  let openedKey: string | undefined;
+  let openToken = 0;
+  // The autosaves this page made: a draft's own is taken again; one an earlier page left is waited for.
+  const mine = new WeakSet<Autosave>();
+  // The page is gone: a draft's first save may still answer, and then only the remembered tabs learn its name.
+  let gone = false;
+  // Counts the editor's texts: every edit and every open. A run's failed position belongs to the text it ran from.
+  let docVersion = $state(0);
+  // The editor holds no file text Run may send: opening, missing or failed to open.
+  const fileBlocked = $derived(opening || missing || openError !== undefined);
+
+  // The file tabs: paths of My files in order, `DRAFT` for the new query. A workspace's first address
+  // without a file opens the tab that showed last time.
+  let tabs = $state<string[]>([]);
+  let closed = $state<string[]>([]);
+  let tabsWs: string | undefined;
+
+  function go(w: string, path: string): Promise<void> {
+    return goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: encodePath(path) }));
+  }
+
+  function setTabs(w: string, next: string[], active: string) {
+    tabs = next;
+    rememberSqlTabs(w, storeTabs(next, active));
+  }
+
+  // An earlier page's new query became a file: its tab here takes the name. Not while a new query shows: that tab is
+  // this page's (or the earlier one's, which `open` renames as it opens the file).
+  $effect(() => {
+    const rename = (w: string, from: string, to: string) => {
+      if (gone || w !== tabsWs || file === from) return;
+      setTabs(w, renameTab(tabs, from, to), file);
+      closed = closed.map((p) => (p === from ? to : p));
+    };
+    tabRenames.push(rename);
+    return () => void tabRenames.splice(tabRenames.indexOf(rename), 1);
+  });
+
+  $effect.pre(() => {
+    const [w, f] = [ws, file];
+    untrack(() => {
+      if (w !== tabsWs) {
+        tabsWs = w;
+        closed = [];
+        const r = parseTabs(sqlTabs(w));
+        tabs = r.tabs;
+        if (f === DRAFT && r.active !== undefined && r.active !== DRAFT) {
+          void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: encodePath(r.active) }), {
+            replace: true,
+          });
+          return;
+        }
+      }
+      setTabs(w, openTab(tabs, f), f);
+    });
+  });
+
+  function closeFile(path: string) {
+    const close = () => {
+      const r = closeTab(tabs, path, file);
+      closed = pushClosed(closed, path);
+      setTabs(ws, r.tabs, r.next);
+      return r.next !== file ? go(ws, r.next) : undefined;
+    };
+    if (path !== file || !holds(save)) void close();
+    else whenWritten(save, close);
+  }
+
+  function reopenFile() {
+    const r = reopen(closed, tabs);
+    closed = r.closed;
+    if (r.path !== undefined) void go(ws, r.path);
+  }
+
+  function makeSave(w: string, f: string): Autosave {
+    // The tab's path: the new query's until its first save names it, then that file's.
+    let at = f;
+    const a: Autosave = new Autosave({
+      io: { write: (path, text, token) => writeFile(w, path, text, token) },
+      starter: m.starter(),
+      onState: (st) => {
+        if (save !== a) return;
+        saveState = st;
+        if (st === "saved") stuck = undefined;
+      },
+      onPath: (path) => {
+        // The draft is a file now, even when the person has moved on: it must not be saved a second time.
+        delete drafts[w];
+        if (draftSaves[w] === a) delete draftSaves[w];
+        // Another workspace shows (or none): only its remembered tabs learn the name.
+        if (gone || w !== ws) {
+          const r = parseTabs(sqlTabs(w));
+          rememberSqlTabs(w, storeTabs(renameTab(r.tabs, at, path), r.active === at ? path : (r.active ?? path)));
+          for (const rename of tabRenames) rename(w, at, path);
+          at = path;
+          return;
+        }
+        // A tab left before its save answered is renamed too, unless a new query shows now: that tab is another one.
+        if (w === ws && (save === a || file !== DRAFT)) {
+          setTabs(w, renameTab(tabs, at, path), save === a ? path : file);
+          closed = closed.map((p) => (p === at ? path : p));
+        }
+        at = path;
+        if (save !== a) return;
+        void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: encodePath(path) }), {
+          replace: true,
+          reset: false,
+        });
+      },
+    });
+    mine.add(a);
+    return a;
+  }
+
+  // Opens what the address names: a file of My files, or the workspace's new query. The last tab's unsaved typing
+  // is written first (its own file, its own token). An address our own save moved to opens nothing.
+  async function open(w: string, f: string, force = false) {
+    if (!editor) return;
+    if (!force && f !== "" && save?.path === f) return;
+    const old = save;
+    const token = ++openToken;
+    docVersion++;
+    const prior = f === "" ? draftSaves[w] : undefined;
+    if (prior && !mine.has(prior)) {
+      // An earlier page's draft save: wait for its first save, then open the file it made, or the draft again.
+      if (old) void old.flush();
+      save = undefined;
+      opening = true;
+      await prior.flush();
+      if (token !== openToken || gone) return;
+      opening = false;
+      if (prior.path) {
+        if (w === ws) setTabs(w, renameTab(tabs, DRAFT, prior.path), prior.path);
+        void goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws: w, file: encodePath(prior.path) }), { replace: true });
+        return;
+      }
+      prior.dispose();
+      if (draftSaves[w] === prior) delete draftSaves[w];
+      return open(w, f, force);
+    }
+    const again = prior && !prior.path ? prior : undefined;
+    save = again ?? makeSave(w, f);
+    if (f === "" && !again) draftSaves[w] = save;
+    if (old !== save) void old?.flush();
+    missing = false;
+    openError = undefined;
+    stuck = undefined;
+    saveState = again ? again.state : "idle";
+    if (f === "") {
+      opening = false;
+      const text = drafts[w] ?? m.starter();
+      if (editor.read().doc !== text) editor.replace(text);
+      save.change(text);
+      return;
+    }
+    if (pathProblem(f)) {
+      missing = true;
+      return;
+    }
+    opening = true;
+    editor.replace("");
+    try {
+      const r = await readFile(w, f);
+      if (token !== openToken) return;
+      save.opened(f, r.text, r.token);
+      editor.replace(r.text);
+    } catch (e) {
+      if (token !== openToken) return;
+      if (e instanceof ApiError && e.status === 404) missing = true;
+      else openError = e;
+    } finally {
+      if (token === openToken) opening = false;
+    }
+  }
+
+  $effect(() => {
+    const key = `${ws}\n${file}`;
+    if (!editor || key === openedKey) return;
+    openedKey = key;
+    const [w, f] = [ws, file];
+    untrack(() => void open(w, f));
+  });
+
+  function edited(text: string) {
+    docVersion++;
+    if (opening || missing || openError !== undefined) return;
+    if (!save?.path) drafts[ws] = text;
+    save?.change(text);
+  }
+
+  // Moving within the console writes at once; leaving it with typing not yet written asks the browser's question.
+  // A file's tab is left only once its text is written: the next visit reads the stored text, so typing a failed
+  // save or a conflict holds would be dropped without a word. Then the tab stays, says so, and offers to leave
+  // anyway. The new query is never held: `drafts` keeps its text.
+  // `saving`: the write is still on its way after HOLD_SLOW_MS (the tab says so rather than doing nothing visible).
+  let stuck = $state<{ move: () => unknown; saving: boolean }>();
+  let passing = false;
+  // A held Back or Forward played again: that history move is not held a second time.
+  let passTo: string | undefined;
+  const HOLD_SLOW_MS = 1500;
+
+  function holds(a: Autosave | undefined): a is Autosave {
+    return !!a?.path && a.unsaved;
+  }
+
+  function pass(move: () => unknown) {
+    stuck = undefined;
+    passing = true;
+    void Promise.resolve(move()).finally(() => (passing = false));
+  }
+
+  function whenWritten(a: Autosave, move: () => unknown) {
+    let done = false;
+    const slow = setTimeout(() => {
+      if (!done && save === a && !stuck) stuck = { move, saving: true };
+    }, HOLD_SLOW_MS);
+    void a.flush().then(() => {
+      done = true;
+      clearTimeout(slow);
+      if (save !== a || left === a || gone) return;
+      if (a.state === "failed" || a.state === "conflict") stuck = { move, saving: false };
+      // Typed while the write was on its way: that is written too before the tab moves.
+      else if (a.unsaved) whenWritten(a, move);
+      else pass(move);
+    });
+  }
+
+  // "Leave without saving": the tab's typing is dropped, so nothing writes it on the way out.
+  let left: Autosave | undefined;
+  function leave() {
+    const s = stuck;
+    if (!s) return;
+    left = save;
+    save?.dispose();
+    pass(s.move);
+  }
+
+  beforeNavigate((nav) => {
+    const { willUnload, cancel, to } = nav;
+    if (willUnload) {
+      if (save?.unsaved) cancel();
+      return;
+    }
+    const a = save;
+    // Our own move to the file a save named is not a leave.
+    const here = to?.route.id === page.route.id && to?.params?.ws === ws && to?.params?.file === a?.path;
+    // The replayed move passes once; any other move overtook it, so the next move to that address is held again.
+    const replay = passTo !== undefined && to?.url.href === passTo;
+    passTo = undefined;
+    if (passing || replay || !holds(a) || here || !to) {
+      void a?.flush();
+      return;
+    }
+    cancel();
+    const url = to.url;
+    // Back or Forward goes the same steps through history once written, so the stack stays as it was.
+    const step = nav.type === "popstate" ? nav.delta : undefined;
+    whenWritten(a, () => {
+      if (step) {
+        passTo = url.href;
+        history.go(step);
+        return;
+      }
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- the move the person started, held and resumed: Kit resolved its URL already
+      return goto(url);
+    });
+  });
+  $effect(() => () => {
+    gone = true;
+    openToken++; // an open still waiting on a draft's save resumes nothing
+    // A new query's first save still answers (its name goes to the remembered tabs); any other tab stops.
+    // The object, not `draftSaves[ws]`: a teardown may already see the next route's params (another workspace).
+    if (save && !Object.values(draftSaves).includes(save)) save.dispose();
+  });
+
+  // The run of this tab: its id, where the text that ran starts in the editor (a selection's line and column, 0-based),
+  // and its text, so the engine's error position (byte offsets into that text) lands on the editor's line.
+  let runId = $state<string>();
+  let ranFrom = $state({ line: 0, column: 0 });
+  let ranText = $state("");
+  let ranAgain = $state(false);
+  let submitting = $state(false);
+  let cancelling = $state(false);
+  let callError = $state<unknown>();
+  let runToken = 0;
+  // `docVersion` when the run read the editor; undefined for "Run again", whose text is not the editor's.
+  let ranVersion = $state<number>();
+  // Cancel pressed while the submission had no id yet: the run token it applies to, sent once the id arrives.
+  let cancelQueued: number | undefined;
+  // Each cancel call; only the newest clears `cancelling` (an older one may answer after the next run started).
+  let cancelSeq = 0;
+
+  // UI8: a statement whose estimate reads past the workspace's threshold waits here for one "Run anyway"; the same
+  // text on the same compute is not asked about again in this tab.
+  // `again`: sent by "Run again" from the last run, not read from the editor, whose text may have changed since.
+  type Pending = {
+    text: string;
+    compute: string;
+    from: { line: number; column: number };
+    again?: boolean;
+    /** `docVersion` of the editor text it was read from. */
+    version?: number;
+  };
+  let estimating = $state(false);
+  // The statement the last run sent: "Run again" on an expired result sends it, not the editor's text as it is now.
+  let lastRun: Pending | undefined;
+  let asking = $state<(Pending & { bytes: number; files: number; threshold: number }) | undefined>();
+  const confirmed = new SvelteSet<string>();
+
+  // A new workspace is a new editor: nothing of the last one's run carries over.
+  let runWs = "";
+  $effect.pre(() => {
+    if (ws === runWs) return;
+    runWs = ws;
+    runToken++;
+    runId = undefined;
+    estimating = false;
+    asking = undefined;
+    lastRun = undefined;
+    confirmed.clear();
+    callError = undefined;
+    submitting = false;
+    cancelling = false;
+    cancelQueued = undefined;
+    cancelSeq++;
+  });
+
+  const stmt = createQuery(() => statementQuery(ws, runId, () => live?.state === "live"));
+  const s = $derived(runId !== undefined ? stmt.data : undefined);
+  const busy = $derived(estimating || submitting || (runId !== undefined && !isTerminal(s?.state)));
+  const relation = $derived(s?.state === "succeeded" && s.statement_kind !== "command");
+
+  const result = createInfiniteQuery(() => resultQuery(ws, runId ?? "", relation && runId !== undefined));
+  const pages = $derived(result.data?.pages ?? []);
+  const held = $derived(heldRows(pages));
+  const columns = $derived(pages[0]?.columns ?? []);
+  const expired = $derived(
+    result.error instanceof ApiError &&
+      (result.error.status === 410 || result.error.code === "KRISHIV_STATEMENT_EXPIRED"),
+  );
+  const oversized = $derived(pages.some((p) => p.oversized_row));
+
+  // The progress line counts up while a run is going.
+  let now = $state(Date.now());
+  $effect(() => {
+    if (!busy) return;
+    now = Date.now();
+    const timer = setInterval(() => (now = Date.now()), 250);
+    return () => clearInterval(timer);
+  });
+
+  // A failed run marks its line once (the text stays as it was; the focus stays where the person left it).
+  let markedFor: string | undefined;
+  const engineAt = $derived(s?.state === "failed" ? errorPosition(s, ranText) : null);
+  const failedAt = $derived(engineAt ? editorPosition(engineAt, ranFrom, ranText) : null);
+  // The position is in the editor's text only while that is the text the run read: not after an edit, another
+  // file or a run again (the details stay; the mark and "Go to line" do not).
+  const inEditor = $derived(!ranAgain && ranVersion !== undefined && ranVersion === docVersion);
+  $effect(() => {
+    if (!s || s.state !== "failed" || markedFor === s.id) return;
+    markedFor = s.id;
+    if (failedAt && untrack(() => inEditor)) editor?.mark(failedAt.line, failedAt.column);
+  });
+
+  async function run(again?: Pending) {
+    if (!editor || !compute) return;
+    let p: Pending;
+    if (again) {
+      if (!canRun(again.text, compute.name, busy)) return;
+      p = { ...again, compute: compute.name, again: true };
+    } else {
+      if (fileBlocked) return;
+      const r = editor.read();
+      const { text, selection } = runText(r.doc, r.selection);
+      if (!canRun(text, compute.name, busy)) return;
+      p = {
+        text,
+        compute: compute.name,
+        from: selection ? { line: r.selectionLine, column: r.selectionColumn } : { line: 0, column: 0 },
+        version: docVersion,
+      };
+    }
+    const token = ++runToken;
+    void save?.flush();
+    editor.mark(null);
+    callError = undefined;
+    asking = undefined;
+    if (!confirmed.has(askKey(p.text, p.compute))) {
+      estimating = true;
+      let e;
+      try {
+        e = await estimateStatement(ws, p.text, p.compute);
+      } catch {
+        // No estimate is no reason to stop a run: the run itself answers any error the estimate met.
+        e = undefined;
+      }
+      if (token !== runToken) return;
+      estimating = false;
+      if (needsConfirm(e) && e?.estimate) {
+        asking = { ...p, ...e.estimate, threshold: e.confirm_above_bytes ?? CONFIRM_ABOVE_BYTES };
+        return;
+      }
+    }
+    await submit(p, token);
+  }
+
+  function runAnyway() {
+    const p = asking;
+    if (!p) return;
+    confirmed.add(askKey(p.text, p.compute));
+    asking = undefined;
+    void submit(p, ++runToken);
+  }
+
+  async function submit(p: Pending, token: number) {
+    submitting = true;
+    lastRun = p;
+    ranFrom = p.from;
+    ranText = p.text;
+    ranAgain = p.again === true;
+    ranVersion = p.again ? undefined : p.version;
+    // A cancel of the last statement still on its way says nothing about this one.
+    cancelSeq++;
+    cancelling = false;
+    cancelQueued = undefined;
+    try {
+      const st = await runStatement(ws, p.text, p.compute);
+      if (token !== runToken) return;
+      client.setQueryData(keys.statement(ws, st.id), st);
+      runId = st.id;
+      if (cancelQueued === token) {
+        cancelQueued = undefined;
+        void cancelRun(st.id);
+      }
+    } catch (e) {
+      if (token !== runToken) return;
+      runId = undefined;
+      callError = e;
+      cancelQueued = undefined;
+      cancelling = false;
+    } finally {
+      if (token === runToken) submitting = false;
+    }
+  }
+
+  async function cancel() {
+    // A hung estimate is no reason to be stuck: Cancel drops it (its answer is ignored). No run is live while an
+    // estimate is (`canRun` refuses while busy), so `runId` here is only the last, finished statement.
+    if (estimating) {
+      runToken++;
+      estimating = false;
+      return;
+    }
+    if (cancelling) return;
+    // The statement is on its way and has no id yet (`runId` is still the last, finished one): cancel it once the
+    // id arrives.
+    if (submitting) {
+      cancelQueued = runToken;
+      cancelling = true;
+      return;
+    }
+    if (runId) await cancelRun(runId);
+  }
+
+  async function cancelRun(id: string) {
+    const seq = ++cancelSeq;
+    cancelling = true;
+    try {
+      const st = await cancelStatement(ws, id);
+      if (id === runId) client.setQueryData(keys.statement(ws, id), st);
+    } catch (e) {
+      if (id === runId) callError = e;
+    } finally {
+      if (seq === cancelSeq) cancelling = false;
+    }
+  }
+
+  function visible(last: number) {
+    if (
+      shouldReadMore({
+        loaded: held.rows.length,
+        lastVisible: last,
+        hasNext: result.hasNextPage,
+        fetching: result.isFetchingNextPage,
+        failed: result.isFetchNextPageError,
+      })
+    )
+      void result.fetchNextPage();
+  }
+
+  const fmtCount = $derived(new Intl.NumberFormat(locale()));
+  const time = $derived(s ? durationText(elapsedMs(s, now), locale()) : "");
+  const doneLine = $derived.by(() => {
+    if (!s) return "";
+    const rows = m.rowsIn({ count: s.row_count ?? held.rows.length, time });
+    const read = s.bytes_read != null ? ` ${m.readBytes({ bytes: dataBytes(s.bytes_read, locale()) })}` : "";
+    const cost = costText(s);
+    return `${rows}${read}${cost ? ` ${cost}.` : ""}`;
+  });
+</script>
+
+<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<div class="k-page k-page--full">
+  <h1 class="sr-only">{m.title()}</h1>
+  <div class="sqlx">
+    {#if side}
+      <aside class="sqlx-side" aria-label={m.catalogTreeLabel()}>
+        <div class="sqlx-side-h">
+          <span>{m.catalogTreeLabel()}</span>
+          <button
+            type="button"
+            class="k-btn k-btn--sm k-btn--ghost"
+            aria-expanded="true"
+            bind:this={hideSide}
+            onclick={toggleSide}
+          >
+            {m.hideCatalog()}
+          </button>
+        </div>
+        <CatalogTree {ws} onInsert={(text) => editor?.insert(text)} />
+      </aside>
+    {/if}
+    <section class="sqlx-work" aria-label={m.title()}>
+      <FileTabs
+        {tabs}
+        active={file}
+        canReopen={closed.some((p) => !tabs.includes(p))}
+        onOpen={(p) => void go(ws, p)}
+        onClose={closeFile}
+        onReopen={reopenFile}
+      />
+      <div class="sqlx-bar" role="toolbar" aria-label={m.toolbar()}>
+        {#if !side}
+          <button
+            type="button"
+            class="k-btn k-btn--sm k-btn--ghost"
+            aria-expanded="false"
+            bind:this={showSide}
+            onclick={toggleSide}
+          >
+            {m.showCatalog()}
+          </button>
+        {/if}
+        {#if !noCompute}
+          {#if busy}
+            <button class="k-btn" onclick={cancel} disabled={cancelling || (!estimating && !submitting && !runId)}>
+              <Icon name="x" />{cancelling ? m.cancelling() : m.cancel()}
+            </button>
+          {:else}
+            <button
+              class="k-btn k-btn--primary"
+              onclick={() => void run()}
+              disabled={!compute || fileBlocked}
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+            >
+              <Icon name="play" /><span class="t">{hasSelection ? m.runSelection() : m.run()}</span><span
+                class="kb hide-phone"
+                aria-hidden="true"
+              >
+                {m.runKey()}
+              </span>
+            </button>
+          {/if}
+          <ComputePicker {ws} compact />
+          {#if cost}<span class="cost hide-phone">{m.priceLine({ price: cost })}</span>{/if}
+        {:else}
+          <span class="sqlx-note">{m.readOnlyNote()}</span>
+        {/if}
+        <span class="sqlx-saved" role="status" aria-live="polite">
+          {#if saveState === "saved"}
+            <span title={m.savedTitle()}><Icon name="check" small />{m.savedOk()}</span>
+          {:else if saveState === "saving"}
+            {m.saving()}
+          {:else if saveState === "dirty"}
+            {m.notSavedYet()}
+          {:else if saveState === "failed"}
+            <span class="bad">{m.saveFailed()}</span>
+            <button class="k-btn k-btn--sm" onclick={() => void save?.flush()}>{m.saveAgain()}</button>
+          {/if}
+        </span>
+      </div>
+      {#if stuck}
+        <div class="sqlx-conflict" role="alert" aria-labelledby="sqlx-stuck-t">
+          <p id="sqlx-stuck-t" class="sqlx-ask-t">{stuck.saving ? m.heldSlowTitle() : m.heldTitle()}</p>
+          <p>{stuck.saving ? m.heldSlowBody({ name: tabName(file) }) : m.heldBody({ name: tabName(file) })}</p>
+          <div class="sqlx-ask-a">
+            <button class="k-btn" onclick={leave}>{m.leaveUnsaved()}</button>
+          </div>
+        </div>
+      {/if}
+      {#if saveState === "conflict"}
+        <div class="sqlx-conflict" role="alert" aria-labelledby="sqlx-conflict-t">
+          <p id="sqlx-conflict-t" class="sqlx-ask-t">{m.changedTitle()}</p>
+          <p>{m.changedBody({ name: tabName(file) })}</p>
+          <div class="sqlx-ask-a">
+            <button class="k-btn" onclick={() => void open(ws, file, true).then(() => editor?.focus())}>
+              {m.openTheirs()}
+            </button>
+            <button class="k-btn k-btn--primary" onclick={() => void save?.saveCopy()}>{m.saveCopy()}</button>
+          </div>
+        </div>
+      {/if}
+
+      <div class="sqlx-split" id="sqlx-file-panel" role="tabpanel" aria-labelledby="sqlx-ftab-{tabs.indexOf(file)}">
+        <SqlEditor
+          bind:this={editor}
+          initial={drafts[ws] ?? m.starter()}
+          label={m.editorLabel()}
+          readOnly={noCompute || opening || missing || openError !== undefined}
+          onRun={() => void run()}
+          onChange={edited}
+          onSelection={(has) => (hasSelection = has)}
+          complete={(text, cursor, signal) => completeStatement(ws, { text, cursor, compute: compute?.name }, signal)}
+        />
+
+        <div class="sqlx-res">
+          {#if missing}
+            <Empty icon="folder" title={m.fileMissingTitle()} body={m.fileMissingBody()}>
+              {#snippet actions()}
+                <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}>
+                  {m.newQuery()}
+                </a>
+              {/snippet}
+            </Empty>
+          {:else if openError}
+            <ErrorState read error={openError} onRetry={() => void open(ws, file, true)} />
+          {:else if opening}
+            <p class="sqlx-ok" role="status" aria-live="polite">{m.opening({ name: tabName(file) })}</p>
+          {:else if noCompute}
+            <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
+          {:else if callError}
+            <ErrorState error={callError} onRetry={run} />
+          {:else if asking}
+            <div class="sqlx-ask" role="alertdialog" aria-labelledby="sqlx-ask-t" aria-describedby="sqlx-ask-b">
+              <p id="sqlx-ask-t" class="sqlx-ask-t">
+                {m.estimateTitle({ bytes: decimalBytes(asking.bytes, locale()) })}
+              </p>
+              <p id="sqlx-ask-b">
+                {m.estimateBody({
+                  files: fmtCount.format(asking.files),
+                  threshold: decimalBytes(asking.threshold, locale()),
+                })}
+              </p>
+              <div class="sqlx-ask-a">
+                <button class="k-btn k-btn--primary" onclick={runAnyway}>{m.estimateRun()}</button>
+                <button class="k-btn" onclick={() => (asking = undefined)}>{m.estimateCancel()}</button>
+              </div>
+            </div>
+          {:else if estimating}
+            <p class="sqlx-ok" role="status" aria-live="polite">{m.estimating()}</p>
+          {:else if !runId && !submitting}
+            <Empty icon="code" title={m.idleTitle()} body={m.idleBody()} />
+          {:else if busy}
+            <div class="sqlx-progress" role="status" aria-live="polite">
+              <p>
+                <span class="k-badge k-badge--info">{m.running()}</span>
+                <span>{progressText(s, compute?.state)}</span>
+                {#if s}<span class="muted">{m.elapsed({ time })}</span>{/if}
+              </p>
+              <progress aria-label={progressText(s, compute?.state)}></progress>
+            </div>
+          {:else if s?.state === "failed"}
+            <div class="sqlx-failed">
+              <ErrorState error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
+              {#if failedAt}
+                {@const line = failedAt.line}
+                <p class="sqlx-at">
+                  <span>
+                    {failedAt.column ? m.failedAt({ line, column: failedAt.column }) : m.failedAtLine({ line })}
+                  </span>
+                  {#if inEditor}
+                    <button class="k-btn k-btn--sm" onclick={() => editor?.mark(line, failedAt.column, true)}>
+                      {m.goToLine({ line })}
+                    </button>
+                  {/if}
+                </p>
+              {/if}
+            </div>
+          {:else if s?.state === "cancelled"}
+            <p class="sqlx-ok" role="status">
+              <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
+            </p>
+          {:else if s && !relation}
+            <p class="sqlx-ok" role="status">
+              <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span><span>
+                {m.commandDone({ time })}
+                {m.commandNoRows()}
+                {#if costText(s)}{costText(s)}.{/if}
+              </span>
+            </p>
+          {:else if expired}
+            <Empty icon="hist" title={m.expiredTitle()} body={m.expiredBody()}>
+              {#snippet actions()}
+                <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
+                  {m.runAgain()}
+                </button>
+              {/snippet}
+            </Empty>
+          {:else if result.error && pages.length === 0}
+            <ErrorState error={result.error} onRetry={() => void result.refetch()} />
+          {:else if s}
+            <div class="sqlx-done">
+              <p class="sqlx-ok" role="status" aria-live="polite">
+                <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
+                <span>{doneLine}</span>
+              </p>
+              {#if runId}
+                {@const id = runId}
+                <Dropdown label={m.download()} buttonClass="k-btn k-btn--sm k-btn--ghost">
+                  {#snippet button()}<Icon name="down" small /><span>{m.download()}</span>{/snippet}
+                  {#snippet items(close)}
+                    <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
+                    {#each DOWNLOAD_FORMATS as f (f)}
+                      <a
+                        role="menuitem"
+                        href={downloadHref(ws, id, f)}
+                        download={downloadName(file, f)}
+                        onclick={close}
+                      >
+                        {f === "csv" ? m.downloadCsv() : m.downloadParquet()}
+                      </a>
+                    {/each}
+                    <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                  {/snippet}
+                </Dropdown>
+              {/if}
+            </div>
+            <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
+            {#if runId}<p class="sqlx-note">{m.downloadKept()}</p>{/if}
+            <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
+              {#snippet results()}
+                {#if held.truncated}
+                  <p class="sqlx-note">
+                    {m.truncated({ rows: fmtCount.format(HOLD_ROWS) })}
+                    {#if runId}
+                      <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
+                      <a href={downloadHref(ws, runId, "csv")} download={downloadName(file, "csv")}>
+                        {m.downloadAll()}
+                      </a>
+                      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+                    {/if}
+                  </p>
+                {/if}
+                {#if oversized}<p class="sqlx-note">{m.oversizedRow()}</p>{/if}
+                {#if pages.length > 0}
+                  <ResultGrid
+                    {columns}
+                    rows={held.rows}
+                    rowCount={result.hasNextPage ? (s?.row_count ?? -1) : undefined}
+                    label={m.resultRows()}
+                    onVisible={visible}
+                  />
+                {/if}
+                {#if result.isFetchingNextPage || result.isPending}
+                  <p class="sqlx-note" role="status">{m.loadingMore()}</p>
+                {:else if result.error}
+                  <p class="sqlx-note" role="alert">
+                    {m.pageFailed()}
+                    <button class="k-btn k-btn--sm" onclick={() => void result.fetchNextPage()}>{m.retry()}</button>
+                  </p>
+                {/if}
+              {/snippet}
+            </ResultTabs>
+          {/if}
+        </div>
+      </div>
+    </section>
+  </div>
+</div>

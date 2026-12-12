@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE idempotency_keys SET state = 'done', status = $5, answer = $6::text::jsonb, location = $7, etag = $8 WHERE org_id = $1 AND principal_id = $2 AND key = $3 AND reservation_id = $4 AND state = 'reserved'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Uuid",
+        "Int2",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3619f7e45160f71cab11ce3e6b823fb4d9e94d933984133b71e48213750d8635"
+}

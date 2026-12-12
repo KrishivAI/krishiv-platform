@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE legal_holds SET lifted_at = greatest(clock_timestamp(), set_at) WHERE org_id = $1::text::uuid AND id = $2 AND lifted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eaf382115624f674cd6f2af8c1a3dddea71fbf7721c63f9ffd00e5bafc1f2735"
+}

@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// U6 visual change: every page at 4 widths x 2 themes against the committed pictures in tests/screens/ (a
+// difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
+// are the same on every machine.
+import { expect, test } from "@playwright/test";
+import { CAPABILITIES_CREATE_COMPUTE, NOW, setupLink, stubApi, type Overrides } from "./stubs";
+
+test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
+
+// Before the heading check the test waits for the page's reads, so a slow runner cannot catch a page still loading
+// (the assertion's limit is unchanged). A page in the frame (under /w/, /me, /org/) waits for the frame's reads
+// (`stubs.settled()`: the caller's name, workspaces, capabilities, version). `reads`: the page's own API reads (the
+// invite page shows "You were invited to Krishiv" until its invitation is read).
+// `at`: the page clock for pages that show times (the computes stubs are written against NOW).
+// `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading (see u6.spec.ts).
+type Screen = {
+  name: string;
+  path: string;
+  ready: string;
+  at?: string;
+  part?: string;
+  reads?: string[];
+  overrides?: Overrides;
+};
+const inFrame = (path: string) => /^\/(w\/|me(\/|$)|org\/)/.test(path);
+const PAGES: Screen[] = [
+  // `/` with no workspace to open; with one it opens it (workspace-home).
+  {
+    name: "home",
+    path: "/",
+    ready: "Krishiv Console",
+    overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
+  },
+  { name: "login", path: "/login", ready: "Sign in" },
+  {
+    name: "setup",
+    path: "/setup/c0de",
+    ready: "Set up Krishiv",
+    at: NOW,
+    // The link's expiry is a time of day, so the picture fixes the clock and the expiry (18:17 UTC).
+    overrides: { "GET /api/v1/auth/setup/c0de": { json: { ...setupLink(), expires_at: "2026-11-28T18:17:00Z" } } },
+  },
+  {
+    name: "setup-recover",
+    path: "/setup/r3c0",
+    ready: "Get back into Krishiv",
+    at: NOW,
+    overrides: {
+      "GET /api/v1/auth/setup/r3c0": {
+        json: { ...setupLink(), kind: "recover", expires_at: "2026-11-28T18:17:00Z" },
+      },
+    },
+  },
+  {
+    name: "invite",
+    path: "/invite/c0de",
+    ready: "You were added to Acme",
+    reads: ["/api/v1/auth/invitations/c0de"],
+  },
+  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
+  { name: "workspace-home", path: "/w/acme", ready: "Home" },
+  { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },
+  {
+    name: "compute-new",
+    path: "/w/acme/computes/new",
+    ready: "New compute",
+    at: NOW,
+    overrides: { "GET /api/v1/w/acme/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
+  },
+  { name: "compute", path: "/w/acme/computes/etl-m", ready: "etl-m", at: NOW },
+  { name: "compute-advisor", path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", at: NOW, part: "#advisor-h" },
+  {
+    name: "compute-workload",
+    path: "/w/acme/computes/etl-m?tab=workload",
+    ready: "etl-m",
+    at: NOW,
+    part: "#workload-h",
+  },
+  { name: "compute-edit", path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", at: NOW },
+  { name: "access", path: "/w/acme/access", ready: "Access", at: NOW },
+  {
+    name: "access-grants",
+    path: "/w/acme/access?tab=grants&object=table/main.ops.readings",
+    ready: "Access",
+    at: NOW,
+  },
+  { name: "access-explain", path: "/w/acme/access?tab=explain", ready: "Access", at: NOW },
+  { name: "settings", path: "/w/acme/settings", ready: "Settings", at: NOW },
+  { name: "tokens", path: "/me/tokens", ready: "My tokens", at: NOW },
+  { name: "profile", path: "/me", ready: "My profile", at: NOW },
+  { name: "people", path: "/org/people", ready: "People", at: NOW },
+  { name: "person", path: "/org/people/usr_01jde6x3rgf8xsrbaebxn7q35d", ready: "Priya Shah", at: NOW },
+  { name: "teams", path: "/org/teams", ready: "Teams", at: NOW },
+  { name: "team", path: "/org/teams/team_01jde6x3rgf8xsrbaebxn7q36b", ready: "data-eng", at: NOW },
+  { name: "service-principals", path: "/org/service-principals", ready: "Service principals", at: NOW },
+  {
+    name: "service-principal",
+    path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
+    ready: "ci-deploy",
+    at: NOW,
+  },
+  { name: "sign-in", path: "/org/sign-in", ready: "Sign-in", at: NOW },
+  { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
+];
+
+for (const { name, path, ready, at, part, reads = [], overrides } of PAGES) {
+  for (const theme of ["light", "dark"] as const) {
+    for (const width of [390, 768, 1024, 1440]) {
+      test.describe(`${name} ${theme} ${width}`, () => {
+        test.use({ viewport: { width, height: 900 }, colorScheme: theme });
+        test("matches its picture", async ({ page }) => {
+          if (at) await page.clock.setFixedTime(new Date(at));
+          const stubs = await stubApi(page, overrides);
+          const answered = reads.map((read) => page.waitForResponse((r) => new URL(r.url()).pathname === read));
+          await page.goto(path);
+          await Promise.all(answered);
+          if (inFrame(path)) await stubs.settled();
+          await expect(page.getByRole("heading", { level: 1 })).toHaveText(ready);
+          if (part) await expect(page.locator(part)).toBeVisible();
+          await stubs.idle();
+          await expect(page).toHaveScreenshot(`${name}-${theme}-${width}.png`, {
+            fullPage: true,
+            maxDiffPixelRatio: 0.002,
+          });
+        });
+      });
+    }
+  }
+}

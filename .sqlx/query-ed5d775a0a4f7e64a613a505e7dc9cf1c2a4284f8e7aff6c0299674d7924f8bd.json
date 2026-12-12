@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) > 0 AND bool_and(state = 'running' AND idle_since IS NOT NULL AND idle_since <= to_timestamp($4::bigint / 1000000.0)) AS \"idle!\" FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND accepts_new AND state IN ('pending', 'queued', 'starting', 'running', 'draining')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "idle!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ed5d775a0a4f7e64a613a505e7dc9cf1c2a4284f8e7aff6c0299674d7924f8bd"
+}

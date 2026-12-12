@@ -1,0 +1,25 @@
+[package]
+name = "krishiv-platform-compute-docker"
+description = "The docker compute backend: a member is a container through the Docker Engine API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bollard = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-compute-backend = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+uuid = { workspace = true }
+
+[dev-dependencies]
+krishiv-platform-compute-conformance = { workspace = true }
+tokio = { workspace = true, features = ["macros", "process", "rt", "rt-multi-thread", "sync", "time"] }

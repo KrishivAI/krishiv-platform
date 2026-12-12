@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+[package]
+name = "krishiv-platform-identity"
+description = "Krishiv Platform identity module: sign-in, people, teams, service principals, tokens (shapes first)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+webauthn-rs.workspace = true
+argon2 = { workspace = true }
+aws-lc-rs = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+getrandom = { workspace = true }
+hmac = { workspace = true }
+jiff = { workspace = true }
+p256 = { workspace = true, features = ["pem"] }
+krishiv-platform-api = { workspace = true }
+krishiv-platform-outbound = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
+rustix = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "macros", "rt", "sync", "time"] }
+url = { workspace = true }
+utoipa = { workspace = true }
+zeroize = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+x509-cert = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+rustls = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+krishiv-platform-testkit = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

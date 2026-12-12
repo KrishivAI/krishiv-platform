@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO audit_denial_counts (org_id, workspace_id, key_hash, minute, key_level, action, source_address, name, count) VALUES (nullif(current_setting('krishiv.org_id', true), '')::uuid, nullif(current_setting('krishiv.workspace_id', true), '')::uuid, sha256(convert_to($1, 'UTF8')), to_timestamp($2::bigint), $3, $4, $5::text::inet, $6, $7) ON CONFLICT (org_id, workspace_id, key_hash, minute) DO UPDATE SET count = audit_denial_counts.count + EXCLUDED.count",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "07e48071244e874e207d484272b04538030c3e91b2ab9eabdb4afcfcac32e5be"
+}

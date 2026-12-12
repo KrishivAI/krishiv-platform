@@ -1,0 +1,2 @@
+- Added: a member of a compute holds its compute-internal token as a file beside its certificate and keys (`local`, `docker`), replaced on its own without a signal; the reconcile loop writes a fresh one at 5 minutes of its 10 minute life.
+- Added: the reconcile loop renews a running member's verification keys and certificate when the issuer's current ones differ from those the member holds (a digest stored per member), writing them with a fresh token and having the engine reload them.

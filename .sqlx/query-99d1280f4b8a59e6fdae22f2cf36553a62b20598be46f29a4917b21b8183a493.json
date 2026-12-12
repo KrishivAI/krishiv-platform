@@ -1,0 +1,41 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT state, accepts_new FROM compute_members WHERE org_id = $1 AND compute_id = $2 AND state NOT IN ('stopped', 'failed')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "accepts_new",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "accepts_new"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "99d1280f4b8a59e6fdae22f2cf36553a62b20598be46f29a4917b21b8183a493"
+}

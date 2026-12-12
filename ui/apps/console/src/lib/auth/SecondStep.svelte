@@ -1,0 +1,102 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- The second step after a password: a one-time code or a recovery code
+     (`POST /api/v1/auth/totp`), or the person's passkey (`passkey:begin`, the browser, `passkey:finish`). The
+     answer names no list of steps, so the code field is always offered and the passkey button
+     whenever this browser can use one. The field takes a one-time code (digits, a phone's number pad) or, after
+     "Use a recovery code", one of the ten recovery codes (letters and digits, `abcd-efgh-…`, which the server takes in
+     any case, with or without the dashes): someone who lost their phone must be able to type one on a phone.
+     A refused recovery code has its own sentence, and the page says who helps when both are gone. While this
+     release serves no one-time codes (`served.ts`), only the passkey is offered (a browser without passkeys is told
+     to use one that has them), and the foot says how to get back in after a lost passkey. -->
+<script lang="ts">
+  import { api, body } from "#lib/api/client.ts";
+  import * as m from "#lib/i18n/gen/auth.ts";
+  import Icon from "#lib/ui/Icon.svelte";
+  import { signWithPasskey } from "./ceremony";
+  import type { Credential } from "./errors";
+  import FormError from "./FormError.svelte";
+  import type { SignIn } from "./flow";
+  import { ONE_TIME_CODES_SERVED } from "./served";
+  import { passkeysAvailable } from "./webauthn";
+
+  let { onStep }: { onStep: (step: SignIn) => void } = $props();
+
+  const passkey = passkeysAvailable();
+  let code = $state("");
+  let recovery = $state(false);
+  let field: HTMLInputElement | undefined = $state();
+  let busy = $state(false);
+  let error: unknown = $state(undefined);
+  let failedWith: Credential = $state("code");
+
+  async function run(kind: Credential, work: () => Promise<SignIn>) {
+    busy = true;
+    error = undefined;
+    try {
+      onStep(await work());
+    } catch (e) {
+      failedWith = kind;
+      error = e;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function submitCode(event: SubmitEvent) {
+    event.preventDefault();
+    void run(recovery ? "recovery" : "code", async () =>
+      body(await api.POST("/api/v1/auth/totp", { body: { code: code.trim() } })),
+    );
+  }
+
+  // Switches between the app's code and a recovery code: what was typed and its refusal belong to the other kind.
+  function switchKind() {
+    recovery = !recovery;
+    code = "";
+    error = undefined;
+    field?.focus();
+  }
+
+  function usePasskey() {
+    void run("passkey", signWithPasskey);
+  }
+</script>
+
+<div>
+  <h1>{m.secondTitle()}</h1>
+  <p class="muted">{m.secondBody()}</p>
+</div>
+{#if !passkey && !ONE_TIME_CODES_SERVED}
+  <p role="alert">{m.passkeyRequired()}</p>
+{/if}
+{#if passkey}
+  <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={usePasskey}>
+    <Icon name="lock" />{m.usePasskey()}
+  </button>
+{/if}
+{#if ONE_TIME_CODES_SERVED}<form class="stack" onsubmit={submitCode}>
+    <div class="k-field">
+      <label for="second-code">{recovery ? m.recoveryLabel() : m.codeLabel()}</label>
+      <input
+        id="second-code"
+        class={["k-input", recovery && "mono"]}
+        bind:this={field}
+        bind:value={code}
+        inputmode={recovery ? "text" : "numeric"}
+        autocomplete={recovery ? "off" : "one-time-code"}
+        autocapitalize={recovery ? "none" : undefined}
+        spellcheck={recovery ? false : undefined}
+        placeholder={recovery ? m.recoveryExample() : undefined}
+        required
+      />
+    </div>
+    <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
+      {recovery ? m.useAppCode() : m.useRecovery()}
+    </button>
+    <button class={["k-btn", !passkey && "k-btn--primary"]} disabled={busy}>{m.next()}</button>
+  </form>{/if}
+{#if error !== undefined}<FormError {error} credential={failedWith} />{/if}
+<div class="auth-foot">
+  <p>{ONE_TIME_CODES_SERVED ? m.noRecovery() : m.recoverHow()}</p>
+</div>

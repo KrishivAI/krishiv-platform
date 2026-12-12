@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH top AS (SELECT max(position) AS p FROM outbox), young AS (SELECT min(position) AS p FROM outbox WHERE position IS NOT NULL AND positioned_at > to_timestamp(($1::bigint - $2::bigint) / 1000000.0)), day AS (SELECT min(position) AS p FROM outbox WHERE position IS NOT NULL AND positioned_at > to_timestamp(($1::bigint - $3::bigint) / 1000000.0)) SELECT GREATEST(LEAST(coalesce(young.p - 1, top.p, $5), coalesce($4::bigint - 1, top.p, $5)), coalesce(day.p - 1, top.p, $5), $5) AS \"cut!\" FROM top, young, day",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "cut!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "7ff0e65a53600fc1f9a76983dc5713652873d26bb232094bd78e5a17fd37735c"
+}

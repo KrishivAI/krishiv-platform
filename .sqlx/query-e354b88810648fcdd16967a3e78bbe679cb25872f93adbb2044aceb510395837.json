@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v FROM router_table_version",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "v",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "router_table_version",
+            "name": "v"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e354b88810648fcdd16967a3e78bbe679cb25872f93adbb2044aceb510395837"
+}

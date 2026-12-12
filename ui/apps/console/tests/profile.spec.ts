@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// My profile: the person, their sign-in and passkeys, the theme and their sessions. Adding a passkey runs the
+// ceremony and shows a first enrolment's recovery codes once; removing the last second step is the server's 409,
+// said as such; sign out everywhere asks once, then lands on the sign-in page.
+import { expect, test, type Page } from "@playwright/test";
+import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey } from "./auth-helpers";
+import { CREDENTIALS, NOW, stubApi, type Overrides } from "./stubs";
+
+async function open(page: Page, overrides: Overrides = {}) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/me");
+  await stubs.settled();
+  return stubs;
+}
+
+const sent = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
+  stubs.sent.filter((s) => s.method === method && s.path === path);
+
+test("the page shows the person, their sign-in, passkeys and sessions, this browser first", async ({ page }) => {
+  const stubs = await open(page);
+  // The person's stream, with the subjects this page shows.
+  await expect
+    .poll(() => sent(stubs, "GET", "/api/v1/me/events").map((s) => new URL(s.request.url()).searchParams.get("topics")))
+    .toEqual(["credential.delete,credential.enrol,credential.update,me.update,session.delete,session.revoke_all"]);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
+  await expect(
+    page.getByRole("navigation", { name: "Your account" }).getByRole("link", { name: "My profile" }),
+  ).toHaveAttribute("aria-current", "page");
+  const you = page.getByRole("region", { name: "You" });
+  await expect(you.getByRole("definition")).toHaveText([/^Asha Rao\s*Change name$/, "asha@example.com"]);
+  const signIn = page.getByRole("region", { name: "Sign-in" });
+  await expect(signIn.getByRole("definition")).toHaveText([
+    /^Set Sep 1, 2026\s*Change password$/,
+    /^On, added Sep 1, 2026\s*Remove$/,
+    "8 codes left",
+  ]);
+  const passkeys = page.getByRole("region", { name: "Your passkeys" }).getByRole("row");
+  await expect(passkeys).toHaveCount(3);
+  await expect(passkeys.nth(1).getByRole("cell")).toHaveText([
+    "MacBook Touch ID",
+    "Sep 1, 2026",
+    /^Nov 28, 2026, /,
+    "Remove",
+  ]);
+  await expect(passkeys.nth(2).getByRole("cell").nth(2)).toHaveText("Never");
+  const sessions = page.getByRole("region", { name: "Your sessions" }).getByRole("row");
+  await expect(sessions).toHaveCount(4);
+  await expect(sessions.nth(1).getByRole("cell").nth(0)).toHaveText("Chrome on macOS This browser");
+  await expect(sessions.nth(1).getByRole("button")).toHaveCount(0);
+  await expect(sessions.nth(2).getByRole("cell").nth(0)).toHaveText("krishiv CLI 0.3");
+  await expect(sessions.nth(3).getByRole("cell").nth(0)).toHaveText("Safari on iPhone");
+  await expect(page.getByRole("radio", { name: "System" })).toBeChecked();
+});
+
+test("Remove asks once, naming the passkey, then deletes it and reads the list again", async ({ page }) => {
+  const stubs = await open(page);
+  await page.getByRole("button", { name: "Remove YubiKey 5C" }).click();
+  const dialog = page.getByRole("dialog", { name: "Remove YubiKey 5C?" });
+  await expect(dialog).toBeVisible();
+  const reads = sent(stubs, "GET", "/api/v1/me/credentials").length;
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("status")).toHaveText("YubiKey 5C removed.");
+  expect(sent(stubs, "DELETE", "/api/v1/me/credentials/cred_01jde6x3rgf8xsrbaebxn7q34c")).toHaveLength(1);
+  await expect.poll(() => sent(stubs, "GET", "/api/v1/me/credentials").length).toBeGreaterThan(reads);
+});
+
+test("removing the last second step says to add another first", async ({ page }) => {
+  await open(page, {
+    "DELETE /api/v1/me/credentials/cred_01jde6x3rgf8xsrbaebxn7q34d": {
+      status: 409,
+      json: ERROR("last_second_step"),
+    },
+  });
+  await page.getByRole("button", { name: "Remove the authenticator app" }).click();
+  await page
+    .getByRole("dialog", { name: "Remove the authenticator app?" })
+    .getByRole("button", { name: "Remove" })
+    .click();
+  await expect(
+    page.getByText("This is your last second step. Add another passkey or an authenticator app first"),
+  ).toBeVisible();
+});
+
+test("Add a passkey runs the ceremony and shows a first enrolment's recovery codes once", async ({ page }) => {
+  await standInPasskey(page);
+  await open(page, { "GET /api/v1/me/credentials": { json: { items: [CREDENTIALS.items[0]] } } });
+  await answerWith(page, "POST", "/api/v1/me/credentials/passkey:begin", {
+    json: CHALLENGE({
+      challenge: "Y2hhbGxlbmdl",
+      rp: { name: "Krishiv" },
+      user: { id: "dQ", name: "asha", displayName: "Asha Rao" },
+      pubKeyCredParams: [],
+    }),
+  });
+  await answerWith(page, "POST", "/api/v1/me/credentials/passkey:finish", { status: 201, json: ENROLLED("passkey") });
+  await expect(page.getByText("No passkeys yet.")).toBeVisible();
+  const finish = await bodyOf(page, "/api/v1/me/credentials/passkey:finish", () =>
+    page.getByRole("button", { name: "Add a passkey" }).click(),
+  );
+  expect(finish).toEqual({ challenge_id: "ch-passkey", credential: { id: "new-passkey", type: "public-key" } });
+  const codes = page.getByRole("dialog", { name: "Your recovery codes" });
+  await expect(codes.getByRole("listitem")).toHaveCount(10);
+  await codes.getByRole("button", { name: "I have saved them" }).click();
+  await expect(codes).toBeHidden();
+  await expect(page.getByRole("status")).toHaveText("Passkey added.");
+});
+
+test("Set up an authenticator app shows the key and sends the code with its challenge", async ({ page }) => {
+  const stubs = await open(page, {
+    "GET /api/v1/me/credentials": { json: { items: CREDENTIALS.items.filter((c) => c.kind !== "totp") } },
+  });
+  await page.getByRole("button", { name: "Set up an authenticator app" }).click();
+  const dialog = page.getByRole("dialog", { name: "Set up an authenticator app" });
+  await expect(dialog.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Open in an authenticator app" })).toHaveAttribute(
+    "href",
+    /^otpauth:\/\/totp\//,
+  );
+  await expect(dialog.getByRole("button", { name: "Confirm" })).toBeDisabled();
+  await dialog.getByLabel("Code from your authenticator app").fill(" 123456 ");
+  await dialog.getByRole("button", { name: "Confirm" }).click();
+  await expect(page.getByRole("status")).toHaveText("Authenticator app added.");
+  const finish = sent(stubs, "POST", "/api/v1/me/credentials/totp:finish")[0];
+  expect(finish?.request.postDataJSON()).toEqual({ challenge_id: "ch-totp", code: "123456" });
+});
+
+test("a theme is saved with the version it was read at, and applied", async ({ page }) => {
+  const stubs = await open(page);
+  await page.getByRole("radio", { name: "Dark" }).check();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect.poll(() => sent(stubs, "PATCH", "/api/v1/me").length).toBe(1);
+  const patch = sent(stubs, "PATCH", "/api/v1/me")[0];
+  expect(patch?.request.postDataJSON()).toEqual({ theme: "dark" });
+  expect(await patch?.request.headerValue("If-Match")).toBe('"1"');
+});
+
+test("a new name is saved with the version read, and shown", async ({ page }) => {
+  const stubs = await open(page);
+  const you = page.getByRole("region", { name: "You" });
+  await you.getByRole("button", { name: "Change name" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change your name" });
+  await dialog.getByLabel("Name").fill("  Asha R. Rao ");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toBeHidden();
+  const patch = sent(stubs, "PATCH", "/api/v1/me")[0];
+  expect(patch?.request.postDataJSON()).toEqual({ name: "Asha R. Rao" });
+  expect(await patch?.request.headerValue("If-Match")).toBe('"1"');
+  await expect(page.getByText("Your name is now Asha R. Rao.")).toBeVisible();
+  await expect(you.getByRole("definition").first()).toHaveText(/^Asha R\. Rao/);
+});
+
+test("a name changed elsewhere meanwhile is said, the profile read again and the typed name kept", async ({ page }) => {
+  const stubs = await open(page, { "PATCH /api/v1/me": { status: 412, json: ERROR("precondition_failed") } });
+  const reads = sent(stubs, "GET", "/api/v1/me").length;
+  await page.getByRole("button", { name: "Change name" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change your name" });
+  await dialog.getByLabel("Name").fill("Asha Two");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(/changed since this page read it/);
+  await expect(dialog.getByLabel("Name")).toHaveValue("Asha Two");
+  await expect.poll(() => sent(stubs, "GET", "/api/v1/me").length).toBeGreaterThan(reads);
+});
+
+test("a time zone is saved, and this browser's is sent as a null", async ({ page }) => {
+  const stubs = await open(page);
+  const zone = page.getByLabel("Time zone");
+  await zone.selectOption("Pacific/Kiritimati");
+  await expect.poll(() => sent(stubs, "PATCH", "/api/v1/me").length).toBe(1);
+  expect(sent(stubs, "PATCH", "/api/v1/me")[0]?.request.postDataJSON()).toEqual({ time_zone: "Pacific/Kiritimati" });
+  await expect(page.getByText("Dates and times are now shown in Pacific/Kiritimati.")).toBeVisible();
+  await zone.selectOption("");
+  await expect.poll(() => sent(stubs, "PATCH", "/api/v1/me").length).toBe(2);
+  expect(sent(stubs, "PATCH", "/api/v1/me")[1]?.request.postDataJSON()).toEqual({ time_zone: null });
+  await expect(page.getByText("Dates and times now follow this browser's time zone.")).toBeVisible();
+});
+
+test("a password change checks the new one twice, says a wrong current one, then signs the others out", async ({
+  page,
+}) => {
+  const stubs = await open(page);
+  await page.getByRole("button", { name: "Change password" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change your password" });
+  await dialog.getByLabel("Current password").fill("wrong-password-1");
+  await dialog.getByLabel("New password", { exact: true }).fill("short");
+  await dialog.getByLabel("New password again").fill("short");
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("At least 12 characters.");
+  await dialog.getByLabel("New password", { exact: true }).fill("a long new password");
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("The two new passwords differ.");
+  await dialog.getByLabel("New password again").fill("a long new password");
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("That is not your current password.");
+  const sessionReads = sent(stubs, "GET", "/api/v1/me/sessions").length;
+  await dialog.getByLabel("Current password").fill("the old password");
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog).toBeHidden();
+  const posts = sent(stubs, "POST", "/api/v1/me/credentials/password:change");
+  expect(posts.map((p) => p.request.postDataJSON())).toEqual([
+    { current: "wrong-password-1", new: "a long new password" },
+    { current: "the old password", new: "a long new password" },
+  ]);
+  // Never keyed: the server would keep a fast hash of a body that holds passwords.
+  for (const p of posts) expect(p.request.headers()["idempotency-key"]).toBeUndefined();
+  await expect(page.getByText("Your password is changed; your other sessions are signed out.")).toBeVisible();
+  // Closing emptied the fields: opened again, the dialog asks afresh.
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog.getByLabel("Current password")).toHaveValue("");
+  await expect(dialog.getByLabel("New password again")).toHaveValue("");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect.poll(() => sent(stubs, "GET", "/api/v1/me/sessions").length).toBeGreaterThan(sessionReads);
+});
+
+test("a theme the server refuses goes back, and says why", async ({ page }) => {
+  const stubs = await open(page, { "PATCH /api/v1/me": { status: 412, json: ERROR("precondition_failed") } });
+  // A click, not check(): check() asserts the radio stays checked, and the page rightly unchecks it again as soon as
+  // the refusal comes back, which can be before Playwright looks.
+  await page.getByRole("radio", { name: "Light" }).click();
+  await expect.poll(() => sent(stubs, "PATCH", "/api/v1/me").length).toBe(1);
+  expect(sent(stubs, "PATCH", "/api/v1/me")[0]?.request.postDataJSON()).toEqual({ theme: "light" });
+  await expect(page.getByText("Your theme was not saved: refused")).toBeVisible();
+  await expect(page.getByRole("radio", { name: "System" })).toBeChecked();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", "light");
+});
+
+test("Sign out ends one other session", async ({ page }) => {
+  const stubs = await open(page);
+  await page.getByRole("button", { name: "Sign out Safari on iPhone at 192.0.2.44" }).click();
+  await expect(page.getByRole("status")).toHaveText("Safari on iPhone at 192.0.2.44 signed out.");
+  expect(sent(stubs, "DELETE", "/api/v1/me/sessions/ses_01jde6x3rgf8xsrbaebxn7q34c")).toHaveLength(1);
+});
+
+test("Sign out everywhere asks once, then lands on the sign-in page", async ({ page }) => {
+  const stubs = await open(page);
+  // A workspace whose Home already opened the setup page in this tab (AO1-7): the next person gets their own.
+  await page.evaluate(() => sessionStorage.setItem("krishiv.setupShown", "acme"));
+  await page
+    .getByRole("region", { name: "Where you are signed in" })
+    .getByRole("button", { name: "Sign out everywhere" })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Sign out everywhere?" });
+  await expect(dialog).toContainText("Your personal tokens keep working.");
+  expect(sent(stubs, "POST", "/api/v1/me/sessions:revoke-all")).toHaveLength(0);
+  await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
+  await page.waitForURL("**/login");
+  expect(sent(stubs, "POST", "/api/v1/me/sessions:revoke-all")).toHaveLength(1);
+  expect(await page.evaluate(() => sessionStorage.getItem("krishiv.setupShown"))).toBeNull();
+});
+
+test("a failed read of the sessions says so and offers a retry", async ({ page }) => {
+  await open(page, { "GET /api/v1/me/sessions": { status: 500, json: ERROR("internal") } });
+  const section = page.getByRole("region", { name: "Where you are signed in" });
+  // A 5xx is tried twice more, 1 s and then 2 s apart (#lib/query.ts, TanStack's backoff), so the error shows after
+  // at least 3 s: the default 5 s wait left under 2 s for three answers and a render on a loaded machine.
+  await expect(section.getByRole("button", { name: /Try again|Retry/ })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("region", { name: "Your passkeys" })).toBeVisible();
+});

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "krishiv-platform-ext-tests"
+description = "Krishiv Platform extension-point suites (test-only, TA3.7): the StorageBackend suite and the storage isolation tests on MinIO"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+jiff = { workspace = true }
+krishiv-platform-ext = { workspace = true }
+tokio = { workspace = true, features = ["net", "io-util", "time"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

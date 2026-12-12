@@ -1,0 +1,148 @@
+# Layer map for `cargo xtask layering`. A crate depends only on workspace crates in its own or
+# a lower layer. Module crates (layer 3) never depend on each other: they meet through the
+# traits and types of krishiv-platform-api. Add a crate's line with the crate (names are
+# krishiv-platform-*). Islands (licensing.toml [[island]]) depend only on islands; that rule
+# reads licensing.toml.
+
+ignore = ["xtask"]
+
+# Allowed layer-3 to layer-3 edges, each `"from -> to"` with its reason: starts empty.
+l3_edges = [
+  "krishiv-platform-tenancy -> krishiv-platform-identity", # TN1-1 handlers on the tenancy entries and shapes SH1-1 keeps in identity
+]
+
+# Engine crates the platform may link: a reviewed line each, with its reason. Any other
+# `krishiv` / `krishiv-*` package that is not a workspace member fails.
+engine_allow = [
+  "krishiv-jose", # the token verifier (TA1.8)
+]
+
+[layers]
+krishiv-platform-types = 0
+# Apache-2.0 island (licensing.toml): the MCP tool vocabulary as data.
+krishiv-platform-mcp-vocabulary = 0
+krishiv-platform-ext = 1
+# Test-only (publish = false): the extension-point suites.
+krishiv-platform-ext-tests = 2
+krishiv-platform-store = 1
+krishiv-platform-telemetry = 1
+krishiv-platform-api = 2
+# The store-free part of the frame: route entries, errors, extractors, internal callers, OpenAPI.
+krishiv-platform-http = 1
+# The one client for an address taken from data: the address rule, the checked resolution, the request.
+krishiv-platform-outbound = 1
+# Module crates (O3, O4): shapes and handlers; they meet only through krishiv-platform-api.
+krishiv-platform-identity = 3
+krishiv-platform-access = 3
+# The platform MCP role (ARCH-CHANGE-1): a service crate, no store.
+krishiv-platform-mcp = 3
+# The compute backend interface and its conformance suite (layer 2): no store, no sqlx.
+krishiv-platform-compute-backend = 1
+krishiv-platform-compute-conformance = 2
+# The statement path's Spark Connect client of a member (HQ1-1): no store, no sqlx.
+krishiv-platform-engine-client = 1
+# The log writer's rings and its `krishiv-logwriter` binary (sandboxes.md, the log writer): std only, no store.
+krishiv-platform-logring = 1
+krishiv-platform-catalog = 3
+krishiv-platform-tenancy = 3
+# Test-only (publish = false): product crates take it as a dev-dependency only.
+krishiv-platform-testkit = 4
+krishiv-platform-computes = 3
+krishiv-platform-records = 3
+krishiv-platform-compute-docker = 3
+platformd = 4
+# A program of its own (router.md section 8); never Postgres, never a key (walls below).
+krishiv-router = 4
+
+# The walls of TA3.8. Crate selectors: a name, a prefix ending in `*`, or `layer:N`; a name that is
+# not a workspace member yet selects nothing, so a wall is in place before its crate. `only_in`:
+# only these crates may depend on the packages (a path through one of them is allowed); `in`: these
+# crates never depend on them, by any path; `direct`: direct dependencies only. (g), the closed
+# guard, is `cargo xtask closed-guard` (names in files), not a line here.
+
+[[forbidden]]
+ta = "TA3.8 (a)"
+packages = ["kube", "kube-*", "k8s-openapi"]
+only_in = [
+  "krishiv-platform-crd",
+  "krishiv-operator",
+  "krishiv-platform-compute-kubernetes",
+  "krishiv-platform-sandbox-kubernetes",
+  "krishiv-platform-sandbox-agent-sandbox",
+]
+
+[[forbidden]]
+ta = "TA3.8 (b)"
+packages = ["bollard"]
+only_in = ["krishiv-platform-compute-docker", "krishiv-platform-sandbox-docker"]
+
+[[forbidden]]
+ta = "TA3.8 (c), decision 0060"
+packages = ["sqlx", "sqlx-*", "krishiv-platform-store"]
+in = [
+  "layer:0",
+  # the interface crates and ext
+  "krishiv-platform-compute-backend",
+  "krishiv-platform-sandbox-backend",
+  "krishiv-platform-ext",
+  # the store-free part of the API frame: what a service crate barred from the store links
+  "krishiv-platform-http",
+  # every backend crate
+  "krishiv-platform-backend-common",
+  "krishiv-platform-compute-local",
+  "krishiv-platform-compute-docker",
+  "krishiv-platform-compute-kubernetes",
+  "krishiv-platform-compute-setu",
+  "krishiv-platform-compute-registered",
+  "krishiv-platform-sandbox-local",
+  "krishiv-platform-sandbox-docker",
+  "krishiv-platform-sandbox-kubernetes",
+  "krishiv-platform-sandbox-agent-sandbox",
+  # the statement path's engine client (it reaches members, never Postgres)
+  "krishiv-platform-engine-client",
+  # programs that never connect to Postgres
+  "krishiv-router",
+  "krishiv-operator",
+  "krishiv-sandboxd",
+  "krishiv-dataplane",
+  "krishiv-collector",
+  # service crates outside the control plane
+  "krishiv-gateway",
+  "krishiv-tracking",
+  "krishiv-sarathi",
+  "krishiv-platform-mcp",
+  "krishiv-platform-appfront",
+  "krishiv-platform-kernel-relay",
+  "krishiv-platform-egress",
+  "krishiv-platform-collector",
+  "krishiv-platform-files",
+]
+
+[[forbidden]]
+ta = "TA3.8 (d)"
+# The router holds no key and reads no token: no signer, no verifier, no identity module.
+packages = ["krishiv-jose", "jsonwebtoken", "krishiv-platform-identity"]
+in = ["krishiv-router"]
+
+[[forbidden]]
+ta = "TA3.8 (e)"
+packages = ["axum", "axum-*", "reqwest", "tonic", "tonic-*"]
+in = ["krishiv-platform-compute-backend", "krishiv-platform-sandbox-backend"]
+
+[[forbidden]]
+ta = "TA3.8 (f)"
+packages = ["aws-sdk-*", "azure_*", "google-cloud-*"]
+only_in = []
+
+[[forbidden]]
+ta = "TA3.8 (h)"
+packages = ["opentelemetry", "opentelemetry-*", "opentelemetry_*", "tracing-opentelemetry"]
+only_in = ["krishiv-platform-telemetry"]
+
+[[forbidden]]
+ta = "TA3.8 (i)"
+# Direct dependencies only (review finding 46). Add each generated client crate to only_in.
+packages = ["reqwest"]
+only_in = ["krishiv-platform-outbound"]
+applies_to = ["layer:0", "layer:1", "layer:2", "layer:3", "platformd", "krishiv-dataplane"]
+direct = true

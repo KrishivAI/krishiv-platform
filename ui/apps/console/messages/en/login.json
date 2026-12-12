@@ -1,0 +1,16 @@
+{
+  "title": "Sign in",
+  "or": "or",
+  "passkey": "Sign in with a passkey",
+  "submit": "Sign in",
+  "notAddedTitle": "You have not been added yet.",
+  "notAddedBody": "Ask an admin of your organization to add you, then sign in again.",
+  "providerFailed": "Sign-in with your provider did not finish. Try again.",
+  "terminal": "Signing in on a terminal? Run “krishiv login” and confirm the code here.",
+  "forgot": "Forgot your password? Ask an admin of your organization to reset it.",
+  "invalid": "Enter your email address and password.",
+  "loading": "Loading the ways to sign in…",
+  "unavailable": "The sign-in page could not load. Try again in a moment.",
+  "sessionEnded": "You did not finish adding a second step. Sign in again to finish it.",
+  "sessionEndedLink": "Adding a passkey was not finished. Open your invitation or reset link again to continue."
+}

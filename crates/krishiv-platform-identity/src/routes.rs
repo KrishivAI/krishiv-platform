@@ -1,0 +1,736 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The handlers of the public sign-in routes mounted so far: `GET /api/v1/auth/setup/{code}`
+//! ([`auth::SETUP_LINK`]), `POST /api/v1/auth/setup` ([`auth::SETUP`]) and `POST /api/v1/auth/password`
+//! ([`auth::PASSWORD`]); `GET /api/v1/auth/methods` ([`auth::METHODS`]) and `POST
+//! /api/v1/auth/oidc/{provider}:begin` ([`auth::OIDC_BEGIN`]) are [`crate::oidc_sign_in`]'s, `GET
+//! /api/v1/auth/oidc/{provider}/callback` ([`auth::OIDC_CALLBACK`]) [`crate::oidc_callback`]'s.
+//!
+//! Each runs as the application role in the open edition's one organization (`tenancy.md` section 4 rule 7: the
+//! id `platformd init` wrote to `install_settings`). A redemption or a sign-in writes its audit record in its own
+//! transaction, so the session, the record and the change commit together or not at all. A failed sign-in answers
+//! one status, code and sentence whatever the reason ([`FAILED_SIGN_IN`]); the reason is the audit record's only.
+//! Each handler first counts the request against [`crate::throttle`]'s limits (per peer address; `POST`s also per
+//! address tried) and answers `429` with `Retry-After` past one, before it reads the store or a password, and
+//! with no audit record.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::extract::connect_info::ConnectInfo;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{FromRef, Path, State};
+use axum::http::header::{SET_COOKIE, USER_AGENT};
+use axum::http::{HeaderMap, HeaderValue};
+use axum::response::{IntoResponse, Response};
+use jiff::Timestamp;
+use krishiv_platform_api::{ApiJson, ApiRouter, Audit, HttpError, MountError, RouteEntry};
+use krishiv_platform_store::clock::{Clock, SystemClock};
+use krishiv_platform_store::records::audit::{
+    AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable, write_record,
+};
+use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, OrgId, PersonId, PlatformId, SupportId,
+};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::auth::{self, PasswordSignIn, Setup, SetupLink, SignIn, SignInState};
+use crate::credential::passkey::Party as PasskeyParty;
+use crate::credential::password as pw;
+use crate::oidc_callback;
+use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
+use crate::session::{self, Origin, Stage};
+use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
+use crate::sign_in::{self, Outcome, SignInError};
+use crate::throttle::{DeviceLimits, SignInLimits};
+
+/// The sentence of every failed password sign-in (section 2 item 5): an unknown address, a person with no
+/// password, a wrong password, and a right one that opens nothing (section 6a rule 1) answer it byte for byte.
+pub const FAILED_SIGN_IN: &str = "The address or the password is not right.";
+
+/// The class of `403` when the organization signs in without a password (section 6a rule 3).
+pub const PASSWORD_SIGN_IN_OFF: &str = "KRISHIV_PASSWORD_SIGN_IN_OFF";
+
+/// What the handlers need: the store, the host name and version `GET /auth/setup/{code}` shows, the routes'
+/// rate limits ([`crate::throttle`]) and the OIDC client ([`crate::oidc_sign_in::OidcClient`]), shared by every
+/// clone.
+#[derive(Debug, Clone)]
+pub struct AuthApi {
+    store: Store,
+    host: Arc<str>,
+    origin: Option<Arc<str>>,
+    version: Arc<str>,
+    limits: Arc<SignInLimits>,
+    device_limits: Arc<DeviceLimits>,
+    oidc: Arc<dyn OidcClient>,
+    clock: Arc<dyn Clock>,
+    passkeys: Option<Arc<PasskeyParty>>,
+    setup_compute: Option<Arc<dyn SetupCompute>>,
+}
+
+impl AuthApi {
+    /// The handlers' state over `store`; `host` is the install's public host name, with `:<port>` when it is not
+    /// served on 443 (without [`Self::with_origin`] the OIDC `redirect_uri` is `https://<host>/...`, which a
+    /// provider compares exactly), `version` the serving `platformd`'s. The rate limits are [`crate::throttle`]'s defaults; the OIDC client is [`NoOidcClient`].
+    #[must_use]
+    pub fn new(store: Store, host: impl Into<Arc<str>>, version: impl Into<Arc<str>>) -> Self {
+        Self {
+            store,
+            host: host.into(),
+            origin: None,
+            version: version.into(),
+            limits: Arc::new(SignInLimits::default()),
+            device_limits: Arc::new(DeviceLimits::default()),
+            oidc: Arc::new(NoOidcClient),
+            clock: Arc::new(SystemClock),
+            passkeys: None,
+            setup_compute: None,
+        }
+    }
+
+    /// The same state with the maker of setup's compute `default` ([`SetupCompute`]); without one, setup makes
+    /// no compute.
+    #[must_use]
+    pub fn with_setup_compute(mut self, maker: Arc<dyn SetupCompute>) -> Self {
+        self.setup_compute = Some(maker);
+        self
+    }
+
+    /// The same state with the console's origin (`http://` or `https://`, a host and an optional port, as
+    /// `platformd` is configured), which the device flow's links and the OIDC `redirect_uri` start with; without
+    /// one they are `https://<host>`.
+    #[must_use]
+    pub fn with_origin(mut self, origin: impl Into<Arc<str>>) -> Self {
+        self.origin = Some(origin.into());
+        self
+    }
+
+    /// The same state with the passkey relying party ([`crate::passkey_routes`]); without one the passkey routes
+    /// answer `503`.
+    #[must_use]
+    pub fn with_passkeys(mut self, party: PasskeyParty) -> Self {
+        self.passkeys = Some(Arc::new(party));
+        self
+    }
+
+    /// The same state with another OIDC client.
+    #[must_use]
+    pub fn with_oidc(mut self, client: Arc<dyn OidcClient>) -> Self {
+        self.oidc = client;
+        self
+    }
+
+    /// The same state with other rate limits.
+    #[must_use]
+    pub fn with_limits(mut self, limits: SignInLimits) -> Self {
+        self.limits = Arc::new(limits);
+        self
+    }
+
+    /// The clock the sign-in denials are counted by ([`SystemClock`] by default; a test pins it).
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// The minute a denial is counted in: the start of this `platformd`'s current minute (`count_denial` takes the
+    /// caller's clock, not the database's).
+    pub(crate) fn denial_minute(&self) -> Timestamp {
+        let now = self.clock.now();
+        Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now)
+    }
+
+    /// The same state with other device page lookup limits.
+    #[must_use]
+    pub fn with_device_limits(mut self, limits: DeviceLimits) -> Self {
+        self.device_limits = Arc::new(limits);
+        self
+    }
+
+    /// The store the handlers and the authentication layer read.
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The console's origin, which its links and the OIDC callback address start with: the configured one (no
+    /// trailing `/`), else `https://<host>`.
+    pub(crate) fn origin(&self) -> String {
+        match &self.origin {
+            Some(origin) => origin.trim_end_matches('/').to_owned(),
+            None => format!("https://{}", self.host),
+        }
+    }
+
+    /// The console's device page (RFC 8628 `verification_uri`) at [`Self::origin`].
+    pub(crate) fn device_page(&self) -> String {
+        format!("{}/device", self.origin())
+    }
+
+    /// The routes' rate limits.
+    pub(crate) fn limits(&self) -> &SignInLimits {
+        &self.limits
+    }
+
+    /// The device page's lookup limits.
+    pub(crate) fn device_limits(&self) -> &DeviceLimits {
+        &self.device_limits
+    }
+
+    /// The OIDC client.
+    pub(crate) fn oidc(&self) -> &dyn OidcClient {
+        self.oidc.as_ref()
+    }
+
+    /// The passkey relying party, when the install has one.
+    pub(crate) fn passkeys(&self) -> Option<&PasskeyParty> {
+        self.passkeys.as_deref()
+    }
+}
+
+/// The entries [`mount`] mounts, for a route table that holds only these (a test's, or `platformd` until every
+/// identity route has its handler); the caller's sessions and tokens are [`crate::own`]'s.
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    vec![
+        &auth::SETUP_LINK,
+        &auth::SETUP,
+        &auth::PASSWORD,
+        &auth::METHODS,
+        &auth::OIDC_BEGIN,
+        &auth::OIDC_CALLBACK,
+        &auth::DEVICE,
+        &auth::TOKEN,
+    ]
+}
+
+/// Mounts [`entries`] on a router whose state gives an [`AuthApi`].
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    AuthApi: FromRef<S>,
+{
+    router
+        .mount(&auth::SETUP_LINK, setup_link)?
+        .mount(&auth::SETUP, setup)?
+        .mount(&auth::PASSWORD, password)?
+        .mount(&auth::METHODS, oidc_sign_in::methods)?
+        .mount(&auth::OIDC_BEGIN, oidc_sign_in::begin)?
+        .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)
+        .and_then(crate::device_routes::mount_auth)
+}
+
+/// Where the request came from: the `User-Agent` and the peer's address when the listener gives one.
+pub(crate) struct Caller {
+    pub(crate) user_agent: Option<String>,
+    pub(crate) address: Option<IpAddr>,
+}
+
+impl Caller {
+    pub(crate) fn of(
+        headers: &HeaderMap,
+        peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    ) -> Self {
+        Self {
+            user_agent: headers
+                .get(USER_AGENT)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned),
+            address: peer.map(|Extension(ConnectInfo(a))| a.ip()),
+        }
+    }
+}
+
+/// The audit action of an entry; every route here records one.
+pub(crate) fn action(entry: &'static RouteEntry) -> &'static str {
+    match entry.audit {
+        Audit::Action(action) => action,
+        _ => "",
+    }
+}
+
+/// `GET /api/v1/auth/setup/{code}`.
+async fn setup_link(
+    State(api): State<AuthApi>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Response, HttpError> {
+    let address = peer.map(|Extension(ConnectInfo(a))| a.ip());
+    if let Err(refused) = api.limits.peer(auth::SETUP_LINK.path, address) {
+        return Ok(refused.into_response());
+    }
+    let Path(code) = path.map_err(|_| HttpError(ApiError::not_found()))?;
+    match setup::peek(&api.store, &code, &api.host, &api.version).await {
+        Ok(Some(link)) => Ok(ApiJson::<SetupLink>(link).into_response()),
+        Ok(None) => Err(HttpError(ApiError::not_found())),
+        Err(e) => Err(store_failure(&e)),
+    }
+}
+
+/// `POST /api/v1/auth/setup`: redeems the link, makes setup's compute `default` (for a `setup` link, through the
+/// [`SetupCompute`] given), opens the restricted session of the enrolment window (section 6a rule 1) and records
+/// `organization.setup`, in one transaction.
+async fn setup(
+    State(api): State<AuthApi>,
+    support: Option<Extension<SupportId>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    ApiJson(body): ApiJson<Setup>,
+) -> Result<Response, HttpError> {
+    let from = Caller::of(&headers, peer);
+    if let Err(refused) = api
+        .limits
+        .peer(auth::SETUP.path, from.address)
+        .and_then(|()| api.limits.address(auth::SETUP.path, &body.email))
+    {
+        return Ok(refused.into_response());
+    }
+    let request = SetupRequest {
+        code: body.code.expose(),
+        organization: body.organization.as_deref(),
+        name: &body.name,
+        email: &body.email,
+        password: body.password.expose(),
+    };
+    let redeemed = setup::redeem(&api.store, &request)
+        .await
+        .map_err(setup_refusal)?;
+    let mut tx = redeemed.tx;
+    if let (Redemption::Setup, Some(workspace_id), Some(maker)) =
+        (redeemed.kind, redeemed.workspace_id, &api.setup_compute)
+    {
+        maker
+            .make(
+                &mut tx,
+                redeemed.org_id,
+                workspace_id,
+                redeemed.principal_id,
+            )
+            .await
+            .map_err(HttpError)?;
+    }
+    let address = from.address.map(|a| a.to_string());
+    let origin = Origin {
+        client: from.user_agent.as_deref(),
+        address: address.as_deref(),
+    };
+    let opened = session::open(
+        &mut tx,
+        redeemed.org_id,
+        redeemed.principal_id,
+        Stage::Enrol,
+        &origin,
+    )
+    .await
+    .map_err(|_| internal("the session did not open"))?;
+
+    let person = PersonId::from_uuid(redeemed.principal_id).to_string();
+    let org = OrgId::from_uuid(redeemed.org_id).to_string();
+    let link = match redeemed.kind {
+        Redemption::Setup => "setup",
+        Redemption::Recover => "recover",
+    };
+    let support = support.map(|Extension(s)| s.to_string());
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Organization,
+        action(&auth::SETUP),
+        RecordOutcome::Allowed,
+    );
+    record.principal = Some(Party {
+        id: &person,
+        name: Some(&redeemed.name),
+        kind: PrincipalKind::Person,
+    });
+    record.object = Some(Object {
+        kind: "organization",
+        id: Some(&org),
+        name: redeemed.organization.as_deref(),
+    });
+    let details = [("link", link)];
+    record.details = &details;
+    record.client_ip = from.address;
+    record.user_agent = from.user_agent.as_deref();
+    record.support_id = support.as_deref();
+    write_record(&mut tx, &record)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    commit(tx).await?;
+    api.limits.succeeded(auth::SETUP.path, &body.email);
+    Ok(signed_in(
+        SignIn {
+            state: SignInState::Enrol,
+            second_steps: Vec::new(),
+        },
+        &session::set_cookie(&opened.text, opened.stage),
+    ))
+}
+
+/// `POST /api/v1/auth/password`.
+async fn password(
+    State(api): State<AuthApi>,
+    support: Option<Extension<SupportId>>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    ApiJson(body): ApiJson<PasswordSignIn>,
+) -> Result<Response, HttpError> {
+    let from = Caller::of(&headers, peer);
+    if let Err(refused) = api
+        .limits
+        .peer(auth::PASSWORD.path, from.address)
+        .and_then(|()| api.limits.address(auth::PASSWORD.path, &body.email))
+    {
+        return Ok(refused.into_response());
+    }
+    let Some(identity) = api
+        .store
+        .install_identity()
+        .await
+        .map_err(|e| store_failure(&e))?
+    else {
+        let support = support.map(|Extension(s)| s.to_string());
+        return Err(not_set_up(&api, &from, support.as_deref(), &body).await);
+    };
+    let address = from.address.map(|a| a.to_string());
+    let origin = Origin {
+        client: from.user_agent.as_deref(),
+        address: address.as_deref(),
+    };
+    let attempt = sign_in::password(
+        &api.store,
+        identity.org_id,
+        &body.email,
+        body.password.expose(),
+        &origin,
+    )
+    .await;
+    let attempt = match attempt {
+        Ok(attempt) => attempt,
+        Err(SignInError::NotSetUp) => {
+            let support = support.map(|Extension(s)| s.to_string());
+            return Err(not_set_up(&api, &from, support.as_deref(), &body).await);
+        }
+        Err(SignInError::PasswordSignInOff) => {
+            let support = support.map(|Extension(s)| s.to_string());
+            return Err(password_sign_in_off(
+                &api,
+                identity.org_id,
+                &from,
+                support.as_deref(),
+                &body,
+            )
+            .await);
+        }
+        Err(e) => return Err(sign_in_refusal(e)),
+    };
+    let mut tx = attempt.tx;
+    let support = support.map(|Extension(s)| s.to_string());
+    let (principal_id, outcome, reason) = match &attempt.outcome {
+        Outcome::SecondStep { principal_id, .. } | Outcome::Enrol { principal_id, .. } => {
+            (Some(*principal_id), RecordOutcome::Allowed, None)
+        }
+        // Section 5.1 rule 3: a failed sign-in stores no principal (the name tried is never stored, and the
+        // person whose address it was would read as the one acting).
+        Outcome::Failed { failure, .. } => (
+            None,
+            RecordOutcome::Denied {
+                chain: None,
+                reason_class: Some(failure.reason()),
+            },
+            Some(failure.reason()),
+        ),
+    };
+    let person = principal_id.map(|p| PersonId::from_uuid(p).to_string());
+    let state = match &attempt.outcome {
+        Outcome::SecondStep { .. } => "second_step",
+        Outcome::Enrol { .. } => "enrol",
+        Outcome::Failed { .. } => "failed",
+    };
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Organization,
+        action(&auth::PASSWORD),
+        outcome,
+    );
+    // The person of a sign-in that went on (second step or enrolment); never the address tried (section 5.3).
+    record.principal = person.as_deref().map(|id| Party {
+        id,
+        name: None,
+        kind: PrincipalKind::Person,
+    });
+    let details = [("method", "password"), ("state", state)];
+    record.details = &details;
+    record.client_ip = from.address;
+    record.user_agent = from.user_agent.as_deref();
+    record.support_id = support.as_deref();
+    // A failure is counted first (section 5.4: the organization, the source address, the address and the name
+    // tried); past a cap it is only counted.
+    let counted = match (reason, from.address) {
+        (Some(_), Some(source_address)) => count_denial(
+            &mut tx,
+            &Denial::SignIn {
+                source_address,
+                name_hash: name_hash(&body.email),
+            },
+            api.denial_minute(),
+            record.id,
+        )
+        .await
+        .map_err(|e| store_failure(&e))?,
+        _ => Verdict::Write,
+    };
+    if counted == Verdict::Write {
+        write_record(&mut tx, &record)
+            .await
+            .map_err(|e| store_failure(&e))?;
+    }
+    commit(tx).await?;
+    if reason.is_some() {
+        return Err(failed_sign_in());
+    }
+    api.limits.succeeded(auth::PASSWORD.path, &body.email);
+    match attempt.outcome {
+        Outcome::SecondStep {
+            step, second_steps, ..
+        } => Ok(signed_in(
+            SignIn {
+                state: SignInState::SecondStep,
+                second_steps,
+            },
+            &sign_in::set_step_cookie(&step.text),
+        )),
+        Outcome::Enrol { session, .. } => Ok(signed_in(
+            SignIn {
+                state: SignInState::Enrol,
+                second_steps: Vec::new(),
+            },
+            &session::set_cookie(&session.text, session.stage),
+        )),
+        Outcome::Failed { .. } => Err(failed_sign_in()),
+    }
+}
+
+pub(crate) async fn commit(tx: TenantTx) -> Result<(), HttpError> {
+    tx.commit().await.map_err(|e| store_failure(&e))
+}
+
+/// `200` with the sign-in's state and the cookie it hands over.
+pub(crate) fn signed_in(body: SignIn, cookie: &str) -> Response {
+    let mut response = ApiJson(body).into_response();
+    match HeaderValue::from_str(cookie) {
+        Ok(value) => {
+            response.headers_mut().append(SET_COOKIE, value);
+            response
+        }
+        // A cookie is the opaque form's ASCII and fixed attributes; anything else is ours.
+        Err(_) => internal("the session cookie is not a header value").into_response(),
+    }
+}
+
+/// Section 2 item 5's one answer.
+pub(crate) fn failed_sign_in() -> HttpError {
+    HttpError(ApiError::new(ErrorCode::Unauthenticated, FAILED_SIGN_IN))
+}
+
+pub(crate) fn field(field: &str, problem: impl Into<String>, message: &str) -> HttpError {
+    HttpError(ApiError::invalid_fields(
+        message,
+        vec![FieldProblem {
+            field: field.to_owned(),
+            problem: problem.into(),
+        }],
+    ))
+}
+
+/// The answer of a redemption that made nothing; the link stays unused.
+fn setup_refusal(error: SetupError) -> HttpError {
+    match error {
+        // One answer for an unknown, used or expired code and an install before `init`: the code is the secret.
+        SetupError::LinkInvalid => HttpError(ApiError::not_found()),
+        SetupError::OrganizationNameMissing => field(
+            "organization",
+            "is required by a setup link",
+            "A setup link needs the organization's name.",
+        ),
+        SetupError::OrganizationNameNotExpected => field(
+            "organization",
+            "is refused by a recover link",
+            "A recover link makes no organization, so it takes no organization name.",
+        ),
+        SetupError::Invalid {
+            field: name,
+            problem,
+        } => field(name, problem, &format!("The {name} is refused.")),
+        SetupError::Password(problem) => field("password", problem, "The password is refused."),
+        // D 6: the address is an active person's; the page says to use their own sign-in or a reset.
+        SetupError::AddressTaken => HttpError(
+            ApiError::new(ErrorCode::Conflict, "The address is already a person's.")
+                .with_hint("Sign in as that person, or use another address."),
+        ),
+        SetupError::Conflict(cause) => HttpError(
+            ApiError::new(ErrorCode::Conflict, "This setup link cannot be used.")
+                .with_hint("Run “krishiv admin init” on the server for a new link.")
+                .with_cause(cause),
+        ),
+        SetupError::Hash(_) => internal("the password did not hash"),
+        SetupError::Store(e) => store_failure(&e),
+    }
+}
+
+/// The SHA-256 of the name tried's `email_key`: the denial counters' key (section 5.4); the name is never kept.
+fn name_hash(email: &str) -> [u8; 32] {
+    Sha256::digest(krishiv_platform_types::names::email_key(email).as_bytes()).into()
+}
+
+/// A failed password sign-in's record: no principal (section 5.1 rule 3), the method and `state = failed`.
+fn failed_sign_in_record<'a>(
+    table: RecordTable,
+    reason: &'a str,
+    details: &'a [(&'a str, &'a str)],
+    from: &'a Caller,
+    support: Option<&'a str>,
+) -> AuditRecord<'a> {
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        table,
+        action(&auth::PASSWORD),
+        RecordOutcome::Denied {
+            chain: None,
+            reason_class: Some(reason),
+        },
+    );
+    record.details = details;
+    record.client_ip = from.address;
+    record.user_agent = from.user_agent.as_deref();
+    record.support_id = support;
+    record
+}
+
+/// No organization yet (before `init`, or before the setup link is redeemed): the same time and the same answer as
+/// an unknown address, and a row of `install_audit_records` (section 2 item 5), counted by section 5.4's install
+/// chain; the record is committed before the answer, and a record that cannot be written is `unavailable`.
+async fn not_set_up(
+    api: &AuthApi,
+    from: &Caller,
+    support: Option<&str>,
+    body: &PasswordSignIn,
+) -> HttpError {
+    if pw::verify_unknown_in_slot(body.password.expose())
+        .await
+        .is_err()
+    {
+        return internal("the unknown-address password check failed");
+    }
+    let details = [("method", "password"), ("state", "failed")];
+    // The table is a placeholder: `record_install_sign_in` writes the record to `install_audit_records` whatever
+    // table it names (there is no organization to hold it).
+    let record = failed_sign_in_record(
+        RecordTable::Organization,
+        "unknown_address",
+        &details,
+        from,
+        support,
+    );
+    match api
+        .store
+        .record_install_sign_in(&record, from.address, &name_hash(&body.email))
+        .await
+    {
+        Ok(_) => failed_sign_in(),
+        Err(e) => store_failure(&e),
+    }
+}
+
+/// `sign_in.methods` refuses a password (`passkey_only`, `oidc_only`): a `session.sign_in` record, `denied` with
+/// the class's word, counted by section 5.4 and committed before the `403`.
+async fn password_sign_in_off(
+    api: &AuthApi,
+    org_id: Uuid,
+    from: &Caller,
+    support: Option<&str>,
+    body: &PasswordSignIn,
+) -> HttpError {
+    let details = [("method", "password"), ("state", "failed")];
+    let record = failed_sign_in_record(
+        RecordTable::Organization,
+        "password_sign_in_off",
+        &details,
+        from,
+        support,
+    );
+    let written = async {
+        let mut tx = api.store.organization(org_id).await?;
+        let counted = match from.address {
+            Some(source_address) => {
+                count_denial(
+                    &mut tx,
+                    &Denial::SignIn {
+                        source_address,
+                        name_hash: name_hash(&body.email),
+                    },
+                    api.denial_minute(),
+                    record.id,
+                )
+                .await?
+            }
+            None => Verdict::Write,
+        };
+        if counted == Verdict::Write {
+            write_record(&mut tx, &record).await?;
+        }
+        tx.commit().await
+    }
+    .await;
+    match written {
+        Ok(()) => sign_in_refusal(SignInError::PasswordSignInOff),
+        Err(e) => store_failure(&e),
+    }
+}
+
+fn sign_in_refusal(error: SignInError) -> HttpError {
+    match error {
+        SignInError::NotSetUp => failed_sign_in(),
+        SignInError::PasswordSignInOff => HttpError(
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "This organization signs in without a password.",
+            )
+            .with_class(PASSWORD_SIGN_IN_OFF, None),
+        ),
+        SignInError::Credential(_) => internal("a credential check failed"),
+        SignInError::Store(e) => store_failure(&e),
+    }
+}
+
+/// A store failure: `unavailable` when the database cannot be reached (retry), `internal` otherwise.
+pub(crate) fn store_failure(error: &StoreError) -> HttpError {
+    let unreachable = matches!(
+        error,
+        StoreError::Database(
+            sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) | sqlx::Error::PoolClosed
+        )
+    );
+    if unreachable {
+        HttpError(
+            ApiError::new(ErrorCode::Unavailable, "The database cannot be reached.")
+                .with_hint("Retry later.")
+                .with_cause(krishiv_platform_api::store_cause(error)),
+        )
+    } else {
+        internal(krishiv_platform_api::store_cause(error))
+    }
+}
+
+pub(crate) fn internal(cause: impl Into<Cause>) -> HttpError {
+    HttpError(
+        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause),
+    )
+}

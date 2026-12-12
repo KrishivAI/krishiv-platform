@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+import { describe, expect, it } from "vitest";
+import {
+  addable,
+  chainText,
+  filterRows,
+  kindWord,
+  type Member,
+  objectRef,
+  type RoleBinding,
+  roleWord,
+  rows,
+  sourceWord,
+  strongest,
+  verbWord,
+  warningText,
+} from "./model";
+
+const member = (id: string, name: string, kind = "person"): Member =>
+  ({ id, name, principal: { id, kind }, added_at: "2026-11-01T09:00:00Z", email: `${id}@acme.com` }) as Member;
+const binding = (id: string, name: string, roles: string[]): RoleBinding =>
+  ({ id, name, principal: { id, kind: "person" }, roles }) as RoleBinding;
+
+describe("member rows", () => {
+  it("join each member with the strongest role bound to it, by name, then those with a role and no membership", () => {
+    const got = rows(
+      [member("u2", "Zoe"), member("u1", "Asha"), member("t1", "data", "team")],
+      [binding("u1", "Asha", ["viewer", "admin"]), binding("u9", "Dana", ["org_admin"]), binding("u8", "Gone", [])],
+    );
+    expect(got.map((r) => r.also)).toEqual([["viewer"], [], [], []]);
+    expect(got.map((r) => [r.name, r.role, r.member, r.orgAdmin])).toEqual([
+      ["Asha", "admin", true, false],
+      ["data", "", true, false],
+      ["Zoe", "", true, false],
+      ["Dana", "", false, true],
+    ]);
+  });
+
+  it("keep a role word the console does not know, and not org_admin, as the role here", () => {
+    expect(strongest(["org_admin", "auditor"])).toBe("auditor");
+    expect(strongest(["operator", "viewer"])).toBe("operator");
+    expect(strongest(["org_admin"])).toBe("");
+    expect(roleWord("auditor")).toBe("auditor");
+    expect(roleWord("")).toBe("Member, no role");
+  });
+
+  it("are found by name or address, in any case", () => {
+    const all = rows([member("u1", "Asha"), member("u2", "Zoe")], []);
+    expect(filterRows(all, " ASH ").map((r) => r.name)).toEqual(["Asha"]);
+    expect(filterRows(all, "u2@acme").map((r) => r.name)).toEqual(["Zoe"]);
+    expect(filterRows(all, "")).toHaveLength(2);
+  });
+
+  it("offer for adding only who is not a member yet, in the server's order", () => {
+    const all = [
+      { id: "u2", name: "Zoe" },
+      { id: "u1", name: "Asha" },
+      { id: "t1", name: "data" },
+    ];
+    expect(addable(all, [member("u1", "Asha")]).map((p) => p.name)).toEqual(["Zoe", "data"]);
+  });
+
+  it("name a kind, an unknown one as the server wrote it", () => {
+    expect(["person", "team", "service_principal", "agent", "robot"].map(kindWord)).toEqual([
+      "Person",
+      "Team",
+      "Service principal",
+      "Agent",
+      "robot",
+    ]);
+  });
+});
+
+describe("grants", () => {
+  it("take an object as kind/id only", () => {
+    expect(objectRef(" table/main.ops.readings ")).toBe("table/main.ops.readings");
+    for (const bad of ["", "table", "table/", "/x", "a b/c"]) expect(objectRef(bad)).toBeUndefined();
+  });
+
+  it("say the verb with the kind CREATE makes, and the source", () => {
+    expect(verbWord("CREATE", "table")).toBe("CREATE table");
+    expect(verbWord("READ", "")).toBe("READ");
+    expect(sourceWord("direct")).toBe("This object");
+    expect(sourceWord({ inherited_from: "schema/main.ops" })).toBe("Inherited from schema/main.ops");
+    expect(sourceWord({ role: "viewer" })).toBe("Role Viewer");
+    expect(sourceWord("later" as never)).toBe("Another source");
+  });
+
+  it("say a warning about a grantee, by name or id", () => {
+    const grantee = { id: "u1", kind: "person", name: "Asha" } as const;
+    expect(warningText({ code: "parent_not_visible", grantee })).toContain("Asha lacks USE");
+    expect(warningText({ code: "already_inherited", grantee: { id: "u1", kind: "person" } })).toContain("u1");
+    expect(warningText({ code: "newer" as never, grantee })).toBe("Asha: newer");
+  });
+});
+
+describe("an explanation's chain", () => {
+  it("says how each link is held, an unknown word as the server wrote it", () => {
+    const link = (held_by: string, through?: string) =>
+      chainText({ object: "schema/main.ops", verb: "READ", held_by, ...(through ? { through } : {}) });
+    expect([
+      link("direct"),
+      link("team", "analytics"),
+      link("role", "viewer"),
+      link("owner"),
+      link("missing"),
+      link("x"),
+    ]).toEqual([
+      "READ on schema/main.ops, granted directly",
+      "READ on schema/main.ops, through team analytics",
+      "READ on schema/main.ops, through role viewer",
+      "READ on schema/main.ops, as the owner",
+      "READ on schema/main.ops is missing",
+      "READ on schema/main.ops (x)",
+    ]);
+  });
+});

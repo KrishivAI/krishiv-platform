@@ -1,0 +1,86 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us FROM compute_members WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND compute_id = ANY($2::uuid[]) AND state NOT IN ('stopped', 'failed') ORDER BY compute_id, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "compute_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "compute_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "state"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "accepts_new",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "accepts_new"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "engine_version",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "engine_version"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "client_endpoints",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "ready_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "idle_us",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "UuidArray"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "976bc1c2662fd1dadf029c72d18858b0a7c9905dd754f9067c028482e4c56c80"
+}

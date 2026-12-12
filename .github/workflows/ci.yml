@@ -1,0 +1,939 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# The PR gate. Runs on vps2, the self-hosted runner, for pushes, the merge queue and pull requests from branches of this repository; a pull
+# request from a fork runs every job on a GitHub-hosted runner (go-public, vps2 only for trusted branches; `workflow-lint` refuses an
+# unguarded vps2 job here). The fork's own workflow file is what runs, so the boundary against a hostile fork is GitHub's "require approval
+# for all external contributors" (owner setting at go-public). `gates-ready` is the one check the ruleset names: it fails when any job failed,
+# or was skipped other than by the path filter of `changes`. Branch protection on `main` requires `gates-ready` alone, never the single jobs:
+# GitHub counts a skipped job as a passed required check (a failed `changes` leaves `security-review` skipped), and `gates-ready` reads the
+# results and refuses that. Checks that need code not written yet (migrations, rls, isolation, audit-coverage, authz-generated,
+# metrics-and-logs, budgets, rules, sqlx-offline, generated, engine-pins, docs site) join this file with the PR that brings that code; the
+# list of who adds which is in the pull request that added them. The slowest three tenant-isolation test binaries do not run on a pull request (the `tests` step).
+# Essential PR checks: every pull request runs changes, rust, secrets, private-terms, pr-policy, semgrep, osv, machete, openapi, generated and
+# gates-ready; workflow-lint, text-lint and ui (ui.yml, called below) only when their paths changed; security-review only on a release pull
+# request (base `release/*` or the label `release`). rust-docs and the ui e2e run on a ready (not draft) pull request, in the merge queue, on
+# push to main and nightly, and gates-ready requires them there (so a ready PR is the last gate).
+name: ci
+on:
+  pull_request:
+    # labeled/unlabeled: the `size-approved` label takes effect without a new push. `edited`: a title or body
+    # change reruns the attribution check (pr-policy). ready_for_review/converted_to_draft: the owner's
+    # draft-first rule, below at `changes`.
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, ready_for_review, converted_to_draft]
+  # The merge queue: `gates-ready` is the ruleset's one required check, so the queue waits for this workflow on the
+  # group's head.
+  merge_group:
+    types: [checks_requested]
+  push:
+    branches: [main]
+  # nightly.yml runs this whole gate, every test included.
+  workflow_call:
+    secrets:
+      # The private-terms search over the whole history (nightly.yml passes it).
+      PRIVATE_TERMS:
+        required: false
+      # The term list of the public-tree check (`public-scrub`; nightly.yml passes it, so a nightly run on a public
+      # repository searches the tree with the list, as the push to main does).
+      SCRUB_TERMS:
+        required: false
+permissions: {}
+concurrency:
+  # In a call from nightly.yml, `github.workflow` and `github.event_name` are the caller's. A scheduled or
+  # dispatched run gets a group of its own, so nothing cancels it and it cancels nothing.
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  changes:
+    # A draft pull request runs the fast checks only: `changes` passes with `heavy=false`, so fmt and clippy
+    # (`rust`'s first steps), machete, text-lint, workflow-lint, secrets, private-terms, public-scrub and pr-policy
+    # run, and the heavy work (the database and compute tests, sqlx, rust-docs, openapi, generated, semgrep, osv,
+    # security-review) is skipped. `gates-ready` stays red on a draft, so a draft never looks merge-ready;
+    # `ready_for_review`, and every push to a ready pull request, run the whole gate (owner rule "Draft first").
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    # 30, not 10: on a miss of the cached xtask (xtask.sh) the build waits for a slot in the runner's build queue
+    # (a run was cancelled at 10 minutes while queued).
+    timeout-minutes: 30
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      ui: ${{ steps.filter.outputs.ui }}
+      # The path-scoped lints: `workflow-lint` on `.github/` or `xtask/`, `text-lint` on a text path
+      # (xtask/src/policy.rs `is_text`). Both `true` outside a pull request.
+      workflows: ${{ steps.filter.outputs.workflows }}
+      text: ${{ steps.filter.outputs.text }}
+      # rust-docs and the ui e2e run: on a ready pull request (opened, synchronize, ready_for_review and the other
+      # types, while not a draft) and outside a pull request (the merge queue, push to main, nightly). A draft keeps
+      # the fast set. The same value as `heavy`, kept apart so the e2e switch stays one place.
+      full: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
+      # The crates a pull request tests (`cargo xtask changes`, xtask/src/test_scope.rs): the changed crates and
+      # every crate that depends on them, space-separated; empty is the whole workspace.
+      packages: ${{ steps.filter.outputs.packages }}
+      # The PR/queue split is on: `true` only on a pull request while the repository variable PR_QUEUE_SPLIT is
+      # `on`. The owner sets it with the ruleset's `merge_queue` rule (row F6): a pull request may leave `openapi`,
+      # `generated`, `semgrep` and the out-of-scope crates' tests to the queue only once main has a queue. Unset
+      # (also the safe side) is the full gate on every pull request, as before the split.
+      split: ${{ github.event_name == 'pull_request' && vars.PR_QUEUE_SPLIT == 'on' }}
+      # The heavy set runs: `false` only on a draft pull request (above).
+      heavy: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: path filter
+        id: filter
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT: ${{ github.event_name }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        # A push to main and a merge-queue run take every job, as in the engine: a group's `base_sha` is the entry
+        # before it in the queue, not main, so a path filter there would skip `rust` for a group whose last PR is
+        # docs-only while the PRs under it changed Rust (review of cd8de3b). `pipefail`: a refused or failed `cargo
+        # xtask changes` (a build cap, a disk guard) fails the step instead of passing with no outputs through `tee`.
+        # The one exception is `ui`: in the queue it is judged against the merge base with the queue's target branch,
+        # which holds every pull request of the group and of the groups ahead of it (a superset, so batching cannot
+        # hide a UI change); on a push to main against the commit before the push (ui.yml's own path filter did that
+        # before ci.yml called it). Nightly (`workflow_call` from a schedule) runs it always.
+        run: |
+          set -o pipefail
+          if [ "$EVENT" = pull_request ]; then
+            base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
+            .github/scripts/xtask.sh changes --base "$base" | tee -a "$GITHUB_OUTPUT"
+          else
+            ui=true
+            from=
+            if [ "$EVENT" = merge_group ]; then
+              from=$(git merge-base "origin/${QUEUE_BASE#refs/heads/}" HEAD)
+            elif [ "$EVENT" = push ] && git cat-file -e "${BEFORE:-0}^{commit}" 2>/dev/null; then
+              from=$BEFORE
+            fi
+            if [ -n "$from" ]; then
+              ui=$(.github/scripts/xtask.sh changes --base "$from" | sed -n 's/^ui=//p')
+            fi
+            printf 'rust=true\nui=%s\nworkflows=true\ntext=true\npackages=\n' "$ui" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    # 45, not 30: on a loaded runner a cold build plus the tests can pass 30, and a cancel at the cap costs the full
+    # time plus a requeue (12-10).
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -D warnings
+      # The sqlx macros read `.sqlx/` only, never a live database (security CI 0.1); the `sqlx prepare --check`
+      # step below fails a stale `.sqlx/`.
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: fmt
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Postgres for the database tests (TN0-1, PF0-8)
+        if: needs.changes.outputs.heavy == 'true'
+        # A missing Postgres fails the tests, never skips them (testkit). vps2's runner user has rootless Docker;
+        # the container is this run's own, on a loopback port, and is removed in the last step.
+        run: |
+          if ! docker info >/dev/null 2>&1 && [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock" ]; then
+            DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+            export DOCKER_HOST
+            echo "DOCKER_HOST=$DOCKER_HOST" >> "$GITHUB_ENV"
+          fi
+          if ! docker info >/dev/null 2>&1; then
+            echo "::error::no Docker for the runner user on vps2: the store tests need a real Postgres"
+            exit 1
+          fi
+          # A cancelled run skips the last step and leaves its container and image: remove this job's leftovers older
+          # than a day (only ours, by name prefix).
+          cutoff=$(date -u -d '1 day ago' +%s)
+          docker ps -a --filter name=krishiv-platform-ci-pg- --format '{{.Names}}' | while read -r old; do
+            made=$(date -u -d "$(docker inspect -f '{{.Created}}' "$old")" +%s)
+            if [ "$made" -lt "$cutoff" ]; then docker rm -f "$old" >/dev/null 2>&1 || true; fi
+          done
+          # An image's age is its `krishiv-ci-made` label, not `Created`: the one `RUN` on a pinned base is a cache
+          # hit after the first build, and a cache hit keeps the first build's `Created`. Without the label: kept.
+          docker images --filter 'reference=krishiv-platform-ci-pg-*' --format '{{.Repository}}' | while read -r old; do
+            made=$(docker image inspect -f '{{index .Config.Labels "krishiv-ci-made"}}' "$old" 2>/dev/null || true)
+            case "$made" in '' | *[!0-9]*) continue ;; esac
+            if [ "$made" -lt "$cutoff" ]; then docker image rm "$old" >/dev/null 2>&1 || true; fi
+          done
+          name="krishiv-platform-ci-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "PG_CONTAINER=$name" >> "$GITHUB_ENV"
+          # The base is pinned by digest (Postgres 16.16), as the engine image will be; a bump changes the digest here.
+          base="postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
+          # pgTAP for the row-security suite (`crates/krishiv-platform-store/tests/pgtap.rs`, which fails without
+          # it), from the image's own signed PGDG repository; the suite asserts version 1 or later. Installed while
+          # building a run-owned image, never into the running server: the install may pull a newer postgresql-16,
+          # and a server upgraded under it no longer loads its own libraries (plpgsql.so: undefined symbol).
+          # Not pinned: PGDG's index carries only the newest build, so a pin would break the gate on their next
+          # release. The install layer is cached on the runner, so the versions are those of the first build until
+          # the cache is pruned; they are printed so a change is visible in the log (pgTAP 1.3.4-2.pgdg13+1 on
+          # 2026-11-28). The label gives each run's image its own id and the sweep above its real age.
+          image="$name-image"
+          echo "PG_IMAGE=$image" >> "$GITHUB_ENV"
+          printf 'FROM %s\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-16-pgtap >/dev/null && rm -rf /var/lib/apt/lists/*\n' "$base" |
+            docker build -q --label "krishiv-ci-made=$(date -u +%s)" -t "$image" - >/dev/null
+          docker run --rm "$image" dpkg-query -W postgresql-16 postgresql-16-pgtap
+          # fsync off: the data lives for this run only, and each test's DROP DATABASE waits for a checkpoint of all
+          # the run's databases (over 50 s, 2 or 3 tests past 60 s, on the lanes' server at load 15; 2026-12-02).
+          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=ci -p 127.0.0.1::5432 "$image" -c fsync=off >/dev/null
+          for _ in $(seq 1 60); do
+            docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec "$name" pg_isready -U postgres -h 127.0.0.1
+          echo "PG_PORT=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')" >> "$GITHUB_ENV"
+          port=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')
+          echo "KRISHIV_PLATFORM_TEST_DATABASE_URL=postgres://postgres:ci@127.0.0.1:${port}/postgres" >> "$GITHUB_ENV"
+      - name: MinIO for the storage isolation tests (ST-T3)
+        if: needs.changes.outputs.heavy == 'true'
+        # A missing MinIO fails the tests, never skips them (krishiv-platform-ext-tests). The run's own container on
+        # a loopback port, data on tmpfs, removed in the last step; Docker was found by the Postgres step.
+        run: |
+          cutoff=$(date -u -d '1 day ago' +%s)
+          docker ps -a --filter name=krishiv-platform-ci-minio- --format '{{.Names}}' | while read -r old; do
+            made=$(date -u -d "$(docker inspect -f '{{.Created}}' "$old")" +%s)
+            if [ "$made" -lt "$cutoff" ]; then docker rm -f "$old" >/dev/null 2>&1 || true; fi
+          done
+          name="krishiv-platform-ci-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "MINIO_CONTAINER=$name" >> "$GITHUB_ENV"
+          # Pinned by digest (MinIO RELEASE.2026-11-09, Chainguard's build); a bump changes the digest here.
+          image="cgr.dev/chainguard/minio@sha256:fb893e36fc369d41e92f678b17ec27378fa5bf0576aeef7ac15460c13629ab5a"
+          docker run -d --rm --name "$name" --tmpfs /data -p 127.0.0.1::9000 \
+            -e MINIO_ROOT_USER=minio-root -e MINIO_ROOT_PASSWORD=minio-root-secret "$image" server /data >/dev/null
+          port=$(docker port "$name" 9000/tcp | head -n1 | sed 's/.*://')
+          for _ in $(seq 1 60); do
+            curl -fsS "http://127.0.0.1:${port}/minio/health/live" >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS "http://127.0.0.1:${port}/minio/health/live" >/dev/null
+          {
+            echo "KRISHIV_PLATFORM_TEST_S3_ENDPOINT=http://127.0.0.1:${port}"
+            echo "KRISHIV_PLATFORM_TEST_S3_ACCESS_KEY=minio-root"
+            echo "KRISHIV_PLATFORM_TEST_S3_SECRET_KEY=minio-root-secret"
+          } >> "$GITHUB_ENV"
+      - name: test template
+        if: needs.changes.outputs.heavy == 'true'
+        # The template every test database is copied from, made before the timed run (default profile: no
+        # 60-second limit). Made by the run's first test instead, it holds the harness's lock while it migrates and
+        # the tests waiting on the lock timed out on a loaded runner before their own work began.
+        run: >-
+          cargo nextest run --workspace --all-features --locked --no-tests=fail
+          -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
+      - name: docker backend's test image
+        # Only the `docker` test binary uses it, and a pull request does not run that one (the `tests` step).
+        if: github.event_name != 'pull_request' && needs.changes.outputs.heavy == 'true'
+        # Built before the timed run: the first build on a runner pulls the base image, and the engine tests build
+        # under one lock with their 60 seconds running. Afterwards their own build is all cache hits. A stuck build
+        # ends here with its output, not as six silent timeouts.
+        timeout-minutes: 10
+        run: docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+      - name: tests
+        if: needs.changes.outputs.heavy == 'true'
+        # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backend's tests run in the next
+        # step, with a delegated cgroup for its cgroup form. A pull request leaves out the slow database and compute binaries
+        # below, to stay near 5 minutes. That includes the slowest three tenant-isolation and row-security binaries
+        # (store::tenancy, store::catalog_check, store::records_denials): they and the compute suites do not run on a pull
+        # request; they run in the merge queue, after the merge (push to main) and nightly. The platform lead reads both results
+        # and has a red one fixed or the change reverted. A name here that matches no binary fails the run, so a renamed binary
+        # cannot leave the list silently.
+        env:
+          PR_FILTER: >-
+            not (binary_id(krishiv-platform-store::tenancy)
+            | binary_id(krishiv-platform-store::catalog_check)
+            | binary_id(krishiv-platform-store::records_denials)
+            | binary_id(krishiv-platform-computes::pass)
+            | binary_id(krishiv-platform-computes::statement_api)
+            | binary_id(krishiv-platform-compute-docker::docker))
+          # The PR/queue split, while `split` is on: a pull request also tests only the crates `changes` scoped
+          # (the changed crates and their dependents, or the whole workspace for a path outside every crate); the
+          # merge queue, a push to main and nightly test everything.
+          PACKAGES: ${{ needs.changes.outputs.packages }}
+          SPLIT: ${{ needs.changes.outputs.split }}
+        run: |
+          filter='all()'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            filter="$PR_FILTER"
+            if [ "$SPLIT" = true ] && [ -n "$PACKAGES" ]; then
+              read -ra pkgs <<<"$PACKAGES"
+              scope=$(printf 'package(%s) | ' "${pkgs[@]}")
+              filter="($filter) and (${scope% | })"
+            fi
+          fi
+          echo "test filter: $filter"
+          cargo nextest run --workspace --all-features --locked --profile ci --no-tests=pass \
+            -E "($filter) and not binary_id(krishiv-platform-computes::local)"
+      - name: cgroup-form tests
+        # The local backend's tests in a transient user service with Delegate=yes, so the cgroup form (the
+        # processes platformd signals) is tested; under CI a missing subtree fails them. A pull request whose
+        # test scope leaves out krishiv-platform-computes skips them (the split above).
+        if: >-
+          needs.changes.outputs.heavy == 'true' &&
+          (needs.changes.outputs.split != 'true' || needs.changes.outputs.packages == '' ||
+          contains(format(' {0} ', needs.changes.outputs.packages), ' krishiv-platform-computes '))
+        run: >-
+          .github/scripts/with-test-cgroup.sh
+          cargo nextest run --workspace --all-features --locked --profile ci --no-tests=fail
+          -E 'binary_id(krishiv-platform-computes::local)'
+      - name: sqlx offline data is current
+        if: needs.changes.outputs.heavy == 'true'
+        # A database of its own, migrated by plain sqlx as the migration owner (the roles exist: the tests made
+        # them, with the test password); `prepare --check` fails when `.sqlx/` misses or differs from a query.
+        run: |
+          # Pinned as cargo-deny is; `cargo sqlx --version` prints this line for 0.9.1.
+          want="sqlx-cli-sqlx 0.9.1"
+          [ "$(cargo sqlx --version 2>/dev/null)" = "$want" ] || cargo install sqlx-cli --version 0.9.1 \
+            --locked --no-default-features --features postgres,rustls --force
+          docker exec "$PG_CONTAINER" psql -U postgres -qc \
+            "CREATE DATABASE krishiv_sqlx_check OWNER krishiv_platform_owner"
+          url="postgres://krishiv_platform_owner:krishiv-platform-test@127.0.0.1:${PG_PORT}/krishiv_sqlx_check"
+          DATABASE_URL="$url" sqlx migrate run --source crates/krishiv-platform-store/migrations
+          DATABASE_URL="$url" cargo sqlx prepare --workspace --check -- --all-targets --all-features --locked
+      - name: remove the Postgres container and its image
+        if: always()
+        run: |
+          if [ -n "${PG_CONTAINER:-}" ]; then docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true; fi
+          if [ -n "${PG_IMAGE:-}" ]; then docker image rm "$PG_IMAGE" >/dev/null 2>&1 || true; fi
+      - name: remove the MinIO container
+        if: always()
+        run: if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
+
+  rust-docs:
+    # The Rust checks that need no database and no test build, beside `rust` rather than after it: in one job they
+    # took the nightly past its 30 minutes on a loaded runner (2026-12-09, run 48226144907: every test passed, `docs`
+    # alone ran 8 minutes and was cancelled). A ready pull request, the merge queue, push to main and nightly (8-25
+    # min; `full` above): gates-ready requires it there. Not on a draft.
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -D warnings
+      SQLX_OFFLINE: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: docs
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
+      - name: layering, file size, licence headers, boundary guard
+        run: .github/scripts/xtask.sh precheck
+      - name: cargo-deny
+        run: |
+          # Pinned: a new cargo-deny release changes the gate only through a commit; an older binary is replaced.
+          want="cargo-deny 0.22.2"
+          [ "$(cargo deny --version 2>/dev/null)" = "$want" ] || cargo install cargo-deny --version 0.22.2 --locked --force
+          cargo deny check
+
+  openapi:
+    # The v1 breaking-change check against every released document. Until the first release there is none and
+    # the check says so. The staleness half is a workspace test (`rust`). Every pull request with `rust=true`
+    # (essential PR checks), and the queue.
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: released documents
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        # Fails closed: a listing or download error fails the job; only a release with no openapi.json asset is
+        # passed over.
+        run: |
+          set -o pipefail
+          mkdir -p target/released-openapi
+          tags=$(gh release list -R "$REPO" --limit 1000 --json tagName --jq '.[].tagName')
+          for tag in $tags; do
+            assets=$(gh release view "$tag" -R "$REPO" --json assets --jq '.assets[].name')
+            if ! grep -qx openapi.json <<<"$assets"; then echo "release $tag has no openapi.json asset"; continue; fi
+            gh release download "$tag" -R "$REPO" --pattern openapi.json --output "target/released-openapi/${tag#v}.json"
+          done
+      - name: openapi-compat
+        # The command arrives with the API types (p0/core-f-api-types); until then there is nothing to compare.
+        run: |
+          if grep -q '"openapi-compat"' xtask/src/main.rs; then
+            .github/scripts/xtask.sh openapi-compat --released target/released-openapi
+          else
+            echo "openapi-compat: not in xtask yet (comes with the API types)"
+          fi
+
+  generated:
+    # Every file listed in generated.toml equals what its command writes. Not filtered by paths: a generated
+    # file can follow from any input (compat.json reads workflows and release/). Every pull request (essential
+    # PR checks), and the queue.
+    needs: changes
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: generated
+        # The command arrives with PF-D (generated.toml and compat.json); until then nothing is listed.
+        run: |
+          if grep -q '"generated"' xtask/src/main.rs; then
+            .github/scripts/xtask.sh generated
+          elif [ -e generated.toml ]; then
+            echo "::error::generated.toml exists but xtask has no \`generated\` command"; exit 1
+          else
+            echo "generated: no generated.toml yet (comes with PF-D)"
+          fi
+
+  machete:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: unused dependencies
+        run: "$(.github/scripts/ci-tool.sh cargo-machete)"
+
+  text-lint:
+    needs: changes
+    # Path-scoped on a pull request: `text` from `changes`; always outside one.
+    if: needs.changes.outputs.text == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: typos
+        run: "$(.github/scripts/ci-tool.sh typos)"
+      - name: taplo
+        run: "$(.github/scripts/ci-tool.sh taplo) fmt --check"
+      - name: shellcheck
+        # Every tracked shell file: the install script and the host CLI run as root on a customer's machine, and
+        # ci-tool.sh and release-bundle.sh install the CI tools and build the release bundle (review of 683d831).
+        run: |
+          sc=$(.github/scripts/ci-tool.sh shellcheck)
+          git ls-files -z '*.sh' .githooks deploy/install/krishiv | xargs -0 "$sc"
+      - name: onboarding page
+        # The agent onboarding page's commands are the allowed list (e2e part E3): the checker's tests, then the
+        # check of the page the site serves. Standard-library Python, nothing installed.
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -m unittest discover -s deploy/onboarding
+          python3 deploy/onboarding/check_page.py check deploy/onboarding/new.md
+      - name: release scan passkey
+        # scan-passkey.py answers the release scan's passkey registration (security-scans.yml `live`): its tests.
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover -s deploy/compose
+      # Node (for npx) comes from the action, pinned to the console's version, not from the runner host: on
+      # a self-hosted runner `npx` was not on PATH and this step failed on every PR and on main (run 47522249665).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ui/.node-version
+      - name: markdownlint
+        # renovate: datasource=npm depName=markdownlint-cli2
+        run: npx --yes markdownlint-cli2@0.24.2
+
+  workflow-lint:
+    needs: changes
+    # Path-scoped on a pull request: `.github/` or `xtask/` changed; always outside one.
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: our rules (refused trigger, pins, vps2)
+        run: .github/scripts/xtask.sh workflow-lint
+      - name: zizmor
+        # Offline: no token, so no online audits on vps2; the weekly run in security.yml has them.
+        # renovate: datasource=pypi depName=zizmor
+        run: uvx zizmor@1.33.1 --offline --min-severity low --config .github/zizmor.yml .github/workflows .github/actions
+
+  semgrep:
+    needs: changes
+    # Every pull request (essential PR checks), and the queue.
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: semgrep (OSS rules, Rust + TS/JS)
+        # Fails on any finding; an accepted one gets `# nosemgrep: <rule-id>` with a reason on the line above. The
+        # rules are p/rust, p/typescript and p/javascript at the semgrep-rules commit pinned, file by file with its
+        # SHA-256, in .github/semgrep/rules.sha256 (fetched, not vendored; semgrep-rules.sh says how to move it).
+        # semgrep runs from the rules folder so the rule ids are the registry's; the scanned tree is the checkout.
+        run: |
+          rules=$(.github/scripts/semgrep-rules.sh)
+          cd "$rules"
+          # --python 3.13: the runner's default can be a free-threaded 3.14t, where semgrep's ruamel-yaml-clib
+          # does not build.
+          # renovate: datasource=pypi depName=semgrep
+          uvx --python 3.13 semgrep@1.187.0 scan --metrics=off --error --disable-version-check \
+            $(for d in */; do printf -- '--config %s ' "${d%/}"; done) \
+            --exclude target --exclude node_modules --exclude '*.gen.ts' "$GITHUB_WORKSPACE"
+
+  secrets:
+    needs: changes
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: gitleaks over the PR's commits
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
+          gitleaks=$(.github/scripts/ci-tool.sh gitleaks)
+          "$gitleaks" git --no-banner --redact --log-opts="$base..$HEAD_SHA"
+
+  private-terms:
+    needs: changes
+    # The search for private terms in what a pull request adds: lines, commit messages and commit identities. It holds
+    # the secret PRIVATE_TERMS. The script comes from the base commit, so a PR that edits it does not change the search
+    # its own commits get. This repository's own PRs get a warning while PRIVATE_TERMS is not set (the generic patterns
+    # still run). A fork's PR never gets the secret, so the job refuses it until a maintainer has searched its head
+    # (status `private-terms/owner-run`, set by github-actions on that sha only). The merge queue, a push to main and
+    # nightly search the whole history instead.
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      statuses: read
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner (audit egress)
+        # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: private terms over the history
+        if: github.event_name != 'pull_request'
+        env:
+          KRISHIV_PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+        run: |
+          set -u
+          code=0
+          .github/scripts/private-terms.sh HEAD || code=$?
+          if [ "$code" = 3 ]; then
+            echo "::warning::PRIVATE_TERMS is not set: only the generic patterns were searched"
+          elif [ "$code" != 0 ]; then
+            exit "$code"
+          fi
+      - name: private terms over the PR's commits
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          KRISHIV_PRIVATE_TERMS: ${{ secrets.PRIVATE_TERMS }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        # The base branch's copy of the script. Only a base cut before the script existed (the PR that adds it, and
+        # PRs stacked on such a base) runs the PR's own copy, and only for a PR from this repository: its author can
+        # push workflows here anyway, and a fork never gets the secret. The base is the checked-out merge commit's
+        # first parent, inline here so no PR file picks it.
+        run: |
+          set -u
+          [ "$(git rev-parse HEAD^2)" = "$HEAD_SHA" ] || { echo "::error::HEAD is not the merge of $HEAD_SHA"; exit 1; }
+          BASE_SHA=$(git rev-parse HEAD^1)
+          RANGE="$BASE_SHA..$HEAD_SHA"
+          script="$RUNNER_TEMP/private-terms.sh"
+          if ! git show "$BASE_SHA:.github/scripts/private-terms.sh" >"$script" 2>/dev/null; then
+            [ "$FORK" = false ] || { echo "::error::the base branch has no private-terms.sh; rebase on main"; exit 1; }
+            cp .github/scripts/private-terms.sh "$script"
+          fi
+          chmod +x "$script"
+          code=0
+          "$script" "$RANGE" || code=$?
+          if [ "$code" = 3 ] && [ "$FORK" = true ]; then
+            # The newest status of that context counts (the API lists newest first), and only github-actions' own.
+            # One page of the newest hundred: `--paginate --jq` filters each page, so a match on two pages gave two
+            # lines and a refusal (Fable 085569f, nit 4).
+            owner_run=$(gh api "repos/$REPO/commits/$HEAD_SHA/statuses?per_page=100" --jq \
+              '[.[] | select(.context == "private-terms/owner-run")][0] | select(.creator.login == "github-actions[bot]") | .state' \
+              2>/dev/null || true)
+            if [ "$owner_run" = success ]; then
+              echo "private-terms: a maintainer's run searched $HEAD_SHA with the list"
+            else
+              echo "::error::a fork's PR gets no PRIVATE_TERMS: a maintainer has to search its commits first"
+              exit 1
+            fi
+          elif [ "$code" = 3 ]; then
+            echo "::warning::PRIVATE_TERMS is not set: only the generic patterns were searched"
+          elif [ "$code" != 0 ]; then
+            exit "$code"
+          fi
+
+  public-scrub:
+    needs: changes
+    # The public-tree check: no file or file path names a private term or matches a generic pattern of the
+    # maintainers' private notes (`.github/scripts/public-scrub-check.sh`). It runs once the repository is public;
+    # while it is private the condition is false. Every event runs it then, a call from nightly.yml (schedule or
+    # dispatch) included; nightly.yml passes SCRUB_TERMS for that. The term list is the secret SCRUB_TERMS. A fork's
+    # PR gets no secret, so it is searched with the generic patterns only; the push to main after its merge runs the list. On a pull
+    # request the base commit's copy of the script runs, so a PR that edits it does not change the check its own
+    # tree gets (the PR's own copy only when the base has none).
+    if: github.event.repository.visibility == 'public'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner (audit egress)
+        if: runner.environment == 'github-hosted'
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: public tree check
+        env:
+          EVENT: ${{ github.event_name }}
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          KRISHIV_SCRUB_TERMS: ${{ secrets.SCRUB_TERMS }}
+        run: |
+          set -u
+          script="$RUNNER_TEMP/public-scrub-check.sh"
+          if [ "$EVENT" != pull_request ] || ! git show HEAD^1:.github/scripts/public-scrub-check.sh >"$script" 2>/dev/null; then
+            cp .github/scripts/public-scrub-check.sh "$script"
+          fi
+          chmod +x "$script"
+          code=0
+          "$script" "$PWD" || code=$?
+          if [ "$code" = 3 ] && [ "$FORK" = true ]; then
+            echo "::notice::a fork's PR is searched with the generic patterns only; the push to main runs the term list"
+          elif [ "$code" = 3 ]; then
+            echo "::error::SCRUB_TERMS is not set: only the generic patterns were searched"
+            exit 3
+          elif [ "$code" != 0 ]; then
+            exit "$code"
+          fi
+
+  osv:
+    needs: changes
+    # osv-scanner on a PR that changes a lock file; the merge queue, a push to main and nightly scan every lock file
+    # (PR/queue split), as does the weekly run in security.yml. A new advisory for a dependency already on main then
+    # fails every merge group: the platform lead clears it (a fix, or an ignore with its reason and date in
+    # osv-scanner.toml), as for any red run. Not on a draft (`heavy`).
+    if: needs.changes.outputs.heavy == 'true'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: every lock file
+        if: github.event_name != 'pull_request'
+        run: |
+          set -o pipefail
+          osv=$(.github/scripts/ci-tool.sh osv-scanner)
+          args=()
+          while IFS= read -r l; do args+=(--lockfile "$l"); done < <(git ls-files | grep -E '(^|/)(Cargo\.lock|pnpm-lock\.yaml|uv\.lock)$')
+          [ "${#args[@]}" -gt 0 ] || { echo "::error::no lock file found"; exit 1; }
+          "$osv" scan source "${args[@]}"
+      - name: changed lock files
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
+          locks=$(git diff --name-only "$base...HEAD" | grep -E '(^|/)(Cargo\.lock|pnpm-lock\.yaml|uv\.lock)$' || true)
+          if [ -z "$locks" ]; then echo "no lock file changed"; exit 0; fi
+          osv=$(.github/scripts/ci-tool.sh osv-scanner)
+          args=()
+          for l in $locks; do args+=(--lockfile "$l"); done
+          "$osv" scan source "${args[@]}"
+
+  pr-policy:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    # 30: the xtask steps below may wait for a build slot on a cache miss (xtask.sh).
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: the base this run merges onto
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base=$(.github/scripts/pr-base.sh "$HEAD_SHA")
+          echo "BASE_SHA=$base" >> "$GITHUB_ENV"
+      - name: no AI attribution
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: .github/scripts/check-ai-attribution.sh "$BASE_SHA" "$HEAD_SHA"
+      - name: AI attribution check cases
+        run: .github/scripts/check-ai-attribution-test.sh
+      - name: commit identities (one of the two pairs, name and email together)
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: .github/scripts/check-identity.sh "$BASE_SHA" "$HEAD_SHA"
+      - name: commit identity check cases
+        run: .github/scripts/check-identity-test.sh
+      - name: private terms check cases
+        run: .github/scripts/private-terms-test.sh
+      - name: PR base check cases
+        run: .github/scripts/pr-base-test.sh
+      - name: public tree check cases
+        run: .github/scripts/public-scrub-check-test.sh
+      - name: sample bundle check cases
+        run: deploy/samples/check-test.sh
+      - name: scorecard result cases
+        run: .github/scripts/scorecard-result-test.sh
+      - name: artifact digest cases
+        run: .github/scripts/artifact-digests-test.sh
+      - name: target cap cases
+        run: .github/scripts/target-cap-test.sh
+      - name: cached xtask cases
+        run: .github/scripts/xtask-test.sh
+      - name: size cap (10,000 counted lines)
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'size-approved') }}
+        run: .github/scripts/xtask.sh pr-size --base "$BASE_SHA"
+      - name: changelog fragment
+        run: .github/scripts/xtask.sh changelog --base "$BASE_SHA"
+
+  security-review:
+    needs: changes
+    # A release pull request (base `release/*`, or the label `release`) that changes a path of .github/security-paths needs a passed Fable
+    # diff review of its current head (CONTRIBUTING.md "Security-sensitive paths"). Ordinary pull requests skip this job (review plan: no
+    # per-PR security review on the platform; their chain is the pre-PR review), and before each release one deep security review covers
+    # the whole release diff (RELEASING.md "Before a tag"). The checkout is the base commit; the changed paths, the review records and each
+    # author's permission come from the API; the base's own xtask and paths file decide. Until the base has the check (the PR that adds it,
+    # or a PR to any branch without it) the PR's copy runs. After the review comment is posted, rerun the failed jobs of the run. What this
+    # job cannot guard (findings 4 and 5): (1) a `pull_request` run takes this workflow file from the PR, so a PR that edits ci.yml can
+    # change or drop this job for itself; the backstop is the code-owner review of /.github/ (CODEOWNERS) once the main ruleset requires it
+    # (needs-owner). (2) vps2 runs other jobs' PR code as the same user, which can rewrite ~/.cargo, ~/.rustup and the runner, so this
+    # verdict is only as trustworthy as vps2 for the authors' own PRs; a fork's PR runs it on a GitHub-hosted runner (the guard below,
+    # needs-owner line 11). Not on a draft (`heavy`): a draft is never merge-ready, and the review is of the head that becomes ready. Keep
+    # this condition in step with `RELEASE_PR` in `gates-ready`, which then requires this job to pass.
+    if: >-
+      github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true' &&
+      (startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'release'))
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+    steps:
+      # The merge commit, then its first parent: the base this run merges onto. The event's `base.sha` can be an
+      # older base commit (seen: 8412e0c while the merge was onto 75f8c45), which made the PR's copy decide.
+      # Full history: the review carry-over below walks from a reviewed commit to the head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the base this run merges onto
+        run: |
+          [ "$(git rev-parse HEAD^2)" = "$HEAD_SHA" ] || { echo "::error::HEAD is not the merge of $HEAD_SHA"; exit 1; }
+          git checkout -q --detach HEAD^1
+          echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: the PR's copy while the base has no check
+        id: source
+        run: |
+          if [ -f xtask/src/security_review.rs ] && [ -f .github/security-paths ]; then
+            echo "from=base" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::the base has no security-review check yet: the PR's copy decides"
+            echo "from=head" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.source.outputs.from == 'head'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: changed paths and review records
+        # One listing of the files: old and new names of a move both count; GitHub lists at most 3,000 files of a
+        # PR, so fewer than the PR's count fails rather than passes. Each record carries its time and its author's
+        # permission on the repository (empty when the call fails, which never counts).
+        run: |
+          set -o pipefail
+          gh api --paginate "repos/$REPO/pulls/$PR/files" \
+            --jq '.[] | [.filename, (.previous_filename // "")] | @tsv' >"$RUNNER_TEMP/files.tsv"
+          listed=$(wc -l <"$RUNNER_TEMP/files.tsv")
+          if [ "$listed" -lt "$CHANGED_FILES" ]; then
+            echo "::error::the API listed $listed of $CHANGED_FILES changed files; split the PR"; exit 1
+          fi
+          tr '\t' '\n' <"$RUNNER_TEMP/files.tsv" | grep -v '^$' | sort -u >"$RUNNER_TEMP/changed.txt"
+          {
+            gh api --paginate "repos/$REPO/issues/$PR/comments" \
+              --jq '.[] | {body, user: .user.login, at: (.created_at // "")}'
+            gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
+              --jq '.[] | {body, user: .user.login, at: (.submitted_at // "")}'
+          } >"$RUNNER_TEMP/records.jsonl"
+          : >"$RUNNER_TEMP/permissions.jsonl"
+          jq -r '.user' "$RUNNER_TEMP/records.jsonl" | sort -u | while IFS= read -r user; do
+            perm=$(gh api "repos/$REPO/collaborators/$user/permission" --jq .permission 2>"$RUNNER_TEMP/perm.err" || true)
+            if [ -z "$perm" ]; then
+              echo "::warning::permission lookup for $user failed, so their records do not count and the check fails closed (a fork's PR has a read-only token, which may not read permissions): $(head -c 300 "$RUNNER_TEMP/perm.err")"
+            fi
+            jq -nc --arg u "$user" --arg p "$perm" '{($u): $p}' >>"$RUNNER_TEMP/permissions.jsonl"
+          done
+          jq -c --slurpfile p "$RUNNER_TEMP/permissions.jsonl" \
+            '($p | add // {}) as $m | . + {permission: ($m[.user] // "")}' \
+            "$RUNNER_TEMP/records.jsonl" >"$RUNNER_TEMP/evidence.jsonl"
+      - name: Fable diff review of the head
+        # The runner user's toolchain, set here rather than by the checkout's setup action; its own target folder.
+        # `--repo`/`--base`: a pass of an earlier commit carries over to a head that is only clean merges of the
+        # base away from it (xtask/src/review_carry.rs). An xtask without the carry-over ignores the two flags, so
+        # the base's copy still decides.
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo run -q -p xtask --locked --target-dir "$RUNNER_TEMP/target" -- security-review \
+            --paths .github/security-paths --changed "$RUNNER_TEMP/changed.txt" \
+            --head "$HEAD_SHA" --evidence "$RUNNER_TEMP/evidence.jsonl" \
+            --repo . --base "$BASE_SHA"
+
+  ui:
+    # The console gate (ui.yml), called here so gates-ready reads it: on a pull request when its paths changed
+    # (`ui` from `changes`), with the Playwright run on a ready pull request, in the merge queue, on push to main
+    # and nightly (`full`; not on a draft); ui.yml's output `e2e` is that run's result.
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
+    uses: ./.github/workflows/ui.yml
+    with:
+      full: ${{ needs.changes.outputs.full == 'true' }}
+    permissions:
+      contents: read
+
+  gates-ready:
+    needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy, security-review, ui]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: every job passed or was filtered
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+          # The `security-review` job's release condition (keep the two in step).
+          RELEASE_PR: ${{ startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'release') }}
+        # A draft fails here after the fast checks are read: it is never merge-ready. A ready pull request needs the
+        # heavy set: `heavy=true` from `changes`, and the essential checks below passed. `changes` must pass and name
+        # both outputs: a job skipped because it failed, or because a filter that printed nothing left its output
+        # empty, is not a filtered job. The PR-only jobs (secrets, pr-policy, security-review) are skipped on a push
+        # to main and in the merge queue: they judged each PR's own head before it could enter the queue. The full
+        # forms of `rust`, `private-terms` and `osv` must pass there instead. rust-docs (with `rust=true`) and the ui
+        # e2e (when `ui` ran) must pass wherever `full` is true: a ready pull request, the queue, push to main and
+        # nightly.
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          [ "$(echo "$NEEDS" | jq -r '.changes.result')" = success ] || { echo "::error::changes did not pass"; exit 1; }
+          for out in rust ui heavy workflows text; do
+            case "$(echo "$NEEDS" | jq -r --arg o "$out" '.changes.outputs[$o] // empty')" in
+              true | false) ;;
+              *) echo "::error::changes passed without a $out= output"; exit 1 ;;
+            esac
+          done
+          bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
+          if [ -n "$bad" ]; then echo "::error::failed: $bad"; exit 1; fi
+          if [ "$VISIBILITY" = public ] && [ "$(echo "$NEEDS" | jq -r '.["public-scrub"].result')" != success ]; then
+            echo "::error::public-scrub did not run on a public repository"; exit 1
+          fi
+          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ]; then
+            echo "::error::draft: the fast checks ran; mark the pull request ready for review to run the whole gate"
+            exit 1
+          fi
+          if [ "$(echo "$NEEDS" | jq -r '.changes.outputs.heavy')" != true ]; then
+            echo "::error::changes ran without the heavy set on a pull request that is not a draft"; exit 1
+          fi
+          rust=$(echo "$NEEDS" | jq -r '.changes.outputs.rust')
+          if [ "$EVENT" = pull_request ]; then
+            jobs="secrets private-terms pr-policy osv generated semgrep"
+            [ "$rust" = true ] && jobs="$jobs rust openapi machete"
+            # security-review runs on release pull requests only, and there it must pass.
+            [ "$RELEASE_PR" = true ] && jobs="$jobs security-review"
+          else
+            # The jobs a pull request leaves to the queue must run there.
+            jobs="rust openapi generated semgrep private-terms osv machete"
+          fi
+          full=$(echo "$NEEDS" | jq -r '.changes.outputs.full')
+          if [ "$full" = true ]; then
+            [ "$rust" = true ] && jobs="$jobs rust-docs"
+          fi
+          # Path-scoped jobs run when their paths changed (always outside a pull request).
+          for pair in workflows:workflow-lint text:text-lint ui:ui; do
+            [ "$(echo "$NEEDS" | jq -r --arg o "${pair%%:*}" '.changes.outputs[$o]')" = true ] && jobs="$jobs ${pair#*:}"
+          done
+          for job in $jobs; do
+            [ "$(echo "$NEEDS" | jq -r --arg j "$job" '.[$j].result')" = success ] || { echo "::error::$job did not run"; exit 1; }
+          done
+          # The ui e2e is a job of the called ui.yml: its result is ui.yml's output `e2e`.
+          if [ "$full" = true ] && [ "$(echo "$NEEDS" | jq -r '.changes.outputs.ui')" = true ]; then
+            [ "$(echo "$NEEDS" | jq -r '.ui.outputs.e2e')" = success ] || { echo "::error::the ui e2e did not run"; exit 1; }
+          fi

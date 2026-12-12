@@ -1,0 +1,51 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv authors */
+/* Tokens (wireframe tokens.html): the once-shown secret, the form and the prefix beside a name. */
+/* The heading over a holder's tokens on a page of its own. */
+.t-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.t-head h2 {
+  font: var(--t-section);
+}
+.t-secret .stack {
+  flex: 1;
+  min-width: 0;
+}
+.t-secret-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.t-secret-row input {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+.t-form {
+  max-width: 36rem;
+}
+.t-form-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.t-prefix {
+  margin-inline-start: 0.5em;
+  color: var(--muted);
+  font-weight: normal;
+}
+/* Between the cards (under 768 px) and 1280 px the table must fit beside the menu: the prefix goes first. */
+@media (min-width: 768px) and (max-width: 1279px) {
+  .t-prefix {
+    display: none;
+  }
+  /* The scope with its workspaces, and the time with its client, wrap rather than widen the table. */
+  .k-grid td.t-wrap {
+    white-space: normal;
+    min-width: 9rem;
+  }
+}

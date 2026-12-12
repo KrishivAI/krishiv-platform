@@ -1,0 +1,50 @@
+[package]
+name = "krishiv-platform-computes"
+description = "The compute manager module: member state machine, compute state, start gate (computes spec, layer 3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+arrow-array = { workspace = true }
+arrow-ipc = { workspace = true }
+arrow-schema = { workspace = true }
+base64 = { workspace = true }
+axum = { workspace = true, features = ["json", "query"] }
+http-body = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-api = { workspace = true }
+krishiv-platform-compute-backend = { workspace = true }
+krishiv-platform-compute-conformance = { workspace = true }
+krishiv-platform-engine-client = { workspace = true }
+krishiv-platform-logring = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
+rustix = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing = { workspace = true }
+utoipa = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
+
+[dev-dependencies]
+http-body-util = { workspace = true }
+krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
+krishiv-platform-telemetry = { workspace = true }
+krishiv-platform-testkit = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time"] }
+toml = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }

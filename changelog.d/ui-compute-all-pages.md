@@ -1,0 +1,1 @@
+- Internal: a compute's Sessions and Workload tabs read every page of their lists.

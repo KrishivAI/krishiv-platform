@@ -1,0 +1,55 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO audit_records (org_id, workspace_id, at, id, source, principal_id, principal_name,\n                   principal_kind, actor_id, actor_name, actor_kind, token_id, on_behalf_of, client_ip, user_agent,\n                   client, action, object_kind, object_id, object_name, privilege, outcome, reason_class, chain,\n                   changes, details, support_id, trace_id, compute_id, session_id, query_id)\n               SELECT s.org_id, s.workspace_id, clock_timestamp(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,\n                   $11::text::inet, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21::text::jsonb,\n                   (SELECT jsonb_agg(jsonb_build_object('field', f, 'before', CASE WHEN hb THEN b END,\n                                                        'after', CASE WHEN ha THEN a END) ORDER BY n)\n                    FROM unnest($22::text[], $23::bool[], $24::text[], $25::bool[], $26::text[])\n                         WITH ORDINALITY AS ch(f, hb, b, ha, a, n)),\n                   CASE WHEN cardinality($27::text[]) > 0 THEN jsonb_object($27::text[], $28::text[]) END,\n                   $29, $30, $31, $32, $33\n               FROM (SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid AS org_id,\n                            nullif(current_setting('krishiv.workspace_id', true), '')::uuid AS workspace_id) s\n               WHERE s.workspace_id IS NOT NULL\n               RETURNING (extract(epoch FROM at) * 1000000)::bigint AS \"at!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "TextArray",
+        "BoolArray",
+        "TextArray",
+        "BoolArray",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "25639dcb4b499c672b564dbac1aa09f2e7c00bbb3bffc6b124c2fbd3ae731a3e"
+}

@@ -1,0 +1,177 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv authors */
+/* The computes pages' layout (wireframes computes.html, compute.html, compute-edit.html; their pages.css names). */
+.q-filters {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+.q-filters .k-input-icon {
+  flex: 1 1 280px;
+  max-width: 420px;
+}
+.c-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+.c-filter .k-select {
+  width: auto;
+}
+.c-refusal {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media (min-width: 768px) and (max-width: 1279px) {
+  .k-grid .c-opt {
+    display: none;
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px) {
+  .k-grid .c-opt2 {
+    display: none;
+  }
+}
+
+.c-panel {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+.c-snippet {
+  margin: 0;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.c-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: var(--space-4);
+  align-items: start;
+  max-width: 1040px;
+}
+@media (max-width: 1023px) {
+  .c-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.c-form fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.c-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.c-more > summary {
+  cursor: pointer;
+  list-style: none;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.c-more > summary::-webkit-details-marker {
+  display: none;
+}
+.c-num {
+  max-width: 160px;
+}
+
+dialog.k-confirm {
+  margin: 15vh auto auto;
+  padding: 0;
+  color: var(--text);
+}
+dialog.k-confirm::backdrop {
+  background: var(--scrim);
+}
+
+/* Long names and translations wrap inside a cell instead of widening the grid past the page. */
+.c-list th,
+.c-list td {
+  white-space: normal;
+}
+/* A radio's target is its label: 44 px tall, so a finger can press it (U6 touch targets). */
+.c-radios .k-check {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+/* The Connect panel's client switch wraps, and on a phone each choice is a full touch target. */
+.c-seg {
+  flex-wrap: wrap;
+}
+@media (max-width: 767px) {
+  .c-seg button {
+    height: auto;
+    min-height: 44px;
+  }
+}
+.c-more > summary {
+  min-height: 44px;
+}
+/* Four tabs fit a phone in English; longer words wrap to a second row instead of scrolling out of sight. */
+@media (max-width: 767px) {
+  .c-tabs {
+    flex-wrap: wrap;
+  }
+}
+
+/* Workload: a group sits under its parent, 20 px a level (at most 6 levels drawn); a count at its limit is bold. */
+.c-depth {
+  display: inline-block;
+}
+.c-depth-1 {
+  padding-inline-start: 20px;
+}
+.c-depth-2 {
+  padding-inline-start: 40px;
+}
+.c-depth-3 {
+  padding-inline-start: 60px;
+}
+.c-depth-4 {
+  padding-inline-start: 80px;
+}
+.c-depth-5 {
+  padding-inline-start: 100px;
+}
+.c-depth-6 {
+  padding-inline-start: 120px;
+}
+.c-full {
+  font-weight: 700;
+  color: var(--text);
+}
+/* A line of text inside a flush panel, at the panel's own padding. */
+.c-note {
+  margin: 0;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+/* Advisor: long table and column names break anywhere; the other candidates are a plain list. */
+.c-wrap {
+  overflow-wrap: anywhere;
+}
+.c-candidates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.c-candidates span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.c-list .sub {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}

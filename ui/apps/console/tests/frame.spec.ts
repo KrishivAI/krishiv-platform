@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+// The frame: the menu from the capability report, the organization and `/me` areas, the palette (Ctrl K and /), the
+// drawer under 768 px, the theme saved with If-Match, sign-out, a 401 going to /login?next=, and a missing chunk
+// reloading the page once.
+import { expect, test, type Page, type Request } from "@playwright/test";
+import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
+import { ME, type Overrides, stubApi, WS_MEMBERS } from "./stubs";
+
+test("the menu shows only what the capability report names", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  const nav = page.getByRole("navigation", { name: "Workspace" });
+  await expect(nav.getByRole("link")).toHaveText([
+    "Home",
+    "Catalog",
+    "SQL",
+    "Files",
+    "Jobs",
+    "Pipelines",
+    "Computes",
+    "Queries",
+    "Access",
+    "Settings",
+  ]);
+  await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "New" }).click();
+  await expect(page.getByRole("menuitem")).toHaveText(["Query", "Notebook", "Table from a file"]);
+});
+
+test("/ opens the workspace used last", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "beta"));
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/w\/beta$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
+  expect(stubs.sent.some((s) => s.path === "/api/v1/w/beta/me/capabilities")).toBe(true);
+});
+
+test("a workspace the person cannot see is not found", async ({ page }) => {
+  await stubApi(page);
+  await page.goto("/w/hidden");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
+});
+
+test.describe("outside a workspace", () => {
+  test("/org takes an organization administrator to People, under the organization's menu", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/org");
+    await expect(page).toHaveURL(/\/org\/people$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("People");
+    const nav = page.getByRole("navigation", { name: "Organization" });
+    await expect(nav.getByRole("link")).toHaveText(["People", "Teams", "Service principals", "Sign-in"]);
+    await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("button", { name: "Organization. Change workspace or organization" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New" })).toHaveCount(0);
+    expect(stubs.sent.some((s) => s.path.endsWith("/me/capabilities"))).toBe(false);
+  });
+
+  test("/org takes anyone else to their own profile, with only their own pages in the menu", async ({
+    page,
+  }) => {
+    await stubApi(page, { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } });
+    await page.goto("/org");
+    await expect(page).toHaveURL(/\/me$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
+    const nav = page.getByRole("navigation", { name: "Your account" });
+    await expect(nav.getByRole("link")).toHaveText(["My profile", "My tokens"]);
+    await expect(nav.getByRole("link", { name: "My profile" })).toHaveAttribute("aria-current", "page");
+  });
+
+  test("a person who is not an organization administrator sees no organization menu on an organization page", async ({
+    page,
+  }) => {
+    await stubApi(page, { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } });
+    await page.goto("/org/people");
+    await expect(page.getByRole("navigation", { name: "Organization" }).getByRole("link")).toHaveText([
+      "My profile",
+      "My tokens",
+    ]);
+  });
+
+  test("the palette has commands only: nothing is searched", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/me");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
+    await page.getByRole("button", { name: "Go to a page or run a command" }).click();
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await palette.getByRole("combobox").fill("tokens");
+    await expect(palette.getByRole("option")).toHaveText(["Go to My tokens"]);
+    expect(stubs.sent.some((s) => s.path.endsWith("/search"))).toBe(false);
+  });
+});
+
+test.describe("palette", () => {
+  for (const key of ["Control+k", "/"]) {
+    test(`${key} opens it with the recent objects and the commands`, async ({ page }) => {
+      const stubs = await stubApi(page);
+      await page.goto("/w/acme");
+      await stubs.settled();
+      await page.keyboard.press(key);
+      const palette = page.getByRole("dialog", { name: "Search and commands" });
+      await expect(palette).toBeVisible();
+      await expect(palette.getByRole("combobox")).toBeFocused();
+      await expect(palette.getByRole("option").first()).toHaveAccessibleName("orders main.sales");
+      await expect(palette.getByRole("option", { name: "Go to SQL" })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(palette).toBeHidden();
+    });
+  }
+
+  test("opened again before Escape's close event arrives, it stays open", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await expect(palette).toBeVisible();
+    // What Escape does (`cancel`, then close; the `close` event comes in a later task), and Ctrl K in the same task.
+    await page.evaluate(async () => {
+      const dialog = document.querySelector("dialog.k-palette") as HTMLDialogElement;
+      dialog.dispatchEvent(new Event("cancel"));
+      dialog.close();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
+      // Let the queued `close` event run before looking.
+      await new Promise((done) => setTimeout(done, 50));
+    });
+    await expect(palette).toBeVisible();
+  });
+
+  test("typed, it searches the workspace and filters the commands", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await palette.getByRole("combobox").fill("orders");
+    await expect(palette.getByRole("option")).toHaveCount(1);
+    await expect(palette.getByRole("option")).toHaveAccessibleName("orders report Files");
+    await palette.getByRole("combobox").fill("theme");
+    await expect(palette.getByRole("option")).toHaveText(["Theme: System", "Theme: Light", "Theme: Dark"]);
+    await palette.getByRole("combobox").fill("zzz");
+    await expect(palette.getByText("Nothing you can see matches “zzz”.")).toBeVisible();
+  });
+
+  test("/ typed into a field does not open it", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await palette.getByRole("combobox").fill("a/b");
+    await expect(palette.getByRole("combobox")).toHaveValue("a/b");
+  });
+
+  test("Enter opens the chosen command", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog", { name: "Search and commands" });
+    await palette.getByRole("combobox").fill("go to sql");
+    await expect(palette.getByRole("option")).toHaveText(["Go to SQL"]);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/w\/acme\/sql$/);
+  });
+});
+
+test.describe("drawer at 390", () => {
+  test.use({ viewport: { width: 390, height: 900 } });
+
+  test("the menu button opens the drawer; a link or Escape closes it", async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    const nav = page.getByRole("navigation", { name: "Workspace" });
+    await expect(nav).not.toBeInViewport();
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await expect(page.getByRole("button", { name: "Close menu" })).toHaveAttribute("aria-expanded", "true");
+    await expect(nav).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(nav).not.toBeInViewport();
+    await page.getByRole("button", { name: "Open menu" }).click();
+    await nav.getByRole("link", { name: "Home" }).click();
+    await expect(page.getByRole("button", { name: "Open menu" })).toHaveAttribute("aria-expanded", "false");
+  });
+});
+
+test("the theme is saved with If-Match and applied", async ({ page }) => {
+  const stubs = await stubApi(page);
+  let patched: { ifMatch: string | undefined; body: unknown } | undefined;
+  await page.route("**/api/v1/me", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    patched = { ifMatch: route.request().headers()["if-match"], body: route.request().postDataJSON() };
+    await route.fulfill({ json: { ...ME, theme: "dark", version: 2 } });
+  });
+  await page.goto("/w/acme");
+  await stubs.settled();
+  await page.getByRole("button", { name: "Theme" }).click();
+  await page.getByRole("menuitemradio", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(patched).toEqual({ ifMatch: '"1"', body: { theme: "dark" } });
+});
+
+test("a refused theme save keeps the server's theme", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.route("**/api/v1/me", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await route.fulfill({
+      status: 412,
+      json: { error: { code: "KRISHIV_CONFLICT", class: "conflict", message: "changed", support_id: "s-412" } },
+    });
+  });
+  await page.goto("/w/acme");
+  await stubs.settled();
+  await page.getByRole("button", { name: "Theme" }).click();
+  await page.getByRole("menuitemradio", { name: "Dark" }).click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+});
+
+for (const [item, path] of [
+  ["Sign out", "/api/v1/auth/sign-out"],
+  ["Sign out everywhere", "/api/v1/me/sessions:revoke-all"],
+] as const) {
+  test(`${item} posts ${path} and goes to the sign-in page`, async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.goto("/w/acme");
+    await stubs.settled();
+    await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
+    expect(stubs.sent.filter((s) => s.method === "POST").map((s) => s.path)).toEqual([path]);
+  });
+}
+
+test("a sign-out the server did not finish stays, says so and quotes the support id", async ({ page }) => {
+  const stubs = await stubApi(page, {
+    "POST /api/v1/auth/sign-out": {
+      status: 500,
+      json: { error: { code: "internal", message: "failed", support_id: "s-500" } },
+    },
+  });
+  await page.goto("/w/acme");
+  await stubs.settled();
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Sign-out did not finish: you are still signed in. Try again.");
+  await expect(alert).toContainText("s-500");
+  await expect(page).toHaveURL(/\/w\/acme$/);
+});
+
+test("a sign-out answered 401 (no session left) goes to the sign-in page", async ({ page }) => {
+  const stubs = await stubApi(page, {
+    "POST /api/v1/auth/sign-out": { status: 401, json: { error: { code: "KRISHIV_UNAUTHENTICATED", message: "x" } } },
+  });
+  await page.goto("/w/acme");
+  await stubs.settled();
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+});
+
+test("a 401 goes to /login with the page as next", async ({ page }) => {
+  await stubApi(page, {
+    "GET /api/v1/w/acme/me/capabilities": {
+      status: 401,
+      json: { error: { code: "KRISHIV_UNAUTHENTICATED", message: "signed out", support_id: "s-401" } },
+    },
+  });
+  await page.goto("/w/acme?tab=x");
+  await expect(page).toHaveURL(/\/login\?next=%2Fw%2Facme%3Ftab%3Dx$/);
+});
+
+test("a restricted session's 403 opens the enrolment, then the page it came for", async ({ page }) => {
+  const restricted: Overrides = {
+    "GET /api/v1/org/workspaces": {
+      status: 403,
+      json: {
+        error: {
+          code: "permission_denied",
+          class: "KRISHIV_SECOND_FACTOR_REQUIRED",
+          message: "enrol first",
+          support_id: "s-403",
+        },
+      },
+    },
+  };
+  await standInPasskey(page);
+  await stubApi(page, restricted);
+  await answerWith(page, "POST", "/api/v1/me/credentials/passkey:begin", {
+    json: CHALLENGE({
+      challenge: "Y2hhbGxlbmdl",
+      rp: { name: "Krishiv" },
+      user: { id: "dQ", name: "m", displayName: "m" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    }),
+  });
+  await answerWith(page, "POST", "/api/v1/me/credentials/passkey:finish", { status: 201, json: ENROLLED("passkey") });
+  await page.goto("/w/acme?tab=x");
+  await expect(page).toHaveURL(/\/enrol\?next=%2Fw%2Facme%3Ftab%3Dx$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up two-step sign-in");
+  // Enrolled, the session is full: the workspaces answer again.
+  delete restricted["GET /api/v1/org/workspaces"];
+  await page.getByRole("button", { name: "Add passkey" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\?tab=x$/);
+});
+
+/**
+ * Opens /w/acme, then a release replaces the files: every page chunk it has not loaded answers 404. With
+ * `fixed`, the new files are there once the page loads from the server again (a real release); without, they
+ * stay missing.
+ */
+async function replaceRelease(page: Page, fixed: boolean) {
+  const stubs = await stubApi(page);
+  const seen = new Set<string>();
+  const record = (r: Request) => seen.add(r.url());
+  page.on("request", record);
+  await page.goto("/w/acme");
+  await stubs.settled();
+  page.off("request", record);
+  const loaded = new Set(seen);
+  const documents: string[] = [];
+  page.on("request", (r) => {
+    if (r.resourceType() === "document") documents.push(new URL(r.url()).pathname);
+  });
+  await page.route("**/_app/immutable/nodes/**", (route) => {
+    if (loaded.has(route.request().url()) || (fixed && documents.length > 0)) return route.fallback();
+    return route.fulfill({ status: 404, body: "" });
+  });
+  // A client navigation to a page whose chunk was not loaded: a link the router follows in the page.
+  await page.evaluate(() => {
+    const a = document.createElement("a");
+    a.href = "/device?code=WDJB-MJHT";
+    a.textContent = "device";
+    document.body.append(a);
+    a.click();
+  });
+  return documents;
+}
+
+test("a missing chunk loads the page being opened from the server, once", async ({ page }) => {
+  const documents = await replaceRelease(page, true);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm krishiv login");
+  expect(documents).toEqual(["/device"]);
+});
+
+test("a chunk still missing after that one load shows the error page, with no development build named", async ({
+  page,
+}) => {
+  const documents = await replaceRelease(page, false);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Something went wrong");
+  await expect(
+    page.getByText("This page did not load. Reload it, or go back to the start page.", { exact: true }),
+  ).toBeVisible();
+  // The test build is `0.0.0-dev` (vite.config.ts): a development build is never named to a person.
+  await expect(page.locator("main")).not.toContainText("dev");
+  await expect(page.locator("main")).not.toContainText("Version");
+  expect(documents).toEqual(["/device"]);
+});
+
+// A server that does not serve the capability report or a page's read (it answers 404): the workspace list decides
+// whether the workspace exists, and a read it does not serve says "coming in a later release", never "Not found".
+const NOT_SERVED = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found" } } };
+
+test("a listed workspace whose capability read answers 404 shows the frame with the whole menu", async ({ page }) => {
+  await stubApi(page, { "GET /api/v1/w/acme/me/capabilities": NOT_SERVED });
+  await page.goto("/w/acme");
+  const nav = page.getByRole("navigation", { name: "Workspace" });
+  await expect(nav.getByRole("link", { name: "Computes" })).toBeVisible({ timeout: 15_000 });
+  await expect(nav.getByRole("link", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
+});
+
+test("a workspace the list does not name is still Not found when its capability read answers 404", async ({ page }) => {
+  await stubApi(page, { "GET /api/v1/w/ghost/me/capabilities": NOT_SERVED });
+  await page.goto("/w/ghost");
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible({ timeout: 15_000 });
+});
+
+test("a page read the server does not serve says it is coming in a later release", async ({ page }) => {
+  await stubApi(page, {
+    "GET /api/v1/w/acme/me/capabilities": NOT_SERVED,
+    "GET /api/v1/w/acme/members": NOT_SERVED,
+  });
+  await page.goto("/w/acme/access");
+  await expect(page.getByText("Coming in a later release").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
+});
+
+test("an action that answers 404 keeps its own words, not the later-release text", async ({ page }) => {
+  await stubApi(page, {
+    [`PUT /api/v1/w/acme/role-bindings/${WS_MEMBERS.items.find((x) => x.name === "data-eng")?.id}`]: NOT_SERVED,
+  });
+  await page.goto("/w/acme/access");
+  await page.getByRole("combobox", { name: "Role of data-eng" }).selectOption("viewer", { timeout: 15_000 });
+  await expect(page.getByText(/The role of data-eng was not changed/)).toBeVisible();
+  await expect(page.getByText("Coming in a later release")).toHaveCount(0);
+});
+
+test("Access, Settings and Queries render and ask the server for themselves when the capability read answers 404", async ({
+  page,
+}) => {
+  await stubApi(page, { "GET /api/v1/w/acme/me/capabilities": NOT_SERVED });
+  for (const path of ["access", "settings", "queries"]) {
+    await page.goto(`/w/acme/${path}`);
+    await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
+    await expect(page.getByText("Coming in a later release")).toHaveCount(0);
+  }
+});

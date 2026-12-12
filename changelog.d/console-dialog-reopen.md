@@ -1,0 +1,1 @@
+- Fixed: the console's confirm dialog and command palette open again when picked right after Escape closed them.

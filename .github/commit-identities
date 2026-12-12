@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# The identities a commit may carry: every author, committer, `Signed-off-by` and
+# `Co-authored-by` is exactly one of the pairs below, name and email together. A name of one pair with the email of
+# the other is refused. Read by .github/scripts/check-identity.sh (commit-msg and pre-push hooks, CI's `pr-policy`).
+# pair NAME <EMAIL> an allowed identity, anywhere committer NAME <EMAIL> allowed as committer only (GitHub's web-flow
+# commits: squash merges, "Update branch") exempt SHA REASON a commit already pushed with a wrong pair; history is
+# not rewritten (no force) `Co-authored-by` is held to the pairs too (commit identity check), which reverses Fable
+# 085569f nit 2: a squash merge copies its commits' co-authors, and one with a mistyped email credited a stranger.
+# check-ai-attribution.sh still names assistants and bots on its own.
+pair gopal tathe <44522021+techgopal@users.noreply.github.com>
+pair techysneha14 <343708768+shehatathe@users.noreply.github.com>
+committer GitHub <noreply@github.com>

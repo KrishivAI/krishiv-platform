@@ -1,0 +1,8 @@
+# The hand-kept inputs of `compat.json`. `cargo xtask compat` reads this file with the workspace version, the
+# workflow images and `engine-version.toml`; `compat.json` itself is never edited by hand. Unknown keys fail.
+# Both keys are optional strings.
+#
+# previous_minor: the only release this one upgrades from (OD5: no skipping). Absent for the 0.1 line, the first.
+#   From 0.2.0 on it is required and its tag `v<previous_minor>` must exist (`cargo xtask release-check`).
+#   kubernetes_min: the oldest Kubernetes minor the Kubernetes project still supports on the release day, "X.Y".
+#   Set by the release that first ships the chart; absent until then.

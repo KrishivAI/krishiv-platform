@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT nullif(current_setting('krishiv.workspace_id', true), '')::uuid AS ws",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "ws",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "4ee976d5a42a12697977efc014b0eee8ebd348d3f99e36204fafa48e2234644d"
+}

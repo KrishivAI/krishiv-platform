@@ -1,0 +1,1 @@
+- Internal: CI makes the test template before the timed test run, so database tests no longer time out waiting for it on a loaded runner.

@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) VALUES ($1, $2, $3) ON CONFLICT (org_id, workspace_id) DO UPDATE SET default_mcp_compute_id = EXCLUDED.default_mcp_compute_id, version = workspace_agent_settings.version + 1, set_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e0a66c495dcf36cb43cb2741f65dfea847ced1ab7878c0eb2b0bdd6ac02a9cb0"
+}

@@ -1,0 +1,1032 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The Iceberg REST routes under `/iceberg/v1/` (CT-T3a part 2): exactly the operations of [`crate::iceberg::ENDPOINTS`], over the store's
+//! rows ([`store`]) and the caller's access ([`crate::iceberg::gate`]). The root is the protocol's own, so these routes are not entries of
+//! the API's route table and answer the specification's error body ([`IcebergError::body`]) with our class and the support id.
+//!
+//! **What a call does:** the authentication layer `platformd` puts in front has inserted the [`Caller`] (none is
+//! `401`); the prefix names the workspace and the catalog ([`Prefix`]); [`Gate::view`] answers the caller's view
+//! of the workspace, and a workspace, catalog, namespace or table the caller does not see is the same `404` as one
+//! that does not exist. A visible object without the verb the operation needs is `403`. Every call runs in one
+//! transaction of the workspace (the store's wall scopes it to the caller's organization), committed only by a
+//! write that succeeded.
+//!
+//! **Verbs:** a list or a load needs only visibility; a namespace create `CREATE SCHEMA` on the catalog; a
+//! properties update and the drops `MANAGE` on the object; a rename `MANAGE` on the table and `CREATE TABLE` on
+//! the target namespace; a commit `WRITE` on the table.
+//!
+//! **Not here yet, and each is owed before `platformd` mounts this router** (it mounts it once its [`Gate`]
+//! exists over the decision function, ID1-6):
+//! - the audit record of each write and of each denial (each `403`), with the decision's chain (the writer is
+//!   AU-T4b's, so [`View::may`] answers the decision then, not a `bool`);
+//! - the audited read of another person's personal schema: `loadNamespace`, `HEAD` and the table list of a schema
+//!   whose `personal_of` is not the caller (AU-T4b's writer);
+//! - the events `schema.created`, `object.altered`, `object.dropped`, `object.renamed` of the four writes (the
+//!   outbox's event writer);
+//! - the request metrics, which read [`IcebergState::truncated_lists`] (OBS-A).
+//!
+//! Later rows: a table's register; keys (CT-T3b). A commit is [`crate::iceberg::commit::route`], a load
+//! [`crate::iceberg::load`], a create [`crate::iceberg::create_table`].
+
+use std::collections::BTreeMap;
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::http::Extensions;
+use axum::http::request::Parts;
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use krishiv_platform_api::{
+    Caller, CallerToken, ErrorLine, ErrorLog, REQUEST_ID, TokenCap, database_cause, new_support_id,
+    store_cause,
+};
+use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{ApiError, SupportId};
+use serde::Serialize;
+
+use crate::iceberg::address::{
+    PageToken, Prefix, Warehouse, namespace_from_levels, namespace_from_path, page_size,
+};
+use crate::iceberg::cap::Cap;
+use crate::iceberg::commit::route::{
+    CHECK_WITHIN, CommitLimits, Commits, WRITE_WITHIN, update_table,
+};
+use crate::iceberg::commit::swap::COMMIT_WITHIN;
+use crate::iceberg::create_table::create_table;
+use crate::iceberg::error::IcebergError;
+use crate::iceberg::gate::{Gate, Kind, Object, Verb, View};
+use crate::iceberg::load::load_table;
+use crate::iceberg::register::register_table;
+use crate::iceberg::store::{self, CatalogRow, SchemaRow, TableRow, Writer};
+use crate::iceberg::wire::{
+    CreateNamespaceRequest, ErrorModel, ErrorResponse, ListNamespacesResponse, ListTablesResponse,
+    NamespaceResponse, RenameTableRequest, TableIdentifier, UpdateNamespacePropertiesRequest,
+};
+
+/// The protocol's root on `platformd`'s host.
+pub const ROOT: &str = "/iceberg";
+
+/// The request deadline under [`ROOT`]: an `updateTable` must reach its own definite answers (steps 3 to 5 within
+/// [`CHECK_WITHIN`], the write within [`WRITE_WITHIN`], `COMMIT` sent within [`COMMIT_WITHIN`] of the write's start)
+/// before the API frame cuts the request off with a `503` (an unknown commit state to a client). So it is their sum
+/// and a 15 s margin, not the frame's 30 s. The write lies inside `COMMIT_WITHIN` (counted from its start), so the
+/// sum is generous by `WRITE_WITHIN`; keep it: the time before step 3 (the body read, `resolve`) and the `COMMIT`
+/// round trip, which no limit bounds, come out of what is left.
+pub const DEADLINE: Duration = Duration::from_secs(
+    CHECK_WITHIN.as_secs() + WRITE_WITHIN.as_secs() + COMMIT_WITHIN.as_secs() + 15,
+);
+
+/// The request body limit under [`ROOT`]: 2 MiB, the catalog's limit before it moved inside the frame (axum's
+/// default), not the API's 1 MiB.
+pub const BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+/// The trash period of the open edition, in microseconds: 7 days. The cloud's plan period comes with
+/// billing's plan rows and is passed in [`IcebergState::trash_micros`].
+pub const OPEN_TRASH_MICROS: i64 = 7 * 24 * 3600 * 1_000_000;
+
+/// Where a server-side failure is written: the frame's [`ErrorLine`], one per failed request.
+pub type FailureLog = Arc<dyn Fn(&ErrorLine) + Send + Sync>;
+
+/// Where a notice that is not a failure is written.
+pub type NoticeLog = Arc<dyn Fn(&Notice) + Send + Sync>;
+
+/// A notice that is not a failure: what happened and the ids that find it, never a name a customer chose.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// What happened, a fixed word (`iceberg.list_truncated`): the start of the line's `cause`.
+    pub event: &'static str,
+    /// The workspace, when the notice has one.
+    pub workspace_id: Option<uuid::Uuid>,
+    /// The support id of the request or operation, when there is one.
+    pub trace_id: Option<String>,
+    /// The error class, when the notice is of a refusal.
+    pub class: Option<&'static str>,
+    /// What it concerns, in words that hold no value.
+    pub cause: Cause,
+}
+
+/// The default [`FailureLog`]: a line of the program's log format, always at `error` ([`ErrorLog::failure`]):
+/// a server failure is logged here even when it answers below `500` (an object store that did not answer is a
+/// `409` `CommitFailedException`), so the frame's status rule does not apply.
+#[must_use]
+pub fn frame_failure_log() -> FailureLog {
+    let log = ErrorLog::failure();
+    Arc::new(move |line: &ErrorLine| log.write(line))
+}
+
+/// The default [`NoticeLog`]: a `warn` event of the program's log, its `cause` the notice's event and cause.
+#[must_use]
+pub fn event_notice_log() -> NoticeLog {
+    Arc::new(|notice: &Notice| {
+        tracing::warn!(
+            workspace_id = notice.workspace_id.as_ref().map(tracing::field::display),
+            trace_id = notice.trace_id.as_deref(),
+            class = notice.class,
+            cause = %Cause::new("").words(notice.event).words(": ").cause(&notice.cause),
+            "a route notice"
+        );
+    })
+}
+
+/// What the routes share.
+#[derive(Clone)]
+pub struct IcebergState {
+    /// The store.
+    pub store: Store,
+    /// The access checker's side.
+    pub gate: Arc<dyn Gate>,
+    /// What a commit asks of other modules.
+    pub commits: Arc<dyn Commits>,
+    /// How long a dropped namespace or managed table stays in the trash, in microseconds.
+    pub trash_micros: i64,
+    /// Where a `5xx`'s cause goes (the answer never carries it).
+    pub failures: FailureLog,
+    /// Lists that ended at the rounds' bound with no visible row. The request metrics read it when they come
+    /// (OBS-A).
+    pub truncated_lists: Arc<AtomicU64>,
+    /// Where such a list is logged: [`Notice::event`] `iceberg.list_truncated`, its cause the list and its scope
+    /// id (not the position the page started after: that is a name a customer chose).
+    pub notices: NoticeLog,
+    /// The bounds of a commit (`updateTable`).
+    pub commit_limits: CommitLimits,
+}
+
+impl std::fmt::Debug for IcebergState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IcebergState")
+            .field("store", &self.store)
+            .field("trash_micros", &self.trash_micros)
+            .field("truncated_lists", &self.truncated_lists)
+            .finish_non_exhaustive()
+    }
+}
+
+impl IcebergState {
+    /// The state with the open edition's trash period, failures and notices in the program's log
+    /// ([`frame_failure_log`], [`event_notice_log`]) and a new counter.
+    #[must_use]
+    pub fn new(store: Store, gate: Arc<dyn Gate>, commits: Arc<dyn Commits>) -> Self {
+        Self {
+            store,
+            gate,
+            commits,
+            trash_micros: OPEN_TRASH_MICROS,
+            failures: frame_failure_log(),
+            truncated_lists: Arc::new(AtomicU64::new(0)),
+            notices: event_notice_log(),
+            commit_limits: CommitLimits::default(),
+        }
+    }
+
+    /// Counts and logs a list the rounds' bound ended with no visible row.
+    fn truncated(&self, list: &'static str, scope: uuid::Uuid, support_id: SupportId) {
+        self.truncated_lists.fetch_add(1, Ordering::Relaxed);
+        (self.notices)(&Notice {
+            event: "iceberg.list_truncated",
+            workspace_id: None,
+            trace_id: Some(support_id.to_string()),
+            class: None,
+            cause: Cause::new("")
+                .words(list)
+                .words(" in ")
+                .plain(&scope.to_string()),
+        });
+    }
+
+    /// The answer of a refusal made in front of the routes (a layer that refuses before any route runs, as the
+    /// compute-internal acting-principal check): the same body, header and failure line as a route's refusal,
+    /// under the request's support id (the frame's, or one made and kept in `extensions` as `Call` does).
+    #[must_use]
+    pub fn refuse(&self, extensions: &mut Extensions, error: IcebergError) -> Response {
+        let support_id = support_id_of(extensions);
+        self.answer_as(&support_id.to_string(), Err(error))
+    }
+
+    /// The answer of a call: its own, or the specification's error body under the call's support id ([`Call`]). A
+    /// `5xx` and a failed object store write their cause to [`IcebergState::failures`] under that id.
+    pub(crate) fn answer_as(
+        &self,
+        support_id: &str,
+        result: Result<Response, IcebergError>,
+    ) -> Response {
+        let error = match result {
+            Ok(response) => return response,
+            Err(error) => error,
+        };
+        let status = error.status();
+        let store_failure = match &error {
+            IcebergError::ObjectStore(message) => Some(message),
+            _ => None,
+        };
+        if status >= 500 || store_failure.is_some() {
+            // The kind, and of the store's failures their own value-free cause; of an object store's message only
+            // its length (its text can name a key, and a key such as `payroll.parquet` has an id's form).
+            let mut cause = Cause::new("").words(error.kind());
+            match &error {
+                IcebergError::Store(e) => cause = cause.words(": ").cause(&database_cause(e)),
+                IcebergError::Transaction(e) => cause = cause.words(": ").cause(&store_cause(e)),
+                _ => {}
+            }
+            if let Some(message) = store_failure {
+                cause = cause.words(": object store: ").length_of(message);
+            }
+            (self.failures)(&ErrorLine {
+                support_id: support_id.to_owned(),
+                status,
+                code: error.kind(),
+                cause,
+                ..ErrorLine::default()
+            });
+        }
+        let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        let mut response = (code, Json(error.body(support_id))).into_response();
+        // Outside the frame the header is this; inside it the frame writes the same id (the call's is the frame's).
+        if let Ok(value) = HeaderValue::from_str(support_id) {
+            response.headers_mut().insert(REQUEST_ID, value);
+        }
+        response
+    }
+}
+
+/// An error the API frame makes for a request under [`ROOT`] (the deadline, a path or method no route takes, a
+/// failure of the authentication layer), in the specification's error body: the frame's
+/// [`krishiv_platform_api::ProtocolErrors`] for [`ROOT`] (`ApiRouter::protocol`).
+#[must_use]
+pub fn frame_error(error: &ApiError, support_id: SupportId) -> Response {
+    let status = error.status();
+    let kind = match status {
+        401 => "NotAuthorizedException",
+        403 => "ForbiddenException",
+        404 => "NotFoundException",
+        503 => "ServiceUnavailableException",
+        500..=599 => "ServiceFailureException",
+        _ => "BadRequestException",
+    };
+    let support_id = support_id.to_string();
+    let body = ErrorResponse {
+        error: ErrorModel {
+            message: error.message().to_owned(),
+            kind: kind.to_owned(),
+            code: status,
+            krishiv_error_class: None,
+            details: BTreeMap::new(),
+            support_id,
+        },
+    };
+    let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (code, Json(body)).into_response()
+}
+
+/// The router of [`crate::iceberg::ENDPOINTS`] and `GET /v1/config`, under [`ROOT`].
+pub fn router(state: IcebergState) -> Router {
+    Router::new().nest(ROOT, routes(state))
+}
+
+/// [`router`]'s routes below [`ROOT`], for a listener that nests them under it itself (the API frame's protocol
+/// root, `krishiv_platform_api::Protocol`).
+pub fn routes(state: IcebergState) -> Router {
+    Router::new()
+        .route("/v1/config", get(get_config))
+        .route(
+            "/v1/{prefix}/namespaces",
+            get(list_namespaces).post(create_namespace),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}",
+            get(load_namespace)
+                .head(namespace_exists)
+                .delete(drop_namespace),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/properties",
+            post(update_properties),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/tables",
+            get(list_tables).post(create_table),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/register",
+            post(register_table),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/tables/{table}",
+            get(load_table)
+                .head(table_exists)
+                .post(update_table)
+                .delete(drop_table),
+        )
+        .route("/v1/{prefix}/tables/rename", post(rename_table))
+        .route_layer(axum::middleware::from_fn_with_state(state.clone(), admit))
+        .with_state(state)
+}
+
+/// A call's support id: the API frame's (in the request's extensions), so the header, the body, the log lines and
+/// `commit_log.support_id` name one id; outside the frame ([`router`] alone) a new one, kept in the extensions so
+/// every reader of the call sees the same.
+pub(crate) struct Call(pub(crate) SupportId);
+
+impl<S: Send + Sync> FromRequestParts<S> for Call {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        Ok(Self(support_id_of(&mut parts.extensions)))
+    }
+}
+
+fn support_id_of(extensions: &mut Extensions) -> SupportId {
+    if let Some(id) = extensions.get::<SupportId>() {
+        return *id;
+    }
+    let id = new_support_id();
+    extensions.insert(id);
+    id
+}
+
+/// Every route needs a caller: a request without one is answered `401` here, before a handler reads its body (a
+/// request under the root may hold its connection for [`DEADLINE`], so an anonymous upload ends at once).
+async fn admit(State(state): State<IcebergState>, mut request: Request, next: Next) -> Response {
+    let support_id = support_id_of(request.extensions_mut());
+    if request.extensions().get::<Caller>().is_none() {
+        return state.answer_as(&support_id.to_string(), Err(IcebergError::NotAuthorized));
+    }
+    next.run(request).await
+}
+
+/// The caller and its token's cap, as the authentication layer left them in the request.
+pub(crate) struct Caught {
+    caller: Option<Caller>,
+    cap: Option<TokenCap>,
+    token: Option<CallerToken>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Caught {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self {
+            caller: parts.extensions.get::<Caller>().copied(),
+            cap: parts.extensions.get::<TokenCap>().cloned(),
+            token: parts.extensions.get::<CallerToken>().copied(),
+        })
+    }
+}
+type Params = Query<BTreeMap<String, String>>;
+
+/// The caller, with its token's [`Cap`] (none for a caller with its holder's grants).
+pub(crate) fn caller(caught: Caught) -> Result<(Caller, Cap), IcebergError> {
+    let caller = caught.caller.ok_or(IcebergError::NotAuthorized)?;
+    Ok((caller, Cap::new(caught.cap).with_token(caught.token)))
+}
+
+/// The caller's view of the workspace, under its token's cap: a workspace outside the token's limit is one the
+/// caller does not see, whatever the gate would answer.
+async fn view(
+    state: &IcebergState,
+    caller: &Caller,
+    cap: &Cap,
+    workspace_id: uuid::Uuid,
+) -> Result<Option<Box<dyn View>>, IcebergError> {
+    if !cap.admits(workspace_id) {
+        return Ok(None);
+    }
+    state.gate.view(caller, workspace_id).await
+}
+
+fn params(raw: Result<Params, QueryRejection>) -> Result<BTreeMap<String, String>, IcebergError> {
+    raw.map(|Query(q)| q)
+        .map_err(|r| IcebergError::BadRequest(r.body_text()))
+}
+
+pub(crate) fn path<T>(path: Result<Path<T>, PathRejection>) -> Result<T, IcebergError> {
+    path.map(|Path(p)| p)
+        .map_err(|r| IcebergError::BadRequest(r.body_text()))
+}
+
+pub(crate) fn body<T>(body: Result<Json<T>, JsonRejection>) -> Result<T, IcebergError> {
+    body.map(|Json(b)| b)
+        .map_err(|r| IcebergError::BadRequest(r.body_text()))
+}
+
+pub(crate) fn json(value: impl Serialize) -> Response {
+    Json(value).into_response()
+}
+
+fn no_content() -> Response {
+    StatusCode::NO_CONTENT.into_response()
+}
+
+/// A call's workspace transaction, the caller's view and the prefix's catalog, which the caller sees.
+pub(crate) struct Scope {
+    pub(crate) tx: TenantTx,
+    view: Box<dyn View>,
+    cap: Cap,
+    pub(crate) catalog: CatalogRow,
+    pub(crate) writer: Writer,
+}
+
+pub(crate) async fn open(
+    state: &IcebergState,
+    caller: Caller,
+    cap: &Cap,
+    prefix: &str,
+) -> Result<Scope, IcebergError> {
+    let absent = || IcebergError::NoSuchWarehouse(prefix.to_owned());
+    let parsed = Prefix::parse(prefix)?;
+    let view = view(state, &caller, cap, parsed.workspace_id)
+        .await?
+        .ok_or_else(absent)?;
+    let mut tx = state
+        .store
+        .workspace(caller.org_id, parsed.workspace_id)
+        .await?;
+    // The prefix holds ids, kept across renames, so it outlives a deleted workspace: its rows (and grants) stay
+    // until the purge, and a write must not land in them.
+    if !store::workspace_live(&mut tx, parsed.workspace_id).await? {
+        return Err(absent());
+    }
+    let catalog = store::catalog_by_id(&mut tx, parsed.catalog_id)
+        .await?
+        .filter(|c| view.sees(Object::Catalog(c)))
+        .ok_or_else(absent)?;
+    Ok(Scope {
+        tx,
+        view,
+        cap: cap.clone(),
+        catalog,
+        writer: Writer {
+            org_id: caller.org_id,
+            workspace_id: parsed.workspace_id,
+            principal: caller.principal_id,
+        },
+    })
+}
+
+impl Scope {
+    /// The token the call was sent with; `None` for a session.
+    pub(crate) fn token(&self) -> Option<CallerToken> {
+        self.cap.token()
+    }
+
+    /// The catalog's namespace of the name, when the caller sees it.
+    pub(crate) async fn schema(&mut self, namespace: &str) -> Result<SchemaRow, IcebergError> {
+        let catalog = &self.catalog;
+        let view = &self.view;
+        store::find_schema(&mut self.tx, catalog.id, namespace)
+            .await?
+            .filter(|schema| view.sees(Object::Schema { catalog, schema }))
+            .ok_or_else(|| IcebergError::NoSuchNamespace(namespace.to_owned()))
+    }
+
+    /// The namespace's table of the name, when the caller sees it.
+    pub(crate) async fn table(
+        &mut self,
+        schema: &SchemaRow,
+        name: &str,
+    ) -> Result<TableRow, IcebergError> {
+        let catalog = &self.catalog;
+        let view = &self.view;
+        store::find_table(&mut self.tx, schema.id, name)
+            .await?
+            .filter(|table| {
+                view.sees(Object::Table {
+                    catalog,
+                    schema,
+                    table,
+                })
+            })
+            .ok_or_else(|| IcebergError::NoSuchTable(format!("{}.{name}", schema.name)))
+    }
+
+    /// The workspace's permission version the caller's view was read at, for a load's `ETag`.
+    pub(crate) fn permission_version(&self) -> i64 {
+        self.view.permission_version()
+    }
+
+    /// Refuses with `403` unless the caller's token covers `verb` and the caller holds it on `object`.
+    pub(crate) fn require(
+        &self,
+        verb: Verb,
+        object: Object<'_>,
+        what: &str,
+    ) -> Result<(), IcebergError> {
+        if !self.cap.covers(verb) {
+            return Err(IcebergError::Forbidden(format!(
+                "{what} needs {}, which this token's scope does not cover",
+                verb_name(verb)
+            )));
+        }
+        if self.view.may(verb, object) {
+            Ok(())
+        } else {
+            Err(IcebergError::Forbidden(format!(
+                "{what} needs {} on it",
+                verb_name(verb)
+            )))
+        }
+    }
+}
+
+fn verb_name(verb: Verb) -> &'static str {
+    match verb {
+        Verb::Use => "USE",
+        Verb::Read => "READ",
+        Verb::Write => "WRITE",
+        Verb::Create(Kind::Schema) => "CREATE SCHEMA",
+        Verb::Create(Kind::Table) => "CREATE TABLE",
+        Verb::Manage => "MANAGE",
+    }
+}
+
+/// `pageToken` and `pageSize`: the position after which the page starts, in the list's `scope`, and its size.
+fn paging(
+    query: &BTreeMap<String, String>,
+    scope: uuid::Uuid,
+) -> Result<(Option<String>, usize), IcebergError> {
+    let asked = query
+        .get("pageSize")
+        .map(|v| v.parse::<i64>())
+        .transpose()
+        .map_err(|_| IcebergError::BadRequest("`pageSize` is a whole number".into()))?;
+    let size = page_size(asked)?;
+    let after = query
+        .get("pageToken")
+        .filter(|t| !t.is_empty())
+        .map(|t| PageToken::decode(t, scope))
+        .transpose()?
+        .map(|t| t.after);
+    Ok((after, size))
+}
+
+async fn get_config(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    raw: Result<Params, QueryRejection>,
+) -> Response {
+    let result = config(&state, caught, raw).await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn config(
+    state: &IcebergState,
+    caught: Caught,
+    raw: Result<Params, QueryRejection>,
+) -> Result<Response, IcebergError> {
+    let (caller, cap) = caller(caught)?;
+    let query = params(raw)?;
+    let text = query.get("warehouse").ok_or_else(|| {
+        IcebergError::BadRequest(
+            "the `warehouse` parameter names the catalog: `<workspace>/<catalog>`".into(),
+        )
+    })?;
+    let absent = || IcebergError::NoSuchWarehouse(text.clone());
+    let Warehouse::Catalog { workspace, catalog } = Warehouse::parse(text)? else {
+        // No share is served before.
+        return Err(absent());
+    };
+    let mut root = state.store.organization(caller.org_id).await?;
+    let lookup = store::resolve_workspace(&mut root, &workspace).await?;
+    root.commit().await?;
+    let workspace_id = match lookup {
+        store::WorkspaceLookup::Absent => return Err(absent()),
+        store::WorkspaceLookup::Renamed { id, name } => {
+            // Only a caller who sees the workspace learns its new name.
+            if view(state, &caller, &cap, id).await?.is_none() {
+                return Err(absent());
+            }
+            let asked = text.split_once('/').map_or("", |(_, c)| c);
+            return Err(IcebergError::WarehouseRenamed {
+                old: text.clone(),
+                new: format!("{name}/{asked}"),
+            });
+        }
+        store::WorkspaceLookup::Live { id } => id,
+    };
+    let view = view(state, &caller, &cap, workspace_id)
+        .await?
+        .ok_or_else(absent)?;
+    let mut tx = state.store.workspace(caller.org_id, workspace_id).await?;
+    let found = store::resolve_catalog(&mut tx, &catalog)
+        .await?
+        .filter(|c| view.sees(Object::Catalog(c)))
+        .ok_or_else(absent)?;
+    tx.commit().await?;
+    Ok(json(crate::iceberg::config(Prefix {
+        workspace_id,
+        catalog_id: found.id,
+    })))
+}
+
+async fn list_namespaces(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    prefix: Result<Path<String>, PathRejection>,
+    raw: Result<Params, QueryRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
+        let query = params(raw)?;
+        if let Some(parent) = query.get("parent").filter(|p| !p.is_empty()) {
+            // One level: a namespace has no children, but an absent parent is still absent.
+            let name = namespace_from_path(parent)?;
+            scope.schema(&name).await?;
+            return Ok(json(ListNamespacesResponse {
+                next_page_token: None,
+                namespaces: Vec::new(),
+            }));
+        }
+        let (after, size) = paging(&query, scope.catalog.id)?;
+        let catalog = &scope.catalog;
+        let view = &scope.view;
+        let page = store::list_schemas(&mut scope.tx, catalog.id, after.clone(), size, &|schema| {
+            view.sees(Object::Schema { catalog, schema })
+        })
+        .await?;
+        if page.truncated {
+            state.truncated("namespaces", catalog.id, support_id);
+        }
+        Ok(json(ListNamespacesResponse {
+            next_page_token: page.next,
+            namespaces: page.items.into_iter().map(|s| vec![s.name]).collect(),
+        }))
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn create_namespace(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    prefix: Result<Path<String>, PathRejection>,
+    request: Result<Json<CreateNamespaceRequest>, JsonRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
+        let request = body(request)?;
+        let name = namespace_from_levels(&request.namespace)?;
+        scope.require(
+            Verb::Create(Kind::Schema),
+            Object::Catalog(&scope.catalog),
+            "creating a namespace in this catalog",
+        )?;
+        let row = store::create_schema(
+            &mut scope.tx,
+            scope.writer,
+            &scope.catalog,
+            &name,
+            request.properties,
+        )
+        .await?;
+        scope.tx.commit().await?;
+        Ok(json(NamespaceResponse {
+            namespace: vec![row.name],
+            properties: row.properties,
+        }))
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn load_namespace(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    segments: Result<Path<(String, String)>, PathRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let (prefix, namespace) = path(segments)?;
+        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        Ok(json(NamespaceResponse {
+            namespace: vec![schema.name],
+            properties: schema.properties,
+        }))
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn namespace_exists(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    segments: Result<Path<(String, String)>, PathRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let (prefix, namespace) = path(segments)?;
+        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        scope.schema(&namespace_from_path(&namespace)?).await?;
+        Ok(no_content())
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn drop_namespace(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    segments: Result<Path<(String, String)>, PathRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let (prefix, namespace) = path(segments)?;
+        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        scope.require(
+            Verb::Manage,
+            Object::Schema {
+                catalog: &scope.catalog,
+                schema: &schema,
+            },
+            "dropping this namespace",
+        )?;
+        store::drop_schema(&mut scope.tx, &scope.catalog, &schema, state.trash_micros).await?;
+        scope.tx.commit().await?;
+        Ok(no_content())
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn update_properties(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    segments: Result<Path<(String, String)>, PathRejection>,
+    request: Result<Json<UpdateNamespacePropertiesRequest>, JsonRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let (prefix, namespace) = path(segments)?;
+        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let request = body(request)?;
+        scope.require(
+            Verb::Manage,
+            Object::Schema {
+                catalog: &scope.catalog,
+                schema: &schema,
+            },
+            "changing this namespace's properties",
+        )?;
+        let answer = store::update_schema_properties(
+            &mut scope.tx,
+            &scope.catalog,
+            &schema,
+            request.updates,
+            request.removals,
+        )
+        .await?;
+        scope.tx.commit().await?;
+        Ok(json(answer))
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn list_tables(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    segments: Result<Path<(String, String)>, PathRejection>,
+    raw: Result<Params, QueryRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let (prefix, namespace) = path(segments)?;
+        let query = params(raw)?;
+        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let (after, size) = paging(&query, schema.id)?;
+        let catalog = &scope.catalog;
+        let view = &scope.view;
+        let page = store::list_tables(&mut scope.tx, schema.id, after.clone(), size, &|table| {
+            view.sees(Object::Table {
+                catalog,
+                schema: &schema,
+                table,
+            })
+        })
+        .await?;
+        if page.truncated {
+            state.truncated("tables", schema.id, support_id);
+        }
+        Ok(json(ListTablesResponse {
+            next_page_token: page.next,
+            identifiers: page
+                .items
+                .into_iter()
+                .map(|t| TableIdentifier {
+                    namespace: vec![schema.name.clone()],
+                    name: t.name,
+                })
+                .collect(),
+        }))
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn table_exists(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    segments: Result<Path<(String, String, String)>, PathRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let (prefix, namespace, table) = path(segments)?;
+        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        scope.table(&schema, &table).await?;
+        Ok(no_content())
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn drop_table(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    segments: Result<Path<(String, String, String)>, PathRejection>,
+) -> Response {
+    // `purgeRequested` is accepted and purges nothing: a managed table goes to the trash, an external one loses
+    // only its row (SK3 finding 2).
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let (prefix, namespace, name) = path(segments)?;
+        let mut scope = open(&state, caller, &cap, &prefix).await?;
+        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let table = scope.table(&schema, &name).await?;
+        scope.require(
+            Verb::Manage,
+            Object::Table {
+                catalog: &scope.catalog,
+                schema: &schema,
+                table: &table,
+            },
+            "dropping this table",
+        )?;
+        store::drop_table(&mut scope.tx, &scope.catalog, &table, state.trash_micros).await?;
+        scope.tx.commit().await?;
+        Ok(no_content())
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+async fn rename_table(
+    State(state): State<IcebergState>,
+    Call(support_id): Call,
+    caught: Caught,
+    prefix: Result<Path<String>, PathRejection>,
+    request: Result<Json<RenameTableRequest>, JsonRejection>,
+) -> Response {
+    let result = async {
+        let (caller, cap) = caller(caught)?;
+        let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
+        let request = body(request)?;
+        let from = scope
+            .schema(&namespace_from_levels(&request.source.namespace)?)
+            .await?;
+        let table = scope.table(&from, &request.source.name).await?;
+        scope.require(
+            Verb::Manage,
+            Object::Table {
+                catalog: &scope.catalog,
+                schema: &from,
+                table: &table,
+            },
+            "renaming this table",
+        )?;
+        let to = scope
+            .schema(&namespace_from_levels(&request.destination.namespace)?)
+            .await?;
+        scope.require(
+            Verb::Create(Kind::Table),
+            Object::Schema {
+                catalog: &scope.catalog,
+                schema: &to,
+            },
+            "moving a table into this namespace",
+        )?;
+        store::rename_table(
+            &mut scope.tx,
+            &scope.catalog,
+            &table,
+            &to,
+            &request.destination.name,
+        )
+        .await?;
+        scope.tx.commit().await?;
+        Ok(no_content())
+    }
+    .await;
+    state.answer_as(&support_id.to_string(), result)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, PoisonError};
+
+    use krishiv_platform_types::ErrorCode;
+    use tracing_subscriber::layer::SubscriberExt as _;
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Buffer(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Buffer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// An object store that did not answer is a `409` `CommitFailedException`, and still a server failure: the
+    /// default failure log writes it at `error`, not as a refusal.
+    #[test]
+    fn a_store_failure_below_500_is_logged_at_error() {
+        let out = Buffer::default();
+        let subscriber = tracing_subscriber::registry()
+            .with(krishiv_platform_telemetry::JsonLines::new(out.clone()));
+        tracing::subscriber::with_default(subscriber, || {
+            (frame_failure_log())(&ErrorLine {
+                support_id: "0123456789abcdef0123456789abcdef".to_owned(),
+                status: 409,
+                code: "CommitFailedException",
+                cause: "CommitFailedException: object store: <text, 9 bytes>".into(),
+                ..ErrorLine::default()
+            });
+        });
+        let text = String::from_utf8_lossy(&out.0.lock().unwrap_or_else(PoisonError::into_inner))
+            .into_owned();
+        assert_eq!(text.lines().count(), 1, "{text}");
+        for part in [
+            r#""level":"error""#,
+            r#""msg":"a request failed inside the server""#,
+            r#""status":409"#,
+        ] {
+            assert!(text.contains(part), "{part} in {text}");
+        }
+        assert!(!text.contains("refused"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn a_frame_error_is_the_specifications_body_with_the_frames_id() -> Result<(), String> {
+        let id = new_support_id();
+        let sentence = |code| ApiError::new(code, "a sentence");
+        for (error, kind) in [
+            (
+                sentence(ErrorCode::Unauthenticated),
+                "NotAuthorizedException",
+            ),
+            (sentence(ErrorCode::PermissionDenied), "ForbiddenException"),
+            (sentence(ErrorCode::NotFound), "NotFoundException"),
+            (
+                sentence(ErrorCode::Unavailable),
+                "ServiceUnavailableException",
+            ),
+            (sentence(ErrorCode::Internal), "ServiceFailureException"),
+            (ApiError::method_not_allowed(), "BadRequestException"),
+        ] {
+            let response = frame_error(&error, id);
+            assert_eq!(response.status().as_u16(), error.status(), "{kind}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .map_err(|e| e.to_string())?;
+            let body: ErrorResponse = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            assert_eq!(body.error.kind, kind);
+            assert_eq!(body.error.code, error.status());
+            assert_eq!(body.error.message, error.message());
+            assert_eq!(body.error.support_id, id.to_string());
+            assert_eq!(body.error.krishiv_error_class, None);
+        }
+        Ok(())
+    }
+}

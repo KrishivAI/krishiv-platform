@@ -1,0 +1,214 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- Accept an invitation, `/invite/{code}` (invite.html). GET
+     /api/v1/auth/invitations/{code} says who invited which address, to which organization, until when, and what
+     `:accept` takes (`methods`): under `password_and_second_step` a new password, then the forced second step;
+     under `passkey_only` `{}`, then a passkey is enrolled; under `oidc_only` `{}`, and the answer is the
+     provider's `authorization_url`. An unknown, used and expired code answer the same `404`, one state, so the
+     page never tells a guesser which codes were real. -->
+<script lang="ts">
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { api, ApiError, body } from "#lib/api/client.ts";
+  import AuthCard from "#lib/auth/AuthCard.svelte";
+  import { tooLong, tooShort } from "#lib/auth/password.ts";
+  import Enrol from "#lib/auth/Enrol.svelte";
+  import FormError from "#lib/auth/FormError.svelte";
+  import SecondStep from "#lib/auth/SecondStep.svelte";
+  import { httpsUrl } from "#lib/auth/ceremony.ts";
+  import { passkeysAvailable } from "#lib/auth/webauthn.ts";
+  import { stageOf, type SignIn, type Stage } from "#lib/auth/flow.ts";
+  import * as auth from "#lib/i18n/gen/auth.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as m from "#lib/i18n/gen/invite.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { keys } from "#lib/query.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import { sessionEndedHref } from "#lib/nav.ts";
+  import Icon from "#lib/ui/Icon.svelte";
+
+  const code = $derived(page.params.code ?? "");
+  const queryClient = useQueryClient();
+  const invitation = createQuery(() => ({
+    queryKey: keys.invitation(code),
+    queryFn: async () => body(await api.GET("/api/v1/auth/invitations/{code}", { params: { path: { code } } })),
+  }));
+  const notFound = $derived(invitation.error instanceof ApiError && invitation.error.status === 404);
+  const inv = $derived(invitation.data);
+  // What `:accept` takes: a password when the policy has one, else the provider, else a passkey.
+  const mode = $derived.by(() => {
+    const methods = inv?.methods;
+    if (!methods) return undefined;
+    if (methods.password) return "password" as const;
+    if (methods.oidc.length) return "oidc" as const;
+    return methods.passkey ? ("passkey" as const) : undefined;
+  });
+  const provider = $derived(inv?.methods.oidc[0]?.name);
+  const until = $derived(
+    inv?.expires_at
+      ? new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }).format(
+          new Date(inv.expires_at),
+        )
+      : undefined,
+  );
+
+  let password = $state("");
+  let tried = $state(false);
+  let busy = $state(false);
+  let error: unknown = $state(undefined);
+  let stage: Stage | undefined = $state();
+  let timedOut = $state(false);
+  // The password's own sentence, checked before the call (the server refuses one over its byte limit with a `400`
+  // that the invitation's "did not work" sentence would misname).
+  const passwordMsg = $derived.by(() => {
+    if (!tried) return undefined;
+    if (tooShort(password)) return auth.passwordShort();
+    return tooLong(password) ? auth.passwordLong() : undefined;
+  });
+
+  function signedIn() {
+    queryClient.clear();
+    void goto(resolve("/"), { replaceState: true });
+  }
+
+  function onStep(step: SignIn) {
+    const s = stageOf(step);
+    if (s.kind === "signed_in") signedIn();
+    else stage = s;
+  }
+
+  async function run(work: () => Promise<void>) {
+    busy = true;
+    error = undefined;
+    try {
+      await work();
+    } catch (e) {
+      error = e;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function accept(payload: { password?: string }) {
+    const answer = body(
+      await api.POST("/api/v1/auth/invitations/{code}:accept", { params: { path: { code } }, body: payload }),
+    );
+    if (answer.authorization_url !== undefined) location.assign(httpsUrl(answer.authorization_url));
+    else if (answer.state !== undefined) onStep({ state: answer.state });
+    else stage = { kind: "unknown" };
+  }
+
+  function withoutPassword() {
+    timedOut = false;
+    void run(() => accept({}));
+  }
+
+  function withPassword(event: SubmitEvent) {
+    event.preventDefault();
+    tried = true;
+    if (tooShort(password) || tooLong(password)) return;
+    void run(async () => {
+      await accept({ password });
+      password = "";
+    });
+  }
+
+  // The restricted session ended before a second step was added. Under `passkey_only` the code stays redeemable until
+  // a passkey is registered: back to the invitation's own button, one more `:accept`. With a password the code is
+  // used up and rule 1's window covers the sign-in: sign in again, into the same stage.
+  function sessionEnded() {
+    if (mode === "passkey") {
+      stage = undefined;
+      timedOut = true;
+    } else signInAgain();
+  }
+
+  function signInAgain() {
+    // eslint-disable-next-line svelte/no-navigation-without-resolve -- sessionEndedHref resolves the login path
+    void goto(sessionEndedHref("/"), { replaceState: true });
+  }
+</script>
+
+<svelte:head><title>{m.titleNoOrg()} · {frame.productName()}</title></svelte:head>
+<AuthCard>
+  {#if stage?.kind === "enrol"}
+    <Enrol kind={mode === "passkey" ? "passkey" : undefined} onDone={signedIn} onSessionEnded={sessionEnded} />
+  {:else if stage?.kind === "second_step"}
+    <SecondStep {onStep} />
+  {:else if stage?.kind === "unknown"}
+    <h1>{m.titleNoOrg()}</h1>
+    <p role="alert">{auth.unknownStep()}</p>
+  {:else if invitation.isPending}
+    <h1>{m.titleNoOrg()}</h1>
+    <Loading stage={m.loading()} />
+  {:else if notFound}
+    <h1>{m.notFoundTitle()}</h1>
+    <p>{m.notFoundBody()}</p>
+  {:else if invitation.isError}
+    <h1>{m.titleNoOrg()}</h1>
+    <ErrorState plain error={invitation.error} onRetry={() => invitation.refetch()} />
+  {:else if inv && mode}
+    <div>
+      <h1>{m.title({ organization: inv.organization })}</h1>
+      <p class="muted">
+        {m.by({ inviter: inv.inviter, email: inv.email })}
+        {#if until}{m.until({ date: until })}{/if}
+      </p>
+    </div>
+    {#if mode === "oidc"}
+      <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>
+        <Icon name="key" />{provider ? auth.provider({ provider }) : m.submitProvider()}
+      </button>
+    {:else if mode === "passkey" && !passkeysAvailable()}
+      <!-- Said before anything is accepted: the link still works in a browser that can add a passkey. -->
+      <div class="k-callout k-callout--err" role="alert">
+        <Icon name="err" />
+        <p>{auth.passkeyNeeded()}</p>
+      </div>
+    {:else if mode === "passkey"}
+      <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={withoutPassword}>
+        <Icon name="lock" />{m.submitPasskey()}
+      </button>
+    {:else}
+      <form class="stack" onsubmit={withPassword}>
+        <div class="k-field">
+          <label for="email">{auth.email()}</label>
+          <input id="email" class="k-input" type="email" autocomplete="username" value={inv.email} readonly />
+        </div>
+        <div class={["k-field", passwordMsg !== undefined && "k-field--error"]}>
+          <label for="password">{auth.newPassword()}</label>
+          <input
+            id="password"
+            class="k-input"
+            type="password"
+            autocomplete="new-password"
+            bind:value={password}
+            aria-describedby="password-help"
+            aria-invalid={passwordMsg !== undefined}
+            required
+          />
+          {#if passwordMsg !== undefined}
+            <p class="k-field-msg" id="password-help"><Icon name="err" small />{passwordMsg}</p>
+          {:else}
+            <p class="help" id="password-help">{auth.passwordHelp()}</p>
+          {/if}
+        </div>
+        <button class="k-btn k-btn--primary" disabled={busy}>{m.submit()}</button>
+      </form>
+    {/if}
+    {#if timedOut}
+      <div class="k-callout k-callout--warn" role="status">
+        <Icon name="warn" />
+        <p>{m.timedOut()}</p>
+      </div>
+    {/if}
+    {#if error !== undefined}<FormError {error} invalid={m.invalid()} />{/if}
+  {:else}
+    <h1>{m.titleNoOrg()}</h1>
+    <p role="alert">{auth.unknownStep()}</p>
+  {/if}
+  {#snippet foot()}<p>{m.notYou()}</p>{/snippet}
+</AuthCard>

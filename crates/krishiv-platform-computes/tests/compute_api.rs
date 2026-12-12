@@ -1,0 +1,1860 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The compute reads (CM-T11 slice 1a) through the API frame, against a migrated Postgres, with a fixed access
+//! list: the list's order, page, filters and hidden rows; one compute by name with its `ETag` and `no-store`;
+//! state, the router-off endpoints and the registered form; the schema's names. The actions (slice 1b):
+//! `:start`, `:stop` and `:restart` answer their operation, the same one while it is in flight, at once
+//! `succeeded` where the compute is there already; a refusal writes nothing. The create (slice 1c): `201` with
+//! the compute and its `Location`, its defaults, each refusal's class.
+
+use std::collections::HashMap;
+use std::error::Error;
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::Request;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::Response;
+use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_api::operation::Outcome;
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_computes::claims::{self, ComputeKey};
+use krishiv_platform_computes::compute_api::{
+    self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege, SetupCompute,
+};
+use krishiv_platform_computes::operations::{self, EndAnswer};
+use krishiv_platform_computes::settings::{IdleRange, WorkspaceDefaults};
+use krishiv_platform_computes::sizes::SizeList;
+use krishiv_platform_computes::start::Outside;
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::clock::SystemClock;
+use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
+use serde_json::Value;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// Lets every route through (the router's `use` on the workspace).
+struct Open;
+
+impl AccessCheck for Open {
+    fn check<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _entry: &'static RouteEntry,
+        _params: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Rights by compute: absent means `USE`, `RUN` and `MANAGE`. The start gate's outside causes: none.
+struct Access(Mutex<HashMap<Uuid, Vec<Privilege>>>, Mutex<Outside>);
+
+impl Default for Access {
+    fn default() -> Self {
+        Self(
+            Mutex::default(),
+            Mutex::new(Outside {
+                plan: false,
+                spending_cap: false,
+                quota: false,
+                org_certificate_issued: true,
+                in_operations_workspace: false,
+            }),
+        )
+    }
+}
+
+impl Access {
+    fn set(&self, compute: Uuid, rights: Vec<Privilege>) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(compute, rights);
+    }
+
+    fn outside_now(&self) -> Outside {
+        *self
+            .1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl ComputeAccess for Access {
+    fn name_key(&self, name: &str) -> String {
+        name.to_lowercase()
+    }
+
+    fn privileges<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Privilege>, ApiError>> {
+        Box::pin(async move {
+            Ok(self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&compute_id)
+                .cloned()
+                .unwrap_or_else(|| vec![Privilege::Manage, Privilege::Run, Privilege::Use]))
+        })
+    }
+
+    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(async move { Ok(self.outside_now()) })
+    }
+
+    fn principal<'a>(
+        &'a self,
+        _org_id: Uuid,
+        principal_id: Uuid,
+    ) -> BoxFuture<'a, Result<ComputePrincipal, ApiError>> {
+        Box::pin(async move {
+            Ok(ComputePrincipal {
+                kind: "person".to_owned(),
+                id: PersonId::from_uuid(principal_id).to_string(),
+                name: "Asha".to_owned(),
+            })
+        })
+    }
+}
+
+fn label() -> String {
+    let mut n = Uuid::new_v4().as_u128();
+    (0..26)
+        .map(|_| {
+            let c = b"abcdefghijklmnopqrstuvwxyz234567"[usize::try_from(n % 32).unwrap_or(0)];
+            n /= 32;
+            char::from(c)
+        })
+        .collect()
+}
+
+fn rules() -> Result<ComputeRules, Box<dyn Error>> {
+    Ok(ComputeRules {
+        sizes: SizeList::open_default(),
+        idle: IdleRange::up_to(86_400)?,
+        idle_defaults: WorkspaceDefaults::default(),
+        engines: None,
+        backends: vec!["local".to_owned(), "registered".to_owned()],
+        spark_version: "4.1".to_owned(),
+        label,
+    })
+}
+
+struct World {
+    db: TestDb,
+    org: Uuid,
+    ws: Uuid,
+    principal: Uuid,
+    access: Arc<Access>,
+    app: Router,
+}
+
+fn header_id(request: &Request, name: &str) -> Option<Uuid> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<Uuid>().ok())
+}
+
+async fn authenticate(mut request: Request, next: Next) -> Response {
+    let org = header_id(&request, "x-test-org");
+    let principal = header_id(&request, "x-test-principal");
+    if let (Some(org_id), Some(principal_id)) = (org, principal) {
+        request.extensions_mut().insert(Caller {
+            org_id,
+            principal_id,
+        });
+    }
+    next.run(request).await
+}
+
+impl World {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'wslabel')")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'w', 'w', 'wslabel', 'local')",
+        )
+        .bind(org)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let access = Arc::new(Access::default());
+        let api = ComputeApi::new(db.store.clone(), access.clone(), rules()?);
+        let table = RouteTable::new(compute_api::entries())
+            .map_err(|p| format!("the table is valid: {p:?}"))?;
+        let app = compute_api::mount(
+            ApiRouter::<ComputeApi>::new(table, Listener::Public)
+                .authenticate(axum::middleware::from_fn(authenticate))
+                .access(Arc::new(Open))
+                .idempotency(Idempotency::new(db.store.clone(), Arc::new(SystemClock))),
+        )?
+        .finish(api, FrameConfig::default())?;
+        Ok(Self {
+            db,
+            org,
+            ws,
+            principal: Uuid::new_v4(),
+            access,
+            app,
+        })
+    }
+
+    fn base(&self) -> String {
+        format!("/api/v1/w/{}/computes", WorkspaceId::from_uuid(self.ws))
+    }
+
+    /// Inserts a compute; `label` is its 26-character endpoint label.
+    async fn compute(&self, name: &str, kind: &str, label: char) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+             backend, spark_version, idle_timeout, limits, owner_principal, created_by) \
+             VALUES ($1, $2, $3, $4, lower($4), $5, $6, 'small', 'sql', 'local', '4.1', 600, \
+             '{\"concurrency\": 4}', $7, $7)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .bind(name)
+        .bind(label.to_string().repeat(26))
+        .bind(kind)
+        .bind(self.principal)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO compute_claims (org_id, workspace_id, compute_id, due_at) VALUES ($1, $2, $3, now())",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    async fn exec(&self, sql: &str, id: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+            .bind(self.org)
+            .bind(self.ws)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// A running member that takes new sessions, idle since a fixed time.
+    async fn running_member(&self, compute: Uuid, endpoints: &str) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+             accepts_new, engine_version, client_endpoints, started_at, ready_at, idle_since) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'small', 'running', 'start', true, '0.4.0', $4::text::jsonb, \
+             '2026-12-08T10:00:00Z', '2026-12-08T10:00:05Z', '2026-12-08T10:30:00Z')",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(compute)
+        .bind(endpoints)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn get(
+        &self,
+        uri: &str,
+        principal: Option<Uuid>,
+        extra: Option<(&str, &str)>,
+    ) -> Result<(StatusCode, HeaderMap, Value), Box<dyn Error>> {
+        self.call("GET", uri, principal, extra).await
+    }
+
+    async fn post(&self, uri: &str) -> Result<(StatusCode, HeaderMap, Value), Box<dyn Error>> {
+        self.call("POST", uri, Some(self.principal), None).await
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        uri: &str,
+        principal: Option<Uuid>,
+        extra: Option<(&str, &str)>,
+    ) -> Result<(StatusCode, HeaderMap, Value), Box<dyn Error>> {
+        self.send(method, uri, principal, extra, None).await
+    }
+
+    /// `method` with a JSON body as the principal.
+    async fn json(
+        &self,
+        method: &str,
+        uri: &str,
+        body: &Value,
+        extra: Option<(&str, &str)>,
+    ) -> Result<(StatusCode, HeaderMap, Value), Box<dyn Error>> {
+        self.send(method, uri, Some(self.principal), extra, Some(body))
+            .await
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        uri: &str,
+        principal: Option<Uuid>,
+        extra: Option<(&str, &str)>,
+        json: Option<&Value>,
+    ) -> Result<(StatusCode, HeaderMap, Value), Box<dyn Error>> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-test-org", self.org.to_string());
+        if let Some(p) = principal {
+            request = request.header("x-test-principal", p.to_string());
+        }
+        if let Some((name, value)) = extra {
+            request = request.header(name, value);
+        }
+        let body = match json {
+            Some(v) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(serde_json::to_vec(v)?)
+            }
+            None => Body::empty(),
+        };
+        let response = self.app.clone().oneshot(request.body(body)?).await?;
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        Ok((
+            status,
+            headers,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        ))
+    }
+
+    async fn read(&self, uri: &str) -> Result<(StatusCode, HeaderMap, Value), Box<dyn Error>> {
+        self.get(uri, Some(self.principal), None).await
+    }
+}
+
+fn names(body: &Value) -> Vec<&str> {
+    body["items"]
+        .as_array()
+        .map(|items| items.iter().filter_map(|c| c["name"].as_str()).collect())
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn the_list_is_by_name_skips_hidden_computes_and_pages() -> TestResult {
+    let w = World::new().await?;
+    w.compute("beta", "shared", 'b').await?;
+    let hidden = w.compute("alpha", "shared", 'a').await?;
+    w.compute("delta", "job", 'd').await?;
+    w.compute("Charlie", "shared", 'c').await?;
+    w.access.set(hidden, vec![Privilege::Run]);
+
+    let (status, headers, body) = w.read(&w.base()).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    // Byte order: upper case first; `alpha` lacks USE and is absent.
+    assert_eq!(names(&body), ["Charlie", "beta", "delta"]);
+    assert_eq!(body["next_page_token"], Value::Null);
+
+    let (_, _, first) = w.read(&format!("{}?page_size=2", w.base())).await?;
+    assert_eq!(names(&first), ["Charlie", "beta"]);
+    let token = first["next_page_token"].as_str().ok_or("a next page")?;
+    let (status, _, second) = w
+        .read(&format!("{}?page_size=2&page_token={token}", w.base()))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(names(&second), ["delta"]);
+    assert_eq!(second["next_page_token"], Value::Null);
+
+    let (_, _, jobs) = w.read(&format!("{}?kind=job", w.base())).await?;
+    assert_eq!(names(&jobs), ["delta"]);
+    let (_, _, usable) = w.read(&format!("{}?usable=1", w.base())).await?;
+    assert_eq!(names(&usable), ["Charlie", "beta", "delta"]);
+    // A token is bound to its filters.
+    let (status, _, _) = w
+        .read(&format!(
+            "{}?page_size=2&kind=job&page_token={token}",
+            w.base()
+        ))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_state_filter_reads_the_derived_state() -> TestResult {
+    let w = World::new().await?;
+    let up = w.compute("up", "shared", 'u').await?;
+    w.compute("down", "shared", 'v').await?;
+    w.running_member(
+        up,
+        r#"{"spark_connect": "db.example:15002", "flight_sql": "db.example:15003"}"#,
+    )
+    .await?;
+    let (_, _, running) = w.read(&format!("{}?state=running", w.base())).await?;
+    assert_eq!(names(&running), ["up"]);
+    let (_, _, stopped) = w.read(&format!("{}?state=stopped", w.base())).await?;
+    assert_eq!(names(&stopped), ["down"]);
+    let (status, _, body) = w.read(&format!("{}?state=asleep", w.base())).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _, _) = w.read(&format!("{}?usable=yes", w.base())).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_compute_by_name_with_its_generation_and_no_cache() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("ETL", "shared", 'e').await?;
+    w.access
+        .set(id, vec![Privilege::Manage, Privilege::Use, Privilege::Run]);
+
+    let uri = format!("{}/etl", w.base());
+    let (status, headers, c) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(headers[header::ETAG], "\"1\"");
+    assert_eq!(c["name"], "ETL");
+    assert!(c["id"].as_str().is_some_and(|i| i.starts_with("cmp_")));
+    assert_eq!(c["state"], "stopped");
+    assert_eq!(c["privileges"], serde_json::json!(["USE", "RUN", "MANAGE"]));
+    assert_eq!(c["generation"], 1);
+    assert_eq!(c["idle_timeout"], 600);
+    assert_eq!(c["limits"]["concurrency"], 4);
+    assert_eq!(c["limits"]["scan_bytes"], Value::Null);
+    assert_eq!(c["endpoints"], Value::Null);
+    assert_eq!(c["engine_version"], Value::Null);
+    assert_eq!(c["running_since"], Value::Null);
+    assert_eq!(c["idle_stop_at"], Value::Null);
+    assert_eq!(c["wake"], Value::Null);
+    assert_eq!(c["health_reason"], Value::Null);
+    assert_eq!(c["owner_principal"]["name"], "Asha");
+    assert!(c.get("month_credits").is_none());
+
+    // `If-None-Match` of the current tag is ignored: never `304`.
+    let (status, headers, _) = w
+        .get(&uri, Some(w.principal), Some(("if-none-match", "\"1\"")))
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+
+    // Hidden, unknown and deleted are all absent.
+    w.access.set(id, vec![Privilege::Run]);
+    assert_eq!(w.read(&uri).await?.0, StatusCode::NOT_FOUND);
+    w.access.set(id, vec![Privilege::Use]);
+    assert_eq!(
+        w.read(&format!("{}/nope", w.base())).await?.0,
+        StatusCode::NOT_FOUND
+    );
+    w.exec(
+        "UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    assert_eq!(w.read(&uri).await?.0, StatusCode::NOT_FOUND);
+    // Without a caller: `401`.
+    assert_eq!(w.get(&uri, None, None).await?.0, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_running_compute_answers_its_serving_member() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    w.running_member(
+        id,
+        r#"{"spark_connect": "db.example:15002", "flight_sql": "db.example:15003"}"#,
+    )
+    .await?;
+    let (_, _, c) = w.read(&format!("{}/etl", w.base())).await?;
+    assert_eq!(c["state"], "running", "{c}");
+    assert_eq!(c["engine_version"], "0.4.0");
+    assert_eq!(c["running_since"], "2026-12-08T10:00:05Z");
+    assert_eq!(c["idle_stop_at"], "2026-12-08T10:40:00Z");
+    assert_eq!(
+        c["endpoints"],
+        serde_json::json!({"spark_connect": "db.example:15002", "flight_sql": "db.example:15003",
+                           "port": null, "tls_root": "platform"})
+    );
+    assert_eq!(c["endpoints_note"], Value::Null);
+
+    // A loopback member says so; a protocol with no address is `not_published`.
+    let lo = w.compute("lo", "shared", 'l').await?;
+    w.running_member(
+        lo,
+        r#"{"spark_connect": "127.0.0.1:15002", "flight_sql": null}"#,
+    )
+    .await?;
+    let (_, _, c) = w.read(&format!("{}/lo", w.base())).await?;
+    assert_eq!(c["endpoints_note"], "loopback_only");
+    let half = w.compute("half", "shared", 'h').await?;
+    w.running_member(half, r#"{"spark_connect": "db.example:15002"}"#)
+        .await?;
+    let (_, _, c) = w.read(&format!("{}/half", w.base())).await?;
+    assert_eq!(c["endpoints"]["flight_sql"], Value::Null);
+    assert_eq!(c["endpoints_note"], "not_published");
+    // A wildcard bind without `compute.client_address`: neither protocol, `no_client_address`.
+    let wild = w.compute("wild", "shared", 'w').await?;
+    w.running_member(wild, r#"{"spark_connect": null, "flight_sql": null}"#)
+        .await?;
+    let (_, _, c) = w.read(&format!("{}/wild", w.base())).await?;
+    assert_eq!(c["endpoints"]["spark_connect"], Value::Null);
+    assert_eq!(c["endpoints"]["flight_sql"], Value::Null);
+    assert_eq!(c["endpoints_note"], "no_client_address");
+
+    // A job compute's run reaches its member directly: no endpoints.
+    let job = w.compute("nightly", "job", 'n').await?;
+    w.running_member(job, r#"{"spark_connect": "db.example:15002"}"#)
+        .await?;
+    let (_, _, c) = w.read(&format!("{}/nightly", w.base())).await?;
+    assert_eq!(c["state"], "running");
+    assert_eq!(c["endpoints"], Value::Null);
+    assert_eq!(c["wake"], Value::Null);
+    Ok(())
+}
+
+/// A failed compute says why: the newest member's word and its event's message; never once a member runs.
+#[tokio::test]
+async fn a_failed_compute_says_why() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    assert_eq!(w.read(&uri).await?.2["last_failure"], Value::Null);
+    w.exec(
+        "UPDATE computes SET desired_state = 'running', stop_reason = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.exec(
+        "WITH m AS (INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, state_reason, \
+             start_cause, accepts_new) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'small', 'failed', 'start_failed', 'start', false) RETURNING id) \
+         INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, \
+             message, actor, at) \
+         SELECT $1, $2, gen_random_uuid(), $3, 'etl', m.id, n.seq, n.reason, n.message, 'platform', \
+             '2026-12-12T13:05:00Z' \
+         FROM m, (VALUES (1, 'MemberCreated', 'member created (start)'), \
+             (2, 'MemberFailed', 'exited with status 1: no such config')) n (seq, reason, message)",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert!(
+        ["failed", "failed_restarting"].contains(&c["state"].as_str().unwrap_or_default()),
+        "{c}"
+    );
+    assert_eq!(
+        c["last_failure"],
+        serde_json::json!({"reason": "start_failed", "message": "exited with status 1: no such config",
+                           "at": "2026-12-12T13:05:00Z"})
+    );
+    let (_, _, list) = w.read(&w.base()).await?;
+    assert_eq!(list["items"][0]["last_failure"], c["last_failure"]);
+
+    w.running_member(id, "{}").await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["state"], "running", "{c}");
+    assert_eq!(c["last_failure"], Value::Null);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_registered_compute_is_running_only_while_its_check_is_fresh() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("ext", "shared", 'x').await?;
+    w.exec(
+        "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let uri = format!("{}/ext", w.base());
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["state"], "unreachable", "{c}");
+    assert_eq!(c["health_reason"], "not_checked");
+    assert_eq!(
+        c["endpoints"],
+        serde_json::json!({"spark_connect": "spark.example:15002", "flight_sql": null,
+                           "port": null, "tls_root": "admin"})
+    );
+    assert_eq!(c["endpoints_note"], "not_registered");
+
+    w.exec(
+        "UPDATE computes SET health_ok = true, health_checked_at = now(), \
+         flight_sql_url = 'grpc+tls://spark.example:31337' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["state"], "running");
+    assert_eq!(c["health_reason"], Value::Null);
+    assert_eq!(c["endpoints"]["flight_sql"], "spark.example:31337");
+    assert_eq!(c["endpoints_note"], Value::Null);
+
+    // A failed check that is fresh names its word; a stale one is `not_checked` again.
+    w.exec(
+        "UPDATE computes SET health_ok = false, health_reason = 'timeout' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    assert_eq!(w.read(&uri).await?.2["health_reason"], "timeout");
+    w.exec(
+        "UPDATE computes SET health_ok = true, health_checked_at = now() - interval '91 seconds' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["state"], "unreachable");
+    assert_eq!(c["health_reason"], "not_checked");
+    Ok(())
+}
+
+/// list of the `Compute` object's fields, as the generated schema must name them.
+#[test]
+fn the_schema_names_the_specs_fields() -> TestResult {
+    let schema = serde_json::to_value(<compute_api::Compute as utoipa::PartialSchema>::schema())?;
+    let mut fields: Vec<&str> = schema["properties"]
+        .as_object()
+        .ok_or("an object schema")?
+        .keys()
+        .map(String::as_str)
+        .collect();
+    fields.sort_unstable();
+    let mut spec = vec![
+        "id",
+        "name",
+        "kind",
+        "size",
+        "profile",
+        "backend",
+        "workload",
+        "state",
+        "health_reason",
+        "last_failure",
+        // : a registered compute's trust and its rotation mark, shown on its page (Fable b3a6c1fb3,
+        // nit 3).
+        "trusts_install_root",
+        "trust_stale",
+        "start_refusal",
+        "floor_replace",
+        "privileges",
+        "endpoints",
+        "endpoints_note",
+        "wake",
+        "engine_setting",
+        "engine_version",
+        "spark_version",
+        "idle_timeout",
+        "limits",
+        "running_queries",
+        "queued_queries",
+        "running_since",
+        "idle_stop_at",
+        "generation",
+        "created_at",
+        "owner_principal",
+    ];
+    spec.sort_unstable();
+    assert_eq!(fields, spec);
+    Ok(())
+}
+
+impl World {
+    /// The claim row's `start_cause` and `operation_id`, and the compute's `desired_state` and `generation`.
+    async fn claim(
+        &self,
+        compute: Uuid,
+    ) -> Result<(Option<String>, Option<Uuid>, String, i64), Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let row = sqlx::query_as(
+            "SELECT k.start_cause, k.operation_id, c.desired_state, c.generation \
+             FROM compute_claims k \
+             JOIN computes c ON c.org_id = k.org_id AND c.workspace_id = k.workspace_id AND c.id = k.compute_id \
+             WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(compute)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(row)
+    }
+
+    async fn operation_state(&self, id: &str) -> Result<String, Box<dyn Error>> {
+        let id = id.parse::<OperationId>()?.as_uuid();
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let state: String = sqlx::query_scalar(
+            "SELECT state FROM operations WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(state)
+    }
+
+    /// The claim row's `due_at`, in microseconds.
+    async fn due_at(&self, compute: Uuid) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let due: i64 = sqlx::query_scalar(
+            "SELECT (extract(epoch FROM due_at) * 1000000)::bigint FROM compute_claims \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(compute)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(due)
+    }
+
+    /// The `state` of each router row of `compute`.
+    async fn router_states(&self, compute: Uuid) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let states: Vec<String> = sqlx::query_scalar(
+            "SELECT content->>'state' FROM router_rows \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 ORDER BY name",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(compute)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(states)
+    }
+
+    /// What the pass does with an asked cause before it plans an end: it takes it (the member it inserts gets it).
+    async fn take_cause(&self, compute: Uuid) -> TestResult {
+        self.exec(
+            "UPDATE compute_claims SET start_cause = NULL \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            compute,
+        )
+        .await
+    }
+
+    /// A pass's claim of `compute` and the compute's generation now: what an end planned from a snapshot read now
+    /// carries.
+    async fn pass_fence(&self, compute: Uuid) -> Result<operations::EndFence, Box<dyn Error>> {
+        // Each call a day later than the last, past every lease an earlier call took.
+        static CALLS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+        let days = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let later = jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * days);
+        loop {
+            let c = claims::claim(&self.db.store, Uuid::new_v4(), later, claims::LEASE)
+                .await?
+                .ok_or("a due claim")?;
+            if c.key.compute_id == compute {
+                return Ok(operations::EndFence {
+                    holder: c.holder,
+                    epoch: c.epoch,
+                    generation: self.claim(compute).await?.3,
+                });
+            }
+        }
+    }
+
+    fn key(&self, compute: Uuid) -> ComputeKey {
+        ComputeKey {
+            org_id: self.org,
+            workspace_id: self.ws,
+            compute_id: compute,
+        }
+    }
+}
+
+fn op_id(body: &Value) -> Result<String, Box<dyn Error>> {
+    Ok(body["id"].as_str().ok_or("an operation id")?.to_owned())
+}
+
+#[tokio::test]
+async fn a_start_answers_its_operation_and_a_second_start_the_same_one() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let (_, _, _, generation) = w.claim(id).await?;
+
+    let (status, headers, body) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["kind"], "compute.start");
+    assert_eq!(body["state"], "running");
+    assert_eq!(body["target"]["type"], "compute");
+    let op = op_id(&body)?;
+    assert_eq!(
+        headers[header::LOCATION],
+        format!("/api/v1/w/{}/operations/{op}", WorkspaceId::from_uuid(w.ws))
+    );
+    let (cause, held, desired, moved) = w.claim(id).await?;
+    assert_eq!(cause.as_deref(), Some("start"));
+    assert_eq!(
+        held.map(|u| OperationId::from_uuid(u).to_string()),
+        Some(op.clone())
+    );
+    assert_eq!(desired, "running");
+    assert_eq!(moved, generation + 1);
+
+    // Still starting: the same operation.
+    let (status, _, again) = w.post(&format!("{}/ETL:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{again}");
+    assert_eq!(op_id(&again)?, op);
+
+    // The pass ends it (here by hand, after it took the cause) and clears the column; a stale end ends nothing.
+    let held = held.ok_or("held")?;
+    w.take_cause(id).await?;
+    let fence = w.pass_fence(id).await?;
+    assert_eq!(
+        operations::end(
+            &w.db.store,
+            &w.key(id),
+            fence,
+            held,
+            &Outcome::Succeeded(None)
+        )
+        .await?,
+        EndAnswer::Ended
+    );
+    assert_eq!(w.operation_state(&op).await?, "succeeded");
+    assert_eq!(w.claim(id).await?.1, None);
+    assert_eq!(
+        operations::end(&w.db.store, &w.key(id), fence, held, &Outcome::Cancelled).await?,
+        EndAnswer::Moved
+    );
+    assert_eq!(w.operation_state(&op).await?, "succeeded");
+    Ok(())
+}
+
+/// Fable a0f785a75 finding 2: an end planned from a snapshot ends nothing once an ask came after it, though a
+/// second ask of the same kind answers with the same id; nor from a pass that lost its claim.
+#[tokio::test]
+async fn an_end_planned_before_a_repeated_ask_or_by_a_lost_pass_ends_nothing() -> TestResult {
+    let w = World::new().await?;
+    // A: a restart whose new member serves; the pass plans `succeeded`, then a second `:restart` comes. The pass
+    // took the cause, so the second one asks again (an edit made since applies, Fable d71230061 finding 1).
+    let id = w.compute("etl", "shared", 'e').await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.running_member(id, "{}").await?;
+    let (status, _, first) = w.post(&format!("{}/etl:restart", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    let restart = op_id(&first)?;
+    w.take_cause(id).await?;
+    let planned = w.pass_fence(id).await?;
+    let (status, _, second) = w.post(&format!("{}/etl:restart", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{second}");
+    assert_eq!(op_id(&second)?, restart);
+    let held = w.claim(id).await?.1.ok_or("held")?;
+    let succeeded = Outcome::Succeeded(None);
+    assert_eq!(
+        operations::end(&w.db.store, &w.key(id), planned, held, &succeeded).await?,
+        EndAnswer::Moved
+    );
+    assert_eq!(w.operation_state(&restart).await?, "running");
+    assert_eq!(w.claim(id).await?.1, Some(held));
+    assert_eq!(w.claim(id).await?.0.as_deref(), Some("restart"));
+
+    // B: a start the compute was stopped under; the pass plans `cancelled`, then a second `:start` comes.
+    let other = w.compute("bi", "shared", 'b').await?;
+    let (status, _, first) = w.post(&format!("{}/bi:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    let start = op_id(&first)?;
+    w.take_cause(other).await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'stopped', stop_reason = 'IdleStop', generation = generation + 1 \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        other,
+    )
+    .await?;
+    let planned = w.pass_fence(other).await?;
+    let (status, _, second) = w.post(&format!("{}/bi:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{second}");
+    assert_eq!(op_id(&second)?, start);
+    let held = w.claim(other).await?.1.ok_or("held")?;
+    assert_eq!(
+        operations::end(
+            &w.db.store,
+            &w.key(other),
+            planned,
+            held,
+            &Outcome::Cancelled
+        )
+        .await?,
+        EndAnswer::Moved
+    );
+    assert_eq!(w.operation_state(&start).await?, "running");
+
+    // A pass that lost its claim ends nothing, even from a current snapshot.
+    w.take_cause(other).await?;
+    let current = w.pass_fence(other).await?;
+    let lost = operations::EndFence {
+        holder: Uuid::new_v4(),
+        ..current
+    };
+    assert_eq!(
+        operations::end(&w.db.store, &w.key(other), lost, held, &Outcome::Cancelled).await?,
+        EndAnswer::Lost
+    );
+    let stale = operations::EndFence {
+        epoch: current.epoch - 1,
+        ..current
+    };
+    assert_eq!(
+        operations::end(&w.db.store, &w.key(other), stale, held, &Outcome::Cancelled).await?,
+        EndAnswer::Lost
+    );
+    assert_eq!(
+        operations::end(&w.db.store, &w.key(other), current, held, &succeeded).await?,
+        EndAnswer::Ended
+    );
+    assert_eq!(w.operation_state(&start).await?, "succeeded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_of_a_served_compute_and_a_stop_of_an_idle_one_succeed_at_once() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.running_member(id, "{}").await?;
+    let (status, _, body) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["state"], "succeeded");
+    assert_eq!(w.claim(id).await?.1, None);
+
+    let idle = w.compute("idle", "shared", 'i').await?;
+    let (status, _, body) = w.post(&format!("{}/idle:stop", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["kind"], "compute.stop");
+    assert_eq!(body["state"], "succeeded");
+    assert_eq!(w.claim(idle).await?.1, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_with_a_live_member_waits_and_a_start_cancels_it() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.running_member(id, "{}").await?;
+    let (status, _, stop) = w.post(&format!("{}/etl:stop", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{stop}");
+    assert_eq!(stop["state"], "running");
+    let (_, held, desired, _) = w.claim(id).await?;
+    assert_eq!(desired, "stopped");
+    assert!(held.is_some());
+
+    let (status, _, start) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{start}");
+    assert_eq!(w.operation_state(&op_id(&stop)?).await?, "cancelled");
+    // The member still runs and takes new sessions: the start is there at once.
+    assert_eq!(start["state"], "succeeded");
+    assert_eq!(w.claim(id).await?.1, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_leaves_its_cause_and_a_stopped_compute_is_a_conflict() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let (status, _, body) = w.post(&format!("{}/etl:restart", w.base())).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(
+        body["error"]["class"], "KRISHIV_COMPUTE_STATE_CONFLICT",
+        "{body}"
+    );
+
+    w.exec(
+        "UPDATE computes SET desired_state = 'running' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.running_member(id, "{}").await?;
+    // A resize undone before the pass left its cause; the restart replaces it (start.rs).
+    w.exec(
+        "UPDATE compute_claims SET start_cause = 'resize' WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, _, generation) = w.claim(id).await?;
+    let (status, _, body) = w.post(&format!("{}/etl:restart", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["kind"], "compute.restart");
+    assert_eq!(body["state"], "running");
+    let (cause, held, desired, moved) = w.claim(id).await?;
+    assert_eq!(cause.as_deref(), Some("restart"));
+    assert!(held.is_some());
+    assert_eq!(desired, "running");
+    assert_eq!(moved, generation + 1);
+
+    // A `RUN` holder's `:start` before the pass drains keeps the restart: its cause stays and the answer is the
+    // restart's operation, still running (Fable b3a6c1fb3, nit 7).
+    let restart = op_id(&body)?;
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    let (status, _, start) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{start}");
+    assert_eq!(op_id(&start)?, restart);
+    assert_eq!(start["kind"], "compute.restart");
+    assert_eq!(start["state"], "running");
+    let (cause, again, _, _) = w.claim(id).await?;
+    assert_eq!(cause.as_deref(), Some("restart"));
+    assert_eq!(again, held);
+
+    // While no pass took the cause, a second `:restart` answers the restart in flight and writes nothing: the
+    // pending restart's member starts with the settings as they are then (start.rs).
+    w.access
+        .set(id, vec![Privilege::Manage, Privilege::Run, Privilege::Use]);
+    let before = w.claim(id).await?;
+    let (status, _, second) = w.post(&format!("{}/etl:restart", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{second}");
+    assert_eq!(op_id(&second)?, restart);
+    assert_eq!(second["state"], "running");
+    assert_eq!(w.claim(id).await?, before);
+
+    // The pass inserted the replacement (which clears the cause), then an edit came: a second `:restart` asks
+    // again, so the member that starts has the edit; the answer is still the restart in flight (Fable d71230061,
+    // finding 1, scenario A).
+    w.take_cause(id).await?;
+    let uri = format!("{}/etl", w.base());
+    let (status, _, edited) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "engine_setting": "lts" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{edited}");
+    let (_, _, _, edited_generation) = w.claim(id).await?;
+    let (status, _, third) = w.post(&format!("{}/etl:restart", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{third}");
+    assert_eq!(op_id(&third)?, restart);
+    let (cause, again, _, moved) = w.claim(id).await?;
+    assert_eq!(cause.as_deref(), Some("restart"));
+    assert_eq!(again, held);
+    assert_eq!(moved, edited_generation + 1);
+
+    // The loop stopped the compute while the restart was open: a `:restart` is a conflict, not the open restart
+    // (scenario B), and writes nothing.
+    w.exec(
+        "UPDATE computes SET desired_state = 'stopped', stop_reason = 'CrashLoop', start_refusal = 'crash_loop' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let before = w.claim(id).await?;
+    let (status, _, stopped) = w.post(&format!("{}/etl:restart", w.base())).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{stopped}");
+    assert_eq!(w.claim(id).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_action_needs_its_right_and_a_refused_start_writes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    w.access.set(id, vec![Privilege::Use]);
+    let (status, _, body) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    let (status, _, body) = w.post(&format!("{}/etl:stop", w.base())).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let (status, _, body) = w.post(&format!("{}/etl:restart", w.base())).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    w.access.set(id, vec![Privilege::Run]);
+    let (status, _, body) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "hidden means absent: {body}");
+    let (status, _, body) = w.post(&format!("{}/nope:start", w.base())).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    w.access
+        .1
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .spending_cap = true;
+    let before = w.claim(id).await?;
+    let (status, _, body) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_STOPPED", "{body}");
+    assert_eq!(w.claim(id).await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_registered_compute_refuses_every_action_and_writes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("ext", "shared", 'x').await?;
+    w.exec(
+        "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    let before = w.claim(id).await?;
+    for act in ["start", "stop", "restart"] {
+        let (status, _, body) = w.post(&format!("{}/ext:{act}", w.base())).await?;
+        assert_eq!(status, StatusCode::CONFLICT, "{act}: {body}");
+        assert_eq!(
+            class(&body),
+            "KRISHIV_COMPUTE_NOT_SUPPORTED_BY_BACKEND",
+            "{act}: {body}"
+        );
+        assert_eq!(w.claim(id).await?, before, "{act} wrote nothing");
+    }
+    Ok(())
+}
+
+fn class(body: &Value) -> &str {
+    body["error"]["class"].as_str().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_create_answers_the_compute_with_its_defaults_and_location() -> TestResult {
+    let w = World::new().await?;
+    // The same fields by position are refused: a create takes a JSON object only (create.rs).
+    let (status, _, refused) = w
+        .json("POST", &w.base(), &serde_json::json!(["etl", "S"]), None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let body = serde_json::json!({ "name": "etl", "size": "S" });
+    let (status, headers, made) = w
+        .json("POST", &w.base(), &body, Some(("idempotency-key", "k1")))
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(headers[header::LOCATION], format!("{}/etl", w.base()));
+    assert_eq!(made["name"], "etl");
+    assert_eq!(made["kind"], "shared");
+    assert_eq!(made["profile"], "sql");
+    assert_eq!(made["backend"], "local");
+    assert_eq!(made["size"], "S");
+    assert_eq!(made["state"], "stopped");
+    assert_eq!(made["engine_setting"], "stable");
+    assert_eq!(made["spark_version"], "4.1");
+    // The shipped `sql` rule: ten minutes.
+    assert_eq!(made["idle_timeout"], 600);
+    assert_eq!(made["generation"], 1);
+    assert_eq!(
+        made["privileges"],
+        serde_json::json!(["USE", "RUN", "MANAGE"])
+    );
+    assert_eq!(made["owner_principal"]["name"], "Asha");
+
+    // The read finds it, by any case of the name; the claim row is there for `:start`.
+    let (status, _, read) = w.read(&format!("{}/etl", w.base())).await?;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert_eq!(read["id"], made["id"]);
+    let (status, _, op) = w.post(&format!("{}/etl:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{op}");
+
+    // The same key answers the same compute again; another key finds the name taken.
+    let (status, _, again) = w
+        .json("POST", &w.base(), &body, Some(("idempotency-key", "k1")))
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    assert_eq!(again["id"], made["id"]);
+    let (status, _, taken) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "etl", "size": "S" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{taken}");
+    assert_eq!(class(&taken), "KRISHIV_COMPUTE_NAME_TAKEN");
+    // Fable a0f785a75 finding 6: a DNS label is lowercase.
+    let (status, _, upper) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "ETL", "size": "S" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{upper}");
+    assert!(
+        upper["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("lowercase")),
+        "{upper}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_takes_a_job_a_registered_server_and_always_on() -> TestResult {
+    let w = World::new().await?;
+    let (status, _, job) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "nightly", "size": "XS", "kind": "job" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{job}");
+    assert_eq!(job["profile"], "batch");
+    assert_eq!(job["idle_timeout"], Value::Null);
+
+    let (status, _, on) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "bi", "size": "M", "idle_timeout": null,
+                                 "engine_setting": "0.4", "limits": { "concurrency": 8 } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{on}");
+    assert_eq!(on["idle_timeout"], Value::Null);
+    assert_eq!(on["engine_setting"], "0.4");
+    assert_eq!(on["limits"]["concurrency"], 8);
+
+    let (status, _, reg) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "theirs", "size": "S", "backend": "registered",
+                                 "url": "sc://spark.example.com/;use_ssl=true" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{reg}");
+    assert_eq!(reg["backend"], "registered");
+    assert_eq!(reg["endpoints"]["spark_connect"], "spark.example.com:15002");
+    assert_eq!(reg["endpoints_note"], "not_registered");
+    // Idle stop does not apply to a server we do not start: none stored, whatever the profile's default.
+    assert_eq!(reg["idle_timeout"], Value::Null);
+    assert_eq!(reg["trusts_install_root"], false);
+    assert_eq!(reg["trust_stale"], false);
+    assert_eq!(job["trusts_install_root"], Value::Null);
+    assert_eq!(job["trust_stale"], Value::Null);
+    Ok(())
+}
+
+/// The field a `400` names (`details[0].field`).
+fn field(answer: &Value) -> &str {
+    answer["error"]["details"][0]["field"]
+        .as_str()
+        .unwrap_or("")
+}
+
+/// Fable b3a6c1fb3, nits 1, 3, 5 and 7: a registered compute's `PATCH` and its read-back.
+#[tokio::test]
+async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust() -> TestResult {
+    let w = World::new().await?;
+    let (status, _, reg) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "theirs", "size": "S", "backend": "registered",
+                                 "url": "sc://spark.example.com/;use_ssl=true",
+                                 "limits": { "concurrency": 2 } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{reg}");
+    let id = reg["id"]
+        .as_str()
+        .ok_or("an id")?
+        .parse::<ComputeId>()?
+        .as_uuid();
+    let healthy = || {
+        w.exec(
+            "UPDATE computes SET health_ok = true, health_checked_at = now(), health_reason = NULL              WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            id,
+        )
+    };
+    healthy().await?;
+    let uri = format!("{}/theirs", w.base());
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["state"], "running", "{c}");
+    let generation = c["generation"].clone();
+
+    // `{}` writes nothing.
+    let (status, _, same) = w.json("PATCH", &uri, &serde_json::json!({}), None).await?;
+    assert_eq!(status, StatusCode::OK, "{same}");
+    assert_eq!(same["generation"], generation);
+
+    // A body that is not an object is refused before serde reads it by position (`[null]` would be
+    // `idle_timeout: null`), and writes nothing (edit.rs).
+    let (status, _, refused) = w
+        .json("PATCH", &uri, &serde_json::json!([null]), None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let (_, _, after) = w.read(&uri).await?;
+    assert_eq!(after["generation"], generation, "{after}");
+
+    // The trust alone, and the same `url`, keep the check; `GET` reads the trust back.
+    let (status, _, trusted) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "trusts_install_root": true,
+                                 "url": "sc://spark.example.com/;use_ssl=true" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{trusted}");
+    assert_eq!(trusted["trusts_install_root"], true);
+    assert_eq!(trusted["state"], "running");
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["trusts_install_root"], true);
+    assert_eq!(c["trust_stale"], false);
+    assert_eq!(c["state"], "running");
+
+    // A new `url` has not answered yet: `unreachable`, `not_checked`.
+    let (status, _, moved) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "url": "sc://other.example.com:443/;use_ssl=true" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["state"], "unreachable");
+    assert_eq!(moved["health_reason"], "not_checked");
+    assert_eq!(moved["endpoints"]["spark_connect"], "other.example.com:443");
+    assert_eq!(moved["trusts_install_root"], true);
+
+    // `limits: null` removes every limit.
+    let (status, _, open) = w
+        .json("PATCH", &uri, &serde_json::json!({ "limits": null }), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{open}");
+    assert_eq!(open["limits"]["concurrency"], Value::Null);
+
+    // A `null` that cannot remove anything, and an idle timeout, are refused naming the field; nothing written.
+    let (_, _, before) = w.read(&uri).await?;
+    for (body, name, want) in [
+        (serde_json::json!({ "url": null }), "url", ""),
+        (serde_json::json!({ "profile": null }), "profile", ""),
+        (
+            serde_json::json!({ "engine_setting": null }),
+            "engine_setting",
+            "",
+        ),
+        (
+            serde_json::json!({ "trusts_install_root": null }),
+            "trusts_install_root",
+            "",
+        ),
+        (
+            serde_json::json!({ "idle_timeout": 600 }),
+            "idle_timeout",
+            "KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE",
+        ),
+    ] {
+        let (status, _, answer) = w.json("PATCH", &uri, &body, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(field(&answer), name, "{body}: {answer}");
+        assert_eq!(class(&answer), want, "{body}: {answer}");
+    }
+    let (_, _, after) = w.read(&uri).await?;
+    assert_eq!(after["generation"], before["generation"]);
+
+    // The trust is a registered compute's only.
+    w.compute("etl", "shared", 'e').await?;
+    let (status, _, answer) = w
+        .json(
+            "PATCH",
+            &format!("{}/etl", w.base()),
+            &serde_json::json!({ "trusts_install_root": true }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(field(&answer), "trusts_install_root");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_create_names_its_class_and_writes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let cases = [
+        (
+            serde_json::json!({ "name": "default", "size": "S" }),
+            StatusCode::CONFLICT,
+            "KRISHIV_COMPUTE_NAME_RESERVED",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "XXL" }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_SIZE_UNKNOWN",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "engine_setting": "latest" }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_ENGINE_SETTING_INVALID",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "idle_timeout": 5 }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_IDLE_TIMEOUT_OUT_OF_RANGE",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "kind": "job", "idle_timeout": 600 }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "limits": { "scan_bytes": 1 } }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_LIMIT_INVALID",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "backend": "docker" }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_BACKEND_UNAVAILABLE",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "backend": "registered",
+                             "url": "sc://h:1/;use_ssl=true;token=x" }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_URL_INVALID",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "url": "sc://h/;use_ssl=true" }),
+            StatusCode::BAD_REQUEST,
+            "",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "backend": "registered", "kind": "job",
+                             "url": "sc://h/;use_ssl=true" }),
+            StatusCode::BAD_REQUEST,
+            "",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "backend": "registered", "idle_timeout": 600,
+                             "url": "sc://h/;use_ssl=true" }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE",
+        ),
+        (
+            serde_json::json!({ "name": "-a", "size": "S" }),
+            StatusCode::BAD_REQUEST,
+            "",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "kind": "pipeline" }),
+            StatusCode::BAD_REQUEST,
+            "",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "workload": "storage-meter" }),
+            StatusCode::BAD_REQUEST,
+            "",
+        ),
+    ];
+    for (body, status, want) in cases {
+        let (got, _, answer) = w.json("POST", &w.base(), &body, None).await?;
+        assert_eq!(got, status, "{body}: {answer}");
+        assert_eq!(class(&answer), want, "{body}: {answer}");
+    }
+    w.access
+        .1
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .in_operations_workspace = true;
+    let (got, _, answer) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "a", "size": "S" }),
+            None,
+        )
+        .await?;
+    assert_eq!(got, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(class(&answer), "KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED");
+    let (_, _, list) = w.read(&w.base()).await?;
+    assert_eq!(list["items"], serde_json::json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    let (_, headers, before) = w.read(&uri).await?;
+    let tag = headers[header::ETAG].to_str()?.to_owned();
+    assert_eq!(before["limits"]["concurrency"], 4);
+
+    let change = serde_json::json!({ "idle_timeout": 1200, "engine_setting": "lts",
+                                     "limits": { "time_limit_seconds": 60 } });
+    let (status, headers, after) = w
+        .json("PATCH", &uri, &change, Some(("if-match", &tag)))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(after["idle_timeout"], 1200);
+    assert_eq!(after["engine_setting"], "lts");
+    assert_eq!(
+        after["limits"]["concurrency"], 4,
+        "a merge keeps the other limits"
+    );
+    assert_eq!(after["limits"]["time_limit_seconds"], 60);
+    assert_eq!(
+        after["generation"],
+        before["generation"].as_i64().ok_or("gen")? + 1
+    );
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+
+    // The old tag is stale now; `null` removes one limit; a start in between also moves the tag.
+    let (status, _, stale) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "idle_timeout": null }),
+            Some(("if-match", &tag)),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED, "{stale}");
+    let (status, _, cleared) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "limits": { "concurrency": null } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["limits"]["concurrency"], Value::Null);
+    let tag = format!("\"{}\"", cleared["generation"]);
+    w.post(&format!("{uri}:start")).await?;
+    let (status, _, _) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "idle_timeout": 900 }),
+            Some(("if-match", &tag)),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+
+    // A batch profile takes no idle timeout; refused fields name themselves.
+    let (status, _, batch) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "profile": "batch" }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{batch}");
+    assert_eq!(batch["idle_timeout"], Value::Null);
+    for (body, want) in [
+        (serde_json::json!({ "name": "x" }), ""),
+        (serde_json::json!({ "size": "M" }), ""),
+        (serde_json::json!({ "url": "sc://h/;use_ssl=true" }), ""),
+        (
+            serde_json::json!({ "engine_setting": "newest" }),
+            "KRISHIV_COMPUTE_ENGINE_SETTING_INVALID",
+        ),
+        (
+            serde_json::json!({ "idle_timeout": 600 }),
+            "KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE",
+        ),
+        (
+            serde_json::json!({ "limits": { "result_bytes": 5 } }),
+            "KRISHIV_COMPUTE_LIMIT_INVALID",
+        ),
+    ] {
+        let (status, _, answer) = w.json("PATCH", &uri, &body, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(class(&answer), want, "{body}: {answer}");
+    }
+
+    // MANAGE is needed; without USE the compute is absent.
+    w.access.set(id, vec![Privilege::Use, Privilege::Run]);
+    let (status, _, _) = w.json("PATCH", &uri, &serde_json::json!({}), None).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    w.access.set(id, vec![]);
+    let (status, _, _) = w.json("PATCH", &uri, &serde_json::json!({}), None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delete_is_absent_at_once_cancels_its_operation_and_frees_the_name() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    let (_, _, op) = w.post(&format!("{uri}:start")).await?;
+    let op = op_id(&op)?;
+
+    let (status, _, _) = w
+        .call(
+            "DELETE",
+            &uri,
+            Some(w.principal),
+            Some(("if-match", "\"1\"")),
+        )
+        .await?;
+    assert_eq!(
+        status,
+        StatusCode::PRECONDITION_FAILED,
+        "the start moved the generation"
+    );
+    w.access.set(id, vec![Privilege::Use, Privilege::Run]);
+    let (status, _, _) = w.call("DELETE", &uri, Some(w.principal), None).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    w.access
+        .set(id, vec![Privilege::Use, Privilege::Run, Privilege::Manage]);
+    // A pass holds the claim while the delete commits.
+    w.pass_fence(id).await?;
+    let due_before = w.due_at(id).await?;
+    assert!(
+        !w.router_states(id).await?.is_empty(),
+        "the start published its rows"
+    );
+    let (status, _, _) = w
+        .call(
+            "DELETE",
+            &uri,
+            Some(w.principal),
+            Some(("if-match", "\"2\"")),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Fable a0f785a75 finding 3: due again past the pass in flight, and the router's rows follow at commit: a
+    // deleted compute with no member left has its names removed (`deleted` while members drain).
+    assert!(w.due_at(id).await? > due_before);
+    assert_eq!(w.router_states(id).await?, Vec::<String>::new());
+
+    let (status, _, _) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (cause, held, desired, _) = w.claim(id).await?;
+    assert_eq!((cause, held, desired.as_str()), (None, None, "stopped"));
+    assert_eq!(w.operation_state(&op).await?, "cancelled");
+    let (status, _, _) = w.call("DELETE", &uri, Some(w.principal), None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, again) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "etl", "size": "S" }),
+            None,
+        )
+        .await?;
+    assert_eq!(
+        status,
+        StatusCode::CREATED,
+        "the name is free again: {again}"
+    );
+    Ok(())
+}
+
+/// The workspace's MCP compute (`workspace_agent_settings.default_mcp_compute_id`), `None` without a row.
+async fn mcp_compute(w: &World) -> Result<Option<Uuid>, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id: Option<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT default_mcp_compute_id FROM workspace_agent_settings WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id.flatten())
+}
+
+#[tokio::test]
+async fn setup_makes_default_started_owned_named_for_the_mcp_and_audited() -> TestResult {
+    let w = World::new().await?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules()?);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let made = api.make_default(&mut tx, w.org, w.ws, w.principal).await?;
+    tx.commit().await?;
+    let SetupCompute::Made(id) = made else {
+        return Err(format!("the install offers `local`: {made:?}").into());
+    };
+
+    let uri = format!("{}/default", w.base());
+    let (status, _, body) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], ComputeId::from_uuid(id).to_string());
+    assert_eq!(
+        (
+            &body["size"],
+            &body["profile"],
+            &body["kind"],
+            &body["backend"]
+        ),
+        (
+            &Value::from("XS"),
+            &Value::from("sql"),
+            &Value::from("shared"),
+            &Value::from("local")
+        ),
+    );
+    assert_eq!(body["engine_setting"], "stable");
+    assert_eq!(
+        body["owner_principal"]["id"],
+        PersonId::from_uuid(w.principal).to_string()
+    );
+    assert_eq!(body["idle_timeout"], 600);
+    // Started at once as a person's `:start`, and the workspace's MCP compute.
+    let (cause, _, desired, _) = w.claim(id).await?;
+    assert_eq!(
+        (cause.as_deref(), desired.as_str()),
+        (Some("start"), "running")
+    );
+    assert_eq!(mcp_compute(&w).await?, Some(id));
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: Vec<(String, Option<String>, Value)> = sqlx::query_as(
+        "SELECT outcome, principal_id, details FROM audit_records \
+         WHERE org_id = $1 AND workspace_id = $2 AND action = 'compute.create' AND compute_id = $3",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(id.to_string())
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(records.len(), 1, "{records:?}");
+    let (outcome, principal, details) = &records[0];
+    assert_eq!((outcome.as_str(), principal), ("allowed", &None));
+    assert_eq!(details["actor"], "system");
+    assert_eq!(details["reason"], "setup");
+
+    // An ordinary compute after that: its delete clears the MCP compute.
+    let (status, _, _) = w.call("DELETE", &uri, Some(w.principal), None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(mcp_compute(&w).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_takes_the_first_backend_it_starts_and_the_first_available_size_without_xs()
+-> TestResult {
+    let w = World::new().await?;
+    let mut rules = rules()?;
+    // `registered` first: the install still offers `local`, which the platform starts.
+    rules.backends = vec!["registered".to_owned(), "local".to_owned()];
+    // `XS` closed to new computes: the first available size of the list is taken.
+    let mut sizes = SizeList::open_default().all().to_vec();
+    sizes[0].available = false;
+    sizes[1].available = false;
+    rules.sizes = SizeList::new(sizes)?;
+    let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let made = api.make_default(&mut tx, w.org, w.ws, w.principal).await?;
+    tx.commit().await?;
+    let SetupCompute::Made(id) = made else {
+        return Err(format!("the install offers `local`: {made:?}").into());
+    };
+    let (status, _, body) = w.read(&format!("{}/default", w.base())).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], ComputeId::from_uuid(id).to_string());
+    assert_eq!(
+        (&body["backend"], &body["size"]),
+        (&Value::from("local"), &Value::from("M"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_makes_no_compute_without_a_backend_it_starts() -> TestResult {
+    let w = World::new().await?;
+    let mut registered = rules()?;
+    registered.backends = vec!["registered".to_owned()];
+    let mut none = rules()?;
+    none.backends = Vec::new();
+    for rules in [registered, none] {
+        let api = ComputeApi::new(w.db.store.clone(), w.access.clone(), rules);
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let made = api.make_default(&mut tx, w.org, w.ws, w.principal).await?;
+        tx.commit().await?;
+        assert_eq!(made, SetupCompute::NotOffered);
+    }
+    let (status, _, body) = w.read(&w.base()).await?;
+    assert_eq!(status, StatusCode::OK);
+    let items = body
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("the list has an `items` array: {body}"))?;
+    assert!(items.is_empty(), "{body}");
+    assert_eq!(mcp_compute(&w).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sizes_are_the_installs_list_in_order_with_availability() -> TestResult {
+    let w = World::new().await?;
+    let uri = format!("/api/v1/w/{}/compute-sizes", WorkspaceId::from_uuid(w.ws));
+    let (status, _, body) = w.read(&uri).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let names: Vec<&str> = body["items"]
+        .as_array()
+        .ok_or("items")?
+        .iter()
+        .filter_map(|s| s["name"].as_str())
+        .collect();
+    assert_eq!(names, ["XS", "S", "M", "L", "XL"]);
+    let xs = &body["items"][0];
+    assert_eq!(
+        (&xs["cpu"], &xs["machines"]),
+        (&Value::from(4), &Value::from(1))
+    );
+    assert_eq!(xs["memory_bytes"], 16_u64 << 30);
+    assert_eq!(xs["available"], true);
+    assert!(xs["credits_per_hour"].is_null());
+    assert!(xs.get("cost_per_hour").is_none(), "{xs}");
+    let (status, _, _) = w.get(&uri, None, None).await?;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}

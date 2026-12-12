@@ -1,0 +1,1740 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The temporary statement routes' metadata row (task HQ1-1): the store side of `console_statements`, the start
+//! gate for a statement, and the housekeeping work that ends and removes rows. Removed with the routes when a
+//! statement API branch lands.
+//!
+//! A row holds a statement's metadata, never its data. The route chooses the engine session id and the operation
+//! id, commits the row `pending` with them and the `Idempotency-Key` ([`insert`]), records the member
+//! ([`submitting`]) and only then submits; the submit's answer makes it `running` ([`submitted`]), the engine's
+//! end makes it final ([`finish`]), and each page read moves the cursor and the row's expiry ([`page_read`]). A
+//! repeat with the same key and request answers the stored row; it may submit again with the same ids only while
+//! [`Statement::may_submit`] (the resubmit window, [`RESUBMIT_WINDOW`] from the row's commit). Every time is the
+//! caller's clock (one clock per decision): the window, the expiry and the housekeeping all compare readings of
+//! it.
+//!
+//! [`StatementHousekeeping`] runs every 60 s in the install's housekeeping loop, one workspace a step: it removes
+//! final rows past `expires_at` (and frees what their members still hold for them), ends a `running` row whose
+//! member is gone with [`MEMBER_LOST`], asks the engine about the other `running` rows, and the `succeeded`
+//! ones inside their hour, every [`FOLLOW_EVERY`] (so an operation or a result whose replica ended is kept, and a
+//! running row ends as it did), and hands each
+//! `pending` row past the window to a [`Reattach`] (which never submits) and ends it as that answers, or with
+//! [`OUTCOME_UNKNOWN`] ([`NOT_RUN`] when the route never recorded a member to submit to, [`submitting`]).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::ParseError;
+use crate::claims::{ComputeKey, opt_time, time};
+use crate::start::{AskError, Asked, AskedStart, Outside, ask_start, gate_unlocked};
+use crate::statement_history::{Ends, record_ends};
+
+/// How long after the row's commit a repeat may submit again with the same ids (well inside the engine's 30
+/// min memory of an operation id).
+pub const RESUBMIT_WINDOW: SignedDuration = SignedDuration::from_mins(5);
+
+/// A result's life: a row is removed this long after it finished or after its last page read, whichever is later.
+pub const RESULT_LIFE: SignedDuration = SignedDuration::from_hours(1);
+
+/// The housekeeping work's period.
+pub const HOUSEKEEPING_PERIOD: SignedDuration = SignedDuration::from_secs(60);
+
+/// Submitted, its end unknown: it may have run.
+pub const OUTCOME_UNKNOWN: &str = "KRISHIV_STATEMENT_OUTCOME_UNKNOWN";
+/// A `pending` row past the window that names no member: the route never submitted it, so it did not run and
+/// is safe to run again.
+pub const NOT_RUN: &str = "KRISHIV_STATEMENT_NOT_RUN";
+/// A running statement whose member is gone.
+pub const MEMBER_LOST: &str = "KRISHIV_STATEMENT_MEMBER_LOST";
+/// A page read of a removed, or finished and member-gone, statement: `410`.
+pub const EXPIRED: &str = "KRISHIV_STATEMENT_EXPIRED";
+/// A row over the console's 64 MiB: `422`, and the statement `failed` with it.
+pub const ROW_TOO_LARGE: &str = "KRISHIV_STATEMENT_ROW_TOO_LARGE";
+
+/// Final rows a housekeeping step removes at most.
+const BATCH: i64 = 100;
+
+/// `pending` rows past the window a housekeeping step hands to the [`Reattach`] at most (`Step::More` brings
+/// the rest).
+pub const PENDING_BATCH: i64 = 10;
+
+/// One [`Reattach`] call's bound: a call that runs out is [`Reattached::Unknown`]. Far below the housekeeping
+/// lease (30 s), which is also the fenced transaction's `idle_in_transaction_session_timeout`.
+pub const REATTACH_CALL: Duration = Duration::from_secs(5);
+
+/// The engine calls of one step, together, at most: a row the budget leaves out stays `pending` for the next
+/// step (it is not ended). Half the lease, so a step's calls never outlast it; the first call always has
+/// [`REATTACH_CALL`] whole, so every step makes progress.
+pub const REATTACH_BUDGET: Duration = Duration::from_secs(15);
+
+/// How long after a `running` or `succeeded` row's last write the housekeeping asks the engine about it: under the housekeeping's
+/// period, so every row is asked each period, and far under the engine's 5 min without a stream.
+pub const FOLLOW_EVERY: SignedDuration = SignedDuration::from_secs(45);
+
+/// Such rows a housekeeping step asks about at most, all at once and within one [`REATTACH_CALL`].
+pub const FOLLOW_BATCH: i64 = 50;
+
+/// `console_statements.state`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StatementState {
+    /// The row is committed; not yet submitted, or the compute is starting.
+    Pending,
+    /// Submitted to its member.
+    Running,
+    /// Finished with a result.
+    Succeeded,
+    /// Finished with an error class.
+    Failed,
+    /// Cancelled.
+    Cancelled,
+    /// The MCP route's: never submitted ("The platform MCP's statement route").
+    NotStarted,
+}
+
+impl StatementState {
+    /// Every state.
+    pub const ALL: [Self; 6] = [
+        Self::Pending,
+        Self::Running,
+        Self::Succeeded,
+        Self::Failed,
+        Self::Cancelled,
+        Self::NotStarted,
+    ];
+
+    /// The stored word.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::NotStarted => "not_started",
+        }
+    }
+
+    /// A final state: the row has a `finished_at` and only expires.
+    #[must_use]
+    pub const fn is_final(self) -> bool {
+        !matches!(self, Self::Pending | Self::Running)
+    }
+}
+
+impl std::str::FromStr for StatementState {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|c| c.as_str() == s)
+            .ok_or_else(|| ParseError::new("statement state", s))
+    }
+}
+
+/// Where a statement came from: the key's scope.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Origin {
+    /// The console's SQL editor routes.
+    Console,
+    /// The platform MCP's route, with its token's `jti`.
+    Mcp {
+        /// The token's `jti` (not empty).
+        jti: String,
+    },
+}
+
+impl Origin {
+    const fn word(&self) -> &'static str {
+        match self {
+            Self::Console => "console",
+            Self::Mcp { .. } => "mcp",
+        }
+    }
+
+    fn jti(&self) -> Option<&str> {
+        match self {
+            Self::Console => None,
+            Self::Mcp { jti } => Some(jti),
+        }
+    }
+
+    fn read(word: &str, jti: Option<String>) -> Result<Self, StoreError> {
+        match (word, jti) {
+            ("console", None) => Ok(Self::Console),
+            ("mcp", Some(jti)) => Ok(Self::Mcp { jti }),
+            (w, _) => Err(StoreError::Refused(format!(
+                "console_statements: origin {w:?} with that jti"
+            ))),
+        }
+    }
+}
+
+/// The person a statement is theirs, in their workspace: every call reads and writes only their rows, so another
+/// person's id reads as none (`404`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Owner {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+    /// The owner principal.
+    pub principal: Uuid,
+}
+
+/// A statement to commit `pending`, before the engine is called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewStatement {
+    /// Its id.
+    pub id: Uuid,
+    /// Where it came from.
+    pub origin: Origin,
+    /// The compute it runs on.
+    pub compute_id: Uuid,
+    /// The engine session id `platformd` chose.
+    pub session_id: Uuid,
+    /// The engine operation id `platformd` chose.
+    pub operation_id: Uuid,
+    /// The `Idempotency-Key` (1 to 255 characters).
+    pub idempotency_key: String,
+    /// SHA-256 of the request as the route canonicalises it.
+    pub request_hash: [u8; 32],
+    /// The caller's clock at the commit: the resubmit window's start.
+    pub created_at: Timestamp,
+}
+
+/// A statement row as the routes read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Statement {
+    /// `org_id`.
+    pub org_id: Uuid,
+    /// `workspace_id`.
+    pub workspace_id: Uuid,
+    /// `id`.
+    pub id: Uuid,
+    /// `owner_principal`.
+    pub owner_principal: Uuid,
+    /// `origin` and `jti`.
+    pub origin: Origin,
+    /// `compute_id`.
+    pub compute_id: Uuid,
+    /// `member_id`: the member it was submitted to, the one every later call connects to.
+    pub member_id: Option<Uuid>,
+    /// `session_id`.
+    pub session_id: Uuid,
+    /// `operation_id`.
+    pub operation_id: Uuid,
+    /// `engine_handle`.
+    pub engine_handle: Option<String>,
+    /// `page_cursor`.
+    pub page_cursor: Option<String>,
+    /// `result_types`: the result's Spark types as the engine's schema states them, kept by the first page for the
+    /// later ones (never a value of the result).
+    pub result_types: Option<Value>,
+    /// `state`.
+    pub state: StatementState,
+    /// `error_class` (a `failed` statement's).
+    pub error_class: Option<String>,
+    /// `error`: SQLSTATE and position (`{"sqlstate", "start", "stop"}`), or one of the platform's fixed messages
+    /// (`{"message"}`); never the engine's message ([`ErrorDetail`]).
+    pub error: Option<Value>,
+    /// `created_at`.
+    pub created_at: Timestamp,
+    /// `submitted_at`.
+    pub submitted_at: Option<Timestamp>,
+    /// `finished_at`.
+    pub finished_at: Option<Timestamp>,
+    /// `expires_at`.
+    pub expires_at: Timestamp,
+}
+
+impl Statement {
+    /// A repeat may submit again with the stored ids: the row is `pending` and inside the resubmit window. Past it
+    /// a repeat answers the stored state and submits nothing.
+    #[must_use]
+    pub fn may_submit(&self, now: Timestamp) -> bool {
+        self.state == StatementState::Pending
+            && self
+                .created_at
+                .checked_add(RESUBMIT_WINDOW)
+                .is_ok_and(|end| now < end)
+    }
+}
+
+/// What [`insert`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inserted {
+    /// The row was committed `pending`: submit it.
+    New,
+    /// The same owner sent the same key with the same request before: the stored row.
+    Repeat(Box<Statement>),
+}
+
+/// A SQLSTATE: five ASCII letters or digits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Sqlstate([u8; 5]);
+
+impl Sqlstate {
+    /// `None` unless `s` is five ASCII letters or digits.
+    #[must_use]
+    pub fn new(s: &str) -> Option<Self> {
+        let b: [u8; 5] = s.as_bytes().try_into().ok()?;
+        b.iter().all(u8::is_ascii_alphanumeric).then_some(Self(b))
+    }
+
+    /// The five characters.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        // Five ASCII bytes, checked by `new`.
+        std::str::from_utf8(&self.0).unwrap_or_default()
+    }
+}
+
+/// A failed statement's error object as the row keeps it: **never the engine's message**, which can quote a value.
+/// The type has no field for one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ErrorDetail {
+    /// The engine's error: its SQLSTATE and the position in the statement's text (0-based UTF-8 bytes).
+    Engine {
+        /// The SQLSTATE, if the engine sent one.
+        sqlstate: Option<Sqlstate>,
+        /// The error's first byte in the statement.
+        start: Option<u32>,
+        /// Its last byte.
+        stop: Option<u32>,
+    },
+    /// One of the platform's fixed messages (the housekeeping's ends).
+    Platform(&'static str),
+}
+
+impl ErrorDetail {
+    /// The stored object: `{"sqlstate", "start", "stop"}` (each when present) or `{"message"}`.
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        match self {
+            Self::Engine {
+                sqlstate,
+                start,
+                stop,
+            } => {
+                let mut o = serde_json::Map::new();
+                if let Some(s) = sqlstate {
+                    o.insert("sqlstate".to_owned(), s.as_str().into());
+                }
+                if let Some(v) = start {
+                    o.insert("start".to_owned(), (*v).into());
+                }
+                if let Some(v) = stop {
+                    o.insert("stop".to_owned(), (*v).into());
+                }
+                Value::Object(o)
+            }
+            Self::Platform(m) => serde_json::json!({ "message": m }),
+        }
+    }
+}
+
+/// How a statement ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    /// With a result.
+    Succeeded,
+    /// Cancelled.
+    Cancelled,
+    /// With an error class and its object.
+    Failed {
+        /// The engine's class, or a `KRISHIV_STATEMENT_*` one.
+        class: String,
+        /// SQLSTATE and position, or a platform message; never the engine's message.
+        error: Option<ErrorDetail>,
+    },
+    /// The MCP route's: never submitted (refused for a console row).
+    NotStarted,
+}
+
+impl End {
+    const fn state(&self) -> StatementState {
+        match self {
+            Self::Succeeded => StatementState::Succeeded,
+            Self::Cancelled => StatementState::Cancelled,
+            Self::Failed { .. } => StatementState::Failed,
+            Self::NotStarted => StatementState::NotStarted,
+        }
+    }
+
+    fn class(&self) -> Option<&str> {
+        match self {
+            Self::Failed { class, .. } => Some(class),
+            _ => None,
+        }
+    }
+
+    fn error(&self) -> Option<Value> {
+        match self {
+            Self::Failed { error, .. } => error.as_ref().map(ErrorDetail::to_value),
+            _ => None,
+        }
+    }
+}
+
+/// Why a statement call changed nothing.
+#[derive(Debug, thiserror::Error)]
+pub enum StatementError {
+    /// The owner sent this `Idempotency-Key` before with another request: the route answers `422`, code
+    /// `idempotency_mismatch` (api.md rule 4).
+    #[error("the Idempotency-Key was used with another request")]
+    KeyMismatch,
+    /// The database.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl From<sqlx::Error> for StatementError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Store(StoreError::Database(e))
+    }
+}
+
+/// The row as a query reads it (every select names the same columns).
+struct Raw {
+    org_id: Uuid,
+    workspace_id: Uuid,
+    id: Uuid,
+    owner_principal: Uuid,
+    origin: String,
+    jti: Option<String>,
+    compute_id: Uuid,
+    member_id: Option<Uuid>,
+    session_id: Uuid,
+    operation_id: Uuid,
+    engine_handle: Option<String>,
+    page_cursor: Option<String>,
+    result_types: Option<Value>,
+    request_hash: Vec<u8>,
+    state: String,
+    error_class: Option<String>,
+    error: Option<Value>,
+    created_us: i64,
+    submitted_us: Option<i64>,
+    finished_us: Option<i64>,
+    expires_us: i64,
+}
+
+impl Raw {
+    fn statement(self) -> Result<Statement, StoreError> {
+        Ok(Statement {
+            org_id: self.org_id,
+            workspace_id: self.workspace_id,
+            id: self.id,
+            owner_principal: self.owner_principal,
+            origin: Origin::read(&self.origin, self.jti)?,
+            compute_id: self.compute_id,
+            member_id: self.member_id,
+            session_id: self.session_id,
+            operation_id: self.operation_id,
+            engine_handle: self.engine_handle,
+            page_cursor: self.page_cursor,
+            result_types: self.result_types,
+            state: self
+                .state
+                .parse()
+                .map_err(|e| StoreError::Refused(format!("console_statements: {e}")))?,
+            error_class: self.error_class,
+            error: self.error,
+            created_at: time(self.created_us, "created_at")?,
+            submitted_at: opt_time(self.submitted_us, "submitted_at")?,
+            finished_at: opt_time(self.finished_us, "finished_at")?,
+            expires_at: time(self.expires_us, "expires_at")?,
+        })
+    }
+}
+
+fn later(at: Timestamp, by: SignedDuration) -> Result<Timestamp, StoreError> {
+    at.checked_add(by)
+        .map_err(|e| StoreError::Refused(format!("console_statements: {at} + {by}: {e}")))
+}
+
+/// Commits a statement `pending`. The same owner's same key (in the same origin, and for the MCP route the same
+/// `jti`) with the same request hash answers the stored row; with another hash [`StatementError::KeyMismatch`].
+/// Two people's equal keys never meet. The row expires [`RESULT_LIFE`] after `created_at` unless it is running
+/// then (housekeeping removes only final rows).
+///
+/// # Errors
+/// [`StatementError::KeyMismatch`], or the database (a compute not in the workspace is refused by its key).
+pub async fn insert(
+    store: &Store,
+    owner: &Owner,
+    s: &NewStatement,
+) -> Result<Inserted, StatementError> {
+    let expires = later(s.created_at, RESULT_LIFE)?;
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let done = sqlx::query!(
+        "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
+                                         session_id, operation_id, idempotency_key, request_hash, created_at, \
+                                         updated_at, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, to_timestamp($12::bigint / 1000000.0), \
+                 to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0)) \
+         ON CONFLICT (org_id, workspace_id, owner_principal, origin, coalesce(jti, ''), idempotency_key) DO NOTHING",
+        owner.org_id,
+        owner.workspace_id,
+        s.id,
+        owner.principal,
+        s.origin.word(),
+        s.origin.jti(),
+        s.compute_id,
+        s.session_id,
+        s.operation_id,
+        s.idempotency_key,
+        &s.request_hash[..],
+        s.created_at.as_microsecond(),
+        expires.as_microsecond(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    if done.rows_affected() == 1 {
+        tx.commit().await?;
+        return Ok(Inserted::New);
+    }
+    let raw = sqlx::query_as!(
+        Raw,
+        "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
+                operation_id, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
+                (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
+                (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
+                (extract(epoch FROM expires_at) * 1000000)::bigint AS \"expires_us!\" \
+         FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND origin = $4 \
+           AND coalesce(jti, '') = $5 AND idempotency_key = $6",
+        owner.org_id,
+        owner.workspace_id,
+        owner.principal,
+        s.origin.word(),
+        s.origin.jti().unwrap_or(""),
+        s.idempotency_key,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| {
+        StoreError::Refused("console_statements: a key held by no row it can read".to_owned())
+    })?;
+    tx.commit().await?;
+    if raw.request_hash != s.request_hash {
+        return Err(StatementError::KeyMismatch);
+    }
+    Ok(Inserted::Repeat(Box::new(raw.statement()?)))
+}
+
+/// The owner's statement `id`; another person's reads as none.
+///
+/// # Errors
+/// The database.
+pub async fn get(store: &Store, owner: &Owner, id: Uuid) -> Result<Option<Statement>, StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let raw = sqlx::query_as!(
+        Raw,
+        "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
+                operation_id, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
+                (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\", \
+                (extract(epoch FROM submitted_at) * 1000000)::bigint AS submitted_us, \
+                (extract(epoch FROM finished_at) * 1000000)::bigint AS finished_us, \
+                (extract(epoch FROM expires_at) * 1000000)::bigint AS \"expires_us!\" \
+         FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4",
+        owner.org_id,
+        owner.workspace_id,
+        id,
+        owner.principal,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    raw.map(Raw::statement).transpose()
+}
+
+/// What [`submitting`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Submitting {
+    /// The row had no member: `member_id` is recorded now. Submit.
+    Recorded,
+    /// The row names this member already (a repeat to the same member). Submit again with the same ids: the
+    /// engine attaches the same text to the operation it has and answers as the first submit. A refusal of the id
+    /// means another text under it, which the platform never sends; the route's reattach then is a guard.
+    Same,
+    /// The row names another member: a row's member is written once, so the route **never submits** to the
+    /// one it has; it reattaches at the stored member, and when that member is gone the row ends
+    /// [`OUTCOME_UNKNOWN`].
+    Other(Uuid),
+    /// Not the owner's, not `pending`, or past the resubmit window by `at`: submit nothing, read the row again.
+    Closed,
+}
+
+/// The route is about to submit a `pending` row to `member_id`: written **before** the call, so a `pending` row
+/// with no member was never submitted ([`NOT_RUN`] past the window) and the reattach has one member to ask. The
+/// member is written **once**: a row that names one keeps it ([`Submitting::Same`] or [`Submitting::Other`]). The
+/// store holds the window's edge: a row at or past [`RESUBMIT_WINDOW`] from its commit by `at` is
+/// [`Submitting::Closed`]. The row is locked, so this and the housekeeping's end of the row are ordered: either
+/// the member is recorded first (the housekeeping then never ends it [`NOT_RUN`]) or the end comes first and this
+/// answers `Closed`.
+///
+/// # Errors
+/// The database.
+pub async fn submitting(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    member_id: Uuid,
+    at: Timestamp,
+) -> Result<Submitting, StoreError> {
+    let window_start = at
+        .checked_sub(RESUBMIT_WINDOW)
+        .map_err(|e| StoreError::Refused(format!("console_statements: {at} - window: {e}")))?;
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let row = sqlx::query!(
+        "SELECT member_id, state = 'pending' AND created_at > to_timestamp($5::bigint / 1000000.0) AS \"open!\" \
+         FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 FOR UPDATE",
+        owner.org_id,
+        owner.workspace_id,
+        id,
+        owner.principal,
+        window_start.as_microsecond(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    let found = match row {
+        Some(r) if r.open => match r.member_id {
+            None => Submitting::Recorded,
+            Some(m) if m == member_id => Submitting::Same,
+            Some(m) => Submitting::Other(m),
+        },
+        _ => Submitting::Closed,
+    };
+    if found == Submitting::Recorded {
+        sqlx::query!(
+            "UPDATE console_statements SET member_id = $4, updated_at = to_timestamp($5::bigint / 1000000.0) \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND member_id IS NULL",
+            owner.org_id,
+            owner.workspace_id,
+            id,
+            member_id,
+            at.as_microsecond(),
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(found)
+}
+
+/// `pending` → `running` with the submit's answer: the member it was submitted to and the engine's handle.
+/// `false` when the row is not the owner's, not `pending` (a repeat's submit that lost to the first, an end the
+/// housekeeping wrote) or names another member (a row's member is written once, [`submitting`]): the caller
+/// reads the row again, and cancels the operation it submitted when the row ended meanwhile.
+///
+/// # Errors
+/// The database.
+pub async fn submitted(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    member_id: Uuid,
+    engine_handle: Option<&str>,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let done = sqlx::query!(
+        "UPDATE console_statements SET state = 'running', member_id = $5, engine_handle = $6, \
+             submitted_at = to_timestamp($7::bigint / 1000000.0), updated_at = to_timestamp($7::bigint / 1000000.0) \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND state = 'pending' \
+           AND (member_id IS NULL OR member_id = $5)",
+        owner.org_id,
+        owner.workspace_id,
+        id,
+        owner.principal,
+        member_id,
+        engine_handle,
+        at.as_microsecond(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// Ends a `pending` or `running` statement: `finished_at = at`, and the row expires [`RESULT_LIFE`] after `at` (or
+/// later, if a page read put it later). `false` when the row is not the owner's or is final already.
+///
+/// # Errors
+/// The database (a [`End::NotStarted`] of a console row is refused by the table).
+pub async fn finish(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    end: &End,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let expires = later(at, RESULT_LIFE)?;
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let done = sqlx::query!(
+        "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
+             finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
+             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)) \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
+           AND state IN ('pending', 'running')",
+        owner.org_id,
+        owner.workspace_id,
+        id,
+        owner.principal,
+        end.state().as_str(),
+        end.class(),
+        end.error(),
+        at.as_microsecond(),
+        expires.as_microsecond(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    let ended = done.rows_affected() == 1;
+    if ended {
+        record_ends(&mut tx, owner.org_id, owner.workspace_id, Ends::Ids(&[id])).await?;
+    }
+    tx.commit().await?;
+    Ok(ended)
+}
+
+/// A page was read: the next page's cursor (`None` after the last page), the result's types when this page read
+/// them (`None` keeps the stored ones), and the row lives [`RESULT_LIFE`] past `at` at least. `false` when the row
+/// is not the owner's.
+///
+/// # Errors
+/// The database.
+pub async fn page_read(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    cursor: Option<&str>,
+    types: Option<&Value>,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let expires = later(at, RESULT_LIFE)?;
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let done = sqlx::query!(
+        "UPDATE console_statements SET page_cursor = $5, updated_at = to_timestamp($6::bigint / 1000000.0), \
+             expires_at = greatest(expires_at, to_timestamp($7::bigint / 1000000.0)), \
+             result_types = coalesce($8, result_types) \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4",
+        owner.org_id,
+        owner.workspace_id,
+        id,
+        owner.principal,
+        cursor,
+        at.as_microsecond(),
+        expires.as_microsecond(),
+        types,
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// The row's fixed message of a [`NOT_RUN`] end.
+pub const NOT_RUN_MESSAGE: &str =
+    "the statement was never submitted: it did not run and is safe to run again";
+/// The row's fixed message of an [`OUTCOME_UNKNOWN`] end.
+pub const OUTCOME_UNKNOWN_MESSAGE: &str =
+    "the statement was submitted and may have run: check its effect before running it again";
+/// The row's fixed message of a [`MEMBER_LOST`] end.
+pub const MEMBER_LOST_MESSAGE: &str = "the member that ran the statement is gone";
+/// The row's fixed message of a [`ROW_TOO_LARGE`] end.
+pub const ROW_TOO_LARGE_MESSAGE: &str = "a row of the result is larger than the console reads: read it through a \
+                                         notebook or a client of the compute";
+
+/// A `pending` row that names **no member** ends `failed` [`NOT_RUN`] (rather than submitting late). `false` when
+/// the row is not the owner's, not `pending`, or names a member (a repeat on another replica recorded one and
+/// submits): that row is not this caller's to end.
+///
+/// # Errors
+/// The database.
+pub async fn not_run(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let end = End::Failed {
+        class: NOT_RUN.to_owned(),
+        error: Some(ErrorDetail::Platform(NOT_RUN_MESSAGE)),
+    };
+    end_pending(store, owner, id, &end, at, Unsubmitted::Only).await
+}
+
+/// Which `pending` rows [`end_pending`] may end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsubmitted {
+    /// Only a row that names no member: it was never submitted, so no operation can be running for it (a gate
+    /// refusal, a cancel before the submit, `NOT_RUN`).
+    Only,
+    /// A row with or without a member (an engine's own answer to this row's submit).
+    Any,
+}
+
+/// Ends a statement **only while it is `pending`** (and, with [`Unsubmitted::Only`], names no member): a row
+/// another call moved to `running` meanwhile (a repeat's reattach) is not this caller's to end (2 and 5).
+/// `false` when nothing was ended; the caller reads the row again.
+///
+/// # Errors
+/// The database (a [`End::NotStarted`] of a console row is refused by the table).
+pub async fn end_pending(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    end: &End,
+    at: Timestamp,
+    which: Unsubmitted,
+) -> Result<bool, StoreError> {
+    let expires = later(at, RESULT_LIFE)?;
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let done = sqlx::query!(
+        "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
+             finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
+             expires_at = greatest(expires_at, to_timestamp($9::bigint / 1000000.0)) \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
+           AND state = 'pending' AND (NOT $10::boolean OR member_id IS NULL)",
+        owner.org_id,
+        owner.workspace_id,
+        id,
+        owner.principal,
+        end.state().as_str(),
+        end.class(),
+        end.error(),
+        at.as_microsecond(),
+        expires.as_microsecond(),
+        which == Unsubmitted::Only,
+    )
+    .execute(&mut *tx)
+    .await?;
+    let ended = done.rows_affected() == 1;
+    if ended {
+        record_ends(&mut tx, owner.org_id, owner.workspace_id, Ends::Ids(&[id])).await?;
+    }
+    tx.commit().await?;
+    Ok(ended)
+}
+
+/// A page read found a row over the console's 64 MiB: the `succeeded` statement becomes `failed`
+/// [`ROW_TOO_LARGE`] (Rows). `false` when the row is not the owner's or not `succeeded`. `finished_at` and the
+/// expiry stay the end's.
+///
+/// # Errors
+/// The database.
+pub async fn row_too_large(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let error = ErrorDetail::Platform(ROW_TOO_LARGE_MESSAGE).to_value();
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let done = sqlx::query!(
+        "UPDATE console_statements SET state = 'failed', error_class = $5, error = $6, \
+             updated_at = to_timestamp($7::bigint / 1000000.0) \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 AND state = 'succeeded'",
+        owner.org_id,
+        owner.workspace_id,
+        id,
+        owner.principal,
+        ROW_TOO_LARGE,
+        error,
+        at.as_microsecond(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// The live compute named by `name_key` in the workspace: its id and its name as written. `None` for no such
+/// compute, or a deleted one.
+///
+/// # Errors
+/// The database.
+pub async fn compute_named(
+    store: &Store,
+    org_id: Uuid,
+    workspace_id: Uuid,
+    name_key: &str,
+) -> Result<Option<(Uuid, String)>, StoreError> {
+    let mut tx = store.workspace(org_id, workspace_id).await?;
+    let row = sqlx::query!(
+        "SELECT id, name FROM computes \
+         WHERE org_id = $1 AND workspace_id = $2 AND name_key = $3 AND deleted_at IS NULL",
+        org_id,
+        workspace_id,
+        name_key,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(row.map(|r| (r.id, r.name)))
+}
+
+/// Where a statement's calls go: its compute's name (the answer's `compute`), and its member's in-cell address
+/// while the member is not gone (no row, or `stopped`/`failed`: a draining member serves until its grace
+/// ends).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// The compute's name (a deleted compute's too).
+    pub compute_name: String,
+    /// The member's address; `None` when the statement names no member or the member is gone.
+    pub member_address: Option<String>,
+}
+
+/// The [`Placement`] of a statement on `compute_id` with `member_id`. `None` when the compute row is gone.
+///
+/// # Errors
+/// The database.
+pub async fn placement(
+    store: &Store,
+    owner: &Owner,
+    compute_id: Uuid,
+    member_id: Option<Uuid>,
+) -> Result<Option<Placement>, StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let row = sqlx::query!(
+        "SELECT c.name, m.address \
+         FROM computes c \
+         LEFT JOIN compute_members m ON m.org_id = c.org_id AND m.workspace_id = c.workspace_id \
+              AND m.compute_id = c.id AND m.id = $4 AND m.state NOT IN ('stopped', 'failed') \
+         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
+        owner.org_id,
+        owner.workspace_id,
+        compute_id,
+        member_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(row.map(|r| Placement {
+        compute_name: r.name,
+        member_address: r.address,
+    }))
+}
+
+/// What a statement route does with a compute before it submits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForStatement {
+    /// A member takes sessions: submit to it, at its in-cell `address`.
+    Serving {
+        /// The member.
+        member_id: Uuid,
+        /// Its in-cell address.
+        address: String,
+    },
+    /// No member takes sessions: the start gate passed and the compute is starting (the row stays `pending`).
+    Starting(Asked),
+}
+
+/// The start gate for a statement, on every call: the compute row is read without a lock and, when it is live and
+/// should run, the gate is asked on it and the outside causes; then a member that takes sessions answers at once
+/// and nothing is written (a busy compute never takes a write and a pass per statement). A compute a person
+/// stopped or deleted is never served by a member the reconcile has not stopped yet. Otherwise [`ask_start`] with
+/// [`AskedStart::Statement`], whose locked read answers.
+///
+/// # Errors
+/// [`AskError::Refused`] (the caller answers with [`crate::refusal::GateRefusal::error_class`]),
+/// [`AskError::NotFound`], or the database.
+pub async fn start_for_statement(
+    store: &Store,
+    key: &ComputeKey,
+    outside: &Outside,
+) -> Result<ForStatement, AskError> {
+    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+    if !gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? {
+        tx.commit().await?;
+        return Ok(ForStatement::Starting(
+            ask_start(store, key, AskedStart::Statement, outside).await?,
+        ));
+    }
+    let serving = serving_member(&mut tx, key).await?;
+    tx.commit().await?;
+    if let Some((member_id, address)) = serving {
+        return Ok(ForStatement::Serving { member_id, address });
+    }
+    Ok(ForStatement::Starting(
+        ask_start(store, key, AskedStart::Statement, outside).await?,
+    ))
+}
+
+/// The newest member of the compute that takes sessions, with its in-cell address.
+async fn serving_member(
+    tx: &mut sqlx::PgConnection,
+    key: &ComputeKey,
+) -> Result<Option<(Uuid, String)>, StoreError> {
+    let serving = sqlx::query!(
+        "SELECT id, address AS \"address!\" FROM compute_members \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
+           AND state = 'running' AND accepts_new AND address IS NOT NULL \
+         ORDER BY created_at DESC, id LIMIT 1",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(StoreError::Database)?;
+    Ok(serving.map(|m| (m.id, m.address)))
+}
+
+/// Where a start a statement waits on is, read **without writing**: the route that waits polls this, so a wait
+/// never takes a write a poll.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Waiting {
+    /// A member takes sessions: submit to it.
+    Serving {
+        /// The member.
+        member_id: Uuid,
+        /// Its in-cell address.
+        address: String,
+    },
+    /// The compute should run and the gate passes, but no member takes sessions yet.
+    Starting,
+    /// The compute is no longer asked to run (a person stopped or deleted it, or it is gone), or the gate refuses
+    /// now: the statement will not run on this start.
+    Off,
+}
+
+/// The [`Waiting`] of a compute a statement waits on: the start gate on the unlocked compute row and the
+/// outside causes, then the serving member.
+///
+/// # Errors
+/// The database.
+pub async fn waiting_for_start(
+    store: &Store,
+    key: &ComputeKey,
+    outside: &Outside,
+) -> Result<Waiting, StoreError> {
+    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+    let open = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
+        Ok(open) => open,
+        Err(AskError::Refused(_) | AskError::NotFound | AskError::NotRunning) => false,
+        Err(AskError::Store(e)) => return Err(e),
+    };
+    let serving = if open {
+        serving_member(&mut tx, key).await?
+    } else {
+        None
+    };
+    tx.commit().await?;
+    Ok(match (open, serving) {
+        (false, _) => Waiting::Off,
+        (true, None) => Waiting::Starting,
+        (true, Some((member_id, address))) => Waiting::Serving { member_id, address },
+    })
+}
+
+/// What a [`Reattach`] learned of a `pending` row past the resubmit window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reattached {
+    /// The engine has the operation and runs it: the row becomes `running` on that member.
+    Running {
+        /// The member that runs it.
+        member_id: Uuid,
+        /// The engine's handle.
+        engine_handle: Option<String>,
+    },
+    /// The engine has the operation and it ended.
+    Ended(End),
+    /// The engine does not have it, or released it (abandoned), or no member could be asked: the row ends
+    /// `failed` [`OUTCOME_UNKNOWN`], or [`NOT_RUN`] when it names no member (never submitted).
+    Unknown,
+}
+
+/// A statement's operation as the housekeeping reads it: the ids a [`Reattach`] looks it up by, whose session it
+/// is in and where, and nothing of the request (the loop's role reads only these columns of the table).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldOperation {
+    /// `org_id`.
+    pub org_id: Uuid,
+    /// `workspace_id`.
+    pub workspace_id: Uuid,
+    /// `id`.
+    pub id: Uuid,
+    /// The row came from the platform MCP's route (`origin = 'mcp'`), the only one that may end
+    /// [`End::NotStarted`].
+    pub mcp: bool,
+    /// `compute_id`.
+    pub compute_id: Uuid,
+    /// `member_id`, if the route recorded one.
+    pub member_id: Option<Uuid>,
+    /// That member's in-cell address, while it is not stopped or failed.
+    pub address: Option<String>,
+    /// `owner_principal`: the session's user.
+    pub owner_principal: Uuid,
+    /// `session_id`.
+    pub session_id: Uuid,
+    /// `operation_id`.
+    pub operation_id: Uuid,
+    /// `engine_handle`.
+    pub engine_handle: Option<String>,
+}
+
+/// Reattaches to a `pending` statement's operation by its stored ids. It **never submits**: a statement is
+/// executed at most once whichever call a restart cuts.
+///
+/// The housekeeping calls it inside its fenced transaction, before the step's first write, one row after
+/// another: each call is cut at [`REATTACH_CALL`] (and answers [`Reattached::Unknown`] then), and a step makes
+/// at most [`PENDING_BATCH`] calls within [`REATTACH_BUDGET`]. An [`End::NotStarted`] answer for a console row
+/// (which the table refuses) is taken as [`Reattached::Unknown`].
+pub trait Reattach: Send + Sync {
+    /// Looks the statement's operation up on the row's one member (`member_id`; a row with none is never handed
+    /// to it). A [`Reattached::Running`] on another member is taken as [`Reattached::Unknown`].
+    fn reattach<'a>(&'a self, statement: &'a HeldOperation) -> BoxFuture<'a, Reattached>;
+
+    /// How a `running` row's operation ended (of a `succeeded` row only the keeping counts, its answer is not read): `None` while it runs, and when its member gave no answer (the row
+    /// stays; the next turn asks again). A running operation asked about is kept from then on by this process.
+    /// [`End::NotStarted`] is taken as `None`: a running row was started.
+    fn follow<'a>(&'a self, statement: &'a HeldOperation) -> BoxFuture<'a, Option<End>>;
+
+    /// Frees what the members hold for removed rows. Returns at once and is best effort: an engine frees an idle
+    /// session by itself later.
+    fn release(&self, removed: Vec<HeldOperation>);
+}
+
+/// A [`Reattach`] that finds nothing: every `pending` row past the window ends [`OUTCOME_UNKNOWN`]. For a process
+/// with no engine client yet.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoReattach;
+
+impl Reattach for NoReattach {
+    fn reattach<'a>(&'a self, _statement: &'a HeldOperation) -> BoxFuture<'a, Reattached> {
+        Box::pin(async { Reattached::Unknown })
+    }
+
+    fn follow<'a>(&'a self, _statement: &'a HeldOperation) -> BoxFuture<'a, Option<End>> {
+        Box::pin(async { None })
+    }
+
+    fn release(&self, _removed: Vec<HeldOperation>) {}
+}
+
+/// A [`HeldOperation`] as its queries read it.
+struct HeldRow {
+    org_id: Uuid,
+    workspace_id: Uuid,
+    id: Uuid,
+    mcp: bool,
+    compute_id: Uuid,
+    member_id: Option<Uuid>,
+    address: Option<String>,
+    owner_principal: Uuid,
+    session_id: Uuid,
+    operation_id: Uuid,
+    engine_handle: Option<String>,
+}
+
+impl From<HeldRow> for HeldOperation {
+    fn from(r: HeldRow) -> Self {
+        Self {
+            org_id: r.org_id,
+            workspace_id: r.workspace_id,
+            id: r.id,
+            mcp: r.mcp,
+            compute_id: r.compute_id,
+            member_id: r.member_id,
+            address: r.address,
+            owner_principal: r.owner_principal,
+            session_id: r.session_id,
+            operation_id: r.operation_id,
+            engine_handle: r.engine_handle,
+        }
+    }
+}
+
+/// The statements' housekeeping, registered in the install's housekeeping loop: every [`HOUSEKEEPING_PERIOD`],
+/// one workspace a step, it removes final rows past `expires_at`, ends `running` rows whose member is gone (no
+/// row, or `stopped`/`failed`: a draining member serves until its grace ends) with [`MEMBER_LOST`], and ends
+/// each `pending` row past [`RESUBMIT_WINDOW`] as its [`Reattach`] answers.
+#[derive(Clone)]
+pub struct StatementHousekeeping {
+    reattach: Arc<dyn Reattach>,
+}
+
+impl std::fmt::Debug for StatementHousekeeping {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StatementHousekeeping")
+            .finish_non_exhaustive()
+    }
+}
+
+/// The statements' work, registered by every process that runs the housekeeping loop (as the records area's
+/// `records_work`): one [`StatementHousekeeping`] with the engine's reattach.
+#[must_use]
+pub fn statements_work(reattach: Arc<dyn Reattach>) -> Vec<Arc<dyn Work>> {
+    vec![Arc::new(StatementHousekeeping::new(reattach))]
+}
+
+impl StatementHousekeeping {
+    /// With the engine's reattach.
+    #[must_use]
+    pub fn new(reattach: Arc<dyn Reattach>) -> Self {
+        Self { reattach }
+    }
+
+    /// Asks the [`Reattach`] about each row, within [`REATTACH_CALL`] each and [`REATTACH_BUDGET`] together; the
+    /// rows the budget leaves out are not answered.
+    async fn ask(
+        &self,
+        pending: Vec<HeldOperation>,
+    ) -> Result<Vec<(HeldOperation, Reattached)>, StoreError> {
+        let deadline = tokio::time::Instant::now() + REATTACH_BUDGET;
+        let mut answers = Vec::with_capacity(pending.len());
+        for s in pending {
+            // A row that names no member was never submitted: there is no one to ask.
+            let Some(member) = s.member_id else {
+                answers.push((s, Reattached::Unknown));
+                continue;
+            };
+            if deadline.saturating_duration_since(tokio::time::Instant::now()) < REATTACH_CALL {
+                break;
+            }
+            let answer = tokio::time::timeout(REATTACH_CALL, self.reattach.reattach(&s))
+                .await
+                .unwrap_or(Reattached::Unknown);
+            let answer = match answer {
+                Reattached::Ended(End::NotStarted) if !s.mcp => Reattached::Unknown,
+                Reattached::Running { member_id, .. } if member_id != member => Reattached::Unknown,
+                a => a,
+            };
+            answers.push((s, answer));
+        }
+        Ok(answers)
+    }
+
+    /// Asks about each running or succeeded row, all at once, within [`REATTACH_CALL`]: the ends that came.
+    async fn follow(&self, running: Vec<HeldOperation>) -> Vec<(HeldOperation, End)> {
+        let mut calls = tokio::task::JoinSet::new();
+        for s in running {
+            let reattach = Arc::clone(&self.reattach);
+            calls.spawn(async move {
+                let end = tokio::time::timeout(REATTACH_CALL, reattach.follow(&s)).await;
+                (s, end.ok().flatten())
+            });
+        }
+        let mut ends = Vec::new();
+        while let Some(answer) = calls.join_next().await {
+            // A call that panicked is a call with no answer.
+            if let Ok((s, Some(end))) = answer
+                && end != End::NotStarted
+            {
+                ends.push((s, end));
+            }
+        }
+        ends
+    }
+
+    async fn step(&self, tx: &mut CrossOrgTx, now: Timestamp) -> Result<Step, StoreError> {
+        let window_start = now
+            .checked_sub(RESUBMIT_WINDOW)
+            .map_err(|e| StoreError::Refused(format!("console_statements: {now} - window: {e}")))?;
+        let follow_before = now
+            .checked_sub(FOLLOW_EVERY)
+            .map_err(|e| StoreError::Refused(format!("console_statements: {now} - follow: {e}")))?;
+        let expires = later(now, RESULT_LIFE)?;
+        // No holder: the role reads every organization and writes nothing. Find one workspace with work.
+        sqlx::query!(
+            "SELECT set_config('krishiv.org_id', '', true) AS org, set_config('krishiv.workspace_id', '', true) AS ws"
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+        let Some(holder) = sqlx::query!(
+            "(SELECT org_id AS \"org_id!\", workspace_id AS \"workspace_id!\" FROM console_statements \
+              WHERE finished_at IS NOT NULL AND expires_at <= to_timestamp($1::bigint / 1000000.0) LIMIT 1) \
+             UNION ALL \
+             (SELECT org_id, workspace_id FROM console_statements \
+              WHERE state = 'pending' AND created_at <= to_timestamp($2::bigint / 1000000.0) LIMIT 1) \
+             UNION ALL \
+             (SELECT s.org_id, s.workspace_id FROM console_statements s \
+              WHERE s.state = 'running' AND NOT EXISTS ( \
+                  SELECT 1 FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.id = s.member_id \
+                    AND m.state NOT IN ('stopped', 'failed')) \
+              LIMIT 1) \
+             UNION ALL \
+             (SELECT org_id, workspace_id FROM console_statements \
+              WHERE (state = 'running' OR state = 'succeeded' AND expires_at > to_timestamp($1::bigint / 1000000.0)) \
+                AND updated_at <= to_timestamp($3::bigint / 1000000.0) \
+              ORDER BY updated_at LIMIT 1) \
+             LIMIT 1",
+            now.as_microsecond(),
+            window_start.as_microsecond(),
+            follow_before.as_microsecond(),
+        )
+        .fetch_optional(&mut **tx)
+        .await?
+        else {
+            return Ok(Step::Done);
+        };
+        sqlx::query!(
+            "SELECT set_config('krishiv.org_id', $1, true) AS org, set_config('krishiv.workspace_id', $2, true) AS ws",
+            holder.org_id.to_string(),
+            holder.workspace_id.to_string(),
+        )
+        .fetch_one(&mut **tx)
+        .await?;
+        let pending: Vec<HeldOperation> = sqlx::query_as!(
+            HeldRow,
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.engine_handle \
+             FROM console_statements s \
+             LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
+                  AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state = 'pending' \
+               AND s.created_at <= to_timestamp($3::bigint / 1000000.0) \
+             ORDER BY s.created_at, s.id LIMIT $4",
+            holder.org_id,
+            holder.workspace_id,
+            window_start.as_microsecond(),
+            PENDING_BATCH,
+        )
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(HeldOperation::from)
+        .collect();
+        let due: Vec<HeldOperation> = sqlx::query_as!(
+            HeldRow,
+            "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+                    m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.engine_handle \
+             FROM console_statements s \
+             LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id \
+                  AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.updated_at <= to_timestamp($3::bigint / 1000000.0) \
+               AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) \
+             ORDER BY s.updated_at, s.id LIMIT $4",
+            holder.org_id,
+            holder.workspace_id,
+            follow_before.as_microsecond(),
+            FOLLOW_BATCH,
+            now.as_microsecond(),
+        )
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(HeldOperation::from)
+        .collect();
+        let followed: Vec<Uuid> = due.iter().map(|s| s.id).collect();
+        // A row whose member is gone is ended below; one with no address yet waits for the next turn.
+        let reachable = due.into_iter().filter(|s| s.address.is_some()).collect();
+        // Ask the engine first, before this step's first write, so no row lock is held across a call. Each end below
+        // holds only if the row still names the member read here: a route that recorded a member meanwhile
+        // ([`submitting`]) keeps the row `pending` for the next step.
+        let answers = self.ask(pending).await?;
+        let ends = self.follow(reachable).await;
+        let removed: Vec<HeldOperation> = sqlx::query_as!(
+            HeldRow,
+            "DELETE FROM console_statements s WHERE (s.org_id, s.workspace_id, s.id) IN ( \
+                 SELECT org_id, workspace_id, id FROM console_statements \
+                 WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL \
+                   AND expires_at <= to_timestamp($3::bigint / 1000000.0) \
+                 LIMIT $4) \
+             RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, \
+                 (SELECT m.address FROM compute_members m \
+                  WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id \
+                    AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", \
+                 s.owner_principal, s.session_id, s.operation_id, s.engine_handle",
+            holder.org_id,
+            holder.workspace_id,
+            now.as_microsecond(),
+            BATCH,
+        )
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(HeldOperation::from)
+        .collect();
+        let lost = ErrorDetail::Platform(MEMBER_LOST_MESSAGE).to_value();
+        // The lost end names the rows it took (`RETURNING`, the role's `id` column grant; never a row's class), so
+        // their queries' platform ends are exactly these, with the class this step writes (Fable 3e5d290 finding 1:
+        // a locking read before it would miss rows that join the set between the two statements).
+        let mut ended: Vec<(Uuid, Option<String>)> = sqlx::query_scalar::<_, Uuid>(
+            "UPDATE console_statements s SET state = 'failed', error_class = $3, error = $4, \
+                 finished_at = to_timestamp($5::bigint / 1000000.0), updated_at = to_timestamp($5::bigint / 1000000.0), \
+                 expires_at = greatest(s.expires_at, to_timestamp($6::bigint / 1000000.0)) \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.state = 'running' AND NOT EXISTS ( \
+                 SELECT 1 FROM compute_members m \
+                 WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.id = s.member_id \
+                   AND m.state NOT IN ('stopped', 'failed')) \
+             RETURNING s.id",
+        )
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
+        .bind(MEMBER_LOST)
+        .bind(&lost)
+        .bind(now.as_microsecond())
+        .bind(expires.as_microsecond())
+        .fetch_all(&mut **tx)
+        .await?
+        .into_iter()
+        .map(|id| (id, Some(MEMBER_LOST.to_owned())))
+        .collect();
+        for (s, end) in ends {
+            let done = sqlx::query!(
+                "UPDATE console_statements SET state = $4, error_class = $5, error = $6, \
+                     finished_at = to_timestamp($7::bigint / 1000000.0), \
+                     updated_at = to_timestamp($7::bigint / 1000000.0), \
+                     expires_at = greatest(expires_at, to_timestamp($8::bigint / 1000000.0)) \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'running'",
+                s.org_id,
+                s.workspace_id,
+                s.id,
+                end.state().as_str(),
+                end.class(),
+                end.error(),
+                now.as_microsecond(),
+                expires.as_microsecond(),
+            )
+            .execute(&mut **tx)
+            .await?;
+            if done.rows_affected() == 1 {
+                ended.push((s.id, end.class().map(str::to_owned)));
+            }
+        }
+        // Asked, answered or not: not due again before the next turn (one silent member never holds the step).
+        sqlx::query!(
+            "UPDATE console_statements SET updated_at = to_timestamp($4::bigint / 1000000.0) \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = ANY($3) AND state IN ('running', 'succeeded')",
+            holder.org_id,
+            holder.workspace_id,
+            &followed,
+            now.as_microsecond(),
+        )
+        .execute(&mut **tx)
+        .await?;
+        for (s, answer) in answers {
+            let end = match answer {
+                Reattached::Running {
+                    member_id,
+                    engine_handle,
+                } => {
+                    sqlx::query!(
+                        "UPDATE console_statements SET state = 'running', member_id = $4, engine_handle = $5, \
+                             submitted_at = coalesce(submitted_at, to_timestamp($6::bigint / 1000000.0)), \
+                             updated_at = to_timestamp($6::bigint / 1000000.0) \
+                         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'pending' \
+                           AND member_id IS NOT DISTINCT FROM $7",
+                        s.org_id,
+                        s.workspace_id,
+                        s.id,
+                        member_id,
+                        engine_handle,
+                        now.as_microsecond(),
+                        s.member_id,
+                    )
+                    .execute(&mut **tx)
+                    .await?;
+                    continue;
+                }
+                Reattached::Ended(end) => end,
+                Reattached::Unknown if s.member_id.is_none() => End::Failed {
+                    class: NOT_RUN.to_owned(),
+                    error: Some(ErrorDetail::Platform(NOT_RUN_MESSAGE)),
+                },
+                Reattached::Unknown => End::Failed {
+                    class: OUTCOME_UNKNOWN.to_owned(),
+                    error: Some(ErrorDetail::Platform(OUTCOME_UNKNOWN_MESSAGE)),
+                },
+            };
+            let done = sqlx::query!(
+                "UPDATE console_statements SET state = $4, error_class = $5, error = $6, \
+                     finished_at = to_timestamp($7::bigint / 1000000.0), \
+                     updated_at = to_timestamp($7::bigint / 1000000.0), \
+                     expires_at = greatest(expires_at, to_timestamp($8::bigint / 1000000.0)) \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'pending' \
+                   AND member_id IS NOT DISTINCT FROM $9",
+                s.org_id,
+                s.workspace_id,
+                s.id,
+                end.state().as_str(),
+                end.class(),
+                end.error(),
+                now.as_microsecond(),
+                expires.as_microsecond(),
+                s.member_id,
+            )
+            .execute(&mut **tx)
+            .await?;
+            if done.rows_affected() == 1 {
+                ended.push((s.id, end.class().map(str::to_owned)));
+            }
+        }
+        // Their queries' platform ends, in this transaction.
+        record_ends(
+            tx,
+            holder.org_id,
+            holder.workspace_id,
+            Ends::Classed(&ended),
+        )
+        .await?;
+        // Their rows read as gone already (`expires_at` is past), so a rolled back step loses nothing.
+        self.reattach.release(
+            removed
+                .into_iter()
+                .filter(|s| s.address.is_some())
+                .collect(),
+        );
+        Ok(Step::More)
+    }
+}
+
+impl Work for StatementHousekeeping {
+    fn name(&self) -> &'static str {
+        "computes.statements"
+    }
+
+    fn period(&self) -> SignedDuration {
+        HOUSEKEEPING_PERIOD
+    }
+
+    fn run<'a>(
+        &'a self,
+        tx: &'a mut CrossOrgTx,
+        now: Timestamp,
+    ) -> BoxFuture<'a, Result<Step, StoreError>> {
+        Box::pin(self.step(tx, now))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_state_reads_back_and_only_pending_and_running_are_open() {
+        for s in StatementState::ALL {
+            assert_eq!(s.as_str().parse::<StatementState>(), Ok(s));
+            assert_eq!(
+                s.is_final(),
+                !matches!(s, StatementState::Pending | StatementState::Running)
+            );
+        }
+        assert!("done".parse::<StatementState>().is_err());
+    }
+
+    #[test]
+    fn a_repeat_may_submit_only_while_pending_inside_the_window() -> Result<(), jiff::Error> {
+        let at = Timestamp::from_second(1_800_000_000)?;
+        let s = Statement {
+            org_id: Uuid::nil(),
+            workspace_id: Uuid::nil(),
+            id: Uuid::nil(),
+            owner_principal: Uuid::nil(),
+            origin: Origin::Console,
+            compute_id: Uuid::nil(),
+            member_id: None,
+            session_id: Uuid::nil(),
+            operation_id: Uuid::nil(),
+            engine_handle: None,
+            page_cursor: None,
+            result_types: None,
+            state: StatementState::Pending,
+            error_class: None,
+            error: None,
+            created_at: at,
+            submitted_at: None,
+            finished_at: None,
+            expires_at: at,
+        };
+        let edge = at.checked_add(RESUBMIT_WINDOW)?;
+        assert!(s.may_submit(at));
+        assert!(s.may_submit(edge.checked_sub(SignedDuration::from_micros(1))?));
+        assert!(!s.may_submit(edge), "the window is half open");
+        let running = Statement {
+            state: StatementState::Running,
+            ..s
+        };
+        assert!(!running.may_submit(at));
+        Ok(())
+    }
+
+    /// Answers after `delay` (or never), and counts its calls.
+    struct Slow {
+        delay: Option<Duration>,
+        calls: std::sync::atomic::AtomicUsize,
+        answer: Reattached,
+    }
+
+    impl Reattach for Slow {
+        fn reattach<'a>(&'a self, _statement: &'a HeldOperation) -> BoxFuture<'a, Reattached> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                match self.delay {
+                    Some(d) => tokio::time::sleep(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+                self.answer.clone()
+            })
+        }
+
+        fn follow<'a>(&'a self, _statement: &'a HeldOperation) -> BoxFuture<'a, Option<End>> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                match self.delay {
+                    Some(d) => tokio::time::sleep(d).await,
+                    None => std::future::pending::<()>().await,
+                }
+                match &self.answer {
+                    Reattached::Ended(end) => Some(end.clone()),
+                    Reattached::Running { .. } | Reattached::Unknown => None,
+                }
+            })
+        }
+
+        fn release(&self, _removed: Vec<HeldOperation>) {}
+    }
+
+    fn pending_rows(n: usize, mcp: bool) -> Vec<HeldOperation> {
+        (0..n)
+            .map(|_| HeldOperation {
+                org_id: Uuid::nil(),
+                workspace_id: Uuid::nil(),
+                id: Uuid::nil(),
+                mcp,
+                compute_id: Uuid::nil(),
+                member_id: Some(Uuid::nil()),
+                session_id: Uuid::nil(),
+                operation_id: Uuid::nil(),
+                engine_handle: None,
+                address: Some("127.0.0.1:1".to_owned()),
+                owner_principal: Uuid::nil(),
+            })
+            .collect()
+    }
+
+    fn housekeeping(slow: Slow) -> (Arc<Slow>, StatementHousekeeping) {
+        let slow = Arc::new(slow);
+        (slow.clone(), StatementHousekeeping::new(slow))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_that_never_answers_is_unknown_at_its_bound() -> Result<(), StoreError> {
+        let (_, work) = housekeeping(Slow {
+            delay: None,
+            calls: 0.into(),
+            answer: Reattached::Ended(End::Succeeded),
+        });
+        let started = tokio::time::Instant::now();
+        let answers = work.ask(pending_rows(1, false)).await?;
+        assert_eq!(started.elapsed(), REATTACH_CALL);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].1, Reattached::Unknown);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_step_stops_calling_at_its_budget_and_leaves_the_rest_unanswered()
+    -> Result<(), StoreError> {
+        let (slow, work) = housekeeping(Slow {
+            delay: Some(Duration::from_millis(4_900)),
+            calls: 0.into(),
+            answer: Reattached::Ended(End::Succeeded),
+        });
+        let started = tokio::time::Instant::now();
+        let answers = work.ask(pending_rows(10, false)).await?;
+        // 0, 4.9 and 9.8 s leave a whole call's bound; 14.7 s does not.
+        assert_eq!(answers.len(), 3);
+        assert_eq!(slow.calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert!(started.elapsed() <= REATTACH_BUDGET);
+        assert!(
+            answers
+                .iter()
+                .all(|(_, a)| *a == Reattached::Ended(End::Succeeded))
+        );
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn running_rows_are_asked_at_once_within_one_call() {
+        let (slow, work) = housekeeping(Slow {
+            delay: None,
+            calls: 0.into(),
+            answer: Reattached::Unknown,
+        });
+        let started = tokio::time::Instant::now();
+        assert!(work.follow(pending_rows(50, false)).await.is_empty());
+        assert_eq!(started.elapsed(), REATTACH_CALL);
+        assert_eq!(slow.calls.load(std::sync::atomic::Ordering::SeqCst), 50);
+
+        let (_, work) = housekeeping(Slow {
+            delay: Some(Duration::from_secs(1)),
+            calls: 0.into(),
+            answer: Reattached::Ended(End::Succeeded),
+        });
+        let ends = work.follow(pending_rows(3, false)).await;
+        assert_eq!(ends.len(), 3);
+        let (_, work) = housekeeping(Slow {
+            delay: Some(Duration::ZERO),
+            calls: 0.into(),
+            answer: Reattached::Ended(End::NotStarted),
+        });
+        assert!(work.follow(pending_rows(1, true)).await.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_row_with_no_member_is_never_asked() -> Result<(), StoreError> {
+        let (slow, work) = housekeeping(Slow {
+            delay: None,
+            calls: 0.into(),
+            answer: Reattached::Ended(End::Succeeded),
+        });
+        let mut rows = pending_rows(3, false);
+        for r in &mut rows {
+            r.member_id = None;
+        }
+        let answers = work.ask(rows).await?;
+        assert_eq!(answers.len(), 3);
+        assert!(answers.iter().all(|(_, a)| *a == Reattached::Unknown));
+        assert_eq!(slow.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_sqlstate_is_five_letters_or_digits_and_the_detail_has_no_message() {
+        assert_eq!(
+            Sqlstate::new("22012").map(|s| s.as_str().to_owned()),
+            Some("22012".to_owned())
+        );
+        assert_eq!(Sqlstate::new("2201"), None);
+        assert_eq!(Sqlstate::new("22 12"), None);
+        let detail = ErrorDetail::Engine {
+            sqlstate: Sqlstate::new("22012"),
+            start: Some(7),
+            stop: None,
+        };
+        assert_eq!(
+            detail.to_value(),
+            serde_json::json!({ "sqlstate": "22012", "start": 7 })
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn not_started_is_unknown_for_a_console_row_only() -> Result<(), StoreError> {
+        let (_, work) = housekeeping(Slow {
+            delay: Some(Duration::ZERO),
+            calls: 0.into(),
+            answer: Reattached::Ended(End::NotStarted),
+        });
+        let console = work.ask(pending_rows(1, false)).await?;
+        assert_eq!(console[0].1, Reattached::Unknown);
+        let mcp = work.ask(pending_rows(1, true)).await?;
+        assert_eq!(mcp[0].1, Reattached::Ended(End::NotStarted));
+        Ok(())
+    }
+}

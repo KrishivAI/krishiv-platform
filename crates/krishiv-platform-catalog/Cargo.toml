@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[package]
+name = "krishiv-platform-catalog"
+description = "Krishiv Platform catalog module: names and their fold, the catalog's store rows, the trash and UNDROP (layer 3; catalog spec sections 2, 10)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+axum = { workspace = true, features = ["json", "query"] }
+flate2 = { workspace = true }
+hmac = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-api = { workspace = true }
+krishiv-platform-ext = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing = { workspace = true }
+unicode-normalization = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
+
+[dev-dependencies]
+axum = { workspace = true, features = ["http1", "tokio"] }
+http-body = { workspace = true }
+krishiv-platform-ext-tests = { workspace = true }
+krishiv-platform-telemetry = { workspace = true }
+krishiv-platform-testkit = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tower = { workspace = true, features = ["util"] }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[lints]
+workspace = true

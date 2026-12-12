@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_members SET local_uid_held_back = true, generation = generation + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('stopped', 'failed') AND local_uid IS NOT NULL AND local_uid_freed_at IS NULL AND NOT local_uid_held_back",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "777483b7791ead4372ead906b05ae44688f0d20f908b22c79b7467d7bfe497dd"
+}

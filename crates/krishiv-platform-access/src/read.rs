@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The store read around [`decide`] and its batch form (queue row ID1-6 part 2).
+//!
+//! **One statement** under the workspace's tenant transaction reads the [`Subject`] (state, whether it is an
+//! agent, teams, the organization admin role, membership, the roles bound to the principal or one of its teams)
+//! and every grant row of the principal or one of its teams on any node of the given paths; [`decide_many`] then
+//! runs [`decide`] on each path. A principal with no row is [`State::Absent`]; a workspace that is not one of the organization's
+//! live ones hides every path ([`Outcome::Hidden`], no chain), whatever the subject holds.
+//!
+//! **Paths are the caller's** *(mine)*: the access crate depends on no other module crate, and a catalog
+//! securable's path (its catalog, its schema, its owners) is the catalog's to resolve, as a compute's or a job's
+//! is its module's. So the caller hands each object's [`Node`]s from the workspace down, owners included, read in
+//! its own transaction; this module reads only the grant tables. `path[0]` must be the workspace being read (kind
+//! [`Kind::Workspace`], id its uuid); a path that does not start there is hidden.
+//!
+//! **Grant rows on the wire of the table**: `grants.verb` is `USE`, `READ`, `WRITE`, `RUN`, `RUN CODE`, `CREATE`
+//! or `MANAGE`, and `grants.kind` the kind word of a `CREATE` ([`Kind::word`]), empty otherwise
+//! ([`Verb::columns`], [`Verb::from_columns`]). A row whose verb or kind is none of these fails the read
+//! ([`StoreError::Schema`]) rather than being skipped.
+//!
+//! **The stamp** ([`Stamp`]): the same statement reads the workspace's permission version (no row reads as 0), the
+//! principal's `principals.event_seq` and its `principals.version`, so a decision is known with the versions it was
+//! made under. Every change of a right in the workspace raises the first; an organization role change of the
+//! principal raises the second; every writer of the principal's `state` raises the third (the row's own convention,
+//! `version = version + 1`). A write of a column no decision reads need not (`last_sign_in_at` does not), and the
+//! coming `principal.state_changed` writer also raises every workspace's permission version (rule 4). [`stamp`]
+//! reads only the three, which [`crate::cache`] compares before it serves a kept decision.
+
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use uuid::Uuid;
+
+use crate::decision::{
+    Decision, GrantRow, Kind, Node, Outcome, Role, State, Subject, Verb, decide,
+};
+
+impl Verb {
+    /// The verb's `grants.verb` and `grants.kind` columns.
+    #[must_use]
+    pub const fn columns(self) -> (&'static str, &'static str) {
+        match self {
+            Verb::Use => ("USE", ""),
+            Verb::Read => ("READ", ""),
+            Verb::Write => ("WRITE", ""),
+            Verb::Run => ("RUN", ""),
+            Verb::RunCode => ("RUN CODE", ""),
+            Verb::Create(kind) => ("CREATE", kind.word()),
+            Verb::Manage => ("MANAGE", ""),
+        }
+    }
+
+    /// The verb of a `grants` row's `verb` and `kind` columns; `None` for anything [`Verb::columns`] never
+    /// writes.
+    #[must_use]
+    pub fn from_columns(verb: &str, kind: &str) -> Option<Verb> {
+        let plain = match verb {
+            "USE" => Verb::Use,
+            "READ" => Verb::Read,
+            "WRITE" => Verb::Write,
+            "RUN" => Verb::Run,
+            "RUN CODE" => Verb::RunCode,
+            "MANAGE" => Verb::Manage,
+            "CREATE" => return Kind::from_word(kind).map(Verb::Create),
+            _ => return None,
+        };
+        kind.is_empty().then_some(plain)
+    }
+}
+
+/// The versions a decision was read under: the workspace's permission version and the principal's event sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Stamp {
+    /// `workspace_permission_versions.version` of the workspace, 0 when it has no row.
+    pub permissions: i64,
+    /// `principals.event_seq` of the principal, 0 when it has no row.
+    pub principal: i64,
+    /// `principals.version` of the principal, 0 when it has no row: every writer of its `state` raises it
+    /// (`oidc_callback`'s activation among them; a sign-in's `last_sign_in_at` does not, and no decision reads
+    /// that), so a state change that does not raise `event_seq` still changes the stamp.
+    pub principal_version: i64,
+}
+
+/// What one read gives: the subject, whether the workspace is live, and the grant rows by node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    /// The principal as the decision sees it.
+    pub subject: Subject,
+    /// The workspace is one of the organization's and is not deleted.
+    pub live: bool,
+    /// The grant rows of the principal or one of its teams on the nodes read: kind, node id, verb, grantee.
+    pub rows: Vec<(Kind, String, Verb, Uuid)>,
+    /// The versions the read saw, in the same statement as the rest.
+    pub stamp: Stamp,
+}
+
+impl Read {
+    /// The decision of `verb` on `path`'s last node over this read.
+    #[must_use]
+    pub fn decide(&self, workspace: Uuid, path: &[Node], verb: Verb) -> Decision {
+        if self.subject.state != State::Active {
+            return decide(&self.subject, path, &[], verb);
+        }
+        let rooted = path
+            .first()
+            .is_some_and(|root| root.kind == Kind::Workspace && root.id == workspace.to_string());
+        if !self.live || !rooted {
+            return Decision {
+                outcome: Outcome::Hidden,
+                chain: Vec::new(),
+            };
+        }
+        let grants: Vec<GrantRow> = path
+            .iter()
+            .enumerate()
+            .flat_map(|(at, node)| {
+                self.rows
+                    .iter()
+                    .filter(move |(kind, id, _, _)| *kind == node.kind && *id == node.id)
+                    .map(move |&(_, _, verb, grantee)| GrantRow { at, verb, grantee })
+            })
+            .collect();
+        decide(&self.subject, path, &grants, verb)
+    }
+}
+
+/// The columns of the one statement.
+type Row = (
+    Option<String>,
+    Option<String>,
+    Vec<Uuid>,
+    bool,
+    bool,
+    bool,
+    Vec<String>,
+    Vec<Uuid>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Vec<Uuid>,
+    i64,
+    i64,
+    i64,
+);
+
+/// The workspace's permission version, the principal's event sequence and the principal's row version (`$1` the
+/// principal, `$2` the workspace), as three columns of a `SELECT`.
+macro_rules! stamp_columns {
+    () => {
+        "coalesce((SELECT version FROM workspace_permission_versions WHERE workspace_id = $2), 0), \
+         coalesce((SELECT event_seq FROM principals WHERE id = $1), 0), \
+         coalesce((SELECT version FROM principals WHERE id = $1), 0)"
+    };
+}
+
+/// Reads `principal` in workspace `workspace` of organization `org` and its grant rows on every node of `paths`,
+/// in one statement.
+///
+/// # Errors
+/// The database refused the read; [`StoreError::Schema`] for a stored state, role, verb or kind this module does
+/// not know.
+pub async fn read(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    principal: Uuid,
+    paths: &[&[Node]],
+) -> Result<Read, StoreError> {
+    let mut tx = store.workspace(org, workspace).await?;
+    let read = read_in(&mut tx, workspace, principal, paths).await?;
+    tx.commit().await?;
+    Ok(read)
+}
+
+/// The [`Stamp`] of `principal` in workspace `workspace` of organization `org` now, in one statement of its own.
+///
+/// # Errors
+/// The database refused the read.
+pub async fn stamp(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    principal: Uuid,
+) -> Result<Stamp, StoreError> {
+    let mut tx = store.workspace(org, workspace).await?;
+    let (permissions, principal, principal_version): (i64, i64, i64) =
+        sqlx::query_as(concat!("SELECT ", stamp_columns!()))
+            .bind(principal)
+            .bind(workspace)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(StoreError::Database)?;
+    tx.commit().await?;
+    Ok(Stamp {
+        permissions,
+        principal,
+        principal_version,
+    })
+}
+
+/// Takes the workspace's permission lock in `tx`: its `workspace_permission_versions` row, made at version 0 when
+/// the workspace has none. Every writer that gives or takes a right in the workspace (`grant_write`, the role
+/// routes) raises or takes that row in its own transaction, so a decision read after this lock, in the same
+/// transaction, sees every such change that committed before it, and none commits until `tx` ends. A route that
+/// decides and then writes on that decision (section 4, "decide then write in one transaction") calls this, then
+/// [`decide_many_in`], then writes.
+///
+/// # Errors
+/// The database refused the write.
+pub async fn lock_permissions(tx: &mut TenantTx, workspace: Uuid) -> Result<(), StoreError> {
+    sqlx::query(
+        "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) \
+         VALUES (current_setting('krishiv.org_id')::uuid, $1, 0) \
+         ON CONFLICT (org_id, workspace_id) \
+         DO UPDATE SET version = workspace_permission_versions.version",
+    )
+    .bind(workspace)
+    .execute(&mut **tx)
+    .await
+    .map_err(StoreError::Database)?;
+    Ok(())
+}
+
+/// Takes share locks in `tx` on what a decision reads about `principal` outside the workspace's permission row: its
+/// `principals` row and its `team_members` rows. Every writer of those (the organization role routes, which raise
+/// `principals.event_seq`; a state change; a team member's removal) takes a conflicting row lock, so none commits
+/// between a decision read after this lock and the end of `tx`, and one that committed before it is seen by that
+/// read. A route that decides then writes calls this with [`lock_permissions`], before [`decide_many_in`]. A team
+/// member added meanwhile is not held off: it only adds a right, so the decision at worst denies what a later one
+/// allows. The share lock also holds off the caller's own sign-in (`last_sign_in_at`) and profile `PATCH` for the
+/// length of the deciding transaction: a short wait, never a refusal.
+///
+/// # Errors
+/// The database refused the read.
+pub async fn lock_principal(tx: &mut TenantTx, principal: Uuid) -> Result<(), StoreError> {
+    sqlx::query("SELECT 1 FROM principals WHERE id = $1 FOR SHARE")
+        .bind(principal)
+        .execute(&mut **tx)
+        .await
+        .map_err(StoreError::Database)?;
+    sqlx::query("SELECT 1 FROM team_members WHERE principal_id = $1 FOR SHARE")
+        .bind(principal)
+        .execute(&mut **tx)
+        .await
+        .map_err(StoreError::Database)?;
+    Ok(())
+}
+
+/// As [`read`], in the caller's transaction `tx` (its organization and workspace `workspace`).
+///
+/// # Errors
+/// As [`read`].
+pub async fn read_in(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    principal: Uuid,
+    paths: &[&[Node]],
+) -> Result<Read, StoreError> {
+    let (kinds, ids): (Vec<&str>, Vec<&str>) = paths
+        .iter()
+        .flat_map(|path| path.iter())
+        .map(|node| (node.kind.word(), node.id.as_str()))
+        .unzip();
+    read_rows(tx, workspace, principal, &kinds, &ids, false).await
+}
+
+/// Reads `principal` in workspace `workspace` of organization `org` and **every** grant row of the principal or
+/// one of its teams in the workspace, in one statement (J6-E3): for a caller that does not know its paths before
+/// it decides, as the Iceberg gate, whose list routes decide on objects they find while they page. [`Read::decide`]
+/// then answers for any path in the workspace. The rows are the holders' only: a workspace's grants to others are
+/// never read.
+///
+/// Every holder row is read, so a row this build does not know (an object type or a verb a later release writes)
+/// fails the read with [`StoreError::Schema`], where [`read`] meets only the rows on the paths it is given: a
+/// release reads what the release before it writes and no later one ("read from N, written from N+1"), so a newer
+/// kind is written only once every replica reads it. The read uses the index `grants_by_grantee`.
+///
+/// # Errors
+/// As [`read`].
+pub async fn read_workspace(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    principal: Uuid,
+) -> Result<Read, StoreError> {
+    let mut tx = store.workspace(org, workspace).await?;
+    let read = read_workspace_in(&mut tx, workspace, principal).await?;
+    tx.commit().await?;
+    Ok(read)
+}
+
+/// As [`read_workspace`], in the caller's transaction `tx` (its organization and workspace `workspace`).
+///
+/// # Errors
+/// As [`read`].
+pub async fn read_workspace_in(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    principal: Uuid,
+) -> Result<Read, StoreError> {
+    read_rows(tx, workspace, principal, &[], &[], true).await
+}
+
+/// The one statement of [`read_in`] and [`read_workspace_in`]: the grant rows on the nodes `kinds`/`ids`, or every
+/// grant row of the holders in the workspace when `all`.
+async fn read_rows(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    principal: Uuid,
+    kinds: &[&str],
+    ids: &[&str],
+    all: bool,
+) -> Result<Read, StoreError> {
+    let row: Row = sqlx::query_as(concat!(
+        "WITH holders AS ( \
+           SELECT $1::uuid AS id \
+           UNION ALL SELECT team_id FROM team_members WHERE principal_id = $1 \
+         ), \
+         roles AS ( \
+           SELECT role, principal_id FROM role_bindings \
+           WHERE workspace_id = $2 AND principal_id IN (SELECT id FROM holders) \
+         ), \
+         rows AS ( \
+           SELECT g.id, g.object_type, g.object_id, g.verb, g.kind, g.grantee_id FROM grants g \
+           WHERE g.workspace_id = $2 AND g.grantee_id IN (SELECT id FROM holders) \
+             AND ($5::bool OR (g.object_type, g.object_id) IN (SELECT * FROM unnest($3::text[], $4::text[]))) \
+         ) \
+         SELECT \
+           (SELECT state FROM principals WHERE id = $1), \
+           (SELECT kind FROM principals WHERE id = $1), \
+           coalesce((SELECT array_agg(team_id ORDER BY team_id) FROM team_members WHERE principal_id = $1), '{}'), \
+           EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin'), \
+           EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL), \
+           EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1), \
+           coalesce((SELECT array_agg(role ORDER BY role, principal_id) FROM roles), '{}'), \
+           coalesce((SELECT array_agg(principal_id ORDER BY role, principal_id) FROM roles), '{}'), \
+           coalesce((SELECT array_agg(object_type ORDER BY id) FROM rows), '{}'), \
+           coalesce((SELECT array_agg(object_id ORDER BY id) FROM rows), '{}'), \
+           coalesce((SELECT array_agg(verb ORDER BY id) FROM rows), '{}'), \
+           coalesce((SELECT array_agg(kind ORDER BY id) FROM rows), '{}'), \
+           coalesce((SELECT array_agg(grantee_id ORDER BY id) FROM rows), '{}'), ",
+        stamp_columns!()
+    ))
+    .bind(principal)
+    .bind(workspace)
+    .bind(kinds)
+    .bind(ids)
+    .bind(all)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(StoreError::Database)?;
+    let (
+        state,
+        kind,
+        teams,
+        org_admin,
+        live,
+        member,
+        role_words,
+        role_holders,
+        types,
+        objects,
+        verbs,
+        verb_kinds,
+        grantees,
+        permissions,
+        event_seq,
+        principal_version,
+    ) = row;
+    let agent = kind.as_deref() == Some("agent");
+    let person = kind.as_deref() == Some("person");
+    let state = match state.as_deref() {
+        None => State::Absent,
+        Some("active") => State::Active,
+        Some("pending") => State::Pending,
+        Some("deactivated") => State::Deactivated,
+        Some(other) => return Err(StoreError::Schema(format!("principal state {other:?}"))),
+    };
+    let mut roles = Vec::with_capacity(role_words.len());
+    for (word, holder) in role_words.iter().zip(role_holders) {
+        let role = match word.as_str() {
+            "viewer" => Role::Viewer,
+            "operator" => Role::Operator,
+            "admin" => Role::Admin,
+            other => return Err(StoreError::Schema(format!("workspace role {other:?}"))),
+        };
+        roles.push((role, holder));
+    }
+    let mut rows = Vec::with_capacity(types.len());
+    for ((((object_type, object_id), verb), kind), grantee) in types
+        .into_iter()
+        .zip(objects)
+        .zip(verbs)
+        .zip(verb_kinds)
+        .zip(grantees)
+    {
+        let node_kind = Kind::from_word(&object_type)
+            .ok_or_else(|| StoreError::Schema(format!("grant object type {object_type:?}")))?;
+        let verb = Verb::from_columns(&verb, &kind)
+            .ok_or_else(|| StoreError::Schema(format!("grant verb {verb:?} kind {kind:?}")))?;
+        rows.push((node_kind, object_id, verb, grantee));
+    }
+    Ok(Read {
+        subject: Subject {
+            id: principal,
+            state,
+            teams,
+            org_admin,
+            member,
+            roles,
+            agent,
+            person,
+        },
+        live,
+        rows,
+        stamp: Stamp {
+            permissions,
+            principal: event_seq,
+            principal_version,
+        },
+    })
+}
+
+/// The decisions of `verb` on each path's last node for `principal`, over one [`read`] (section 4 rule 4's batch
+/// form; the state step is the read's, done once).
+///
+/// # Errors
+/// As [`read`].
+pub async fn decide_many(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    principal: Uuid,
+    verb: Verb,
+    paths: &[&[Node]],
+) -> Result<Vec<Decision>, StoreError> {
+    let read = read(store, org, workspace, principal, paths).await?;
+    Ok(paths
+        .iter()
+        .map(|path| read.decide(workspace, path, verb))
+        .collect())
+}
+
+/// As [`decide_many`], in the caller's transaction `tx` (see [`lock_permissions`]).
+///
+/// # Errors
+/// As [`read`].
+pub async fn decide_many_in(
+    tx: &mut TenantTx,
+    workspace: Uuid,
+    principal: Uuid,
+    verb: Verb,
+    paths: &[&[Node]],
+) -> Result<Vec<Decision>, StoreError> {
+    let read = read_in(tx, workspace, principal, paths).await?;
+    Ok(paths
+        .iter()
+        .map(|path| read.decide(workspace, path, verb))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_verb_round_trips_through_its_columns() {
+        let mut verbs = vec![
+            Verb::Use,
+            Verb::Read,
+            Verb::Write,
+            Verb::Run,
+            Verb::RunCode,
+            Verb::Manage,
+        ];
+        verbs.extend(Kind::ALL.map(Verb::Create));
+        for verb in verbs {
+            let (word, kind) = verb.columns();
+            assert_eq!(Verb::from_columns(word, kind), Some(verb), "{word} {kind}");
+        }
+    }
+
+    #[test]
+    fn unknown_columns_are_no_verb() {
+        assert_eq!(Verb::from_columns("use", ""), None);
+        assert_eq!(Verb::from_columns("READ", "table"), None);
+        assert_eq!(Verb::from_columns("CREATE", ""), None);
+        assert_eq!(Verb::from_columns("CREATE", "nothing"), None);
+        assert_eq!(Verb::from_columns("DROP", ""), None);
+    }
+}

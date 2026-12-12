@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM org_retention_settings WHERE org_id = $1::text::uuid AND class = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "943a7bc831b4d7a2f3572661f3aac48c84d57a8e8ec9d00ea37bfdc01ef043d4"
+}

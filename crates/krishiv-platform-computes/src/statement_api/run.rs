@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! `POST /statements` and the task that submits: the row first, then the gate, then the submit to the
+//! serving member, or a wait on the start that gives up `NOT_RUN` before the resubmit window closes.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use axum::Extension;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
+use krishiv_platform_api::{ApiJson, HttpError};
+use krishiv_platform_types::{ApiError, ErrorCode, SupportId};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use super::engine::{CANCEL_CALL, EngineFailure, SUBMIT_CALL, Submission, Submitted, Target};
+use super::read::{console_row, follow, reattach, release};
+use super::{
+    Caught, DEFAULT_RUN_WAIT_SECONDS, RunDecision, RunRequest, StatementApi, StatementBody, body,
+    caller, internal, invalid, store_internal, wait, workspace,
+};
+use crate::claims::ComputeKey;
+use crate::refusal::GateRefusal;
+use crate::start::{AskError, Outside};
+use crate::statements::{
+    self, End, ErrorDetail, Inserted, NewStatement, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE,
+    Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError, StatementState, Submitting,
+    Unsubmitted, Waiting,
+};
+
+/// `POST /api/v1/w/{ws}/statements`.
+pub(super) async fn run(
+    State(api): State<StatementApi>,
+    caught: Caught,
+    support: Option<Extension<SupportId>>,
+    path: Result<Path<String>, PathRejection>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<RunRequest>,
+) -> Result<ApiJson<StatementBody>, HttpError> {
+    let caller = caller(caught)?;
+    let Path(ws) = path.map_err(|r| invalid(r.body_text()))?;
+    let workspace_id = workspace(&ws)?;
+    let wait = wait(request.wait_timeout, DEFAULT_RUN_WAIT_SECONDS)?;
+    if request.text.trim().is_empty() {
+        return Err(invalid("The statement's text is empty."));
+    }
+    if request.parameters.as_ref().is_some_and(|p| !p.is_empty()) {
+        return Err(invalid("Statement parameters are not taken yet."));
+    }
+    let key = idempotency_key(&headers)?;
+    let support = support.map(|Extension(id)| id.to_string());
+
+    let name_key = api.access.name_key(&request.compute);
+    let Some((compute_id, compute_name)) =
+        statements::compute_named(&api.store, caller.org_id, workspace_id, &name_key)
+            .await
+            .map_err(store_internal)?
+    else {
+        return Err(HttpError(ApiError::not_found()));
+    };
+    match api
+        .access
+        .run(&caller, support.as_deref(), workspace_id, compute_id)
+        .await
+        .map_err(HttpError)?
+    {
+        RunDecision::Allowed => {}
+        RunDecision::Hidden => return Err(HttpError(ApiError::not_found())),
+        RunDecision::Denied { chain } => {
+            return Err(HttpError(ApiError::permission_denied(
+                "You may not run statements on this compute.",
+                chain,
+            )));
+        }
+    }
+    let outside = api.access.outside(&caller).await.map_err(HttpError)?;
+    let owner = Owner {
+        org_id: caller.org_id,
+        workspace_id,
+        principal: caller.principal_id,
+    };
+
+    // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
+    // repeat answers.
+    let now = api.clock.now();
+    let new = NewStatement {
+        id: Uuid::now_v7(),
+        origin: Origin::Console,
+        compute_id,
+        session_id: Uuid::now_v7(),
+        operation_id: Uuid::now_v7(),
+        idempotency_key: key,
+        request_hash: request_hash(&request, compute_id),
+        created_at: now,
+    };
+    let row = match statements::insert(&api.store, &owner, &new).await {
+        Ok(Inserted::New) => console_row(&api, &owner, new.id).await?,
+        Ok(Inserted::Repeat(row)) => *row,
+        Err(StatementError::KeyMismatch) => {
+            return Err(HttpError(ApiError::new(
+                ErrorCode::IdempotencyMismatch,
+                "This Idempotency-Key was used with another request.",
+            )));
+        }
+        Err(StatementError::Store(e)) => return Err(store_internal(e)),
+    };
+
+    let refused = Arc::new(Mutex::new(None));
+    // A repeat submits only while the window has more left than a submit's bound: past that edge it neither
+    // asks the gate (which may write a start) nor submits; it answers the row.
+    if row.may_submit(now) && submit_edge(row.created_at).is_some_and(|edge| now < edge) {
+        let compute = ComputeKey {
+            org_id: owner.org_id,
+            workspace_id,
+            compute_id,
+        };
+        match statements::start_for_statement(&api.store, &compute, &outside).await {
+            Ok(_) => {
+                let task = Task {
+                    refused: Arc::clone(&refused),
+                    api: api.clone(),
+                    owner,
+                    compute,
+                    outside,
+                    row: row.clone(),
+                    text: request.text,
+                    catalog: request.catalog,
+                    schema: request.schema,
+                };
+                // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
+                // not stop it.
+                tokio::spawn(task.drive());
+            }
+            Err(AskError::Refused(refusal)) => {
+                // Only a row that names no member was never submitted: one with a member may have run, so it
+                // is answered as it is and the reattach settles it.
+                let end = End::Failed {
+                    class: refusal.error_class().to_owned(),
+                    error: Some(ErrorDetail::Platform(refusal_message(refusal))),
+                };
+                let ended = statements::end_pending(
+                    &api.store,
+                    &owner,
+                    row.id,
+                    &end,
+                    now,
+                    Unsubmitted::Only,
+                )
+                .await
+                .map_err(store_internal)?;
+                if ended {
+                    return Err(HttpError(gate_error(refusal)));
+                }
+            }
+            Err(AskError::NotFound) => {
+                // Deleted since the lookup: the row never ran.
+                statements::not_run(&api.store, &owner, row.id, now)
+                    .await
+                    .map_err(store_internal)?;
+                return Err(HttpError(ApiError::not_found()));
+            }
+            Err(AskError::Store(e)) => return Err(store_internal(e)),
+            // Only a `:restart` answers it.
+            Err(AskError::NotRunning) => return Err(internal("the compute is stopped")),
+        }
+    }
+
+    let (row, mut live) = follow(&api, &owner, row, wait).await?;
+    // The engine keeps nothing of a statement it refused: its message is this call's to answer, or nobody's.
+    if live.message.is_none() && row.state == StatementState::Failed {
+        live.message = refused
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .filter(|f: &EngineFailure| Some(&f.class) == row.error_class.as_ref())
+            .map(|f| f.message);
+    }
+    Ok(ApiJson(body(&row, &compute_name, live)))
+}
+
+/// The request's `Idempotency-Key` (the frame's middleware checked its form), or a fresh one.
+fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
+    match headers.get(IDEMPOTENCY_KEY) {
+        None => Ok(Uuid::new_v4().to_string()),
+        Some(value) => {
+            let key = value
+                .to_str()
+                .map_err(|_| invalid("The Idempotency-Key is not text."))?;
+            if key.is_empty() || key.chars().count() > MAX_KEY_LEN {
+                return Err(invalid(format!(
+                    "The Idempotency-Key is 1 to {MAX_KEY_LEN} characters."
+                )));
+            }
+            Ok(key.to_owned())
+        }
+    }
+}
+
+/// SHA-256 of the request as the route reads it: the text, the compute, the catalog and the schema. The wait is
+/// not part of it (a repeat may wait another time).
+fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
+    let canonical = serde_json::json!({
+        "text": request.text,
+        "compute": compute_id.to_string(),
+        "catalog": request.catalog,
+        "schema": request.schema,
+    });
+    // A map of strings and nulls always serialises.
+    let bytes = serde_json::to_vec(&canonical).unwrap_or_default();
+    Sha256::digest(&bytes).into()
+}
+
+/// The answer to a start the gate refused: its class, `409 not_ready`; the projection's word as a fact.
+fn gate_error(refusal: GateRefusal) -> ApiError {
+    let message = match refusal {
+        GateRefusal::Stopped(word) => format!("The compute does not start now ({word})."),
+        GateRefusal::WorkloadNotAllowed => {
+            "This compute does not take statements in this workspace.".to_owned()
+        }
+        GateRefusal::LocalUsersExhausted => "The compute's last start found no free user of \
+            compute.local_users (local_users_exhausted); try again in a minute."
+            .to_owned(),
+    };
+    ApiError::new(ErrorCode::NotReady, message).with_class(refusal.error_class(), None)
+}
+
+/// The row's fixed text of a gate refusal: the statement never reached the compute.
+const fn refusal_message(refusal: GateRefusal) -> &'static str {
+    match refusal {
+        GateRefusal::Stopped(_) => {
+            "the compute did not start for the statement: it did not run and is safe to run again"
+        }
+        GateRefusal::WorkloadNotAllowed => {
+            "this compute does not take statements in this workspace: the statement did not run"
+        }
+        GateRefusal::LocalUsersExhausted => {
+            "the compute's start found no free user of compute.local_users (local_users_exhausted): the \
+             statement did not run and is safe to run again"
+        }
+    }
+}
+
+/// The last instant a submit may start: the resubmit window's end less one submit's bound.
+fn submit_edge(created_at: Timestamp) -> Option<Timestamp> {
+    let submit = SignedDuration::try_from(SUBMIT_CALL).ok()?;
+    created_at
+        .checked_add(RESUBMIT_WINDOW)
+        .ok()?
+        .checked_sub(submit)
+        .ok()
+}
+
+/// One statement's submit, outliving its request.
+struct Task {
+    /// The engine's refusal, for the call that waits (answered, never stored).
+    refused: Arc<Mutex<Option<EngineFailure>>>,
+    api: StatementApi,
+    owner: Owner,
+    compute: ComputeKey,
+    outside: Outside,
+    row: Statement,
+    text: String,
+    catalog: Option<String>,
+    schema: Option<String>,
+}
+
+impl Task {
+    /// Waits for a serving member and submits to it; past the edge, or when the start is off, the row ends
+    /// `NOT_RUN` (only while it names no member: a member recorded elsewhere is that caller's).
+    async fn drive(self) {
+        let Some(edge) = submit_edge(self.row.created_at) else {
+            return;
+        };
+        loop {
+            let now = self.api.clock.now();
+            if now >= edge {
+                let _ = statements::not_run(&self.api.store, &self.owner, self.row.id, now).await;
+                return;
+            }
+            match statements::waiting_for_start(&self.api.store, &self.compute, &self.outside).await
+            {
+                Ok(Waiting::Serving { member_id, address }) => {
+                    self.submit(member_id, address).await;
+                    return;
+                }
+                Ok(Waiting::Off) => {
+                    let _ =
+                        statements::not_run(&self.api.store, &self.owner, self.row.id, now).await;
+                    return;
+                }
+                // A store error is retried at the next poll; the edge bounds the retries.
+                Ok(Waiting::Starting) | Err(_) => {
+                    tokio::time::sleep(self.api.start_poll).await;
+                    // A row that left `pending` meanwhile (a cancel) needs no submit.
+                    if let Ok(row) =
+                        statements::get(&self.api.store, &self.owner, self.row.id).await
+                        && row.is_none_or(|r| r.state != StatementState::Pending)
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Records the member, then submits under the row's ids.
+    async fn submit(self, member_id: Uuid, address: String) {
+        let api = &self.api;
+        let owner = &self.owner;
+        let id = self.row.id;
+        match statements::submitting(&api.store, owner, id, member_id, api.clock.now()).await {
+            Ok(Submitting::Recorded | Submitting::Same) => {}
+            Ok(Submitting::Other(stored)) => {
+                // A row's member is written once: follow the operation where it went.
+                reattach(api, owner, &self.row, stored).await;
+                return;
+            }
+            Ok(Submitting::Closed) | Err(_) => return,
+        }
+        let target = Target {
+            member_id,
+            address,
+            principal: owner.principal,
+            session_id: self.row.session_id,
+            operation_id: self.row.operation_id,
+            engine_handle: self.row.engine_handle.clone(),
+        };
+        let submission = Submission {
+            target,
+            text: self.text,
+            catalog: self.catalog,
+            schema: self.schema,
+        };
+        // Not bounded: this task outlives its request, and an answer later than [`SUBMIT_CALL`] (an analysis against a
+        // slow catalog) still says how the row goes on. A row that moved on meanwhile is guarded below.
+        let answer = api.engine.submit(&submission).await;
+        let now = api.clock.now();
+        match answer {
+            Ok(Submitted::Accepted { engine_handle }) => {
+                let recorded = statements::submitted(
+                    &api.store,
+                    owner,
+                    id,
+                    member_id,
+                    engine_handle.as_deref(),
+                    now,
+                )
+                .await;
+                // `false`: the row is not `pending` any more. Cancel what was just submitted only when the row
+                // ended meanwhile (a cancel, the housekeeping), never when a repeat's reattach moved it to
+                // `running` on this member. A succeeded row keeps its operation: a repeat attaches to it, so this
+                // answer can come after a read settled the row, and a release would drop the results its pages
+                // read.
+                let ended = matches!(recorded, Ok(false))
+                    && matches!(
+                        statements::get(&api.store, owner, id).await,
+                        Ok(Some(row)) if row.state.is_final() && row.state != StatementState::Succeeded
+                    );
+                if ended {
+                    let target = Target {
+                        engine_handle,
+                        ..submission.target
+                    };
+                    let _ = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(&target)).await;
+                    release(api, &target).await;
+                }
+            }
+            Ok(Submitted::Known) => {
+                reattach(api, owner, &self.row, member_id).await;
+            }
+            Ok(Submitted::Abandoned) => {
+                let end = End::Failed {
+                    class: OUTCOME_UNKNOWN.to_owned(),
+                    error: Some(ErrorDetail::Platform(OUTCOME_UNKNOWN_MESSAGE)),
+                };
+                let ended =
+                    statements::end_pending(&api.store, owner, id, &end, now, Unsubmitted::Any)
+                        .await;
+                if ended.is_ok_and(|ended| ended) {
+                    release(api, &submission.target).await;
+                }
+            }
+            Ok(Submitted::Refused(failure)) => {
+                let end = End::Failed {
+                    error: Some(failure.detail()),
+                    class: failure.class.clone(),
+                };
+                // Before the row's end, which the waiting call reads.
+                *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(failure);
+                let ended =
+                    statements::end_pending(&api.store, owner, id, &end, now, Unsubmitted::Any)
+                        .await;
+                if ended.is_ok_and(|ended| ended) {
+                    release(api, &submission.target).await;
+                }
+            }
+            // No answer: the submit may have reached the engine, so the row keeps its member and stays
+            // `pending`; the housekeeping's reattach ends it past the window.
+            Err(_) => {}
+        }
+    }
+}

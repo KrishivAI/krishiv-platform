@@ -1,0 +1,845 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The file copy worker on a real Postgres, on a folder store and on MinIO (a missing MinIO fails the
+//! `minio_` tests, never skips them).
+
+use std::error::Error;
+
+use krishiv_platform_catalog::volumes::FilePath;
+use krishiv_platform_catalog::volumes::commit_read;
+use krishiv_platform_catalog::volumes::copy_mark::{COPY_MARK, CopyKeys, MarkedVersion};
+use krishiv_platform_catalog::volumes::copy_worker::{CopyError, Step, copy_next};
+use krishiv_platform_catalog::volumes::handles::{self, Cut, Handle, MAX_LIFETIME};
+use krishiv_platform_ext::storage::checksum::base64;
+use krishiv_platform_ext::storage::sigv4::Method;
+use krishiv_platform_ext::storage::{
+    Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
+    Prefix, StaticBackend, StorageBackend, StorageError, UploadedPart,
+};
+use krishiv_platform_ext_tests::http::TcpTransport;
+use krishiv_platform_ext_tests::minio::{Minio, ROOT};
+use sha2::{Digest as _, Sha256};
+use uuid::Uuid;
+
+mod common;
+
+use common::{Folder, TestResult, Vol, volume};
+
+const PATH: &str = "a/b.csv";
+const PATH_KEY: &str = "w/v/1/a/b.csv";
+
+fn keys() -> Result<CopyKeys, Box<dyn Error>> {
+    Ok(CopyKeys::new(b"region-copy-key".to_vec(), None)?)
+}
+
+/// A store the tests write to from outside the platform, and its backend.
+trait Lake {
+    type Backend: StorageBackend;
+    fn backend(&self) -> &Self::Backend;
+    /// Writes `bytes` at `key` with a SHA-256 checksum, as an upload does (and `meta`, `x-amz-meta-*`).
+    async fn put(&self, key: &str, bytes: &[u8], meta: &[(&str, &str)]) -> TestResult;
+    async fn remove(&self, key: &str) -> TestResult;
+    async fn bytes(&self, key: &str) -> Result<Option<Vec<u8>>, Box<dyn Error>> {
+        Ok(
+            match self.backend().read(&Prefix::key(key)?, 1 << 20).await {
+                Ok(b) => Some(b),
+                Err(krishiv_platform_ext::storage::StorageError::NotFound { .. }) => None,
+                Err(e) => return Err(e.into()),
+            },
+        )
+    }
+}
+
+impl Lake for Folder {
+    type Backend = krishiv_platform_ext::storage::folder::FolderBackend;
+    fn backend(&self) -> &Self::Backend {
+        &self.backend
+    }
+    async fn put(&self, key: &str, bytes: &[u8], _meta: &[(&str, &str)]) -> TestResult {
+        Folder::put(self, key, bytes)
+    }
+    async fn remove(&self, key: &str) -> TestResult {
+        Folder::remove(self, key)
+    }
+}
+
+/// An ext-tests error as this file's.
+fn ext(e: krishiv_platform_ext_tests::Error) -> Box<dyn Error> {
+    e
+}
+
+struct S3 {
+    minio: Minio,
+    backend: StaticBackend<TcpTransport>,
+}
+
+impl S3 {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        let minio = Minio::new().await.map_err(ext)?;
+        let backend = minio.static_backend().map_err(ext)?;
+        Ok(Self { minio, backend })
+    }
+}
+
+impl Lake for S3 {
+    type Backend = StaticBackend<TcpTransport>;
+    fn backend(&self) -> &Self::Backend {
+        &self.backend
+    }
+    async fn put(&self, key: &str, bytes: &[u8], meta: &[(&str, &str)]) -> TestResult {
+        let sum = base64(&Sha256::digest(bytes));
+        let mut headers = vec![("x-amz-checksum-sha256".to_owned(), sum)];
+        headers.extend(
+            meta.iter()
+                .map(|(k, v)| (format!("x-amz-meta-{k}"), (*v).to_owned())),
+        );
+        let headers: Vec<(&str, &str)> = headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let r = self
+            .minio
+            .send(
+                self.minio.root_key(),
+                Method::Put,
+                &format!("{ROOT}{key}"),
+                bytes.to_vec(),
+                &[],
+                &headers,
+            )
+            .await
+            .map_err(ext)?;
+        if r.status == 200 {
+            Ok(())
+        } else {
+            Err(format!("put {key}: HTTP {}", r.status).into())
+        }
+    }
+    async fn remove(&self, key: &str) -> TestResult {
+        self.minio
+            .delete(self.minio.root_key(), key)
+            .await
+            .map_err(ext)?;
+        Ok(())
+    }
+}
+
+impl Vol {
+    /// A save of `bytes` at [`PATH`]: a handle cut on the file's current token, its upload, its commit.
+    async fn save<L: Lake>(
+        &self,
+        lake: &L,
+        bytes: &[u8],
+        replace_head: bool,
+    ) -> Result<Handle, Box<dyn Error>> {
+        let path = FilePath::new(PATH)?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let token: Option<Uuid> = sqlx::query_scalar(
+            "SELECT version_token FROM volume_files WHERE path = $1 AND deleted_at IS NULL",
+        )
+        .bind(PATH)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let h = handles::cut(
+            &mut tx,
+            &Cut {
+                volume_id: self.volume,
+                path: &path,
+                principal_id: self.person,
+                if_version: token,
+                replace_head,
+                lifetime: MAX_LIFETIME,
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        lake.put(&h.staging_key, bytes, &[]).await?;
+        commit_read::commit(
+            &self.db.store,
+            self.org,
+            self.ws,
+            lake.backend(),
+            h.file_id,
+            h.id,
+        )
+        .await?;
+        Ok(h)
+    }
+
+    async fn step<L: Lake>(&self, lake: &L, file: Uuid) -> Result<Step, CopyError> {
+        let keys = keys().map_err(|e| CopyError::Unsupported {
+            kind: e.to_string(),
+        })?;
+        copy_next(
+            &self.db.store,
+            self.org,
+            self.ws,
+            lake.backend(),
+            &keys,
+            file,
+        )
+        .await
+    }
+
+    /// The file's `head_object`, `copied_etag`, `version_seq` and whether it is deleted.
+    async fn file(
+        &self,
+        file: Uuid,
+    ) -> Result<(Option<String>, Option<String>, i64, bool), Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(sqlx::query_as(
+            "SELECT head_object, copied_etag, version_seq, deleted_at IS NOT NULL FROM volume_files WHERE id = $1",
+        )
+        .bind(file)
+        .fetch_one(&mut *tx)
+        .await?)
+    }
+
+    /// Each version's `kind`, `state` and `versions_key`, in order.
+    async fn versions(
+        &self,
+        file: Uuid,
+    ) -> Result<Vec<(String, String, Option<String>)>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(sqlx::query_as(
+            "SELECT kind, state, versions_key FROM file_versions WHERE file_id = $1 ORDER BY version_seq",
+        )
+        .bind(file)
+        .fetch_all(&mut *tx)
+        .await?)
+    }
+
+    async fn staged_etag(&self, h: &Handle) -> Result<String, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(
+            sqlx::query_scalar("SELECT staged_etag FROM file_write_handles WHERE id = $1")
+                .bind(h.id)
+                .fetch_one(&mut *tx)
+                .await?,
+        )
+    }
+}
+
+fn row(kind: &str, state: &str, versions_key: Option<&str>) -> (String, String, Option<String>) {
+    (
+        kind.to_owned(),
+        state.to_owned(),
+        versions_key.map(str::to_owned),
+    )
+}
+
+/// A first save and the next, each copied in order, the staging objects deleted; the record of the first
+/// leaves the head on the second's staging key (a later version is already the head).
+async fn two_saves_in_order<L: Lake>(v: &Vol, lake: &L) -> TestResult {
+    let one = v.save(lake, b"one", false).await?;
+    let two = v.save(lake, b"two", false).await?;
+    let file = one.file_id;
+    assert_eq!(
+        v.step(lake, file).await?,
+        Step::Copied {
+            seq: 1,
+            own_copy: false
+        }
+    );
+    let (head, etag, seq, _) = v.file(file).await?;
+    assert_eq!((head.as_deref(), seq), (Some(two.staging_key.as_str()), 2));
+    let at_path = lake
+        .backend()
+        .stat(&Prefix::key(PATH_KEY)?)
+        .await?
+        .ok_or("no copy")?;
+    assert_eq!(etag.as_deref(), Some(at_path.etag.as_str()));
+    assert_eq!(lake.bytes(&one.staging_key).await?, None, "staging deleted");
+    assert_eq!(
+        v.step(lake, file).await?,
+        Step::Copied {
+            seq: 2,
+            own_copy: false
+        }
+    );
+    assert_eq!(lake.bytes(PATH_KEY).await?.as_deref(), Some(&b"two"[..]));
+    assert_eq!(v.file(file).await?.0.as_deref(), Some(PATH_KEY));
+    assert_eq!(lake.bytes(&two.staging_key).await?, None);
+    assert_eq!(
+        v.versions(file).await?,
+        vec![row("save", "copied", None), row("save", "copied", None)]
+    );
+    assert_eq!(v.step(lake, file).await?, Step::Idle);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_saves_are_copied_in_order_on_a_folder() -> TestResult {
+    two_saves_in_order(&volume().await?, &Folder::new()).await
+}
+
+#[tokio::test]
+async fn minio_two_saves_are_copied_in_order() -> TestResult {
+    two_saves_in_order(&volume().await?, &S3::new().await?).await
+}
+
+#[tokio::test]
+async fn a_replaced_version_is_skipped() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let one = v.save(&f, b"draft", true).await?;
+    let two = v.save(&f, b"draft 2", true).await?;
+    assert_eq!(v.step(&f, one.file_id).await?, Step::Skipped(1));
+    assert_eq!(f.bytes(&one.staging_key).await?, None);
+    assert_eq!(f.bytes(PATH_KEY).await?, None, "nothing copied");
+    assert_eq!(
+        v.step(&f, one.file_id).await?,
+        Step::Copied {
+            seq: 2,
+            own_copy: false
+        }
+    );
+    assert_eq!(f.bytes(PATH_KEY).await?.as_deref(), Some(&b"draft 2"[..]));
+    assert_eq!(f.bytes(&two.staging_key).await?, None);
+    assert_eq!(
+        v.versions(one.file_id).await?[0],
+        row("save", "skipped", None)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_outside_write_is_adopted_and_the_version_goes_to_versions() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let one = v.save(&f, b"one", false).await?;
+    let file = one.file_id;
+    v.step(&f, file).await?;
+    v.save(&f, b"two", false).await?;
+    f.put(PATH_KEY, b"engine")?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Adopted {
+            seq: 2,
+            delete: false
+        }
+    );
+    let kept = format!("w/v/1/.versions/{file}/s2");
+    assert_eq!(f.bytes(&kept).await?.as_deref(), Some(&b"two"[..]));
+    assert_eq!(
+        f.bytes(PATH_KEY).await?.as_deref(),
+        Some(&b"engine"[..]),
+        "the path is not touched"
+    );
+    let engine = f
+        .backend
+        .stat(&Prefix::key(PATH_KEY)?)
+        .await?
+        .ok_or("gone")?;
+    let (head, etag, seq, deleted) = v.file(file).await?;
+    assert_eq!(
+        (head.as_deref(), etag, seq, deleted),
+        (Some(PATH_KEY), Some(engine.etag), 3, false)
+    );
+    assert_eq!(
+        v.versions(file).await?,
+        vec![
+            row("save", "copied", None),
+            row("save", "in_versions", Some(&kept)),
+            row("outside", "copied", None),
+        ]
+    );
+    assert_eq!(v.step(&f, file).await?, Step::Idle);
+    Ok(())
+}
+
+/// An outside delete of the path: the file is deleted with it, the version kept in `.versions/`.
+async fn outside_delete<L: Lake>(v: &Vol, f: &L) -> TestResult {
+    let one = v.save(f, b"one", false).await?;
+    let file = one.file_id;
+    v.step(f, file).await?;
+    let two = v.save(f, b"two", false).await?;
+    f.remove(PATH_KEY).await?;
+    assert_eq!(
+        v.step(f, file).await?,
+        Step::Adopted {
+            seq: 2,
+            delete: true
+        }
+    );
+    assert_eq!(f.bytes(PATH_KEY).await?, None);
+    assert_eq!(f.bytes(&two.staging_key).await?, None);
+    let (_, etag, seq, deleted) = v.file(file).await?;
+    assert_eq!((etag, seq, deleted), (None, 3, true));
+    let kinds: Vec<_> = v
+        .versions(file)
+        .await?
+        .into_iter()
+        .map(|r| (r.0, r.1))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("save", "copied"),
+            ("save", "in_versions"),
+            ("delete", "copied")
+        ]
+        .map(|(k, s)| (k.to_owned(), s.to_owned()))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_outside_delete_is_adopted_on_a_folder() -> TestResult {
+    outside_delete(&volume().await?, &Folder::new()).await
+}
+
+#[tokio::test]
+async fn minio_an_outside_delete_is_adopted() -> TestResult {
+    outside_delete(&volume().await?, &S3::new().await?).await
+}
+
+/// Behind a later save the head stays that save's; only the outside `ETag` is taken, so the later save's copy
+/// goes over the engine's bytes.
+#[tokio::test]
+async fn behind_a_later_save_only_the_etag_is_adopted() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let one = v.save(&f, b"one", false).await?;
+    let file = one.file_id;
+    v.step(&f, file).await?;
+    v.save(&f, b"two", false).await?;
+    let three = v.save(&f, b"three", false).await?;
+    f.put(PATH_KEY, b"engine")?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Adopted {
+            seq: 2,
+            delete: false
+        }
+    );
+    let engine = f
+        .backend
+        .stat(&Prefix::key(PATH_KEY)?)
+        .await?
+        .ok_or("gone")?;
+    let (head, etag, seq, _) = v.file(file).await?;
+    assert_eq!(
+        (head, etag, seq),
+        (Some(three.staging_key.clone()), Some(engine.etag), 3)
+    );
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Copied {
+            seq: 3,
+            own_copy: false
+        }
+    );
+    assert_eq!(f.bytes(PATH_KEY).await?.as_deref(), Some(&b"three"[..]));
+    assert_eq!(
+        v.versions(file).await?.len(),
+        3,
+        "no outside row behind a later save"
+    );
+    Ok(())
+}
+
+/// A folder keeps no marks, so a copy that landed with its answer lost is taken for an outside write: its bytes
+/// are adopted and the version kept in `.versions/` (nothing is lost).
+#[tokio::test]
+async fn on_a_folder_a_lost_answer_is_its_own_copy() -> TestResult {
+    // The folder store keeps no mark, but its ETag is the content's SHA-256: the staging object's ETag and size
+    // at the path are this version's bytes.
+    let (v, f) = (volume().await?, Folder::new());
+    let one = v.save(&f, b"one", false).await?;
+    f.put(PATH_KEY, b"one")?;
+    assert_eq!(
+        v.step(&f, one.file_id).await?,
+        Step::Copied {
+            seq: 1,
+            own_copy: true
+        }
+    );
+    let (head, _, seq, _) = v.file(one.file_id).await?;
+    assert_eq!((head.as_deref(), seq), (Some(PATH_KEY), 1));
+    assert_eq!(
+        v.versions(one.file_id).await?,
+        vec![row("save", "copied", None)]
+    );
+    assert_eq!(f.bytes(&one.staging_key).await?, None);
+    Ok(())
+}
+
+/// A folder store whose copy into `.versions/` moves the file's `copied_etag` first, as a later record would:
+/// the adoption's recheck then fails with the version still `pending`.
+struct Racing<'a> {
+    folder: Folder,
+    vol: &'a Vol,
+    file: Uuid,
+}
+
+impl StorageBackend for Racing<'_> {
+    fn key_mode(&self) -> KeyMode {
+        self.folder.backend.key_mode()
+    }
+    async fn cut_key(&self, request: &KeyRequest) -> Result<KeyGrant, StorageError> {
+        self.folder.backend.cut_key(request).await
+    }
+    async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.folder.backend.list(prefix).await
+    }
+    async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
+        self.folder.backend.read(key, max).await
+    }
+    async fn stat(&self, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
+        self.folder.backend.stat(key).await
+    }
+    async fn sha256(&self, key: &Prefix, max: u64) -> Result<[u8; 32], StorageError> {
+        self.folder.backend.sha256(key, max).await
+    }
+    async fn put_new(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        body: Vec<u8>,
+    ) -> Result<(), StorageError> {
+        self.folder.backend.put_new(request, key, body).await
+    }
+    async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
+        self.folder.backend.delete(key).await
+    }
+    async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        if request.target.as_str().contains("/.versions/") {
+            let moved = async {
+                let mut tx = self
+                    .vol
+                    .db
+                    .store
+                    .workspace(self.vol.org, self.vol.ws)
+                    .await?;
+                sqlx::query("UPDATE volume_files SET copied_etag = '\"raced\"' WHERE id = $1")
+                    .bind(self.file)
+                    .execute(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                Ok::<_, Box<dyn Error>>(())
+            };
+            moved.await.map_err(|e| StorageError::Io {
+                key: e.to_string(),
+                source: std::io::Error::other("the race's update failed"),
+            })?;
+        }
+        self.folder.backend.copy_with(request).await
+    }
+    async fn start_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+    ) -> Result<String, StorageError> {
+        self.folder.backend.start_upload(request, key).await
+    }
+    async fn part_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: &PartSpec,
+        expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
+        self.folder
+            .backend
+            .part_url(request, key, upload_id, part, expires_secs)
+            .await
+    }
+    async fn put_part(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: u16,
+        body: Vec<u8>,
+    ) -> Result<UploadedPart, StorageError> {
+        self.folder
+            .backend
+            .put_part(request, key, upload_id, part, body)
+            .await
+    }
+    async fn complete_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        parts: &[UploadedPart],
+    ) -> Result<(), StorageError> {
+        self.folder
+            .backend
+            .complete_upload(request, key, upload_id, parts)
+            .await
+    }
+    async fn abort_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<(), StorageError> {
+        self.folder
+            .backend
+            .abort_upload(request, key, upload_id)
+            .await
+    }
+    fn etag_is_content_sha256(&self) -> bool {
+        self.folder.backend.etag_is_content_sha256()
+    }
+}
+
+impl Lake for Racing<'_> {
+    type Backend = Self;
+    fn backend(&self) -> &Self {
+        self
+    }
+    async fn put(&self, key: &str, bytes: &[u8], _meta: &[(&str, &str)]) -> TestResult {
+        self.folder.put(key, bytes)
+    }
+    async fn remove(&self, key: &str) -> TestResult {
+        self.folder.remove(key)
+    }
+}
+
+/// The adoption's recheck fails and the version stays `pending`: its staging object is kept for the next run.
+#[tokio::test]
+async fn a_failed_adoption_recheck_keeps_the_staging_object() -> TestResult {
+    let v = volume().await?;
+    let mut lake = Racing {
+        folder: Folder::new(),
+        vol: &v,
+        file: Uuid::nil(),
+    };
+    let one = v.save(&lake, b"one", false).await?;
+    lake.file = one.file_id;
+    lake.put(PATH_KEY, b"engine", &[]).await?;
+    assert_eq!(v.step(&lake, one.file_id).await?, Step::Moved(1));
+    assert_eq!(v.versions(one.file_id).await?[0].1, "pending");
+    assert_eq!(
+        lake.bytes(&one.staging_key).await?.as_deref(),
+        Some(&b"one"[..])
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pending_version_without_its_staging_object_is_an_error() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let one = v.save(&f, b"one", false).await?;
+    f.remove(&one.staging_key)?;
+    let r = v.step(&f, one.file_id).await;
+    assert!(matches!(r, Err(CopyError::StagingGone { .. })), "{r:?}");
+    assert_eq!(v.versions(one.file_id).await?[0].1, "pending");
+    Ok(())
+}
+
+#[tokio::test]
+async fn rename_and_delete_versions_are_not_moved_yet() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let one = v.save(&f, b"one", false).await?;
+    v.step(&f, one.file_id).await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    sqlx::query(
+        "INSERT INTO file_versions (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 2, 'delete', true, 'pending', $2 \
+         FROM volume_files WHERE id = $1",
+    )
+    .bind(one.file_id)
+    .bind(PATH_KEY)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let r = v.step(&f, one.file_id).await;
+    assert!(
+        matches!(&r, Err(CopyError::Unsupported { kind }) if kind == "delete"),
+        "{r:?}"
+    );
+    Ok(())
+}
+
+/// The copy landed and its answer was lost: the target carries this version's mark, its size and its bytes, so
+/// it is recorded as copied, not adopted.
+#[tokio::test]
+async fn minio_a_lost_answer_is_its_own_copy() -> TestResult {
+    let (v, s3) = (volume().await?, S3::new().await?);
+    let one = v.save(&s3, b"one", false).await?;
+    let staged_etag = v.staged_etag(&one).await?;
+    let mark = keys()?.mark(&MarkedVersion {
+        file_id: one.file_id,
+        version_seq: 1,
+        staged_etag: &staged_etag,
+    });
+    let mut lost = CopyRequest::new(Prefix::key(&one.staging_key)?, Prefix::key(PATH_KEY)?);
+    lost.metadata = vec![(COPY_MARK.to_owned(), mark)];
+    let landed = s3.backend.copy_with(&lost).await?;
+    assert_eq!(
+        v.step(&s3, one.file_id).await?,
+        Step::Copied {
+            seq: 1,
+            own_copy: true
+        }
+    );
+    let (head, etag, _, _) = v.file(one.file_id).await?;
+    assert_eq!((head.as_deref(), etag), (Some(PATH_KEY), landed.etag));
+    assert_eq!(s3.bytes(&one.staging_key).await?, None);
+    Ok(())
+}
+
+/// A mark copied onto other bytes of the same size is not proof: the bytes differ, so it is an outside write.
+#[tokio::test]
+async fn minio_a_replayed_mark_on_other_bytes_is_an_outside_write() -> TestResult {
+    let (v, s3) = (volume().await?, S3::new().await?);
+    let one = v.save(&s3, b"one", false).await?;
+    let staged_etag = v.staged_etag(&one).await?;
+    let mark = keys()?.mark(&MarkedVersion {
+        file_id: one.file_id,
+        version_seq: 1,
+        staged_etag: &staged_etag,
+    });
+    s3.put(PATH_KEY, b"two", &[(COPY_MARK, &mark)]).await?;
+    assert_eq!(
+        v.step(&s3, one.file_id).await?,
+        Step::Adopted {
+            seq: 1,
+            delete: false
+        }
+    );
+    assert_eq!(s3.bytes(PATH_KEY).await?.as_deref(), Some(&b"two"[..]));
+    let kept = format!("w/v/1/.versions/{}/s1", one.file_id);
+    assert_eq!(s3.bytes(&kept).await?.as_deref(), Some(&b"one"[..]));
+    Ok(())
+}
+
+/// MinIO whose `sha256` fails: a step that reads an object's bytes to hash them fails the test.
+struct NoHash<'a> {
+    s3: &'a S3,
+}
+
+impl StorageBackend for NoHash<'_> {
+    fn key_mode(&self) -> KeyMode {
+        self.s3.backend.key_mode()
+    }
+    async fn cut_key(&self, request: &KeyRequest) -> Result<KeyGrant, StorageError> {
+        self.s3.backend.cut_key(request).await
+    }
+    async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.s3.backend.list(prefix).await
+    }
+    async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
+        self.s3.backend.read(key, max).await
+    }
+    async fn stat(&self, key: &Prefix) -> Result<Option<ObjectStat>, StorageError> {
+        self.s3.backend.stat(key).await
+    }
+    async fn sha256(&self, key: &Prefix, _max: u64) -> Result<[u8; 32], StorageError> {
+        Err(StorageError::Io {
+            key: key.to_string(),
+            source: std::io::Error::other("this test reads no object's bytes"),
+        })
+    }
+    async fn put_new(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        body: Vec<u8>,
+    ) -> Result<(), StorageError> {
+        self.s3.backend.put_new(request, key, body).await
+    }
+    async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
+        self.s3.backend.delete(key).await
+    }
+    async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        self.s3.backend.copy_with(request).await
+    }
+    async fn start_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+    ) -> Result<String, StorageError> {
+        self.s3.backend.start_upload(request, key).await
+    }
+    async fn part_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: &PartSpec,
+        expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
+        self.s3
+            .backend
+            .part_url(request, key, upload_id, part, expires_secs)
+            .await
+    }
+    async fn put_part(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        part: u16,
+        body: Vec<u8>,
+    ) -> Result<UploadedPart, StorageError> {
+        self.s3
+            .backend
+            .put_part(request, key, upload_id, part, body)
+            .await
+    }
+    async fn complete_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+        parts: &[UploadedPart],
+    ) -> Result<(), StorageError> {
+        self.s3
+            .backend
+            .complete_upload(request, key, upload_id, parts)
+            .await
+    }
+    async fn abort_upload(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<(), StorageError> {
+        self.s3.backend.abort_upload(request, key, upload_id).await
+    }
+    fn etag_is_content_sha256(&self) -> bool {
+        self.s3.backend.etag_is_content_sha256()
+    }
+}
+
+impl Lake for NoHash<'_> {
+    type Backend = Self;
+    fn backend(&self) -> &Self {
+        self
+    }
+    async fn put(&self, key: &str, bytes: &[u8], meta: &[(&str, &str)]) -> TestResult {
+        self.s3.put(key, bytes, meta).await
+    }
+    async fn remove(&self, key: &str) -> TestResult {
+        self.s3.remove(key).await
+    }
+}
+
+/// Review 9e13ddb49 nit c: a lost answer whose target and version row both hold a full SHA-256 takes the
+/// staging-digest test from the row, reading no bytes (the store's `sha256` fails here).
+#[tokio::test]
+async fn minio_a_lost_answer_with_a_full_checksum_on_the_row_reads_no_bytes() -> TestResult {
+    let (v, s3) = (volume().await?, S3::new().await?);
+    let one = v.save(&s3, b"one", false).await?;
+    let staged_etag = v.staged_etag(&one).await?;
+    let mark = keys()?.mark(&MarkedVersion {
+        file_id: one.file_id,
+        version_seq: 1,
+        staged_etag: &staged_etag,
+    });
+    // MinIO's server-side copy keeps no checksum (so a real copy takes the hash-both case): the landed copy is put
+    // here with the same bytes, a full SHA-256 and the version's mark.
+    s3.put(PATH_KEY, b"one", &[(COPY_MARK, &mark)]).await?;
+    let no_hash = NoHash { s3: &s3 };
+    assert_eq!(
+        v.step(&no_hash, one.file_id).await?,
+        Step::Copied {
+            seq: 1,
+            own_copy: true
+        }
+    );
+    Ok(())
+}

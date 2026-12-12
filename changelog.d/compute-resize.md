@@ -1,0 +1,1 @@
+- Added: a compute's resize as stop, then start: the new size is written at once (only that on a stopped compute); on one that should run the start gate runs first, the reconcile loop drains the member of the old size and starts one of the new size once it ended, with start cause `resize`.

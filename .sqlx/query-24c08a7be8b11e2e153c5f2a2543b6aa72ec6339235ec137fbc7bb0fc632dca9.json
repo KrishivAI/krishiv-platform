@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT DISTINCT o.plan AS \"plan!\" FROM organizations o\n           CROSS JOIN (VALUES ('audit'), ('history'), ('usage'), ('samples')) c (class)\n           WHERE NOT EXISTS (SELECT 1 FROM records_retention_defaults d WHERE d.plan = o.plan AND d.class = c.class)\n           ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "plan!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "organizations",
+            "name": "plan"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "24c08a7be8b11e2e153c5f2a2543b6aa72ec6339235ec137fbc7bb0fc632dca9"
+}

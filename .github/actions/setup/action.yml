@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv authors
+# The runner set-up every vps2 job shares: the runner user's rustup and Node on PATH, one Cargo target folder per
+# runner outside the checkout (actions/checkout cleans the work tree, so a target inside it is rebuilt every run; it
+# sits beside the runner's tool cache, on the disk of the runner's work folder, so a full home disk does not stop
+# builds), and the runner user's rootless Docker when there is one. A runner runs one job at a time, so no two jobs
+# build in one target folder: when two branches' jobs shared one, cargo took the other branch's newer artifact of a
+# workspace crate as fresh (path crates hash the same on every branch; `rust`, run 48582075327, failed on a
+# type its own head defines), and a light job's build waited silently behind another job's lock. target-cap.sh keeps
+# each folder under a cap without clearing it under a running job. On a GitHub-hosted runner (a fork's pull request,
+# ci.yml) the image's own rustup, Node and Docker are used and the target folder stays in the workspace.
+name: setup
+description: runner set-up (PATH, the runner's own target folder and Docker host on vps2)
+runs:
+  using: composite
+  steps:
+    - name: runner set-up
+      shell: bash
+      # Fixed values only (the runner user's folders), nothing from an event.
+      run: | # zizmor: ignore[github-env]
+        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+          exit 0
+        fi
+        if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+          echo "::error::rustup is not installed for the runner user on vps2 (install rustup user-level)"
+          exit 1
+        fi
+        # KRISHIV_CI_CACHE overrides; ci-tool.sh reads the same folder for its tools.
+        cache="${KRISHIV_CI_CACHE:-${RUNNER_TOOL_CACHE:-$HOME/.cache}/krishiv-platform-ci}"
+        echo "KRISHIV_CI_CACHE=$cache" >> "$GITHUB_ENV"
+        # The runner's name keeps letters, digits, `.`, `_` and `-`.
+        runner=$(printf '%s' "${RUNNER_NAME:-runner}" | tr -c 'A-Za-z0-9._-' '_')
+        target="$cache/target-$runner"
+        echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
+        # Nothing else prunes a target folder (the shared one reached 73 GB on the server's /data, 2026-12-09): over
+        # the cap (KRISHIV_CI_TARGET_CAP_MIB, default 30 GiB, per runner) it is cleared when no job holds it, and this
+        # job then holds it shared until it ends; one line with the size before and after goes to the job summary.
+        "$GITHUB_ACTION_PATH/../../scripts/target-cap.sh" "$target" "${KRISHIV_CI_TARGET_CAP_MIB:-30720}"
+        # The folder the runners shared before is no one's now: cleared and removed once no job holds it, not held.
+        "$GITHUB_ACTION_PATH/../../scripts/target-retire.sh" "$cache/target"
+        sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+        if ! docker info >/dev/null 2>&1 && [ -S "$sock" ]; then
+          echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"
+        fi

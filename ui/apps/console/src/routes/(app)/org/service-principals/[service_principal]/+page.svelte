@@ -1,0 +1,306 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv authors -->
+<!-- One service principal, `/org/service-principals/{service_principal}`: its state and when it was
+     made; Rename (a merge patch with `If-Match`, a `412` says someone else changed it, a `409` that another has the
+     name); Delete (asks first, `If-Match`; its tokens, roles and grants go with it); its tokens, the secret shown
+     once (`Tokens`). -->
+<script lang="ts">
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { tick, untrack } from "svelte";
+  import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
+  import { getLive } from "#lib/api/live.svelte.ts";
+  import Confirm from "#lib/computes/Confirm.svelte";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as m from "#lib/i18n/gen/serviceprincipals.ts";
+  import * as tk from "#lib/i18n/gen/tokens.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import "#lib/people/people.css";
+  import { keys } from "#lib/query.ts";
+  import {
+    nameProblem,
+    nameRefusal,
+    type ServicePrincipal,
+    SERVICE_PRINCIPAL_EVENTS,
+    SERVICE_TOKEN_EVENTS,
+    servicePrincipalQuery,
+  } from "#lib/serviceprincipals/model.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import { serviceTokens } from "#lib/tokens/model.ts";
+  import Tokens from "#lib/tokens/Tokens.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+
+  const spId = $derived(page.params.service_principal ?? "");
+  const one = createQuery(() => servicePrincipalQuery(spId));
+  const client = useQueryClient();
+  const id = $props.id();
+
+  $effect(() => getLive()?.watch([...SERVICE_PRINCIPAL_EVENTS, ...SERVICE_TOKEN_EVENTS]));
+
+  const s = $derived(one.data);
+  const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
+  const forbidden = $derived(one.error instanceof ApiError && one.error.status === 403);
+  const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
+  const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
+
+  let done = $state("");
+
+  // Rename: the name only, based on the version read when the form opened (`base`). A 412 reads it again, says so
+  // and bases the typed name, which stays, on that read.
+  let renaming = $state(false);
+  let base = $state<ServicePrincipal | undefined>();
+  let newName = $state("");
+  let nameError = $state("");
+  let stale = $state(false);
+  let nameInput: HTMLInputElement | undefined = $state();
+  // Each opening of the form has its own number; a save carries the one it was sent from.
+  let opened = 0;
+  type Rename = { one: ServicePrincipal; name: string; form: number };
+  const rename = createMutation(() => ({
+    mutationFn: async ({ one, name }: Rename) =>
+      body(
+        await api.PATCH("/api/v1/org/service-principals/{service_principal}", {
+          params: { path: { service_principal: one.id }, header: ifMatch(one.version) },
+          body: { name },
+        }),
+      ),
+    onMutate: () => {
+      stale = false;
+      done = "";
+    },
+    onSuccess: (updated: ServicePrincipal, { form }: Rename) => {
+      client.setQueryData(keys.servicePrincipal(updated.id), updated);
+      // A form opened again on this holder while the save was in flight saves on top of it, not of the read before.
+      if (base?.id === updated.id) base = updated;
+      if (spId !== updated.id) return;
+      if (form === opened) renaming = false;
+      done = m.renamed({ name: updated.name });
+    },
+    onError: async (error: unknown, { one }: Rename) => {
+      if (!(error instanceof ApiError && error.status === 412) || spId !== one.id) return;
+      stale = true;
+      try {
+        const fresh = await client.fetchQuery({ ...servicePrincipalQuery(one.id), staleTime: 0 });
+        if (base?.id === fresh.id) base = fresh;
+      } catch {
+        // Not read again: the next save sends the old version and is refused the same way.
+      }
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
+  }));
+
+  const renameRefused = $derived(rename.isError ? nameRefusal(rename.error, rename.variables?.name ?? "") : undefined);
+
+  async function openRename() {
+    if (!s) return;
+    base = s;
+    newName = s.name;
+    nameError = "";
+    stale = false;
+    rename.reset();
+    opened += 1;
+    renaming = true;
+    await tick();
+    nameInput?.select();
+  }
+
+  function submitRename(e: SubmitEvent) {
+    e.preventDefault();
+    const from = base;
+    if (!from) return;
+    const problem = nameProblem(newName);
+    nameError = problem ?? "";
+    if (problem) {
+      nameInput?.focus();
+      return;
+    }
+    if (newName.trim() === from.name) {
+      renaming = false;
+      return;
+    }
+    rename.mutate({ one: from, name: newName.trim(), form: opened });
+  }
+
+  // Delete asks once; a 412 (changed since read) says so and reads it again.
+  let deleteOpen = $state(false);
+  let deleteStale = $state(false);
+  const remove = createMutation(() => ({
+    mutationFn: async (one: ServicePrincipal) => {
+      await api.DELETE("/api/v1/org/service-principals/{service_principal}", {
+        params: { path: { service_principal: one.id }, header: ifMatch(one.version) },
+      });
+    },
+    onMutate: () => {
+      deleteStale = false;
+      done = "";
+    },
+    onSuccess: async (_: void, one: ServicePrincipal) => {
+      deleteOpen = false;
+      client.removeQueries({ queryKey: keys.servicePrincipal(one.id) });
+      // Back to the list only from the deleted one's own page, not from another opened meanwhile.
+      if (spId === one.id) await goto(resolve("/(app)/org/service-principals"));
+    },
+    onError: (error: unknown, one: ServicePrincipal) => {
+      if (spId !== one.id) return;
+      deleteOpen = false;
+      if (error instanceof ApiError && error.status === 412) deleteStale = true;
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
+  }));
+
+  // Another service principal's page (same route, no remount): nothing of the one left carries over to it, neither a
+  // rename draft nor what a rename or a delete there answered (each mutation's own callbacks check the holder too).
+  let holder = untrack(() => spId);
+  $effect(() => {
+    if (spId === holder) return;
+    holder = spId;
+    renaming = false;
+    newName = "";
+    base = undefined;
+    nameError = "";
+    stale = false;
+    done = "";
+    deleteOpen = false;
+    deleteStale = false;
+    untrack(() => {
+      rename.reset();
+      remove.reset();
+    });
+  });
+</script>
+
+<svelte:head>
+  <title>{s?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
+</svelte:head>
+<div class="k-page">
+  <nav class="k-crumbs" aria-label={m.crumbs()}>
+    <a href={resolve("/(app)/org/service-principals")}>{m.title()}</a><span>{s?.name ?? ""}</span>
+  </nav>
+  {#if missing}
+    <div class="k-page-head"><h1>{m.notFoundTitle()}</h1></div>
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="key">
+      {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/service-principals")}>
+          {m.backToList()}
+        </a>{/snippet}
+    </Empty>
+  {:else if forbidden}
+    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
+  {:else if one.isError && !s}
+    <div class="k-page-head"><h1>{m.title()}</h1></div>
+    <ErrorState error={one.error} onRetry={() => one.refetch()} />
+  {:else if !s}
+    <Loading lines={5} />
+  {:else}
+    <div class="obj-head">
+      <span class="ic" aria-hidden="true"><Icon name="key" /></span>
+      <div>
+        <h1>{s.name}</h1>
+        <div class="meta" role="group" aria-label={m.meta()}>
+          <span class="k-badge {s.deactivated ? 'k-badge--nodot' : 'k-badge--ok'}">
+            {s.deactivated ? m.stateDeactivated() : m.stateActive()}
+          </span>
+          <span>{m.madeOn({ date: date.format(Date.parse(s.created_at)) })}</span>
+        </div>
+      </div>
+      <div class="actions">
+        {#if !renaming}<button class="k-btn" onclick={openRename}>{m.rename()}</button>{/if}
+        <button class="k-btn" disabled={remove.isPending} onclick={() => (deleteOpen = true)}>
+          {m.deleteOne()}
+        </button>
+      </div>
+    </div>
+
+    <!-- A later read that fails leaves the page as it is: a secret in Tokens is shown only once. -->
+    {#if one.isError}
+      <ErrorState error={one.error} onRetry={() => one.refetch()} />
+    {/if}
+    {#if done}
+      <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
+    {/if}
+    {#if deleteStale}
+      <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.deleteStale({ name: s.name })}</div>
+    {:else if remove.isError}
+      <ErrorState error={remove.error} title={m.deleteFailed({ name: s.name, reason: reason(remove.error) })} />
+    {/if}
+    {#if renaming}
+      <form class="k-card p-form stack" onsubmit={submitRename} aria-labelledby="{id}-r" novalidate>
+        <h2 id="{id}-r">{m.rename()}</h2>
+        {#if stale}
+          <div class="k-callout k-callout--warn" role="alert">
+            <Icon name="warn" />{m.renameStale({ name: s.name })}
+          </div>
+        {:else if renameRefused}
+          <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{renameRefused}</div>
+        {:else if rename.isError}
+          <ErrorState error={rename.error} title={m.renameFailed({ reason: reason(rename.error) })} />
+        {/if}
+        <div class="k-field" class:k-field--error={nameError}>
+          <label for="{id}-name">{m.renameLabel()}</label>
+          <input
+            id="{id}-name"
+            class="k-input"
+            bind:this={nameInput}
+            bind:value={newName}
+            autocomplete="off"
+            spellcheck="false"
+            aria-invalid={nameError ? "true" : undefined}
+            aria-describedby={nameError ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
+          />
+          <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
+          {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
+        </div>
+        <div class="p-form-actions">
+          <button class="k-btn k-btn--primary" disabled={rename.isPending}>
+            {rename.isPending ? m.saving() : m.save()}
+          </button>
+          <button type="button" class="k-btn" disabled={rename.isPending} onclick={() => (renaming = false)}>
+            {m.cancel()}
+          </button>
+        </div>
+      </form>
+    {/if}
+
+    <section class="p-section" aria-labelledby="{id}-t">
+      {#key s.id}
+        <Tokens
+          source={serviceTokens(s.id)}
+          texts={{
+            scopeHelp: m.tokenScopeHelp(),
+            allWorkspaces: m.tokenAllWorkspaces(),
+            emptyTitle: m.tokensEmptyTitle(),
+            emptyBody: m.tokensEmptyBody(),
+            listLabel: m.tokensLabel({ name: s.name }),
+          }}
+          level={3}
+        >
+          {#snippet head({ open, formOpen, ready })}
+            <div class="t-head">
+              <h2 id="{id}-t">{m.tokens()}</h2>
+              {#if !formOpen}
+                <button class="k-btn k-btn--sm" disabled={!ready} onclick={open}>
+                  <Icon name="plus" />{tk.newToken()}
+                </button>
+              {/if}
+            </div>
+          {/snippet}
+        </Tokens>
+      {/key}
+    </section>
+
+    <Confirm
+      bind:open={deleteOpen}
+      title={m.deleteTitle({ name: s.name })}
+      action={m.deleteOne()}
+      danger
+      busy={remove.isPending}
+      onconfirm={() => remove.mutate(s)}
+    >
+      <p>{m.deleteBody()}</p>
+    </Confirm>
+  {/if}
+</div>

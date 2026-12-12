@@ -1,0 +1,49 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO audit_denial_counts AS c (org_id, workspace_id, key_hash, minute, key_level,\n                       principal_id, action, object_id, reason_class, source_address, name)\n                   VALUES (nullif(current_setting('krishiv.org_id', true), '')::uuid,\n                           nullif(current_setting('krishiv.workspace_id', true), '')::uuid,\n                           sha256(convert_to($1, 'UTF8')),\n                           to_timestamp($2::bigint), $3, $4, $5, $6, $7,\n                           $8::text::inet, $9)\n                   ON CONFLICT (org_id, workspace_id, key_hash, minute) DO UPDATE\n                   SET count = c.count + CASE WHEN c.rows_written >= $10 THEN 1 ELSE 0 END\n                   RETURNING c.key_hash, c.rows_written",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "key_hash",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "audit_denial_counts",
+            "name": "key_hash"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "rows_written",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "audit_denial_counts",
+            "name": "rows_written"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "51619397394a4f0268d5a6b0dbddae3449ed2c2bc032b4b3de66517f101db1b4"
+}
