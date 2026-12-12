@@ -58,6 +58,8 @@ krishiv-platform-compute-kubernetes = 3
 platformd = 4
 # A program of its own (router.md section 8); never Postgres, never a key (walls below).
 krishiv-router = 4
+# The KrishivCompute operator (computes.md §5.2, #190 K1.2): kube only through the wall below, never Postgres.
+krishiv-operator = 4
 
 # The walls of TA3.8. Crate selectors: a name, a prefix ending in `*`, or `layer:N`; a name that is
 # not a workspace member yet selects nothing, so a wall is in place before its crate. `only_in`:

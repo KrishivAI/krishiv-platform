@@ -21,6 +21,9 @@ pub const GROUP: &str = "compute.krishiv.ai";
 pub const VERSION: &str = "v1alpha1";
 /// The field manager of `platformd`'s server-side applies (TA2.4 rule 1).
 pub const FIELD_MANAGER: &str = "platformd";
+/// The label naming the install an object belongs to (TA4.11 id as the value). An operator watches only its own
+/// install's objects, so two installs in one namespace never reconcile each other's (#190, F11).
+pub const INSTALL_LABEL: &str = "krishiv.ai/install";
 /// The CRD's annotation with its [`CRD_REVISION`]; the CRD chart refuses to replace a CRD with one of a lower
 /// revision, so two installs on different releases share the newest (TA2.6 additive rule; #190, F11).
 pub const CRD_REVISION_ANNOTATION: &str = "krishiv.ai/crd-revision";

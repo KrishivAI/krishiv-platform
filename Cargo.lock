@@ -2267,6 +2267,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-operator"
+version = "0.1.0-dev"
+dependencies = [
+ "krishiv-platform-compute-kubernetes",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml",
+]
+
+[[package]]
 name = "krishiv-platform-access"
 version = "0.1.0"
 dependencies = [
