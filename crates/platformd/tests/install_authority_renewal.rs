@@ -14,6 +14,7 @@ use krishiv_platform_store::install::init_identity;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use platformd::install_authority::InstallAuthority;
+use platformd::serve::ServeError;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -146,7 +147,7 @@ async fn a_renewal_reaches_every_holder_and_process_with_one_record() -> TestRes
 }
 
 #[tokio::test]
-async fn another_processs_renewal_is_read_and_a_lost_record_is_written_at_the_next_run()
+async fn a_renewal_by_another_process_is_read_and_a_lost_record_is_written_at_the_next_run()
 -> TestResult {
     let install = Install::new(ISSUER_LIFE - 10 * DAY).await?;
     let (process, metrics) = install.process();
@@ -266,7 +267,7 @@ async fn ended_issuing_certificates_are_renewed_by_the_kept_work_and_then_read()
     let (process, _) = install.process();
     let refused = process.program_certificate().await;
     assert!(
-        matches!(&refused, Err(platformd::serve::ServeError::Authority(e)) if e.is_ended_issuer()),
+        matches!(&refused, Err(ServeError::Authority(e)) if e.is_renewable_issuer()),
         "{refused:?}"
     );
 
@@ -287,5 +288,106 @@ async fn ended_issuing_certificates_are_renewed_by_the_kept_work_and_then_read()
     assert_eq!(install.records().await?.len(), 1);
     let certificate = process.program_certificate().await?.ok_or("none")?;
     assert!(certificate.authority().is_renewed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_clock_far_from_the_databases_signs_nothing() -> TestResult {
+    let install = Install::new(ISSUER_LIFE - 10 * DAY).await?;
+    let (process, metrics) = install.process();
+    let held = process.program_certificate().await?.ok_or("none")?;
+    let before = std::fs::read(install.dir.join("keys.json"))?;
+    let hour = Duration::from_secs(3600);
+    // Ahead by a year and by a little over the bound, and behind.
+    let now = SystemTime::now();
+    for wrong in [now + ISSUER_LIFE, now + 2 * hour, now - 2 * hour] {
+        let refused = process.renew_at(wrong, LOCK_WAIT).await;
+        assert!(
+            matches!(&refused, Err(ServeError::AuthorityClock { off }) if *off > hour),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(std::fs::read(install.dir.join("keys.json"))?, before);
+    assert!(!held.authority().is_renewed());
+    assert!(install.records().await?.is_empty());
+    assert!(!metrics.render().contains("renewal_failures_total{"));
+
+    // Within the bound it signs.
+    process
+        .renew_at(SystemTime::now() + hour / 2, LOCK_WAIT)
+        .await?;
+    assert!(held.authority().is_renewed());
+
+    // A wrong clock with nothing due is no failure.
+    process
+        .renew_at(SystemTime::now() + 2 * hour, LOCK_WAIT)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn certificates_signed_by_a_clock_that_was_ahead_are_signed_again_without_the_hourly_work()
+-> TestResult {
+    let install = Install::new(ISSUER_LIFE - 10 * DAY).await?;
+    let (running, _) = install.process();
+    let held = running.program_certificate().await?.ok_or("none")?;
+    // The database was on the same machine, so no guard saw that its clock was a year ahead.
+    let root = install.made.root_sha256()?;
+    let (early, did) = Authority::renew(
+        &install.dir,
+        &install.id,
+        &root,
+        SystemTime::now() + ISSUER_LIFE,
+        LOCK_WAIT,
+    )?;
+    assert!(did.is_some());
+    let (starting, _) = install.process();
+    let refused = starting.program_certificate().await;
+    assert!(
+        matches!(&refused, Err(ServeError::Authority(e)) if e.is_renewable_issuer()),
+        "{refused:?}"
+    );
+
+    running.refresh_reported(LOCK_WAIT).await;
+    let renewed = install.in_file()?;
+    assert_ne!(renewed.program_ca_pem(), early.program_ca_pem());
+    assert_eq!(held.authority().program_ca_pem(), renewed.program_ca_pem());
+    assert_eq!(install.records().await?.len(), 1);
+    assert!(starting.program_certificate().await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_process_that_holds_no_authority_renews_at_its_next_read() -> TestResult {
+    let install = Install::new(ISSUER_LIFE + 5 * DAY).await?;
+    let (process, _) = install.process();
+    process.refresh_reported(LOCK_WAIT).await;
+    assert!(install.in_file()?.is_renewed());
+    assert!(process.program_certificate().await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_record_that_is_not_written_is_its_own_failure() -> TestResult {
+    let install = Install::new(ISSUER_LIFE - 10 * DAY).await?;
+    let (process, metrics) = install.process();
+    let held = process.program_certificate().await?.ok_or("none")?;
+    let mut admin = install.db.connect_admin().await?;
+    sqlx::raw_sql("ALTER TABLE install_audit_records ADD CONSTRAINT no_renewal CHECK (action <> 'install_authority.renew') NOT VALID")
+        .execute(&mut admin)
+        .await?;
+    process.renew_reported(LOCK_WAIT).await;
+    assert!(held.authority().is_renewed(), "renewed all the same");
+    let text = metrics.render();
+    assert!(
+        text.contains("renewal_failures_total{result=\"record\"} 1"),
+        "{text}"
+    );
+
+    sqlx::raw_sql("ALTER TABLE install_audit_records DROP CONSTRAINT no_renewal")
+        .execute(&mut admin)
+        .await?;
+    process.renew(LOCK_WAIT).await?;
+    assert_eq!(install.records().await?.len(), 1);
     Ok(())
 }

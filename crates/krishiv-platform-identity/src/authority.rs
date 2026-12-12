@@ -16,7 +16,7 @@
 //! (`krishiv.auth.impersonation.roles.operator`): an end user's role is capped at the program's.
 //!
 //! The issuing certificates live [`ISSUER_LIFE`]; [`Authority::renew`] signs them again from the root, same keys,
-//! before they end ([`renew`] module). [`Authority::open`] refuses a file whose root or issuing certificate is past
+//! before they end (module `renew`). [`Authority::open`] refuses a file whose root or issuing certificate is past
 //! its `notAfter` ([`EXPIRED`]), and no leaf outlives the certificate that issued it.
 //!
 //! The three private keys and their certificates are one file, [`KEYS_FILE`] under the directory `platformd` is given (directory `0700`, file `0600`,
@@ -163,10 +163,11 @@ pub enum AuthorityError {
 }
 
 impl AuthorityError {
-    /// Whether [`Authority::renew`] mends it: an issuing certificate has ended (the root has not).
+    /// Whether [`Authority::renew`] mends it: an issuing certificate has ended or is not valid yet (one signed while
+    /// the clock was ahead), and the root is valid.
     #[must_use]
-    pub fn is_ended_issuer(&self) -> bool {
-        matches!(self, Self::Expired { what, .. } if *what != "root")
+    pub fn is_renewable_issuer(&self) -> bool {
+        matches!(self, Self::Expired { what, .. } | Self::NotYetValid { what, .. } if *what != "root")
     }
 }
 

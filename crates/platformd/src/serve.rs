@@ -274,6 +274,19 @@ pub enum ServeError {
     /// The install authority could not be made or read ([`AUTHORITY_DIR`]); the start stops (never a new one).
     #[error("{0}")]
     Authority(#[from] AuthorityError),
+    /// The install authority is due for a renewal and this machine's clock is too far from the database's to sign it;
+    /// nothing was written.
+    #[error(
+        "this machine's clock is {} s from the database's; correct the one that is wrong",
+        .off.as_secs()
+    )]
+    AuthorityClock {
+        /// How far apart the two are.
+        off: Duration,
+    },
+    /// The install authority was renewed, but the renewal's record could not be written.
+    #[error("the certificates are renewed, their record is not written: {0}")]
+    AuthorityRecord(Box<ServeError>),
     /// The directory holds another authority than the install recorded.
     #[error("{}: {}: root {found}, recorded {recorded}", crate::install_authority::MISMATCH, dir.display())]
     AuthorityMismatch {
@@ -679,10 +692,11 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
         match authority.program_certificate().await {
             Ok(_) => {}
-            // Only a running `serve` renews, so this one starts: housekeeping renews the ended certificates and the
-            // compute loop reads the authority after that.
-            Err(ServeError::Authority(e)) if e.is_ended_issuer() => {
-                log("install_authority", &format!("{e}; housekeeping renews it"));
+            // Only a running `serve` renews, so this one starts and renews the certificates (ended, or signed by a
+            // clock that was ahead) as it begins to serve; the compute loop reads the authority after that.
+            Err(ServeError::Authority(e)) if e.is_renewable_issuer() => {
+                log("install_authority", &format!("{e}; it is renewed now"));
+                authority.ask_renewal();
             }
             Err(e) => return Err(e),
         }

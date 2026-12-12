@@ -18,6 +18,12 @@
 //! a record at its first run. A stop between the rename and the
 //! record is repaired at the next run, and two runs at once write one.
 //!
+//! **A wrong clock** would sign certificates nobody takes, so a due renewal is refused (`clock`) while this machine's
+//! clock is more than [`CLOCK_BOUND`] from the database's. The housekeeping's `now` is this machine's clock too and
+//! says nothing about it. When both run on one machine the two agree and the guard does not help: certificates
+//! signed by a clock that was ahead are not valid once it is corrected, and [`InstallAuthority::keep`] signs them again
+//! at its next read. It does not wait for the housekeeping work for that, whose next hour was set by the wrong clock.
+//!
 //! **A failure** is counted and logged at its first run, with the date until which everything still works. An
 //! authority whose issuing certificates ended while `platformd` was down is renewed too; one whose root ended is not
 //! (the install needs a new authority).
@@ -40,6 +46,9 @@ use crate::serve::{ServeError, log, step};
 
 /// How often a process reads the directory for certificates another process renewed.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(600);
+
+/// A renewal is signed only while this machine's clock and the database's are at most this far apart.
+pub const CLOCK_BOUND: Duration = Duration::from_secs(3600);
 
 /// The hourly work `install_authority.renewal`: it asks this process's [`InstallAuthority::keep`] to renew.
 #[derive(Debug)]
@@ -84,9 +93,16 @@ fn reason(e: &ServeError) -> &'static str {
             AuthorityError::Build(_) => "build",
         },
         ServeError::AuthorityMismatch { .. } => "mismatch",
+        ServeError::AuthorityClock { .. } => "clock",
+        ServeError::AuthorityRecord(_) => "record",
         ServeError::Store(_) | ServeError::Timeout(_) => "store",
         _ => "internal",
     }
+}
+
+/// How far apart two clocks are, whichever is ahead.
+fn clock_off(one: SystemTime, other: SystemTime) -> Duration {
+    one.duration_since(other).unwrap_or_else(|e| e.duration())
 }
 
 impl InstallAuthority {
@@ -98,8 +114,13 @@ impl InstallAuthority {
         })
     }
 
-    /// Renews when the housekeeping work asks and reads the directory every [`REFRESH_EVERY`], until `stop`. A stop
-    /// during a renewal leaves the file whole; its record is written at the next run.
+    /// Asks [`InstallAuthority::keep`] for a renewal: now, or as it begins.
+    pub fn ask_renewal(&self) {
+        self.asked.notify_one();
+    }
+
+    /// Renews when asked and reads the directory every [`REFRESH_EVERY`] ([`InstallAuthority::refresh_reported`]),
+    /// until `stop`. A stop during a renewal leaves the file whole; its record is written at the next run.
     pub async fn keep(&self, stop: impl Future<Output = ()> + Send) {
         let work = async {
             let mut tick = tokio::time::interval(REFRESH_EVERY);
@@ -108,17 +129,28 @@ impl InstallAuthority {
             loop {
                 tokio::select! {
                     () = self.asked.notified() => self.renew_reported(LOCK_WAIT).await,
-                    _ = tick.tick() => {
-                        if let Err(e) = self.refresh().await {
-                            log("install_authority_refresh_failed", &e.to_string());
-                        }
-                    }
+                    _ = tick.tick() => self.refresh_reported(LOCK_WAIT).await,
                 }
             }
         };
         tokio::select! {
             () = stop => {}
             () = work => {}
+        }
+    }
+
+    /// [`InstallAuthority::refresh`], a failure logged. It renews when the issuing certificates read have ended or
+    /// are not valid yet, and when no authority is held (the start may have found such ones).
+    pub async fn refresh_reported(&self, wait: Duration) {
+        let held = self.certificate.lock().await.is_some();
+        match self.refresh().await {
+            Ok(()) if held => {}
+            Ok(()) => self.renew_reported(wait).await,
+            Err(ServeError::Authority(e)) if e.is_renewable_issuer() => {
+                log("install_authority", &format!("{e}; it is renewed now"));
+                self.renew_reported(wait).await;
+            }
+            Err(e) => log("install_authority_refresh_failed", &e.to_string()),
         }
     }
 
@@ -129,6 +161,13 @@ impl InstallAuthority {
         };
         let reason = reason(&e);
         self.metrics.install_authority_renewal_failed(reason);
+        if matches!(e, ServeError::AuthorityRecord(_)) {
+            log(
+                "install_authority_record_failed",
+                &format!("{e}; tried again within the hour"),
+            );
+            return;
+        }
         let until = match &*self.certificate.lock().await {
             Some(held) => format!(
                 "everything works until {} (unix seconds), then no compute member starts",
@@ -148,8 +187,20 @@ impl InstallAuthority {
     ///
     /// # Errors
     /// [`ServeError::Authority`] when the authority cannot be read, locked (within `wait`) or written, or is not the
-    /// install's; [`ServeError::Store`] or [`ServeError::Timeout`] when a read or the record fails.
+    /// install's; [`ServeError::AuthorityClock`] when a renewal is due and this machine's clock is not the database's;
+    /// [`ServeError::Store`] or [`ServeError::Timeout`] when a read fails; [`ServeError::AuthorityRecord`] when only
+    /// the record does.
     pub async fn renew(&self, wait: Duration) -> Result<(), ServeError> {
+        self.renew_at(SystemTime::now(), wait).await
+    }
+
+    /// [`InstallAuthority::renew`] with this machine's clock at `now`.
+    ///
+    /// # Errors
+    /// As [`InstallAuthority::renew`].
+    pub async fn renew_at(&self, now: SystemTime, wait: Duration) -> Result<(), ServeError> {
+        let database = step("the database's clock", self.store.database_now()).await?;
+        let off = clock_off(now, database.into());
         let Some(kept) = self.kept().await? else {
             return Ok(());
         };
@@ -158,9 +209,13 @@ impl InstallAuthority {
         };
         let expected = root.clone();
         let (authority, replaced) = blocking(&self.dir, &kept.install, move |dir, install| {
-            Authority::renew(dir, install, &expected, SystemTime::now(), wait)
+            if off > CLOCK_BOUND && Authority::renewal_pending(dir, install, &expected, now)? {
+                return Ok(None);
+            }
+            Authority::renew(dir, install, &expected, now, wait).map(Some)
         })
-        .await?;
+        .await?
+        .ok_or(ServeError::AuthorityClock { off })?;
         if replaced.is_some() {
             log(
                 "install_authority",
@@ -171,14 +226,15 @@ impl InstallAuthority {
             );
         }
         let authority = Arc::new(authority);
-        let held_end = self.adopt(&authority).await?;
+        let held_end = self.adopt(&authority, now).await?;
         if authority.is_renewed() {
             self.record_renewal(&kept.install, &root, &authority, replaced.or(held_end))
-                .await?;
+                .await
+                .map_err(|e| ServeError::AuthorityRecord(Box::new(e)))?;
         }
         let end = authority.issuers_not_after();
         if end
-            .duration_since(SystemTime::now())
+            .duration_since(now)
             .map_or(true, |left| left < RENEW_WARNING)
         {
             // Renewal did all it can: only the root's own end is this near after it.
@@ -217,13 +273,17 @@ impl InstallAuthority {
                 found,
             });
         }
-        self.adopt(&Arc::new(authority)).await?;
+        self.adopt(&Arc::new(authority), SystemTime::now()).await?;
         Ok(())
     }
 
     /// Gives `authority` (the install's, its root checked) to the holders of the program certificate when its issuing
     /// certificate is not the one they hold; then the end the held issuing certificates had.
-    async fn adopt(&self, authority: &Arc<Authority>) -> Result<Option<SystemTime>, ServeError> {
+    async fn adopt(
+        &self,
+        authority: &Arc<Authority>,
+        now: SystemTime,
+    ) -> Result<Option<SystemTime>, ServeError> {
         self.metrics
             .install_authority_not_after(unix_seconds(authority.issuers_not_after()));
         let cached = self.certificate.lock().await;
@@ -234,7 +294,7 @@ impl InstallAuthority {
         if held.program_ca_sha256()? == authority.program_ca_sha256()? {
             return Ok(None);
         }
-        certificate.adopt(Arc::clone(authority), SystemTime::now())?;
+        certificate.adopt(Arc::clone(authority), now)?;
         log("install_authority", "the renewed certificates are in use");
         Ok(Some(held.issuing_not_after()))
     }

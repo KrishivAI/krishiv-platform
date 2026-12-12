@@ -14,6 +14,10 @@
 //! The file is replaced by a rename over it, under the directory's lock file ([`LOCK_FILE`]), so two renewals at once
 //! (two replicas on one volume) make one: the second finds nothing due. An authority that is not due is read without
 //! the lock, so a directory that cannot be written is a failure only once there is something to write.
+//!
+//! An issuing certificate that is **not valid yet** (it was signed while the clock was ahead) is due too: it is signed
+//! again from the corrected clock. The caller keeps a wrong clock from signing in the first place
+//! ([`Authority::renewal_pending`]).
 
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io;
@@ -121,9 +125,19 @@ impl Authority {
     }
 
     /// Whether [`Authority::renew`] would renew at `now`: less than [`ISSUER_RENEW_LEFT`] is left on an issuing
-    /// certificate (or it has ended) and a new one would end later (the root's own end caps it).
+    /// certificate (or it has ended) and a new one would end later (the root's own end caps it), or one is not valid
+    /// yet while the root is.
     #[must_use]
     pub fn renewal_due(&self, now: SystemTime) -> bool {
+        let early = |issuer: &Issuer| {
+            matches!(
+                unexpired(&issuer.cert, issuer.what, now),
+                Err(AuthorityError::NotYetValid { .. })
+            )
+        };
+        if early(&self.program) || early(&self.server) {
+            return unexpired(&self.root.cert, self.root.what, now).is_ok();
+        }
         let end = self.issuing_not_after();
         end.duration_since(now)
             .map_or(true, |left| left < ISSUER_RENEW_LEFT)
@@ -173,17 +187,52 @@ impl Authority {
         })
     }
 
-    /// The authority in `dir`, renewed there first when [due](Authority::renewal_due); with it, when this call
-    /// renewed it, the end the replaced issuing certificates had. `root_sha256` is the install's own root
-    /// fingerprint: another authority is refused before anything is written. Unlike [`Authority::open`], an issuing certificate that has ended is no refusal here (the
-    /// root renews it); a root that has ended is. Never makes an authority. Waits at most `wait` for another
-    /// renewal, so it must not run on an async thread.
+    /// The install's authority in `dir`, its issuing certificates' validity not checked: refused when its root is not
+    /// `root_sha256`.
+    fn open_own(
+        dir: &Path,
+        install: &str,
+        root_sha256: &str,
+        now: SystemTime,
+    ) -> Result<Self, AuthorityError> {
+        let found = Self::open_with(dir, install, now, false)?;
+        let root = found.root_sha256()?;
+        if root == root_sha256 {
+            Ok(found)
+        } else {
+            Err(AuthorityError::OtherRoot {
+                path: dir.join(KEYS_FILE),
+                expected: root_sha256.to_owned(),
+                found: root,
+            })
+        }
+    }
+
+    /// Whether [`Authority::renew`] with the same arguments would sign now. It writes nothing and takes no lock: a
+    /// caller that does not trust its clock asks this first.
     ///
     /// # Errors
-    /// As [`Authority::open`] (but for an ended issuing certificate); [`AuthorityError::OtherRoot`] when the file is
-    /// not `root_sha256`'s; [`AuthorityError::Io`] when the lock, the new
-    /// file or its rename fails (the old file is then still in place), or when the rename cannot be synced (the new
-    /// one is in place, and the next call finds it).
+    /// As [`Authority::renew`]'s read.
+    pub fn renewal_pending(
+        dir: &Path,
+        install: &str,
+        root_sha256: &str,
+        now: SystemTime,
+    ) -> Result<bool, AuthorityError> {
+        Ok(Self::open_own(dir, install, root_sha256, now)?.renewal_due(now))
+    }
+
+    /// The authority in `dir`, renewed there first when [due](Authority::renewal_due); with it, when this call
+    /// renewed it, the end the replaced issuing certificates had. `root_sha256` is the install's own root
+    /// fingerprint: another authority is refused before anything is written. Unlike [`Authority::open`], an issuing
+    /// certificate that has ended or is not valid yet is no refusal here (the root renews it); such a root is. Never
+    /// makes an authority. Waits at most `wait` for another renewal, so it must not run on an async thread.
+    ///
+    /// # Errors
+    /// As [`Authority::open`] (but for an issuing certificate's validity); [`AuthorityError::OtherRoot`] when the file
+    /// is not `root_sha256`'s; [`AuthorityError::Io`] when the lock, the new file or its rename fails (the old file is
+    /// then still in place), or when the rename cannot be synced (the new one is in place, and the next call finds
+    /// it).
     pub fn renew(
         dir: &Path,
         install: &str,
@@ -191,19 +240,7 @@ impl Authority {
         now: SystemTime,
         wait: Duration,
     ) -> Result<(Self, Option<SystemTime>), AuthorityError> {
-        let open = || {
-            let found = Self::open_with(dir, install, now, false)?;
-            let root = found.root_sha256()?;
-            if root == root_sha256 {
-                Ok(found)
-            } else {
-                Err(AuthorityError::OtherRoot {
-                    path: dir.join(KEYS_FILE),
-                    expected: root_sha256.to_owned(),
-                    found: root,
-                })
-            }
-        };
+        let open = || Self::open_own(dir, install, root_sha256, now);
         let found = open()?;
         if !found.renewal_due(now) {
             return found.unrenewed(now);
@@ -335,6 +372,47 @@ mod tests {
         assert_eq!(renewed.root_sha256()?, old.root_sha256()?);
         let read = Authority::open(&dir, INSTALL, later)?;
         assert!(read.issuers_not_after() > later + 300 * DAY);
+        Ok(())
+    }
+
+    #[test]
+    fn issuers_signed_by_a_clock_ahead_are_signed_again_from_the_corrected_one() -> Res {
+        // A year ahead, and so far ahead that the issuers were cut to the root's end.
+        for ahead in [ISSUER_LIFE, ROOT_LIFE - 100 * DAY] {
+            let (_held, dir) = scratch("ahead")?;
+            let start = SystemTime::now();
+            let (old, _) = Authority::load_or_create(&dir, INSTALL, start)?;
+            let root = old.root_sha256()?;
+            let (_, did) = Authority::renew(&dir, INSTALL, &root, start + ahead, LOCK_WAIT)?;
+            assert!(did.is_some());
+
+            let corrected = start + DAY;
+            let refused = Authority::open(&dir, INSTALL, corrected);
+            assert!(
+                matches!(&refused, Err(e @ AuthorityError::NotYetValid { .. }) if e.is_renewable_issuer()),
+                "{refused:?}"
+            );
+            assert!(Authority::renewal_pending(&dir, INSTALL, &root, corrected)?);
+            let (renewed, did) = Authority::renew(&dir, INSTALL, &root, corrected, LOCK_WAIT)?;
+            assert!(did.is_some());
+            assert_eq!(renewed.root_sha256()?, root);
+            assert!(!Authority::renewal_pending(
+                &dir, INSTALL, &root, corrected
+            )?);
+            assert_eq!(
+                Authority::open(&dir, INSTALL, corrected)?.program_ca_pem(),
+                renewed.program_ca_pem()
+            );
+
+            // Before the root's own start nothing is due, and the root is the refusal.
+            let before = start - DAY;
+            assert!(!renewed.renewal_due(before));
+            let refused = Authority::renew(&dir, INSTALL, &root, before, LOCK_WAIT);
+            assert!(
+                matches!(&refused, Err(e @ AuthorityError::NotYetValid { .. }) if !e.is_renewable_issuer()),
+                "{refused:?}"
+            );
+        }
         Ok(())
     }
 

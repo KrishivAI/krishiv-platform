@@ -316,6 +316,20 @@ impl Store {
         )
     }
 
+    /// The database server's clock (`clock_timestamp()`), read as the application role: a second opinion on this
+    /// machine's clock when the two run on different machines.
+    ///
+    /// # Errors
+    /// The database refused the connection or the query.
+    pub async fn database_now(&self) -> Result<jiff::Timestamp, StoreError> {
+        let micros: i64 =
+            sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")
+                .fetch_one(&self.app)
+                .await?;
+        jiff::Timestamp::from_microsecond(micros)
+            .map_err(|e| StoreError::Database(sqlx::Error::Decode(Box::new(e))))
+    }
+
     /// Sets the install authority's root fingerprint (once: a value already there is kept) and writes `record`
     /// (an install record) in **one transaction** of the application role. Returns the fingerprint the install
     /// keeps; when it is not `fingerprint` (another authority was set first) nothing is written.

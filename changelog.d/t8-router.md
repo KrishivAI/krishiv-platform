@@ -7,5 +7,8 @@
   `install_authority.renew` install record. A failed renewal is logged and counted at its first run
   (`krishiv_platform_install_authority_renewal_failures_total`), and
   `krishiv_platform_install_authority_issuers_not_after_seconds` says until when everything works.
-- Fixed: `platformd serve` starts when the install authority's issuing certificates ended while it was down, and renews
-  them; before, the start stopped with `install_authority_expired`.
+- Fixed: `platformd serve` starts when the install authority's issuing certificates ended while it was down (or were
+  signed by a clock that was ahead and are not valid yet), and renews them at once; before, the start stopped with
+  `install_authority_expired`.
+- Added: a due renewal is refused (`result` `clock`) while the machine's clock is more than an hour from the
+  database's.

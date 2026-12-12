@@ -24,8 +24,8 @@
 //!
 //! **Expiry:** an authority past an issuing certificate's `notAfter` is refused (`install_authority_expired`); one
 //! with less than [`RENEW_WARNING`] left is logged when the authority is read. Hourly housekeeping renews the issuing
-//! certificates from the root ([`renewal`]), so `serve` starts with ended ones and reads the authority after the
-//! renewal; an ended root stops it.
+//! certificates from the root ([`renewal`]), so `serve` starts with ended ones (or ones that are not valid yet, signed
+//! by a clock that was ahead), renews them at once and reads the authority after that; such a root stops it.
 
 pub mod renewal;
 

@@ -122,9 +122,10 @@ pub static INSTALL_AUTHORITY_RENEWAL_FAILURES: MetricDef = MetricDef {
     name: "krishiv_platform_install_authority_renewal_failures_total",
     kind: MetricKind::Counter,
     labels: &[Label::Result],
-    help: "Hourly runs of the install authority's renewal that failed; `result` is why (`lock_timeout`, `io`, \
-           `unreadable`, `missing`, `mismatch`, `expired`, `not_yet_valid`, `build`, `store`, `internal`). \
-           Everything works until the issuing certificates end.",
+    help: "Runs of the install authority's renewal that failed; `result` is why (`lock_timeout`, `io`, \
+           `unreadable`, `missing`, `mismatch`, `expired`, `not_yet_valid`, `clock`: this machine's clock is over an \
+           hour from the database's, `build`, `store`, `record`: renewed, only its record is not written, \
+           `internal`). Everything works until the issuing certificates end.",
 };
 
 /// When the install authority's issuing certificates end.
