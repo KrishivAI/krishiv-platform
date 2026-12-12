@@ -23,6 +23,9 @@ use crate::iceberg::commit::metadata::TableMetadata;
 
 /// A manifest list or manifest above this size is refused unread.
 pub const MAX_FILE: u64 = 256 << 20;
+/// The bytes of all manifest lists and manifests one commit may make this check read, the parents' lists included.
+/// [`MAX_FILE`] bounds one file, and a commit names any number of them.
+pub const MAX_COMMIT_READ: u64 = 1 << 30;
 
 /// Why a file was not read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -64,6 +67,15 @@ pub enum CheckError {
         /// What is wrong with it.
         source: ManifestError,
     },
+    /// The commit's manifest lists and manifests are past the bound of one commit ([`MAX_COMMIT_READ`]).
+    #[error(
+        "the manifest lists and manifests this commit brings are over {limit} bytes in total; commit fewer snapshots \
+         or files at a time"
+    )]
+    TooMuch {
+        /// The bound.
+        limit: u64,
+    },
     /// The decoding of a file stopped before it answered (a defect: the decoder panicked).
     #[error("the decoding of `{0}` stopped")]
     Stopped(String),
@@ -101,6 +113,23 @@ pub async fn check(
     old: Option<&TableMetadata>,
     new: &TableMetadata,
 ) -> Result<CommitBytes, CheckError> {
+    check_within(files, location, old, new, MAX_COMMIT_READ).await
+}
+
+/// [`check`] with the bound on the commit's reads.
+async fn check_within(
+    files: &dyn Files,
+    location: &TableLocation,
+    old: Option<&TableMetadata>,
+    new: &TableMetadata,
+    limit: u64,
+) -> Result<CommitBytes, CheckError> {
+    let mut reads = Reads {
+        files,
+        location,
+        limit,
+        left: limit,
+    };
     location.check_location(
         new.location()
             .ok_or_else(|| malformed("the table metadata has no `location`"))?,
@@ -128,17 +157,17 @@ pub async fn check(
             && parent.contains_key("manifest-list")
         {
             let path = list_path(parent)?;
-            let (_, rows) = read_list(files, location, path).await?;
+            let (_, rows) = read_list(&mut reads, path).await?;
             known.extend(rows);
         }
         let path = list_path(snapshot)?;
-        let (size, rows) = read_list(files, location, path).await?;
+        let (size, rows) = read_list(&mut reads, path).await?;
         sizes.add(path, size);
         for row in rows {
             if known.contains(&row) {
                 continue;
             }
-            let file = read(files, location, &row).await?;
+            let file = reads.read(&row).await?;
             sizes.add(&row, file.len() as u64);
             let counts_removed = parent.is_some() && parent == current;
             sizes = read_manifest(location, &row, file, counts_removed, sizes).await?;
@@ -265,28 +294,39 @@ fn list_path(snapshot: &Map<String, Value>) -> Result<&str, CheckError> {
         .ok_or_else(|| malformed(format!("the snapshot {id} has no `manifest-list`")))
 }
 
-async fn read(
-    files: &dyn Files,
-    location: &TableLocation,
-    path: &str,
-) -> Result<Vec<u8>, CheckError> {
-    location.check(path)?;
-    files
-        .read(path, MAX_FILE)
-        .await
-        .map_err(|source| CheckError::Read {
-            path: path.to_owned(),
-            source,
-        })
+/// The reads of one commit's check, and the bytes it may still read.
+struct Reads<'a> {
+    files: &'a dyn Files,
+    location: &'a TableLocation,
+    limit: u64,
+    left: u64,
+}
+
+impl Reads<'_> {
+    /// The file at `path`, once the path is checked. A file past what is left is refused by the store's own bound,
+    /// so it is never held in memory.
+    async fn read(&mut self, path: &str) -> Result<Vec<u8>, CheckError> {
+        self.location.check(path)?;
+        let max = MAX_FILE.min(self.left);
+        let file = self
+            .files
+            .read(path, max)
+            .await
+            .map_err(|source| match source {
+                ReadError::TooLarge if max < MAX_FILE => CheckError::TooMuch { limit: self.limit },
+                source => CheckError::Read {
+                    path: path.to_owned(),
+                    source,
+                },
+            })?;
+        self.left = self.left.saturating_sub(file.len() as u64);
+        Ok(file)
+    }
 }
 
 /// A manifest list's size and the paths it holds.
-async fn read_list(
-    files: &dyn Files,
-    location: &TableLocation,
-    path: &str,
-) -> Result<(u64, Vec<String>), CheckError> {
-    let file = read(files, location, path).await?;
+async fn read_list(reads: &mut Reads<'_>, path: &str) -> Result<(u64, Vec<String>), CheckError> {
+    let file = reads.read(path).await?;
     let size = file.len() as u64;
     let rows = tokio::task::spawn_blocking(move || manifest::manifest_list(&file))
         .await
@@ -685,6 +725,34 @@ mod tests {
             );
         }
         assert_eq!(files.reads(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn the_files_of_one_commit_share_one_bound() {
+        let (mut files, old) = table();
+        let l1 = files.files.get(&under("l1")).expect("l1").len() as u64;
+        let m2 = files.manifest("m2", &[(1, "s3://b/t/d2", 1, None)]);
+        let m3 = files.manifest("m3", &[(1, "s3://b/t/d3", 1, None)]);
+        let l2 = files.list("l2", &["m1", "m2", "m3"]);
+        let new = meta(2, &[snapshot(1, None, "l1"), snapshot(2, Some(1), "l2")]);
+        let location = TableLocation::parse("s3://b/t").expect("location");
+        // The parent's list counts; `m1`, which it holds, is not read and does not.
+        let all = l1 + l2 + m2 + m3;
+        let within = check_within(&files, &location, Some(&old), &new, all).await;
+        assert_eq!(within.expect("exactly the bound").added, l2 + m2 + m3 + 2);
+
+        // Every file is far under the bound of one file; only their sum is over.
+        for limit in [all - 1, l1 + l2 + m2, l1 + l2, l1, 0] {
+            assert_eq!(
+                check_within(&files, &location, Some(&old), &new, limit).await,
+                Err(CheckError::TooMuch { limit })
+            );
+        }
+        // A refusal stops the reads: `m3` is not asked for once `m2` is over.
+        files.reads();
+        let over = check_within(&files, &location, Some(&old), &new, l1 + l2 + m2 - 1).await;
+        assert!(over.is_err());
+        assert_eq!(files.reads(), ["l1", "l2", "m2"]);
     }
 
     #[tokio::test]
