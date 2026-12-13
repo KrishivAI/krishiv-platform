@@ -46,9 +46,10 @@ use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
 use crate::iceberg::routes::{
-    Call, Caught, FailureLog, IcebergState, Scope, body, caller, json, open, path,
+    Asked, Call, Caught, FailureLog, IcebergState, Scope, body, caller, json, open, path,
 };
 use crate::iceberg::store::{self, SchemaRow, StagedTable, TableRow};
+use crate::iceberg::trace::{Act, Subject, table_name};
 use crate::iceberg::wire::{CommitTableRequest, CommitTableResponse};
 
 /// Steps 3 to 5 read the store for at most this long.
@@ -161,6 +162,8 @@ pub(crate) async fn update_table(
 /// What steps 1 and 2 read.
 pub(crate) struct Step1 {
     table: TableRow,
+    full_name: String,
+    token: Option<CallerToken>,
     /// The stored metadata file; `None` for a staged table's first commit.
     base: Option<String>,
     /// The staged create this is the first commit of.
@@ -183,7 +186,14 @@ async fn commit(
     let (prefix, namespace, name) = path(names)?;
     let request = body(request)?;
     let namespace = namespace_from_path(&namespace)?;
-    let step = resolve(state, caller, &cap, &prefix, &namespace, &name).await?;
+    let step = resolve(
+        state,
+        caller,
+        &cap,
+        (&prefix, &namespace, &name),
+        support_id,
+    )
+    .await?;
     if let Some(asked) = &request.identifier
         && (crate::iceberg::address::namespace_from_levels(&asked.namespace)? != namespace
             || asked.name != name)
@@ -323,6 +333,7 @@ pub(crate) async fn run(
         org_id: step.org_id,
         workspace_id: step.workspace_id,
         principal: caller.principal_id,
+        token: step.token,
         actor: json!({"principal_id": caller.principal_id.to_string()}).to_string(),
         compute_member: None,
         support_id: support_id.to_owned(),
@@ -330,6 +341,7 @@ pub(crate) async fn run(
         tables: vec![TableSwap {
             table_id: step.table.id,
             schema_id: step.table.schema_id,
+            full_name: step.full_name,
             staged: step.stage.is_some(),
             base: step.base,
             metadata_location: metadata_location.clone(),
@@ -363,15 +375,14 @@ async fn resolve(
     state: &IcebergState,
     caller: Caller,
     cap: &Cap,
-    prefix: &str,
-    namespace: &str,
-    name: &str,
+    (prefix, namespace, name): (&str, &str, &str),
+    support_id: &str,
 ) -> Result<Step1, IcebergError> {
     let mut scope = open(state, caller, cap, prefix).await?;
     let schema = scope.schema(namespace).await?;
     let (table, stage) = match scope.table(&schema, name).await {
         Ok(table) => {
-            scope.require(
+            if let Err(no) = scope.require(
                 Verb::Write,
                 Object::Table {
                     catalog: &scope.catalog,
@@ -379,7 +390,14 @@ async fn resolve(
                     table: &table,
                 },
                 "committing to this table",
-            )?;
+            ) {
+                let asked = Asked {
+                    act: Act::CommitTable,
+                    verb: Verb::Write,
+                    subject: Subject::table(&scope.catalog, &schema, &table),
+                };
+                return Err(scope.refused(state, support_id, &asked, no).await);
+            }
             (table, None)
         }
         Err(IcebergError::NoSuchTable(missing)) => {
@@ -388,19 +406,26 @@ async fn resolve(
                 .await?
                 .filter(|s| s.owner_id == caller.principal_id)
                 .ok_or(IcebergError::NoSuchTable(missing))?;
-            scope.require(
+            if let Err(no) = scope.require(
                 Verb::Create(Kind::Table),
                 Object::Schema {
                     catalog: &scope.catalog,
                     schema: &schema,
                 },
                 "creating a table here",
-            )?;
+            ) {
+                let asked = Asked {
+                    act: Act::CreateTable,
+                    verb: Verb::Create(Kind::Table),
+                    subject: Subject::schema(&scope.catalog, &schema),
+                };
+                return Err(scope.refused(state, support_id, &asked, no).await);
+            }
             (staged_row(&schema, &stage), Some(stage))
         }
         Err(e) => return Err(e),
     };
-    let step = prepare(state, &mut scope, &caller, table, stage).await?;
+    let step = prepare(state, &mut scope, &caller, &schema, table, stage).await?;
     scope.tx.rollback().await?;
     Ok(step)
 }
@@ -425,6 +450,7 @@ pub(crate) async fn prepare(
     state: &IcebergState,
     scope: &mut Scope,
     caller: &Caller,
+    schema: &SchemaRow,
     table: TableRow,
     stage: Option<StagedTable>,
 ) -> Result<Step1, IcebergError> {
@@ -447,6 +473,8 @@ pub(crate) async fn prepare(
         (None, None) => return Err(absent()),
     };
     Ok(Step1 {
+        full_name: table_name(&scope.catalog, schema, &table.name),
+        token: scope.token(),
         table,
         base,
         stage,

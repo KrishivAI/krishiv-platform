@@ -11,6 +11,8 @@
 //!   the record cannot be written the answer is that failure, not the `403`.
 //! - **Both records name the token** the call was sent with: a refusal by a token's scope may be of a principal who
 //!   holds the privilege.
+//! - **A table's create** is recorded when the table goes live, in the swap's transaction: a stage that never commits is
+//!   no table and leaves nothing.
 //! - A property's key and value are the customer's own text: a record and an event hold only how many changed.
 //!
 //! A `403` that is not the access checker's (a write in the `system` catalog) leaves no record: it is the same for
@@ -39,6 +41,13 @@ pub(crate) enum Act {
     DropSchema,
     DropTable,
     RenameTable,
+    /// A table goes live: its first commit, at once or of a staged create.
+    CreateTable,
+    CommitTable,
+    /// Only ever refused so far ([`crate::iceberg::register`]).
+    RegisterTable,
+    /// A read: only its refusal is recorded.
+    LoadTable,
 }
 
 impl Act {
@@ -50,16 +59,23 @@ impl Act {
             Self::DropSchema => "schema.drop",
             Self::DropTable => "object.drop",
             Self::RenameTable => "object.rename",
+            Self::CreateTable => "object.create",
+            Self::CommitTable => "table.commit",
+            Self::RegisterTable => "object.register",
+            Self::LoadTable => "table.read",
         }
     }
 
-    /// The outbox event's type.
-    fn event(self) -> &'static str {
+    /// The type of the event [`done`] writes; `None` for a commit, whose `table.committed` the swap writes itself with
+    /// the commit's own number, and for what is never done here.
+    fn event(self) -> Option<&'static str> {
         match self {
-            Self::CreateSchema => "schema.created",
-            Self::UpdateSchema => "object.altered",
-            Self::DropSchema | Self::DropTable => "object.dropped",
-            Self::RenameTable => "object.renamed",
+            Self::CreateSchema => Some("schema.created"),
+            Self::UpdateSchema => Some("object.altered"),
+            Self::DropSchema | Self::DropTable => Some("object.dropped"),
+            Self::RenameTable => Some("object.renamed"),
+            Self::CreateTable => Some("object.created"),
+            Self::CommitTable | Self::RegisterTable | Self::LoadTable => None,
         }
     }
 }
@@ -96,6 +112,15 @@ impl Subject {
             full_name: table_name(catalog, schema, &table.name),
         }
     }
+
+    /// The table `id` by the name step 1 of a commit found it under.
+    pub(crate) fn table_named(id: Uuid, full_name: &str) -> Self {
+        Self {
+            kind: "table",
+            id,
+            full_name: full_name.to_owned(),
+        }
+    }
 }
 
 /// Who made the call, for its record.
@@ -112,7 +137,7 @@ pub(crate) fn table_name(catalog: &CatalogRow, schema: &SchemaRow, name: &str) -
     dotted(&[catalog.name.clone(), schema.name.clone(), name.to_owned()])
 }
 
-/// The write's record and event, in its transaction. `version` is the row's after the write; `facts` are in both, each
+/// The write's record and event ([`Act::event`]), in its transaction. `version` is the row's after the write; `facts` are in both, each
 /// a text, a number or a yes or no, and never a property's key or value.
 pub(crate) async fn done(
     tx: &mut TenantTx,
@@ -151,6 +176,9 @@ pub(crate) async fn done(
     record.support_id = Some(by.support_id);
     write_record(tx, &record).await?;
 
+    let Some(event) = act.event() else {
+        return Ok(());
+    };
     let mut data = json!({ "id": id, "kind": subject.kind, "full_name": subject.full_name });
     for (key, value) in facts {
         data[*key] = value.clone();
@@ -159,7 +187,7 @@ pub(crate) async fn done(
         tx,
         &NewEvent {
             id: Uuid::new_v4(),
-            kind: act.event().to_owned(),
+            kind: event.to_owned(),
             workspace_id: Some(by.writer.workspace_id),
             subject_type: "object".to_owned(),
             subject_id: subject.id,

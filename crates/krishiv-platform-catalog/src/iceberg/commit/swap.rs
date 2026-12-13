@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Steps 7 and 8 of the commit path: the one short transaction that swaps the metadata pointers and writes
-//! what a commit leaves behind (`commit_log`, the outbox event, the schema's byte total).
+//! Steps 7 and 8 of the commit path: the one short transaction that swaps the metadata
+//! pointers and writes what a commit leaves behind (`commit_log`, the audit record and the outbox events
+//! ([`crate::iceberg::trace`]), the schema's byte total).
 //!
 //! **Locks, in this order:** the workspace (`FOR SHARE`), the schemas in id order (`FOR NO KEY UPDATE`: step 8 adds
 //! to their byte totals, and two commits that both held `FOR SHARE` would deadlock on that write), the caller's
@@ -10,15 +11,14 @@
 //!
 //! A commit refused here leaves the metadata file of step 6a behind, so the refusal is recorded in
 //! `refused_commits` in a transaction of its own. A failure of the database is not: before `COMMIT` the insert
-//! needs the same database, and after it the outcome may be unknown.
-//!
-//! The audit record waits for AU-T4b, as the routes' does.
+//! needs the same database, and after it the outcome may be unknown (four cases).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
+use krishiv_platform_api::CallerToken;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use sqlx::PgConnection;
@@ -28,6 +28,8 @@ use crate::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal, admit}
 use crate::iceberg::commit::hooks::HookRefusal;
 use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::error::IcebergError;
+use crate::iceberg::store::Writer;
+use crate::iceberg::trace::{self, Act, By, Subject};
 
 /// Step 7 begins within this of the metadata write's start.
 pub const BEGIN_WITHIN: Duration = Duration::from_secs(30);
@@ -62,6 +64,8 @@ pub struct TableSwap {
     pub table_id: Uuid,
     /// Its schema, as step 1 resolved it.
     pub schema_id: Uuid,
+    /// Its full name, as step 1 resolved it, for the audit record.
+    pub full_name: String,
     /// The table is a staged create and this is its first commit.
     pub staged: bool,
     /// The metadata file the commit was built on; `None` for a first commit.
@@ -89,6 +93,8 @@ pub struct Commit {
     pub workspace_id: Uuid,
     /// The caller.
     pub principal: Uuid,
+    /// The bearer token the request was sent with; `None` for a session.
+    pub token: Option<CallerToken>,
     /// The caller as the outbox event's `actor`, as JSON text.
     pub actor: String,
     /// The compute member that sent it.
@@ -209,8 +215,9 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
     lock(&mut tx, recheck, commit, &tables).await?;
     let mut added: BTreeMap<Uuid, i64> = BTreeMap::new();
     for table in &tables {
-        let seq = swap_one(&mut tx, table).await?;
-        log(&mut tx, commit, table, seq).await?;
+        let swapped = swap_one(&mut tx, table).await?;
+        log(&mut tx, commit, table, swapped.seq).await?;
+        audit(&mut tx, commit, table, &swapped).await?;
         let total = added.entry(table.schema_id).or_default();
         *total = total.saturating_add(table.added_bytes);
     }
@@ -307,18 +314,27 @@ fn conflict(what: &str) -> Stop {
     IcebergError::from(CommitFailed(what.to_owned())).into()
 }
 
-/// Swaps one table's pointer and answers its new `metadata_version`.
-async fn swap_one(tx: &mut TenantTx, table: &TableSwap) -> Result<i64, Stop> {
+/// A table after its swap.
+struct Swapped {
+    /// Its new `metadata_version`.
+    seq: i64,
+    /// Its `objects` row's version, when this commit made it live.
+    created: Option<i64>,
+}
+
+/// Swaps one table's pointer.
+async fn swap_one(tx: &mut TenantTx, table: &TableSwap) -> Result<Swapped, Stop> {
+    let mut created = None;
     if table.staged {
-        let live = sqlx::query(
+        created = sqlx::query_scalar(
             "UPDATE objects SET state = 'live', expires_at = NULL, updated_at = now(), version = version + 1 \
-             WHERE id = $1 AND schema_id = $2 AND state = 'staged' AND deleted_at IS NULL",
+             WHERE id = $1 AND schema_id = $2 AND state = 'staged' AND deleted_at IS NULL RETURNING version",
         )
         .bind(table.table_id)
         .bind(table.schema_id)
-        .execute(&mut **tx)
+        .fetch_optional(&mut **tx)
         .await?;
-        if live.rows_affected() == 0 {
+        if created.is_none() {
             return Err(conflict("the staged table expired or was committed"));
         }
     }
@@ -335,7 +351,7 @@ async fn swap_one(tx: &mut TenantTx, table: &TableSwap) -> Result<i64, Stop> {
     .fetch_optional(&mut **tx)
     .await?;
     if let Some(seq) = seq {
-        return Ok(seq);
+        return Ok(Swapped { seq, created });
     }
     let reconciling: Option<bool> =
         sqlx::query_scalar("SELECT reconciling FROM tables WHERE object_id = $1")
@@ -389,6 +405,36 @@ async fn log(tx: &mut TenantTx, commit: &Commit, table: &TableSwap, seq: i64) ->
         },
     )
     .await?;
+    Ok(())
+}
+
+/// Step 8's audit record for one table: `table.commit`, or `object.create` with the `object.created` event for
+/// the commit that makes a staged table live.
+async fn audit(
+    tx: &mut TenantTx,
+    commit: &Commit,
+    table: &TableSwap,
+    swapped: &Swapped,
+) -> Result<(), Stop> {
+    let by = By {
+        writer: Writer {
+            org_id: commit.org_id,
+            workspace_id: commit.workspace_id,
+            principal: commit.principal,
+        },
+        token: commit.token,
+        support_id: &commit.support_id,
+    };
+    let subject = Subject::table_named(table.table_id, &table.full_name);
+    let mut facts = vec![("metadata_version", swapped.seq.into())];
+    if let Some(snapshot) = table.snapshot_id {
+        facts.push(("snapshot_id", snapshot.to_string().into()));
+    }
+    let (act, version) = match swapped.created {
+        Some(version) => (Act::CreateTable, version),
+        None => (Act::CommitTable, swapped.seq),
+    };
+    trace::done(tx, by, act, &subject, version, &facts).await?;
     Ok(())
 }
 

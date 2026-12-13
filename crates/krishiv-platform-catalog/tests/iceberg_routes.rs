@@ -1969,6 +1969,132 @@ async fn a_commit_that_loses_the_race_is_recorded() -> TestResult {
     assert_eq!(refused, ["CommitFailedException"]);
     assert_eq!(commits, 0);
     assert_eq!(t.written()?, 1);
+    // A commit that did not happen says nothing: its record went with its transaction.
+    let (records, events) = t.w.traces().await?;
+    assert!(
+        records.iter().all(|r| r.starts_with("schema.create ")) && events.len() == 1,
+        "{records:?} {events:?}"
+    );
+    Ok(())
+}
+
+/// The table writes' records and events (`catalog.md` §12): one record a write, `object.create` for the commit that
+/// makes a table live, and `object.created` beside `table.committed` there.
+#[tokio::test]
+async fn a_tables_create_and_commit_are_audited_and_evented() -> TestResult {
+    let c = Creates::new().await?;
+    let (status, body) = c.send(Method::POST, "", Some(new_table("T 1"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let set = json!({"requirements": [],
+        "updates": [{"action": "set-properties", "updates": {"secret-key": "secret-value"}}]});
+    let (status, body) = c.send(Method::POST, "/T%201", Some(set.clone())).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // No update is no write.
+    let none = json!({"requirements": [], "updates": []});
+    let (status, body) = c.send(Method::POST, "/T%201", Some(none)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (records, events) = c.w.traces().await?;
+    assert_eq!(
+        records,
+        [
+            "schema.create allowed schema Acme.n",
+            r#"object.create allowed table Acme.n.`T 1` {"metadata_version": "1"}"#,
+            r#"table.commit allowed table Acme.n.`T 1` {"metadata_version": "2"}"#,
+        ]
+    );
+    let kinds: Vec<(&str, i64)> = events
+        .iter()
+        .map(|(k, seq, _)| (k.as_str(), *seq))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("schema.created", 1),
+            ("table.committed", 1),
+            ("object.created", 2),
+            ("table.committed", 2)
+        ]
+    );
+    let made = events.get(2).map(|(_, _, data)| data).ok_or("no event")?;
+    assert_eq!(
+        (&made["kind"], &made["full_name"], &made["metadata_version"]),
+        (&json!("table"), &json!("Acme.n.`T 1`"), &json!(1))
+    );
+    assert!(!format!("{records:?}{events:?}").contains("secret"));
+
+    // A stage is no table yet: it is recorded when its first commit makes it live, not before.
+    let mut asked = new_table("s");
+    asked["stage-create"] = json!(true);
+    let (status, staged) = c.send(Method::POST, "", Some(asked)).await?;
+    assert_eq!(status, StatusCode::OK, "{staged}");
+    assert_eq!(c.w.traces().await?.0.len(), 3);
+    let meta = &staged["metadata"];
+    let first = json!({"requirements": [{"type": "assert-create"}], "updates": [
+        {"action": "assign-uuid", "uuid": meta["table-uuid"]},
+        {"action": "add-schema", "schema": meta["schemas"][0], "last-column-id": 2},
+        {"action": "set-current-schema", "schema-id": -1},
+        {"action": "add-spec", "spec": meta["partition-specs"][0]},
+        {"action": "set-default-spec", "spec-id": -1},
+        {"action": "add-sort-order", "sort-order": meta["sort-orders"][0]},
+        {"action": "set-default-sort-order", "sort-order-id": -1},
+        {"action": "set-location", "location": meta["location"]}]});
+    let (status, body) = c.send(Method::POST, "/s", Some(first)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (records, events) = c.w.traces().await?;
+    assert_eq!(
+        records.last().map(String::as_str),
+        Some(r#"object.create allowed table Acme.n.s {"metadata_version": "1"}"#)
+    );
+    assert_eq!(
+        events.last().map(|(k, _, _)| k.as_str()),
+        Some("object.created")
+    );
+    Ok(())
+}
+
+/// Each refusal of the access checker leaves a `denied` record of what was asked and the right it needs, and no event.
+#[tokio::test]
+async fn a_refused_create_register_commit_and_load_is_audited() -> TestResult {
+    let c = Creates::new().await?;
+    let (status, body) = c.send(Method::POST, "", Some(new_table("t"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut asked = new_table("s");
+    asked["stage-create"] = json!(true);
+    let (status, body) = c.send(Method::POST, "", Some(asked)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (before, events) = c.w.traces().await?;
+
+    let only_use = || Fixed {
+        verbs: vec![Verb::Use],
+        ..Fixed::default()
+    };
+    let base = format!("/iceberg/v1/{}/namespaces/n", c.w.prefix());
+    let register =
+        json!({"name": "r", "metadata-location": "s3://root/r/metadata/v1.metadata.json"});
+    for (method, tail, body) in [
+        (Method::POST, "/tables", Some(new_table("u"))),
+        (Method::POST, "/register", Some(register)),
+        (Method::POST, "/tables/t", Some(set_property())),
+        (Method::POST, "/tables/s", Some(set_property())),
+        (Method::GET, "/tables/t", None),
+    ] {
+        let app = c.app(only_use(), &c.memory);
+        let (status, answer) = call(&app, method, &format!("{base}{tail}"), body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tail}: {answer}");
+    }
+    let (records, after) = c.w.traces().await?;
+    assert_eq!(
+        records.get(before.len()..).unwrap_or_default(),
+        [
+            "object.create denied schema Acme.n CREATE TABLE",
+            "object.register denied schema Acme.n CREATE TABLE",
+            "table.commit denied table Acme.n.t WRITE",
+            // The stage's first commit: the same refusal as the create's, counted within the minute and recorded again.
+            "object.create denied schema Acme.n CREATE TABLE",
+            "table.read denied table Acme.n.t READ",
+        ]
+    );
+    assert_eq!(after.len(), events.len());
     Ok(())
 }
 
@@ -2508,7 +2634,8 @@ async fn a_commit_sent_with_a_revoked_token_is_refused() -> TestResult {
     let (status, body, _) = t.set().await?;
     assert_eq!(status, StatusCode::OK, "a session has no token: {body}");
     let pointer = t.rows().await?.0;
-    t.token = Some(CallerToken(TokenId::from_uuid(Uuid::new_v4())));
+    let live = CallerToken(TokenId::from_uuid(Uuid::new_v4()));
+    t.token = Some(live);
     let (status, body, _) = t.set().await?;
     assert_eq!(status, StatusCode::OK, "another, live token: {body}");
     assert_ne!(t.rows().await?.0, pointer);
@@ -2521,6 +2648,13 @@ async fn a_commit_sent_with_a_revoked_token_is_refused() -> TestResult {
         json!("KRISHIV_TOKEN_REVOKED")
     );
     assert_eq!(t.rows().await?.0, pointer);
+    let mut tx = t.w.db.store.workspace(t.w.org, t.w.ws).await?;
+    let named: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT token_id FROM audit_records WHERE action = 'table.commit' ORDER BY at, id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    assert_eq!(named, [None, Some(live.0.to_string())]);
     Ok(())
 }
 

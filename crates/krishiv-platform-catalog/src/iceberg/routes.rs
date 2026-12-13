@@ -19,14 +19,12 @@
 //! exists over the decision function, ID1-6):
 //! - the decision's chain in the record of a refused write: [`View::may`] answers
 //!   the decision then, not a `bool`;
-//! - the audit records of a table's create, register and commit, their denials and a load's, and the event
-//!   `object.created`;
 //! - the audited read of another person's personal schema: `loadNamespace`, `HEAD` and the table list
 //!   of a schema whose `personal_of` is not the caller (AU-T4b's writer);
 //! - the request metrics, which read [`IcebergState::truncated_lists`] (OBS-A).
 //!
-//! A namespace's create, change and drop and a table's drop and rename each leave an audit record and an event, and
-//! their refusals a record (`trace.rs`).
+//! Every write of a namespace or a table leaves an audit record and an event, and its refusal a record, as a load's
+//! refusal does (`trace.rs`).
 //!
 //! Later rows: a table's register; keys (CT-T3b). A commit is [`crate::iceberg::commit::route`], a load
 //! [`crate::iceberg::load`], a create [`crate::iceberg::create_table`].
@@ -555,11 +553,11 @@ impl Scope {
     }
 }
 
-/// What a write asks for, for the record of its refusal.
-struct Asked {
-    act: Act,
-    verb: Verb,
-    subject: Subject,
+/// What a call asks for, for the record of its refusal.
+pub(crate) struct Asked {
+    pub(crate) act: Act,
+    pub(crate) verb: Verb,
+    pub(crate) subject: Subject,
 }
 
 impl Scope {
@@ -573,7 +571,7 @@ impl Scope {
 
     /// The refusal `refused` of a write, once its record is committed; or why it could not be recorded. It takes the
     /// scope: a refused call reads and writes nothing more.
-    async fn refused(
+    pub(crate) async fn refused(
         self,
         state: &IcebergState,
         support_id: &str,
