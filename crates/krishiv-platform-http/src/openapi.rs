@@ -234,6 +234,9 @@ pub fn document(table: &RouteTable, surface: Surface) -> Result<Value, Vec<DocPr
         if entry.body_optional && doc.request.is_none() {
             problem("an optional body needs a request schema".to_owned());
         }
+        if entry.bytes_body.is_some() && doc.request.is_some() {
+            problem("a body is bytes or has a request schema, not both".to_owned());
+        }
         let mut names: BTreeSet<&str> = path_parameters(entry.path).into_iter().collect();
         if entry.list_order.is_some() {
             names.extend(["page_size", "page_token"]);
@@ -427,6 +430,14 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
             "required": !entry.body_optional,
             "content": {"application/json": {"schema": to_json(&request(schemas))}},
         });
+    }
+    if let Some(media_type) = entry.bytes_body {
+        let mut content = Map::new();
+        content.insert(
+            media_type.to_owned(),
+            json!({"schema": {"type": "string", "format": "binary"}}),
+        );
+        operation["requestBody"] = json!({"required": true, "content": content});
     }
     if let Some(since) = entry.deprecated_since {
         operation["deprecated"] = Value::Bool(true);

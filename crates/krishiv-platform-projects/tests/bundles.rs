@@ -10,6 +10,8 @@ use krishiv_platform_projects::stored;
 use krishiv_platform_testkit::TestDb;
 use uuid::Uuid;
 
+mod route;
+
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 const ROOMY: Limits = Limits {
