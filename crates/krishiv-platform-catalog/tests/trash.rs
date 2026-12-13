@@ -1464,3 +1464,35 @@ async fn two_purge_requests_at_once_do_not_pass_the_stop_together() -> TestResul
     );
     Ok(())
 }
+
+/// A requested purge whose folder is only part deleted: nothing undrops the row from the request on, by a clock an
+/// hour behind too, the row is held, and the run that finds the folder empty ends it.
+#[tokio::test]
+async fn a_half_done_requested_purge_is_never_undropped_and_a_later_run_ends_it() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let table = object(&mut tx, &w, w.schema, "table", "t").await?;
+    trash.drop_object(&mut tx, table, w.owner, now, DAY).await?;
+    Trash::request_purge(&mut tx, Level::Object, table, admin(), now).await?;
+    tx.commit().await?;
+
+    let half = trash.clone().with_folder_purge(Arc::new(Folders(false)));
+    purge(&db, &half, now).await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    assert!(state(&mut tx, "objects", table).await?.is_some());
+    for at in [now, now.checked_sub(PURGE_MARGIN)?] {
+        let refused = trash.undrop_object(&mut tx, table, None, at).await;
+        assert!(matches!(refused, Err(TrashError::NotFound)), "{refused:?}");
+    }
+    tx.commit().await?;
+
+    let rest = trash.with_folder_purge(Arc::new(Folders(true)));
+    purge(&db, &rest, now).await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    assert_eq!(state(&mut tx, "objects", table).await?, None);
+    tx.commit().await?;
+    Ok(())
+}

@@ -16,10 +16,13 @@ use krishiv_platform_access::check::DecisionCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::grants;
+use krishiv_platform_access::read::lock_permissions;
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::api::trash_routes::{entries, mount_trash};
+use krishiv_platform_catalog::{Limits, TrashError};
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
@@ -1009,5 +1012,197 @@ async fn give_parents(w: &World, to: Uuid) -> TestResult {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_undrop_brings_the_grants_back_as_they_were() -> TestResult {
+    let w = world().await?;
+    let table = w.object("table", "t", w.owner).await?;
+    w.enter(w.owner).await?;
+    w.enter(w.other).await?;
+    let object = format!("table/{table}");
+    let get = format!("grants?object={object}");
+    assert_eq!(
+        w.change_grant("POST", w.owner, &object, w.other).await?,
+        200
+    );
+    let stored = async || -> Result<(String, i64), Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let rows = sqlx::query_as(
+            "SELECT (SELECT jsonb_agg(to_jsonb(g) ORDER BY g.id)::text FROM grants g WHERE g.object_id = v.object_id), \
+                    v.version FROM grant_versions v WHERE v.object_id = $1",
+        )
+        .bind(table.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows)
+    };
+    let before = stored().await?;
+    assert_eq!(before.1, 1);
+    assert_eq!(w.read(w.other, &get).await?.0, 200);
+
+    // With its schema, so the undrop of the parent is what restores them.
+    w.drop_schema(w.boss).await?;
+    assert_eq!(w.read(w.other, &get).await?.0, 404);
+    let schema = format!("schemas/{}", w.schema);
+    let (status, body) = w.undrop(w.admin, &schema).await?;
+    assert_eq!(
+        (status, &body["restored_children"]),
+        (StatusCode::OK, &json!(1))
+    );
+    assert_eq!(w.read(w.other, &get).await?.0, 200);
+    assert_eq!(stored().await?, before);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_undrop_past_the_objects_a_schema_holds_is_refused_and_restores_nothing() -> TestResult {
+    let w = world().await?;
+    let view = w.object("view", "v", w.owner).await?;
+    w.drop_object(view, w.owner).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         SELECT $1, $2, gen_random_uuid(), $3, 'view', 'relation', 'n' || i, 'n' || i, $4, $4 \
+         FROM generate_series(1, $5::bigint) i",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.schema)
+    .bind(w.owner)
+    .bind(Limits::default().objects)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let what = format!("objects/{view}");
+    assert_eq!(
+        code(&w.undrop(w.admin, &what).await?),
+        (403, "quota_exceeded")
+    );
+    assert_eq!(w.listed(w.admin, "").await?, ["main.sales.v"]);
+    assert_eq!(w.traces().await?.1, Vec::<String>::new());
+    Ok(())
+}
+
+/// Drops of every level, undrops, purges and the sweeper, all at once over one tree, 100 times: they take their locks
+/// in one order, so the database never has to break a deadlock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn drops_undrops_purges_and_the_sweeper_never_deadlock() -> TestResult {
+    let mut w = world().await?;
+    let (org, ws) = (w.org, w.ws);
+    for round in 0..100 {
+        // A tree of its own: a live schema and one in the trash, a view in each.
+        let mut tx = w.db.store.workspace(org, ws).await?;
+        w.catalog = sqlx::query_scalar(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $4, $4, 'managed', $3, $3) RETURNING id",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(w.boss)
+        .bind(format!("c{round}"))
+        .fetch_one(&mut *tx)
+        .await?;
+        let mut schemas = Vec::new();
+        for name in ["dropped", "live"] {
+            let id: Uuid = sqlx::query_scalar(
+                "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), $3, $5, $5, $4, $4) RETURNING id",
+            )
+            .bind(org)
+            .bind(ws)
+            .bind(w.catalog)
+            .bind(w.boss)
+            .bind(name)
+            .fetch_one(&mut *tx)
+            .await?;
+            schemas.push(id);
+        }
+        tx.commit().await?;
+        let mut views = Vec::new();
+        for schema in &schemas {
+            w.schema = *schema;
+            let view = w.object("view", "v", w.owner).await?;
+            w.grant(w.other, "READ", "", "view", view).await?;
+            views.push(view);
+        }
+        w.schema = schemas[0];
+        w.drop_schema(w.boss).await?;
+        let in_trash = round % 2 == 1;
+        if in_trash {
+            let mut tx = w.db.store.workspace(org, ws).await?;
+            trash()
+                .drop_catalog(&mut tx, w.catalog, true, w.boss, Timestamp::now(), WEEK)
+                .await?;
+            tx.commit().await?;
+        }
+
+        let catalog = format!("catalogs/{}", w.catalog);
+        let schema = format!("schemas/{}", schemas[0]);
+        let view = format!("view/{}", views[0]);
+        let catalog_change = async {
+            if in_trash {
+                return w.purge(w.admin, &catalog).await.map(|a| code(&a).0);
+            }
+            let mut tx = w.db.store.workspace(org, ws).await?;
+            lock_permissions(&mut tx, ws).await?;
+            trash()
+                .drop_catalog(&mut tx, w.catalog, true, w.boss, Timestamp::now(), WEEK)
+                .await?;
+            tx.commit().await?;
+            Ok(200)
+        };
+        let object_drop = async {
+            let mut tx = w.db.store.workspace(org, ws).await?;
+            lock_permissions(&mut tx, ws).await?;
+            let dropped = trash()
+                .drop_object(&mut tx, views[1], w.owner, Timestamp::now(), WEEK)
+                .await;
+            match dropped {
+                // The catalog's drop came first.
+                Err(TrashError::NotFound) | Ok(_) => Ok::<_, Box<dyn Error>>(tx.commit().await?),
+                Err(e) => Err(e.into()),
+            }
+        };
+        let sweep = async {
+            let work = trash().purge_work();
+            loop {
+                let mut tx = w.db.store.cross_organization().await?;
+                let step = work.run(&mut tx, Timestamp::now()).await?;
+                tx.commit().await?;
+                if step == Step::Done {
+                    return Ok::<_, Box<dyn Error>>(());
+                }
+            }
+        };
+        let (changed, undropped, purged, revoked, dropped, swept) = tokio::join!(
+            catalog_change,
+            w.undrop(w.admin, &schema),
+            w.purge(w.admin, &schema),
+            w.change_grant("DELETE", w.admin, &view, w.other),
+            object_drop,
+            sweep,
+        );
+        dropped?;
+        swept?;
+        for status in [changed?, code(&undropped?).0, code(&purged?).0, revoked?] {
+            assert!(
+                [200, 202, 204, 404, 409, 503].contains(&status),
+                "round {round}: {status}"
+            );
+        }
+    }
+    // A session reports its counts when it is idle, at most a second late.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let mut tx = w.db.store.workspace(org, ws).await?;
+    let deadlocks: i64 = sqlx::query_scalar(
+        "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(deadlocks, 0);
     Ok(())
 }
