@@ -309,8 +309,6 @@ test.describe("recover a dropped schema", () => {
   });
 
   test.fixme("the undropped schema's table page lists its grants as before the drop", () => {});
-  test.fixme("CLONE a table from the table page's statement", () => {});
-  test.fixme("branch a table and discard the branch", () => {});
 });
 
 test.describe("Recently deleted filters", () => {
@@ -460,7 +458,7 @@ test.describe("Catalog explorer and object pages", () => {
     expect(
       stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order"),
     ).toHaveLength(1);
-    await expect(page.getByRole("tab")).toHaveText(["Columns", "Sample", "Details", "History", "Grants"]);
+    await expect(page.getByRole("tab")).toHaveText(["Columns", "Sample", "Details", "History", "Branches", "Grants"]);
   });
 
   test("Columns: name, type, comment, nulls; a masked column says 'masked for you' and never shows values", async ({

@@ -139,6 +139,31 @@ const PAGES: {
       },
     },
   },
+  // The workspace's branches: the form and a row with Discard.
+  {
+    path: "/w/acme/catalog/__branches",
+    ready: "Branches",
+    controls: 19,
+    part: "form + p ~ ul",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches": {
+        json: {
+          items: [
+            {
+              id: "brn_dev",
+              name: "dev",
+              scope: "workspace",
+              state: "live",
+              created_by: "usr_asha",
+              created_at: NOW,
+              expires_at: "2026-12-31T09:00:00Z",
+              warehouse: "acme@dev/<catalog>",
+            },
+          ],
+        },
+      },
+    },
+  },
   // External databases (J15.3): a new connection's form, the second step, and a connection's page.
   {
     path: "/w/acme/catalog/__connect",

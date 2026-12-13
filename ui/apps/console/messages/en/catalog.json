@@ -7,6 +7,7 @@
   "tabSample": "Sample",
   "tabDetails": "Details",
   "tabHistory": "History",
+  "tabBranches": "Branches",
   "tabGrants": "Grants",
   "deletedTitle": "Recently deleted",
   "deletedIntro": "Dropped catalogs, schemas, tables, views, functions and volumes stay here for {days} days. Undrop brings each back with its grants.",
