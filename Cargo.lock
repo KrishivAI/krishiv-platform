@@ -2247,6 +2247,12 @@ dependencies = [
 name = "krishiv-platform-projects"
 version = "0.1.0-rc.1"
 dependencies = [
+ "krishiv-platform-store",
+ "krishiv-platform-testkit",
+ "sha2",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
  "uuid",
 ]
 

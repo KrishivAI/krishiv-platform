@@ -12,4 +12,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-uuid = { workspace = true }
+krishiv-platform-store = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["v4", "v7"] }
+
+[dev-dependencies]
+krishiv-platform-testkit = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }

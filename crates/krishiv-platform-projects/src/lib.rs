@@ -4,4 +4,6 @@
 //! `krishiv rollback`. The command line reads `krishiv.yaml` and sends the resolved resources; nothing here parses
 //! YAML or unpacks a bundle.
 
+pub mod bundles;
 pub mod room;
+pub mod stored;

@@ -126,6 +126,8 @@ pub struct Want {
     pub store: BTreeMap<Hash, u64>,
     /// What the request names besides: never taken to make room for it.
     pub names: BTreeSet<Hash>,
+    /// An upload that goes first in any case, with its plans: the oldest, at the limit of their number.
+    pub instead_of: Option<Uuid>,
 }
 
 /// What has to go, for the caller to write.
@@ -207,6 +209,9 @@ pub fn make_room(storage: &mut Storage, want: &Want, limits: Limits) -> Result<R
         names,
         removed: Removed::default(),
     };
+    if let Some(upload) = want.instead_of {
+        room.drop_upload(upload);
+    }
     if want.own_limit {
         room.of_principal(want, limits.principal)?;
     }
@@ -346,28 +351,29 @@ impl Room {
             .sum()
     }
 
+    /// Removes an upload, with the plans that its uploader made from it.
+    fn drop_upload(&mut self, id: Uuid) {
+        let Some(upload) = self.storage.uploads.remove(&id) else {
+            return;
+        };
+        let removed = &mut self.removed;
+        removed.uploads.insert(id);
+        self.storage.plans.retain(|plan, p| {
+            let keep =
+                p.back_to.is_some() || p.principal != upload.principal || p.bundle != upload.hash;
+            if !keep {
+                removed.plans.insert(*plan);
+            }
+            keep
+        });
+    }
+
     /// Takes the principal's own things until the charge fits, the least used and then the oldest first.
     fn of_principal(&mut self, want: &Want, limit: u64) -> Result<(), Full> {
         while self.charged(want.principal) + want.charge > limit {
             let own = self.weakest_own(want.principal).ok_or(Full::Principal)?;
             match own {
-                Own::Upload(id) => {
-                    let Some(upload) = self.storage.uploads.remove(&id) else {
-                        continue;
-                    };
-                    self.removed.uploads.insert(id);
-                    // An upload goes with the plans that its uploader made from it.
-                    let removed = &mut self.removed;
-                    self.storage.plans.retain(|plan, p| {
-                        let keep = p.back_to.is_some()
-                            || p.principal != upload.principal
-                            || p.bundle != upload.hash;
-                        if !keep {
-                            removed.plans.insert(*plan);
-                        }
-                        keep
-                    });
-                }
+                Own::Upload(id) => self.drop_upload(id),
                 Own::Plan(id) => {
                     self.storage.plans.remove(&id);
                     self.removed.plans.insert(id);
@@ -586,6 +592,7 @@ mod tests {
             own_limit: true,
             store: BTreeMap::from([(h(99), size)]),
             names: BTreeSet::new(),
+            instead_of: None,
         }
     }
 
@@ -837,6 +844,7 @@ mod tests {
             own_limit: false,
             store: BTreeMap::new(),
             names: hashes(&[1, 2]),
+            instead_of: None,
         };
         assert_eq!(
             make_room(&mut s, &want, limits(20, 20)),
@@ -858,6 +866,7 @@ mod tests {
             own_limit: true,
             store: BTreeMap::new(),
             names: hashes(&[1, 2]),
+            instead_of: None,
         };
         assert_eq!(
             make_room(&mut s, &want, limits(30, ROOMY)),
@@ -868,5 +877,45 @@ mod tests {
             Err(Full::Principal)
         );
         assert!(s.plans.contains_key(&id(2)));
+    }
+
+    #[test]
+    fn the_upload_that_is_replaced_goes_with_its_plans_also_when_there_is_room() -> Result<(), Full>
+    {
+        let mut s = Storage {
+            blobs: BTreeMap::from([(h(1), 10), (h(2), 10), (h(3), 10)]),
+            ..Storage::default()
+        };
+        for (n, hash) in [(1, 1), (2, 2)] {
+            s.uploads.insert(
+                id(n),
+                Upload {
+                    principal: ANN,
+                    hash: h(hash),
+                    at: i64::from(hash),
+                    fresh: true,
+                },
+            );
+        }
+        s.plans.insert(
+            id(3),
+            Plan {
+                principal: ANN,
+                bundle: h(1),
+                resolved: h(3),
+                at: 1,
+                back_to: None,
+            },
+        );
+        let want = Want {
+            instead_of: Some(id(1)),
+            ..upload_of(5)
+        };
+        let removed = make_room(&mut s, &want, limits(ROOMY, ROOMY))?;
+        assert_eq!(removed.uploads, ids(&[1]));
+        assert_eq!(removed.plans, ids(&[3]));
+        assert_eq!(removed.blobs, hashes(&[1, 3]));
+        assert!(s.uploads.contains_key(&id(2)));
+        Ok(())
     }
 }
