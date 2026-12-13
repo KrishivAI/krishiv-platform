@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_catalog::trash::{BoxFuture, OPEN_EDITION_PERIOD};
 use krishiv_platform_catalog::{
-    FolderPurge, Level, Limits, Name, NameLevel, PURGE_MARGIN, PurgeHook, PurgeRefused, Purger,
-    Trash, TrashError, held_for_files, held_purges,
+    FolderPurge, Held, Level, Limits, Name, NameLevel, PURGE_MARGIN, PurgeHook, PurgeRefused,
+    Purger, Trash, TrashError, held_for_files, held_purges,
 };
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
@@ -1375,7 +1375,15 @@ async fn the_stop_of_requested_purges_is_per_workspace() -> TestResult {
     tx.commit().await?;
 
     let due = now.checked_add(DAY * 2)?;
-    let trash = Trash::default().with_folder_purge(Arc::new(Folders(true)));
+    let reports: Arc<Mutex<Vec<Held>>> = Arc::default();
+    let heard = Arc::clone(&reports);
+    let trash = Trash::default()
+        .with_folder_purge(Arc::new(Folders(true)))
+        .with_held_report(Arc::new(move |held| {
+            if let Ok(mut heard) = heard.lock() {
+                heard.push(held.clone());
+            }
+        }));
     purge(&db, &trash, due).await?;
     let mut tx = db.store.workspace(b.org, b.ws).await?;
     for id in timed {
@@ -1405,6 +1413,15 @@ async fn the_stop_of_requested_purges_is_per_workspace() -> TestResult {
     let mut tx = db.store.workspace(a.org, a.ws).await?;
     assert_eq!(state(&mut tx, "objects", tables[0]).await?, None);
     tx.commit().await?;
+    // Each run told what it left held, the second that nothing is.
+    let want = [
+        Held {
+            for_files: 50,
+            workspaces: held,
+        },
+        Held::default(),
+    ];
+    assert_eq!(*reports.lock().map_err(|_| "poisoned")?, want);
     Ok(())
 }
 

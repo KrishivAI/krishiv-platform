@@ -1031,7 +1031,9 @@ impl Started {
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])
-            .chain([Arc::new(crate::trash::trash().purge_work()) as _])
+            .chain([Arc::new(crate::trash::trash_purge(|held| {
+                log("trash_purge_held", held)
+            })) as _])
             .chain(self.extra_work)
         {
             loop_.register(work)?;

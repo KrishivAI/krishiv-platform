@@ -4,11 +4,12 @@
 //! cross-organization connection, and a hard delete both take the grants with the row.
 
 use std::error::Error;
+use std::sync::{Arc, Mutex};
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
-use platformd::trash::trash;
+use platformd::trash::{trash, trash_purge};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -233,5 +234,57 @@ async fn a_dropped_foreign_catalog_takes_the_grants_of_its_names() -> TestResult
         .await?;
     tx.commit().await?;
     assert_eq!(w.granted().await?, [elsewhere]);
+    Ok(())
+}
+
+/// Nothing deletes files yet, so a due table is held: the log tells it once, not every run, and tells when it ends.
+#[tokio::test]
+async fn the_purge_logs_what_it_holds_when_that_changes() -> TestResult {
+    let w = world().await?;
+    let (_, schema) = w.catalog("managed").await?;
+    let table = w.view(schema, "t").await?;
+    let now = Timestamp::now();
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE objects SET kind = 'table' WHERE id = $1")
+        .bind(table)
+        .execute(&mut *tx)
+        .await?;
+    let dropped = now.checked_sub(SignedDuration::from_hours(48))?;
+    trash()
+        .drop_object(
+            &mut tx,
+            table,
+            w.owner,
+            dropped,
+            SignedDuration::from_hours(24),
+        )
+        .await?;
+    tx.commit().await?;
+
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let logged = Arc::clone(&lines);
+    let work = trash_purge(move |line| {
+        if let Ok(mut logged) = logged.lock() {
+            logged.push(line.to_owned());
+        }
+    });
+    let run = async || -> TestResult {
+        let mut tx = w.db.store.cross_organization().await?;
+        assert_eq!(work.run(&mut tx, now).await?, Step::Done);
+        tx.commit().await?;
+        Ok(())
+    };
+    run().await?;
+    run().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE objects SET purge_after = purge_after + interval '30 days' WHERE id = $1")
+        .bind(table)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    run().await?;
+    let line =
+        |n: u8| format!("{n} dropped objects past their time wait for their files to be deleted");
+    assert_eq!(*lines.lock().map_err(|_| "poisoned")?, [line(1), line(0)]);
     Ok(())
 }

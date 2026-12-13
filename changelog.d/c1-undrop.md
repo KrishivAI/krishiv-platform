@@ -18,5 +18,6 @@
   be revoked there, and stays revoked after an `UNDROP`. A grant on a secret that is being dropped waits for the drop
   and is then refused, so none is left behind.
 - Added: `platformd` runs the purge of the trash (`catalog.trash_purge`), and the grants on a purged or hard-deleted
-  catalog, schema or object, and on the paths of a volume, are deleted with it. Dropping an external table over
+  catalog, schema or object, and on the paths of a volume, are deleted with it. It logs `trash_purge_held` when the
+  dropped objects it has to keep past their time change. Dropping an external table over
   Iceberg REST now deletes its grants too.

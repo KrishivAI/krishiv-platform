@@ -185,11 +185,25 @@ pub trait FolderPurge: Send + Sync {
     ) -> BoxFuture<'a, Result<bool, StoreError>>;
 }
 
+/// What a run of the purge left in the trash past its time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Held {
+    /// Objects whose files nothing could delete yet ([`held_for_files`]), those of `workspaces` included.
+    pub for_files: i64,
+    /// The workspaces whose requested purges the safety stop holds ([`held_purges`]).
+    pub workspaces: Vec<HeldPurges>,
+}
+
+/// Hears what each finished run of the purge holds, nothing included, so it sees a hold end. It is called inside the
+/// run's transaction: it must not block.
+pub type HeldReport = Arc<dyn Fn(&Held) + Send + Sync>;
+
 /// The trash's drops, undrops and purge, with the hooks and the folder purge registered.
 #[derive(Clone, Default)]
 pub struct Trash {
     hooks: Vec<Arc<dyn PurgeHook>>,
     folders: Option<Arc<dyn FolderPurge>>,
+    held: Option<HeldReport>,
     batch: i64,
     limits: Limits,
 }
@@ -199,6 +213,7 @@ impl fmt::Debug for Trash {
         f.debug_struct("Trash")
             .field("hooks", &self.hooks.len())
             .field("folders", &self.folders.is_some())
+            .field("held", &self.held.is_some())
             .field("batch", &self.batch())
             .field("limits", &self.limits)
             .finish()
@@ -856,6 +871,13 @@ impl Trash {
         })
     }
 
+    /// Tells `report` at the end of every run of the purge what the run left held.
+    #[must_use]
+    pub fn with_held_report(mut self, report: HeldReport) -> Self {
+        self.held = Some(report);
+        self
+    }
+
     /// The housekeeping work of this trash.
     #[must_use]
     pub fn purge_work(&self) -> TrashPurge {
@@ -1228,6 +1250,12 @@ impl Work for TrashPurge {
                 }
             }
             self.parents(tx, due).await?;
+            if let Some(report) = &self.trash.held {
+                report(&Held {
+                    for_files: held_for_files(tx, due).await?,
+                    workspaces: held_purges(tx).await?,
+                });
+            }
             Ok(Step::Done)
         })
     }

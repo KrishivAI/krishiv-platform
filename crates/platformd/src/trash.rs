@@ -4,11 +4,12 @@
 //! same transaction (`catalog.md` section 5.1a). The trash is catalog's and the grants are access's, two modules that
 //! never depend on each other, so the hook between them is here.
 
-use std::sync::Arc;
+use std::fmt::Write as _;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_catalog::api::trash_routes::TrashRoutes;
-use krishiv_platform_catalog::{Level, PurgeHook, Trash};
+use krishiv_platform_catalog::{Held, Level, PurgeHook, Trash, TrashPurge};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError};
 use sqlx::PgConnection;
@@ -39,8 +40,67 @@ pub fn trash() -> Trash {
     Trash::default().with_hook(Arc::new(GrantsPurge))
 }
 
+/// The purge of [`trash`]. `log` gets a line when what the purge holds is not what its last run here held, so a hold
+/// is told once and again when it changes or ends, not every 15 minutes.
+#[must_use]
+pub fn trash_purge(log: impl Fn(&str) + Send + Sync + 'static) -> TrashPurge {
+    let last = Mutex::new(Held::default());
+    trash()
+        .with_held_report(Arc::new(move |held| {
+            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+            if *last != *held {
+                log(&held_line(held));
+                last.clone_from(held);
+            }
+        }))
+        .purge_work()
+}
+
+/// One line an operator reads: ids and sizes, no names.
+fn held_line(held: &Held) -> String {
+    let mut line = format!(
+        "{} dropped objects past their time wait for their files to be deleted",
+        held.for_files
+    );
+    for w in &held.workspaces {
+        let _ = write!(
+            line,
+            "; workspace {} of organization {}: requested purges held by the safety stop, {} objects, {} bytes",
+            w.workspace_id, w.org_id, w.objects, w.bytes
+        );
+    }
+    line
+}
+
 /// The `GET /dropped`, `:undrop` and `:purge` routes over [`trash`], decided by the caller's grants.
 #[must_use]
 pub fn trash_routes(store: Store) -> TrashRoutes {
     TrashRoutes::new(store, trash(), Arc::new(TrashGrants))
+}
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_catalog::HeldPurges;
+
+    use super::*;
+
+    #[test]
+    fn the_line_counts_the_objects_and_names_each_held_workspace() {
+        let held = Held {
+            for_files: 52,
+            workspaces: vec![HeldPurges {
+                org_id: Uuid::from_u128(1),
+                workspace_id: Uuid::from_u128(2),
+                objects: 51,
+                bytes: 7,
+                oldest: 0,
+            }],
+        };
+        assert_eq!(
+            held_line(&held),
+            "52 dropped objects past their time wait for their files to be deleted; workspace \
+             00000000-0000-0000-0000-000000000002 of organization 00000000-0000-0000-0000-000000000001: requested \
+             purges held by the safety stop, 51 objects, 7 bytes"
+        );
+    }
 }
