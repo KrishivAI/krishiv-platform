@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The handlers of `:undrop` and `:purge` on catalogs, schemas and objects (`catalog.md` §10; the access rules are in
-//! [`super::routes`]).
+//! The handlers of `:undrop` and `:purge` on catalogs, schemas and objects, and of `GET /dropped` ([`list`])
+//! (`catalog.md` §10; the access rules are in [`super::routes`]).
 //!
 //! **One transaction, its locks in one order.** The caller's rights are read under the workspace's permission lock
 //! ([`TrashGate::rights`]), then the trash locks its rows from the top ([`Trash`]). The audit record, the event and
@@ -44,6 +44,8 @@ use super::wire::{PurgeAnswer, SecurableKind, UndropAnswer, UndropRequest, dotte
 use crate::trash::{Level, PurgeRefused, Purger, STOP_BYTES, STOP_OBJECTS, Trash, TrashError};
 use crate::{Name, NameLevel};
 
+mod list;
+
 /// The longest wait for one lock.
 pub const LOCK_WAIT: &str = "2s";
 
@@ -76,8 +78,52 @@ struct Dropped {
 }
 
 impl Dropped {
+    /// The row `id` of kind `word` under `catalog` and, for a row below it, `schema`, each its id, owner and name;
+    /// `object` is the row's own owner and name when it is neither of them.
+    fn new(
+        word: &str,
+        (catalog, owner, name): (Uuid, Uuid, String),
+        schema: Option<((Uuid, Uuid), String)>,
+        object: Option<(Uuid, String)>,
+        id: Uuid,
+        deleted_by: Option<Uuid>,
+        version: i64,
+    ) -> Result<Self, ApiError> {
+        let kind = SecurableKind::from_word(word)
+            .ok_or_else(|| internal(Cause::new("a row in the trash has an unknown kind")))?;
+        let mut path = vec![Step {
+            kind: SecurableKind::Catalog,
+            id: catalog,
+            owner,
+        }];
+        let mut names = vec![name];
+        if let Some(((id, owner), name)) = schema {
+            path.push(Step {
+                kind: SecurableKind::Schema,
+                id,
+                owner,
+            });
+            names.push(name);
+        }
+        if let Some((owner, name)) = object {
+            path.push(Step { kind, id, owner });
+            names.push(name);
+        }
+        Ok(Self {
+            path,
+            names,
+            deleted_by,
+            version,
+        })
+    }
+
     fn kind(&self) -> Option<SecurableKind> {
         self.path.last().map(|s| s.kind)
+    }
+
+    /// The securable the row lies in, `None` for a catalog.
+    fn parent(&self) -> Option<&Step> {
+        self.path.iter().rev().nth(1)
     }
 
     /// `GET /dropped` shows the row to this caller: its owner, a workspace admin, or the one who dropped it and
@@ -290,8 +336,10 @@ impl TrashRoutes {
             expired_children: done.expired,
             grants: self
                 .gate
-                .direct_grants(&mut *tx, &request.caller, request.workspace, request.id)
-                .await?,
+                .direct_grants(&mut *tx, &request.caller, request.workspace, &[request.id])
+                .await?
+                .remove(&request.id)
+                .unwrap_or(0),
             version: done.version,
         })
     }
@@ -493,32 +541,17 @@ async fn dropped(
     else {
         return Ok(None);
     };
-    let kind = SecurableKind::from_word(&kind)
-        .ok_or_else(|| internal(Cause::new("a row in the trash has an unknown kind")))?;
-    let mut path = vec![Step {
-        kind: SecurableKind::Catalog,
-        id: catalog,
-        owner,
-    }];
-    let mut names = vec![name];
-    if let (Some(id), Some(owner), Some(name)) = (schema, s_owner, s_name) {
-        path.push(Step {
-            kind: SecurableKind::Schema,
-            id,
-            owner,
-        });
-        names.push(name);
-    }
-    if let (Some(owner), Some(name)) = (o_owner, o_name) {
-        path.push(Step { kind, id, owner });
-        names.push(name);
-    }
-    Ok(Some(Dropped {
-        path,
-        names,
-        deleted_by: by,
+    Dropped::new(
+        &kind,
+        (catalog, owner, name),
+        schema.zip(s_owner).zip(s_name),
+        o_owner.zip(o_name),
+        id,
+        by,
         version,
-    }))
+    )
+    .map(Some)
+    .map_err(Stop::from)
 }
 
 async fn version(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<i64, Stop> {
@@ -695,10 +728,8 @@ where
 /// The entries [`mount_trash`] mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    UNDROPS
-        .iter()
-        .chain(&PURGES)
-        .map(|(entry, _)| *entry)
+    std::iter::once(&routes::DROPPED)
+        .chain(UNDROPS.iter().chain(&PURGES).map(|(entry, _)| *entry))
         .collect()
 }
 
@@ -713,18 +744,16 @@ static PURGES: [(&RouteEntry, Level); 3] = [
     (&routes::OBJECT_PURGE, Level::Object),
 ];
 
-/// Mounts the `:undrop` and `:purge` routes on `router`, answered from `trash`. The router needs the access check
+/// Mounts `GET /dropped` and the `:undrop` and `:purge` routes on `router`, answered from `trash`. The router needs the access check
 /// and, for the requests' keys, the idempotency middleware.
 ///
 /// # Errors
 /// [`MountError`] as [`ApiRouter::mount`].
-pub fn mount_trash<S>(
-    mut router: ApiRouter<S>,
-    trash: &TrashRoutes,
-) -> Result<ApiRouter<S>, MountError>
+pub fn mount_trash<S>(router: ApiRouter<S>, trash: &TrashRoutes) -> Result<ApiRouter<S>, MountError>
 where
     S: Clone + Send + Sync + 'static,
 {
+    let mut router = list::mount(router, trash)?;
     for (entry, level) in UNDROPS {
         let trash = trash.clone();
         router = router.mount(

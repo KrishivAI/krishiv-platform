@@ -10,7 +10,10 @@
 //! **Kinds the access model has no word for** (a registered model, an index): no grant can name one, so the right to
 //! create or drop one is `MANAGE` on the schema or catalog it lies in.
 
+use std::collections::BTreeMap;
+
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Role, Verb};
+use krishiv_platform_access::grant_read::principal_refs;
 use krishiv_platform_access::grant_routes::principal_party;
 use krishiv_platform_access::purge::direct_grants;
 use krishiv_platform_access::read::{Read, lock_permissions, lock_principal, read_workspace_in};
@@ -36,24 +39,17 @@ impl TrashGate for TrashGrants {
         Box::pin(async move {
             lock_permissions(tx, workspace).await?;
             lock_principal(tx, caller.principal_id).await?;
-            let mut read = read_workspace_in(tx, workspace, caller.principal_id).await?;
-            read.subject.org_admin = false;
-            let party = principal_party(tx, caller.principal_id)
-                .await
-                .map_err(|_| {
-                    StoreError::Refused("the caller's principal was not read".to_owned())
-                })?;
-            let rights = Rights {
-                read,
-                workspace,
-                party,
-            };
-            let sees = matches!(
-                rights.decide(&[rights.root()], Verb::Use),
-                Outcome::Allowed | Outcome::Denied
-            );
-            Ok(sees.then(|| Box::new(rights) as Box<dyn TrashRights>))
+            read_rights(tx, caller, workspace).await
         })
+    }
+
+    fn rights_unlocked<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+    ) -> BoxFuture<'a, Result<Option<Box<dyn TrashRights>>, StoreError>> {
+        Box::pin(read_rights(tx, caller, workspace))
     }
 
     fn direct_grants<'a>(
@@ -61,10 +57,47 @@ impl TrashGate for TrashGrants {
         tx: &'a mut TenantTx,
         caller: &'a Caller,
         workspace: Uuid,
-        id: Uuid,
-    ) -> BoxFuture<'a, Result<i64, StoreError>> {
-        Box::pin(direct_grants(tx, caller.org_id, workspace, id))
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, i64>, StoreError>> {
+        Box::pin(direct_grants(tx, caller.org_id, workspace, ids))
     }
+
+    fn names<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>, StoreError>> {
+        Box::pin(async move {
+            let refs = principal_refs(tx, &ids.iter().copied().collect()).await?;
+            Ok(refs
+                .into_iter()
+                .filter_map(|(id, principal)| Some((id, principal.name?)))
+                .collect())
+        })
+    }
+}
+
+/// The caller's rights in `workspace`, read in `tx`; `None` when the caller does not see it.
+async fn read_rights(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    workspace: Uuid,
+) -> Result<Option<Box<dyn TrashRights>>, StoreError> {
+    let mut read = read_workspace_in(tx, workspace, caller.principal_id).await?;
+    read.subject.org_admin = false;
+    let party = principal_party(tx, caller.principal_id)
+        .await
+        .map_err(|_| StoreError::Refused("the caller's principal was not read".to_owned()))?;
+    let rights = Rights {
+        read,
+        workspace,
+        party,
+    };
+    let sees = matches!(
+        rights.decide(&[rights.root()], Verb::Use),
+        Outcome::Allowed | Outcome::Denied
+    );
+    Ok(sees.then(|| Box::new(rights) as Box<dyn TrashRights>))
 }
 
 struct Rights {

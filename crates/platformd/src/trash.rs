@@ -39,7 +39,7 @@ pub fn trash() -> Trash {
     Trash::default().with_hook(Arc::new(GrantsPurge))
 }
 
-/// The `:undrop` and `:purge` routes over [`trash`], decided by the caller's grants.
+/// The `GET /dropped`, `:undrop` and `:purge` routes over [`trash`], decided by the caller's grants.
 #[must_use]
 pub fn trash_routes(store: Store) -> TrashRoutes {
     TrashRoutes::new(store, trash(), Arc::new(TrashGrants))

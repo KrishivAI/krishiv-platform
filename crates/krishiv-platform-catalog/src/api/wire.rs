@@ -322,7 +322,8 @@ pub struct DroppedObject {
 pub struct DroppedList {
     /// The page's rows.
     pub items: Vec<DroppedObject>,
-    /// The next page's token, or `null` on the last page.
+    /// The next page's token, or `null` on the last page. A page may hold fewer rows than asked for, or none, and
+    /// still have a token: go on until it is `null`.
     pub next_page_token: Option<String>,
     /// The trash period in days a drop gets now (7 in the open edition), for the page's text only: count down
     /// from each row's `purge_after`, which was fixed at its drop and differs by kind.

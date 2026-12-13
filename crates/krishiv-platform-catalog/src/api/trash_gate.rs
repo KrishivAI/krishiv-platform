@@ -4,6 +4,8 @@
 //! module's decision, as it does the Iceberg gate. The catalog builds the path from its own rows, also the dropped
 //! ones; the port answers on that path as if every row were live, since a grant outlives its object's drop (§5.1a).
 
+use std::collections::BTreeMap;
+
 use krishiv_platform_api::Caller;
 use krishiv_platform_store::records::audit::PrincipalKind;
 use krishiv_platform_store::{StoreError, TenantTx};
@@ -51,12 +53,28 @@ pub trait TrashGate: Send + Sync {
         workspace: Uuid,
     ) -> BoxFuture<'a, Result<Option<Box<dyn TrashRights>>, StoreError>>;
 
-    /// How many grants are on the securable `id` itself, the inherited ones not counted.
+    /// As [`TrashGate::rights`] without the locks, for a read: a right may change before the answer is sent.
+    fn rights_unlocked<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+    ) -> BoxFuture<'a, Result<Option<Box<dyn TrashRights>>, StoreError>>;
+
+    /// How many grants are on each of the securables `ids` itself, the inherited ones not counted; one without a
+    /// grant is left out.
     fn direct_grants<'a>(
         &'a self,
         tx: &'a mut TenantTx,
         caller: &'a Caller,
         workspace: Uuid,
-        id: Uuid,
-    ) -> BoxFuture<'a, Result<i64, StoreError>>;
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, i64>, StoreError>>;
+
+    /// The display names of the principals `ids`; one that is no longer in the organization is left out.
+    fn names<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>, StoreError>>;
 }

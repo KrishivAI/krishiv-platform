@@ -4,10 +4,11 @@
 //! DROP a table and a schema, find them in Recently deleted, UNDROP with their grants, PURGE one, each step in the
 //! audit log, and the sweeper keeps the 7-day period. Draft: each test names one step and is ignored until the
 //! routes of `krishiv_platform_catalog::api` are mounted; an ignored test that is run fails with what is missing.
-//! `:undrop`'s create right, its name rules and its refusals, and `:purge`'s rights and safety stop, are tested over
-//! the composed routes in `crates/platformd/tests/trash_routes.rs`.
+//! Step 2, "Recently deleted" with its filters, `:undrop`'s create right, its name rules and its refusals, and
+//! `:purge`'s rights and safety stop are tested over the composed routes in
+//! `crates/platformd/tests/trash_routes.rs`.
 
-use krishiv_platform_catalog::api::wire::{DroppedList, UndropRequest};
+use krishiv_platform_catalog::api::wire::UndropRequest;
 
 type Outcome = Result<(), Box<dyn std::error::Error>>;
 
@@ -32,27 +33,6 @@ step!(
     /// with one `deleted_at` and `deleted_by` for the tree, the names are free at once, the files are untouched.
     j17_1_drop_table_and_schema_soft,
     "C1 draft: deleted_by on the drops, the Iceberg drops passing the caller"
-);
-
-/// Step 2: `GET /dropped` lists the schema (with `children`) and the table dropped alone, newest first, with
-/// `dropped_by`, `purge_after` and `grants`; a member who is none of owner, admin and dropper sees neither, and gets
-/// the same `404` on `:undrop` and `:purge` as for an id that does not exist.
-#[test]
-#[ignore = "C1 draft: GET /dropped not built"]
-fn j17_2_recently_deleted_lists_them() -> Outcome {
-    let empty: DroppedList =
-        serde_json::from_str(r#"{"items":[],"next_page_token":null,"retention_days":7}"#)?;
-    assert_eq!(empty.retention_days, 7);
-    not_built("the dropped list over catalogs, schemas and objects")
-}
-
-step!(
-    /// `within=<catalog>` lists the schemas and their objects (every level), each with the catalog as `within`;
-    /// `kind=table&parent=<schema>` finds the tables a `CASCADE` took and those dropped alone, the schema live or
-    /// dropped; `name=` finds each drop of a reused name, newest first; a table dropped alone before its schema is a
-    /// root with `parent_dropped`.
-    j17_2_the_list_filters,
-    "C1 draft: the filters of GET /dropped"
 );
 
 /// Step 3: `POST /schemas/{sch}:undrop` brings the tree back with its grants as they were: `granted_by`,

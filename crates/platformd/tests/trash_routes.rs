@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! `:undrop` and `:purge` as `platformd` serves them (`catalog.md` section 10): the rights of the caller's real
-//! grants, the answers, and what each change leaves in the audit log and the outbox.
+//! `GET /dropped`, `:undrop` and `:purge` as `platformd` serves them (`catalog.md` section 10): the rights of the
+//! caller's real grants, the answers, and what each change leaves in the audit log and the outbox.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -177,6 +177,23 @@ impl World {
         Ok((status, serde_json::from_slice(&bytes)?))
     }
 
+    /// `GET /dropped?{query}`.
+    async fn dropped(&self, who: Uuid, query: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let request = Request::get(format!("/api/v1/w/{ws}/dropped?{query}")).body(Body::empty())?;
+        let response = self.app(who)?.oneshot(request).await?;
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 1 << 22).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    /// The names `GET /dropped?{query}` lists, in its order.
+    async fn listed(&self, who: Uuid, query: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        let (status, body) = self.dropped(who, query).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        Ok(names(&body))
+    }
+
     async fn undrop(&self, who: Uuid, what: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
         self.post(who, &format!("{what}:undrop"), None, Some(json!({})))
             .await
@@ -266,6 +283,16 @@ impl World {
         events.sort();
         Ok((records, events))
     }
+}
+
+/// The `name` of each item of a list's answer.
+fn names(body: &Value) -> Vec<String> {
+    body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["name"].as_str().map(str::to_owned))
+        .collect()
 }
 
 fn code(answer: &(StatusCode, Value)) -> (u16, &str) {
@@ -513,5 +540,243 @@ async fn a_row_another_change_holds_or_wrote_answers_unavailable() -> TestResult
     assert_eq!(code(&answer?), (503, "unavailable"));
     assert_eq!(w.traces().await?, (vec![], vec![]));
     assert_eq!(w.undrop(w.admin, &what).await?.0, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn recently_deleted_lists_what_each_caller_may_see_with_its_counts() -> TestResult {
+    let w = world().await?;
+    let old = w.object("view", "v", w.owner).await?;
+    w.drop_object(old, w.owner).await?;
+    let table = w.object("table", "or ders", w.owner).await?;
+    w.object("view", "v2", w.boss).await?;
+    w.grant(w.other, "READ", "", "table", table).await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, stored_bytes, created_by) \
+         VALUES ($1, $2, $3, 'iceberg', 's3://b/t', true, 42, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(table)
+    .bind(w.owner)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    w.drop_schema(w.boss).await?;
+    let (schema, catalog) = (w.schema, w.catalog);
+
+    // The roots, newest first: the schema, and the view that was dropped alone before it.
+    let (status, body) = w.dropped(w.admin, "").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(names(&body), ["main.sales", "main.sales.v"]);
+    assert_eq!(
+        (&body["next_page_token"], &body["retention_days"]),
+        (&Value::Null, &json!(7))
+    );
+    let item = &body["items"][0];
+    assert_eq!(
+        *item,
+        json!({
+            "id": schema.to_string(), "kind": "schema", "name": "main.sales",
+            "parent_id": catalog.to_string(), "parent_dropped": false,
+            "dropped_at": item["dropped_at"], "dropped_by": w.boss.to_string(), "dropped_by_name": "boss",
+            "purge_after": item["purge_after"], "within": null,
+            "children": 2, "purge_rows": 4, "purge_bytes": 42, "grants": 0, "name_taken": false,
+        })
+    );
+    let at = |v: &Value| v.as_str().unwrap_or_default().parse::<Timestamp>();
+    assert_eq!(
+        at(&item["purge_after"])?.duration_since(at(&item["dropped_at"])?),
+        WEEK
+    );
+    let alone = &body["items"][1];
+    assert_eq!(
+        (
+            &alone["within"],
+            &alone["parent_dropped"],
+            &alone["children"]
+        ),
+        (&Value::Null, &json!(true), &json!(0))
+    );
+
+    // Who owns or dropped a row sees it; one who could read it does not.
+    assert_eq!(w.listed(w.boss, "").await?, ["main.sales"]);
+    assert_eq!(w.listed(w.owner, "").await?, ["main.sales.v"]);
+    for query in ["", &format!("within={schema}"), "name=or%20ders"] {
+        assert_eq!(w.listed(w.other, query).await?, [""; 0], "{query}");
+    }
+
+    // The filters.
+    let within = format!("within={schema}");
+    let mut went = w.listed(w.admin, &within).await?;
+    went.sort();
+    assert_eq!(went, ["main.sales.`or ders`", "main.sales.v2"]);
+    assert_eq!(w.listed(w.owner, &within).await?, ["main.sales.`or ders`"]);
+    let parent = format!("parent={schema}");
+    assert_eq!(w.listed(w.admin, &parent).await?.len(), 3);
+    let (_, body) = w.dropped(w.admin, &format!("kind=table&{parent}")).await?;
+    let item = &body["items"][0];
+    assert_eq!(
+        (
+            &item["id"],
+            &item["within"],
+            &item["grants"],
+            &item["purge_bytes"],
+            &item["purge_rows"]
+        ),
+        (
+            &json!(table.to_string()),
+            &json!(schema.to_string()),
+            &json!(1),
+            &json!(42),
+            &json!(1)
+        )
+    );
+    assert_eq!(w.listed(w.admin, "kind=view").await?, ["main.sales.v"]);
+    assert_eq!(w.listed(w.admin, "name=V2").await?, ["main.sales.v2"]);
+    assert_eq!(w.listed(w.admin, "name=%00").await?, [""; 0]);
+    let nobody = format!("within={}", Uuid::new_v4());
+    assert_eq!(w.listed(w.admin, &nobody).await?, [""; 0]);
+    for bad in [
+        "kind=secret",
+        "within=x",
+        "parent=main",
+        "page_token=zz",
+        "page_size=0",
+    ] {
+        assert_eq!(
+            code(&w.dropped(w.admin, bad).await?),
+            (400, "invalid_request"),
+            "{bad}"
+        );
+    }
+    assert_eq!(w.traces().await?, (vec![], vec![]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dropped_catalog_is_the_root_of_both_levels_and_a_reused_name_is_taken() -> TestResult {
+    let w = world().await?;
+    let first = w.object("view", "v", w.owner).await?;
+    w.drop_object(first, w.owner).await?;
+    let second = w.object("view", "v", w.owner).await?;
+    let taken = async || -> Result<Vec<(Value, Value)>, Box<dyn Error>> {
+        let (_, body) = w.dropped(w.admin, "name=V").await?;
+        let items = body["items"].as_array().cloned().unwrap_or_default();
+        Ok(items
+            .into_iter()
+            .map(|i| (i["id"].clone(), i["name_taken"].clone()))
+            .collect())
+    };
+    let [first, second] = [first, second].map(|id| (id, json!(id.to_string())));
+    assert_eq!(taken().await?, [(first.1.clone(), json!(true))]);
+    w.drop_object(second.0, w.owner).await?;
+    assert_eq!(
+        taken().await?,
+        [(second.1, json!(false)), (first.1.clone(), json!(false))]
+    );
+    let third = w.object("view", "v", w.owner).await?;
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    trash()
+        .drop_catalog(&mut tx, w.catalog, true, w.boss, Timestamp::now(), WEEK)
+        .await?;
+    tx.commit().await?;
+    let (_, body) = w.dropped(w.admin, &format!("within={}", w.catalog)).await?;
+    let mut found = names(&body);
+    found.sort();
+    assert_eq!(found, ["main.sales", "main.sales.v"]);
+    for item in body["items"].as_array().into_iter().flatten() {
+        assert_eq!(item["within"], json!(w.catalog.to_string()), "{item}");
+        assert_eq!(item["parent_dropped"], json!(true), "{item}");
+    }
+    assert!(body.to_string().contains(&third.to_string()));
+    let (_, body) = w.dropped(w.admin, "kind=catalog").await?;
+    let item = &body["items"][0];
+    assert_eq!(
+        (
+            &item["name"],
+            &item["parent_id"],
+            &item["children"],
+            &item["purge_rows"]
+        ),
+        (&json!("main"), &Value::Null, &json!(1), &json!(5))
+    );
+    // A purge takes its rows out of the list at once.
+    assert_eq!(
+        w.purge(w.admin, &format!("catalogs/{}", w.catalog))
+            .await?
+            .0,
+        StatusCode::ACCEPTED
+    );
+    assert_eq!(w.listed(w.admin, "").await?, [""; 0]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_pages_without_a_gap_also_past_rows_the_caller_lost() -> TestResult {
+    let w = world().await?;
+    // 1,100 views `other` dropped in two drops' times, and may no longer drop; then two older ones of their own.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by, deleted_at, purge_after, deleted_by) \
+         SELECT $1, $2, gen_random_uuid(), $3, 'view', 'relation', 'v' || n, 'v' || n, \
+                CASE WHEN n > 1100 THEN $5 ELSE $4 END, $4, \
+                now() - CASE WHEN n > 1100 THEN interval '2 hours' ELSE (n % 2) * interval '1 hour' END, \
+                now() + interval '1 day', $5 \
+         FROM generate_series(1, 1102) n",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.schema)
+    .bind(w.owner)
+    .bind(w.other)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let pages = async |who: Uuid, size: usize| -> Result<Vec<Vec<String>>, Box<dyn Error>> {
+        let mut pages = Vec::new();
+        let mut query = format!("kind=view&page_size={size}");
+        loop {
+            let (status, body) = w.dropped(who, &query).await?;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            pages.push(names(&body));
+            let Some(token) = body["next_page_token"].as_str() else {
+                return Ok(pages);
+            };
+            query = format!("kind=view&page_size={size}&page_token={token}");
+        }
+    };
+    let all = pages(w.admin, 200).await?;
+    assert_eq!(
+        all.iter().map(Vec::len).collect::<Vec<_>>(),
+        [200, 200, 200, 200, 200, 102]
+    );
+    let mut every: Vec<String> = all.into_iter().flatten().collect();
+    every.sort();
+    every.dedup();
+    assert_eq!(every.len(), 1102);
+
+    // The first page reads its 1,000 rows and shows none; the token goes on to the caller's own.
+    let mut own = pages(w.other, 200).await?;
+    own.iter_mut().for_each(|page| page.sort());
+    assert_eq!(own, [vec![], vec!["main.sales.v1101", "main.sales.v1102"]]);
+    // The last page is full: no token to an empty one.
+    assert_eq!(
+        pages(w.other, 1)
+            .await?
+            .iter()
+            .map(Vec::len)
+            .collect::<Vec<_>>(),
+        [0, 1, 1]
+    );
+
+    let (_, body) = w.dropped(w.admin, "kind=view&page_size=1").await?;
+    let token = body["next_page_token"].as_str().unwrap_or_default();
+    let other = w.dropped(w.admin, &format!("page_token={token}")).await?;
+    assert_eq!(code(&other), (400, "invalid_request"));
     Ok(())
 }

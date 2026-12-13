@@ -5,7 +5,7 @@
 //! `UNDROP` and purge (journey J17 "Recover and copy").
 //!
 //! [`wire`] holds the bodies and [`routes`] the paths, verbs, audit actions and documents. [`trash_routes`] answers
-//! `:undrop` and `:purge`, asking [`trash_gate`] about the caller. The reads and `PATCH` have no handler yet;
+//! `GET /dropped`, `:undrop` and `:purge`, asking [`trash_gate`] about the caller. The browse reads and `PATCH` have no handler yet;
 //! `tests/j17_recover.rs` names each journey step and ignores those that wait for them.
 
 pub mod routes;
