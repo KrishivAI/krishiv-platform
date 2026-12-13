@@ -61,6 +61,8 @@ pub struct Compute {
     pub idle_timeout: Option<u32>,
     /// The compute's own limits.
     pub limits: ComputeLimits,
+    /// How each limit that is set is enforced.
+    pub enforcement: LimitEnforcement,
     /// The live members' running queries; null until the query records are on main (AU-T2's `query_live`).
     pub running_queries: Option<u64>,
     /// The live members' queued queries; null until the query records are on main (AU-T2's `query_live`).
@@ -168,8 +170,12 @@ pub struct ComputeLimits {
     pub concurrency: Option<u32>,
     /// Memory per query in bytes.
     pub memory_per_query_bytes: Option<u64>,
-    /// Statement time limit in seconds.
+    /// Statement time limit in seconds; `enforcement` says whether a session can change it.
     pub time_limit_seconds: Option<u32>,
+    /// Queries that may wait for a slot; 0 lets none wait.
+    pub max_queued: Option<u32>,
+    /// Null (and refused when set) until engine K2-E2.
+    pub max_queued_time_s: Option<u32>,
     /// Null (and refused when set) until E6.
     pub scan_bytes: Option<u64>,
     /// Null (and refused when set) until E6.
@@ -182,8 +188,49 @@ impl From<Limits> for ComputeLimits {
             concurrency: l.concurrency,
             memory_per_query_bytes: l.memory_per_query_bytes,
             time_limit_seconds: l.time_limit_seconds,
+            max_queued: l.max_queued,
+            max_queued_time_s: l.max_queued_time_s,
             scan_bytes: l.scan_bytes,
             result_bytes: l.result_bytes,
+        }
+    }
+}
+
+/// How a limit is enforced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Enforcement {
+    /// The engine holds every session to it.
+    Locked,
+    /// The default of new sessions: a session can change it, and an open one keeps the value it has.
+    SessionDefault,
+    /// Stored, not in force.
+    Pending,
+}
+
+/// `enforcement`: one entry per limit, null where the limit is not set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, ToSchema)]
+pub struct LimitEnforcement {
+    /// Of `limits.concurrency`.
+    pub concurrency: Option<Enforcement>,
+    /// Of `limits.memory_per_query_bytes`.
+    pub memory_per_query_bytes: Option<Enforcement>,
+    /// Of `limits.time_limit_seconds`.
+    pub time_limit_seconds: Option<Enforcement>,
+    /// Of `limits.max_queued`.
+    pub max_queued: Option<Enforcement>,
+}
+
+impl LimitEnforcement {
+    /// No limit is written to a member yet, so each one that is set is [`Enforcement::Pending`].
+    #[must_use]
+    pub fn of(limits: &Limits) -> Self {
+        let pending = |set: bool| set.then_some(Enforcement::Pending);
+        Self {
+            concurrency: pending(limits.concurrency.is_some()),
+            memory_per_query_bytes: pending(limits.memory_per_query_bytes.is_some()),
+            time_limit_seconds: pending(limits.time_limit_seconds.is_some()),
+            max_queued: pending(limits.max_queued.is_some()),
         }
     }
 }

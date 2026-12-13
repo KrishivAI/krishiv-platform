@@ -678,6 +678,7 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "privileges",
         "endpoints",
         "endpoints_note",
+        "enforcement",
         "wake",
         "engine_setting",
         "engine_version",
@@ -1456,6 +1457,11 @@ async fn a_refused_create_names_its_class_and_writes_nothing() -> TestResult {
             "KRISHIV_COMPUTE_LIMIT_INVALID",
         ),
         (
+            serde_json::json!({ "name": "a", "size": "S", "limits": { "max_queued_time_s": 60 } }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_LIMIT_INVALID",
+        ),
+        (
             serde_json::json!({ "name": "a", "size": "S", "backend": "docker" }),
             StatusCode::BAD_REQUEST,
             "KRISHIV_COMPUTE_BACKEND_UNAVAILABLE",
@@ -1534,7 +1540,7 @@ async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() ->
     assert_eq!(before["limits"]["concurrency"], 4);
 
     let change = serde_json::json!({ "idle_timeout": 1200, "engine_setting": "lts",
-                                     "limits": { "time_limit_seconds": 60 } });
+                                     "limits": { "time_limit_seconds": 60, "max_queued": 0 } });
     let (status, headers, after) = w
         .json("PATCH", &uri, &change, Some(("if-match", &tag)))
         .await?;
@@ -1546,6 +1552,13 @@ async fn a_patch_merges_its_fields_bumps_the_generation_and_checks_if_match() ->
         "a merge keeps the other limits"
     );
     assert_eq!(after["limits"]["time_limit_seconds"], 60);
+    assert_eq!(after["limits"]["max_queued"], 0);
+    assert_eq!(
+        after["enforcement"],
+        serde_json::json!({ "concurrency": "pending", "memory_per_query_bytes": null,
+                            "time_limit_seconds": "pending", "max_queued": "pending" }),
+        "no limit reaches a member yet"
+    );
     assert_eq!(
         after["generation"],
         before["generation"].as_i64().ok_or("gen")? + 1

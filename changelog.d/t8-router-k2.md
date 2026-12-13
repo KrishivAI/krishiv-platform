@@ -5,4 +5,7 @@
   only under the install's admission row, only waiting ones count in the queue bounds, and a request that finds a
   dead entry starts a new turn on it), idle that counts every
   query as work except a closed list of metadata calls, and the first part of Auto mode for computes created at 0.2
-  (existing computes stay fixed). No behaviour change yet.
+  (existing computes stay fixed).
+- A compute's `limits` take `max_queued`, the queries that may wait for a slot (0: none waits); `max_queued_time_s` is
+  refused until the engine can enforce it. The compute answer's new `enforcement` says per limit whether it is in
+  force. For now every limit answers `pending`: it is stored and not yet sent to the engine, as in 0.1.

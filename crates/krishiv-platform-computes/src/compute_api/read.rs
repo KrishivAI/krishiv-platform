@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::wire::{
-    Compute, ComputeList, Endpoints, EndpointsNote, LastFailure, Privilege, TlsRoot,
+    Compute, ComputeList, Endpoints, EndpointsNote, LastFailure, LimitEnforcement, Privilege,
+    TlsRoot,
 };
 use super::{ComputeApi, caller, internal, invalid};
 use crate::compute_state::{DesiredState, LiveMember, PageState, StopReason};
@@ -254,6 +255,7 @@ fn wire(
         spark_version: row.spark_version,
         idle_timeout,
         limits: limits.into(),
+        enforcement: LimitEnforcement::of(&limits),
         running_queries: None,
         queued_queries: None,
         running_since: None,

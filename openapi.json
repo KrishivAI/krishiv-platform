@@ -112,6 +112,10 @@
               }
             ]
           },
+          "enforcement": {
+            "$ref": "#/components/schemas/LimitEnforcement",
+            "description": "How each limit that is set is enforced."
+          },
           "engine_setting": {
             "description": "`stable`, `lts`, `preview`, a minor line or an exact version.",
             "type": "string"
@@ -289,6 +293,7 @@
           "engine_setting",
           "spark_version",
           "limits",
+          "enforcement",
           "generation",
           "created_at",
           "owner_principal"
@@ -396,6 +401,24 @@
               "null"
             ]
           },
+          "max_queued": {
+            "description": "Queries that may wait for a slot; 0 lets none wait.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_queued_time_s": {
+            "description": "Null (and refused when set) until engine K2-E2.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "memory_per_query_bytes": {
             "description": "Memory per query in bytes.",
             "format": "int64",
@@ -424,7 +447,7 @@
             ]
           },
           "time_limit_seconds": {
-            "description": "Statement time limit in seconds.",
+            "description": "Statement time limit in seconds; `enforcement` says whether a session can change it.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -862,6 +885,23 @@
           }
         ],
         "description": "`endpoints_note`.",
+        "x-krishiv-open": true
+      },
+      "Enforcement": {
+        "anyOf": [
+          {
+            "enum": [
+              "locked",
+              "session_default",
+              "pending"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a limit is enforced.",
         "x-krishiv-open": true
       },
       "Enrolled": {
@@ -1325,6 +1365,56 @@
           "reason",
           "at"
         ],
+        "type": "object"
+      },
+      "LimitEnforcement": {
+        "description": "`enforcement`: one entry per limit, null where the limit is not set.",
+        "properties": {
+          "concurrency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Enforcement",
+                "description": "Of `limits.concurrency`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_queued": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Enforcement",
+                "description": "Of `limits.max_queued`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory_per_query_bytes": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Enforcement",
+                "description": "Of `limits.memory_per_query_bytes`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "time_limit_seconds": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Enforcement",
+                "description": "Of `limits.time_limit_seconds`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "Me": {

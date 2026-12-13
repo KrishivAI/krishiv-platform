@@ -311,6 +311,12 @@ pub struct Limits {
     /// Statement time limit in seconds (E4).
     #[serde(default)]
     pub time_limit_seconds: Option<u32>,
+    /// Queries that may wait for a slot; 0 lets none wait, so a query over `concurrency` is refused.
+    #[serde(default)]
+    pub max_queued: Option<u32>,
+    /// How long a query may wait, in seconds (K2-E2: refused until it lands).
+    #[serde(default)]
+    pub max_queued_time_s: Option<u32>,
     /// Scan byte cap (E6: refused until it lands).
     #[serde(default)]
     pub scan_bytes: Option<u64>,
@@ -322,7 +328,7 @@ pub struct Limits {
 /// Why a limits object is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LimitsError {
-    /// Not an object of the five fields, or a value of the wrong type.
+    /// Not an object of the known fields, or a value of the wrong type.
     Malformed(String),
     /// A field set to zero.
     Zero(&'static str),
@@ -361,7 +367,7 @@ impl Limits {
     /// Reads and checks the jsonb value of `computes.limits` or a `PATCH`'s `limits`.
     ///
     /// # Errors
-    /// [`LimitsError`]: unknown fields, wrong types, zeros, and the two byte caps until E6.
+    /// [`LimitsError`]: unknown fields, wrong types, zeros, the queue time until K2-E2 and the two byte caps until E6.
     pub fn from_json(value: &serde_json::Value) -> Result<Self, LimitsError> {
         // serde reads a struct from a sequence too; the column and the request field are objects only.
         if !value.is_object() {
@@ -372,19 +378,31 @@ impl Limits {
         Ok(limits)
     }
 
-    /// The jsonb value stored in `computes.limits`: every field, `null` where unset.
+    /// The jsonb value stored in `computes.limits`: 0.1's five fields, `null` where unset, and a later
+    /// field only where it is set: 0.1 refuses a field it does not know, so after a step back to it every
+    /// compute without one still reads.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut value = serde_json::json!({
             "concurrency": self.concurrency,
             "memory_per_query_bytes": self.memory_per_query_bytes,
             "time_limit_seconds": self.time_limit_seconds,
             "scan_bytes": self.scan_bytes,
             "result_bytes": self.result_bytes,
-        })
+        });
+        for (field, set) in [
+            ("max_queued", self.max_queued),
+            ("max_queued_time_s", self.max_queued_time_s),
+        ] {
+            if let Some(set) = set {
+                value[field] = set.into();
+            }
+        }
+        value
     }
 
-    /// Zeros are refused (a limit of zero would refuse every query); the byte caps wait for E6.
+    /// Zeros are refused (a limit of zero would refuse every query), except `max_queued`'s: queries still run, none
+    /// waits. The queue time waits for K2-E2, the byte caps for E6.
     ///
     /// # Errors
     /// The first broken field.2's order.
@@ -397,6 +415,12 @@ impl Limits {
         }
         if self.time_limit_seconds == Some(0) {
             return Err(LimitsError::Zero("time_limit_seconds"));
+        }
+        if self.max_queued_time_s.is_some() {
+            return Err(LimitsError::NeedsEngine {
+                field: "max_queued_time_s",
+                engine: "K2-E2",
+            });
         }
         if self.scan_bytes.is_some() {
             return Err(LimitsError::NeedsEngine {
@@ -514,6 +538,27 @@ mod tests {
     }
 
     #[test]
+    fn a_queue_bound_is_read_back_and_zero_lets_no_query_wait() -> TestResult {
+        for bound in [0, 32] {
+            let l = Limits::from_json(&json!({"concurrency": 4, "max_queued": bound}))?;
+            assert_eq!(l.max_queued, Some(bound));
+            assert_eq!(Limits::from_json(&l.to_json()), Ok(l));
+        }
+        Ok(())
+    }
+
+    /// 0.1 reads the column with unknown fields refused, so a row without a queue bound has only its five.
+    #[test]
+    fn a_row_without_the_later_limits_is_stored_as_0_1_stored_it() -> TestResult {
+        let stored = json!({
+            "concurrency": 8, "memory_per_query_bytes": null, "time_limit_seconds": 600,
+            "scan_bytes": null, "result_bytes": null
+        });
+        assert_eq!(Limits::from_json(&stored)?.to_json(), stored);
+        Ok(())
+    }
+
+    #[test]
     fn limits_from_json() -> TestResult {
         assert_eq!(Limits::from_json(&json!({})), Ok(Limits::default()));
         let l = Limits::from_json(&json!({
@@ -550,6 +595,13 @@ mod tests {
         assert_eq!(
             zero.to_string(),
             "limits.time_limit_seconds must be positive"
+        );
+        let wait = Limits::from_json(&json!({"max_queued_time_s": 600}))
+            .err()
+            .ok_or("expected an error")?;
+        assert_eq!(
+            wait.to_string(),
+            "limits.max_queued_time_s needs engine K2-E2"
         );
         let scan = Limits::from_json(&json!({"scan_bytes": 10}))
             .err()
