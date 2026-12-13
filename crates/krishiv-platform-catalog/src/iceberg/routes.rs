@@ -51,6 +51,7 @@ use krishiv_platform_api::{
     store_cause,
 };
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, SupportId};
 use serde::Serialize;
@@ -165,6 +166,8 @@ pub struct IcebergState {
     pub notices: NoticeLog,
     /// The bounds of a commit (`updateTable`).
     pub commit_limits: CommitLimits,
+    /// Whose minutes the refusals are counted in.
+    pub clock: Arc<dyn Clock>,
 }
 
 impl std::fmt::Debug for IcebergState {
@@ -199,6 +202,7 @@ impl IcebergState {
             truncated_lists: Arc::new(AtomicU64::new(0)),
             notices: event_notice_log(),
             commit_limits: CommitLimits::default(),
+            clock: Arc::new(SystemClock),
         }
     }
 
@@ -559,16 +563,31 @@ struct Asked {
 }
 
 impl Scope {
+    fn by<'a>(&self, support_id: &'a str) -> trace::By<'a> {
+        trace::By {
+            writer: self.writer,
+            token: self.token(),
+            support_id,
+        }
+    }
+
     /// The refusal `refused` of a write, once its record is committed; or why it could not be recorded. It takes the
     /// scope: a refused call reads and writes nothing more.
-    async fn refused(self, support_id: &str, asked: &Asked, refused: IcebergError) -> IcebergError {
+    async fn refused(
+        self,
+        state: &IcebergState,
+        support_id: &str,
+        asked: &Asked,
+        refused: IcebergError,
+    ) -> IcebergError {
+        let by = self.by(support_id);
         let recorded = trace::denied(
             self.tx,
-            self.writer,
-            support_id,
+            by,
             asked.act,
             &asked.subject,
             verb_name(asked.verb),
+            state.clock.now(),
         )
         .await;
         match recorded {
@@ -731,7 +750,7 @@ async fn create_namespace(
                 verb: Verb::Create(Kind::Schema),
                 subject: Subject::catalog(&scope.catalog),
             };
-            return Err(scope.refused(&support_id, &asked, no).await);
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
         let row = store::create_schema(
             &mut scope.tx,
@@ -742,10 +761,10 @@ async fn create_namespace(
         )
         .await?;
         let version = store::schema_version(&mut scope.tx, row.id).await?;
+        let by = scope.by(&support_id);
         trace::done(
             &mut scope.tx,
-            scope.writer,
-            &support_id,
+            by,
             Act::CreateSchema,
             &Subject::schema(&scope.catalog, &row),
             version,
@@ -824,7 +843,7 @@ async fn drop_namespace(
                 verb: Verb::Manage,
                 subject: Subject::schema(&scope.catalog, &schema),
             };
-            return Err(scope.refused(&support_id, &asked, no).await);
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
         let version = store::drop_schema(
             &mut scope.tx,
@@ -834,10 +853,10 @@ async fn drop_namespace(
             state.trash_micros,
         )
         .await?;
+        let by = scope.by(&support_id);
         trace::done(
             &mut scope.tx,
-            scope.writer,
-            &support_id,
+            by,
             Act::DropSchema,
             &Subject::schema(&scope.catalog, &schema),
             version,
@@ -878,7 +897,7 @@ async fn update_properties(
                 verb: Verb::Manage,
                 subject: Subject::schema(&scope.catalog, &schema),
             };
-            return Err(scope.refused(&support_id, &asked, no).await);
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
         let answer = store::update_schema_properties(
             &mut scope.tx,
@@ -889,10 +908,10 @@ async fn update_properties(
         )
         .await?;
         let version = store::schema_version(&mut scope.tx, schema.id).await?;
+        let by = scope.by(&support_id);
         trace::done(
             &mut scope.tx,
-            scope.writer,
-            &support_id,
+            by,
             Act::UpdateSchema,
             &Subject::schema(&scope.catalog, &schema),
             version,
@@ -999,7 +1018,7 @@ async fn drop_table(
                 verb: Verb::Manage,
                 subject: Subject::table(&scope.catalog, &schema, &table),
             };
-            return Err(scope.refused(&support_id, &asked, no).await);
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
         let version = store::drop_table(
             &mut scope.tx,
@@ -1010,10 +1029,10 @@ async fn drop_table(
             state.trash_micros,
         )
         .await?;
+        let by = scope.by(&support_id);
         trace::done(
             &mut scope.tx,
-            scope.writer,
-            &support_id,
+            by,
             Act::DropTable,
             &Subject::table(&scope.catalog, &schema, &table),
             version,
@@ -1057,7 +1076,7 @@ async fn rename_table(
                 verb: Verb::Manage,
                 subject: Subject::table(&scope.catalog, &from, &table),
             };
-            return Err(scope.refused(&support_id, &asked, no).await);
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
         let to = scope
             .schema(&namespace_from_levels(&request.destination.namespace)?)
@@ -1075,7 +1094,7 @@ async fn rename_table(
                 verb: Verb::Create(Kind::Table),
                 subject: Subject::schema(&scope.catalog, &to),
             };
-            return Err(scope.refused(&support_id, &asked, no).await);
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
         let version = store::rename_table(
             &mut scope.tx,
@@ -1086,10 +1105,10 @@ async fn rename_table(
         )
         .await?;
         let name = Name::new(NameLevel::Object, &request.destination.name)?;
+        let by = scope.by(&support_id);
         trace::done(
             &mut scope.tx,
-            scope.writer,
-            &support_id,
+            by,
             Act::RenameTable,
             &Subject::table(&scope.catalog, &from, &table),
             version,

@@ -12,6 +12,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use axum::{Extension, Router};
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::{Caller, CallerToken, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::address::Prefix;
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
@@ -25,7 +26,7 @@ use krishiv_platform_catalog::iceberg::gate::{Gate, Kind, Object, Verb, View, Vi
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, Notice, router};
 use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_testkit::TestDb;
+use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{PlatformId as _, TokenId};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -926,6 +927,10 @@ async fn each_write_is_audited_and_evented_and_a_refusal_is_audited() -> TestRes
         verbs: all_but(Verb::Create(Kind::Table)),
         ..Fixed::default()
     });
+    let no_schema = w.app(Fixed {
+        verbs: all_but(Verb::Create(Kind::Schema)),
+        ..Fixed::default()
+    });
     let rename = json!({"source": {"namespace": ["a"], "name": "t"},
                         "destination": {"namespace": ["b c"], "name": "T 2"}});
     let table_uri = format!("{base}/a/tables/t");
@@ -933,6 +938,19 @@ async fn each_write_is_audited_and_evented_and_a_refusal_is_audited() -> TestRes
         (&manage, Method::DELETE, &table_uri, None),
         (&manage, Method::DELETE, &format!("{base}/a"), None),
         (&create, Method::POST, &rename_uri, Some(rename.clone())),
+        (&manage, Method::POST, &rename_uri, Some(rename.clone())),
+        (
+            &manage,
+            Method::POST,
+            &format!("{base}/a/properties"),
+            Some(json!({"updates": {"k": "v"}})),
+        ),
+        (
+            &no_schema,
+            Method::POST,
+            &base,
+            Some(json!({"namespace": ["c"]})),
+        ),
     ] {
         let (status, _) = call(app, method, uri, body).await?;
         assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
@@ -964,6 +982,9 @@ async fn each_write_is_audited_and_evented_and_a_refusal_is_audited() -> TestRes
             "object.drop denied table Acme.a.t MANAGE",
             "schema.drop denied schema Acme.a MANAGE",
             "object.rename denied schema Acme.`b c` CREATE TABLE",
+            "object.rename denied table Acme.a.t MANAGE",
+            "schema.update denied schema Acme.a MANAGE",
+            "schema.create denied catalog Acme CREATE SCHEMA",
             r#"schema.update allowed schema Acme.a {"properties_set": "1", "properties_removed": "1"}"#,
             r#"object.rename allowed table Acme.a.t {"new_name": "Acme.`b c`.`T 2`"}"#,
             r#"object.drop allowed table Acme.`b c`.`T 2` {"in_trash": "true"}"#,
@@ -994,6 +1015,68 @@ async fn each_write_is_audited_and_evented_and_a_refusal_is_audited() -> TestRes
     );
     // Neither a property's key nor its value is in any of them.
     assert!(!format!("{records:?}{events:?}").contains("secret"));
+    Ok(())
+}
+
+/// Equal refusals of one minute leave ten records, each with the token whose scope
+/// refused it: the holder may drop the namespace.
+#[tokio::test]
+async fn refusals_by_a_tokens_scope_name_the_token_and_are_capped() -> TestResult {
+    let w = Ws::new().await?;
+    let clock = Arc::new(ManualClock::at(Timestamp::now()));
+    let mut state = w.state(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    state.clock = clock.clone();
+    let id = TokenId::from_uuid(Uuid::new_v4());
+    let with = |scope| {
+        capped(
+            router(state.clone())
+                .layer(Extension(w.caller))
+                .layer(Extension(CallerToken(id))),
+            token(scope, &[]),
+        )
+    };
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let (status, _) = call(
+        &with(CapScope::Write),
+        Method::POST,
+        &base,
+        Some(json!({"namespace": ["a"]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK);
+    let read = with(CapScope::Read);
+    for _ in 0..11 {
+        let (status, _) = call(&read, Method::DELETE, &format!("{base}/a"), None).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    // All of them, and those with the token.
+    let rows = async || -> Result<(i64, i64), Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let found = sqlx::query_as(
+            "SELECT count(*), count(*) FILTER (WHERE token_id = $1) FROM audit_records \
+             WHERE action = 'schema.drop' AND outcome = 'denied'",
+        )
+        .bind(id.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(found)
+    };
+    assert_eq!(rows().await?, (10, 10));
+    // The next minute counts anew.
+    clock.advance(SignedDuration::from_mins(1));
+    call(&read, Method::DELETE, &format!("{base}/a"), None).await?;
+    assert_eq!(rows().await?, (11, 11));
+    let made: Option<String> = {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query_scalar("SELECT token_id FROM audit_records WHERE action = 'schema.create'")
+            .fetch_one(&mut *tx)
+            .await?
+    };
+    assert_eq!(made, Some(id.to_string()));
     Ok(())
 }
 

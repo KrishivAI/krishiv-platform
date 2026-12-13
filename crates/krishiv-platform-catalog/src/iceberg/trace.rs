@@ -6,15 +6,18 @@
 //!
 //! - **The event's subject** is `object` with the securable's id and its row's `version`, as the trash's routes write
 //!   theirs ([`crate::api::trash_routes`]), so a drop, its undrop and its purge are one sequence.
-//! - **A refusal's record** is written in the transaction the caller's view was read in: the check comes before any
-//!   change, so nothing else commits with it. Equal refusals are counted, not written again ([`count_denial`]). When
+//! - **A refusal's record** is written in the call's own transaction, which has changed nothing yet: the check comes
+//!   before any change, so nothing else commits with it. Equal refusals are counted, not written again ([`count_denial`]). When
 //!   the record cannot be written the answer is that failure, not the `403`.
+//! - **Both records name the token** the call was sent with: a refusal by a token's scope may be of a principal who
+//!   holds the privilege.
 //! - A property's key and value are the customer's own text: a record and an event hold only how many changed.
 //!
 //! A `403` that is not the access checker's (a write in the `system` catalog) leaves no record: it is the same for
 //! every caller.
 
 use jiff::Timestamp;
+use krishiv_platform_api::CallerToken;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
@@ -95,6 +98,15 @@ impl Subject {
     }
 }
 
+/// Who made the call, for its record.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct By<'a> {
+    pub(crate) writer: Writer,
+    /// The bearer token; `None` for a session.
+    pub(crate) token: Option<CallerToken>,
+    pub(crate) support_id: &'a str,
+}
+
 /// A table's full name in `schema`.
 pub(crate) fn table_name(catalog: &CatalogRow, schema: &SchemaRow, name: &str) -> String {
     dotted(&[catalog.name.clone(), schema.name.clone(), name.to_owned()])
@@ -104,15 +116,15 @@ pub(crate) fn table_name(catalog: &CatalogRow, schema: &SchemaRow, name: &str) -
 /// a text, a number or a yes or no, and never a property's key or value.
 pub(crate) async fn done(
     tx: &mut TenantTx,
-    writer: Writer,
-    support_id: &str,
+    by: By<'_>,
     act: Act,
     subject: &Subject,
     version: i64,
     facts: &[(&'static str, Value)],
 ) -> Result<(), StoreError> {
-    let (kind, party) = party(tx, writer.principal).await?;
+    let (kind, party) = party(tx, by.writer.principal).await?;
     let id = subject.id.to_string();
+    let token = by.token.map(|t| t.0.to_string());
     let texts: Vec<(&str, String)> = facts
         .iter()
         .map(|(k, v)| (*k, v.as_str().map_or_else(|| v.to_string(), str::to_owned)))
@@ -135,7 +147,8 @@ pub(crate) async fn done(
         name: Some(&subject.full_name),
     });
     record.details = &details;
-    record.support_id = Some(support_id);
+    record.token_id = token.as_deref();
+    record.support_id = Some(by.support_id);
     write_record(tx, &record).await?;
 
     let mut data = json!({ "id": id, "kind": subject.kind, "full_name": subject.full_name });
@@ -147,11 +160,11 @@ pub(crate) async fn done(
         &NewEvent {
             id: Uuid::new_v4(),
             kind: act.event().to_owned(),
-            workspace_id: Some(writer.workspace_id),
+            workspace_id: Some(by.writer.workspace_id),
             subject_type: "object".to_owned(),
             subject_id: subject.id,
             seq: version,
-            actor: json!({ "principal_id": writer.principal.to_string() }).to_string(),
+            actor: json!({ "principal_id": by.writer.principal.to_string() }).to_string(),
             data: data.to_string(),
             schema: 1,
         },
@@ -160,17 +173,18 @@ pub(crate) async fn done(
     Ok(())
 }
 
-/// The record of a refusal, committed: `tx` has changed nothing.
+/// The record of a refusal at `now`, committed: `tx` has changed nothing.
 pub(crate) async fn denied(
     mut tx: TenantTx,
-    writer: Writer,
-    support_id: &str,
+    by: By<'_>,
     act: Act,
     subject: &Subject,
     privilege: &str,
+    now: Timestamp,
 ) -> Result<(), StoreError> {
-    let (kind, party) = party(&mut tx, writer.principal).await?;
+    let (kind, party) = party(&mut tx, by.writer.principal).await?;
     let id = subject.id.to_string();
+    let token = by.token.map(|t| t.0.to_string());
     let reason = ErrorCode::PermissionDenied.as_str();
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
@@ -192,14 +206,14 @@ pub(crate) async fn denied(
         name: Some(&subject.full_name),
     });
     record.privilege = Some(privilege);
-    record.support_id = Some(support_id);
+    record.token_id = token.as_deref();
+    record.support_id = Some(by.support_id);
     let denial = Denial::Data {
         principal_id: &party,
         action: record.action,
         object_id: &id,
         reason_class: reason,
     };
-    let now = Timestamp::now();
     let minute =
         Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now);
     if count_denial(&mut tx, &denial, minute, record.id).await? != Verdict::CountOnly {

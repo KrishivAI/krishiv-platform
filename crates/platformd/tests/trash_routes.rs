@@ -1247,13 +1247,19 @@ async fn drops_undrops_purges_and_the_sweeper_never_deadlock() -> TestResult {
             );
         }
     }
-    // A session reports its counts when it is idle, at most a second late.
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let mut tx = w.db.store.workspace(org, ws).await?;
+    // A session may hold its counts back for seconds; one that ends reports them.
+    let mut admin = w.db.connect_admin().await?;
+    let ended: Vec<bool> = sqlx::query_scalar(
+        "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    assert!(!ended.is_empty() && ended.iter().all(|e| *e), "{ended:?}");
     let deadlocks: i64 = sqlx::query_scalar(
         "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()",
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut admin)
     .await?;
     assert_eq!(deadlocks, 0);
     Ok(())
