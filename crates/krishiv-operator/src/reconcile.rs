@@ -22,9 +22,12 @@ use krishiv_platform_compute_kubernetes::crd::{
     KrishivCompute, KrishivComputeStatus, Phase, condition, reason,
 };
 
+use krishiv_platform_compute_kubernetes::crd::KrishivComputeSpec;
+
 use crate::admit::{self, Decision};
 use crate::config::OperatorConfig;
 use crate::pod::{self, BuildError};
+use crate::settings::{self, Refusal, Settings};
 
 /// Kueue's admission scheduling gate on a Pod it manages *(memory; checked by the SK8 Kueue case)*.
 pub const KUEUE_GATE: &str = "kueue.x-k8s.io/admission";
@@ -57,8 +60,10 @@ pub struct PodFacts {
     pub engine_ended: Option<(i32, Option<Time>)>,
     /// `status.reason` (`Evicted` for a kubelet eviction).
     pub pod_reason: Option<String>,
-    /// The `DisruptionTarget` condition's reason, when true (a preemption or Kueue's eviction).
+    /// The `DisruptionTarget` condition's reason, when true (a preemption, a drain or Kueue's eviction).
     pub disruption: Option<String>,
+    /// A node is assigned (`spec.nodeName`): the scheduler, and so Kueue, let it through.
+    pub scheduled: bool,
 }
 
 impl PodFacts {
@@ -101,6 +106,10 @@ impl PodFacts {
             engine_ended,
             pod_reason: status.and_then(|s| s.reason.clone()),
             disruption: cond("DisruptionTarget").and_then(|c| c.reason.clone()),
+            scheduled: pod
+                .spec
+                .as_ref()
+                .is_some_and(|s| s.node_name.as_deref().is_some_and(|n| !n.is_empty())),
         }
     }
 }
@@ -110,10 +119,18 @@ impl PodFacts {
 pub enum Action {
     /// Nothing.
     None,
-    /// Write the status (it sets `PodCreated`); only when that write succeeded, create the Pod and Service built
-    /// for the object, and feed the answer to [`after_create`].
-    MarkPodCreated,
-    /// Delete the Pod by name with this grace in seconds (a 404 counts as done).
+    /// Write the status (it sets `PodCreated`); only when that write succeeded, create the Pod and Service
+    /// [`pod::build`] makes with these `--conf` arguments, and feed the answer, with the object **as written**, to
+    /// [`after_create`].
+    MarkPodCreated {
+        /// The member's settings as `--conf` arguments ([`settings::conf_args`]).
+        conf: Vec<String>,
+    },
+    /// The settings ConfigMap was missing: read it again after a short wait and pass
+    /// [`Settings::Missing`] with `again: true` if it still is (`platformd` may write it just after the object).
+    LookAgain,
+    /// Delete the Pod by name with this grace in seconds (a 404 counts as done). Only ever asked for a Pod whose
+    /// controller owner is the object.
     DeletePod {
         /// `gracePeriodSeconds` of the delete.
         grace_seconds: u32,
@@ -144,72 +161,162 @@ pub enum CreateOutcome {
     Unknown(PodView),
 }
 
-/// The next step for `obj` whose Pod is `pod`, at `now`.
+/// The next step for `obj` whose Pod is `pod`, at `now`. `settings` is what the API server answered for the
+/// object's `engineConfigRef`; it is read only on the pass that would create the Pod.
 #[must_use]
-pub fn next(obj: &KrishivCompute, pod: &PodView, config: &OperatorConfig, now: &Time) -> Step {
+pub fn next(
+    obj: &KrishivCompute,
+    pod: &PodView,
+    settings: &Settings,
+    config: &OperatorConfig,
+    now: &Time,
+) -> Step {
     let mut s = Status::of(obj);
-    let ours = |f: &PodFacts| f.owner_uid.is_some() && f.owner_uid == obj.metadata.uid;
-    let delete_ours = |f: &PodFacts| {
-        if ours(f) && !f.deleting {
-            Action::DeletePod {
-                grace_seconds: obj.spec.drain_grace_seconds,
-            }
-        } else {
-            Action::None
-        }
-    };
+    if let Some(action) = settled(obj, pod, &mut s, config, now) {
+        return s.step(action);
+    }
+    if !s.pod_created() {
+        return start(obj, pod, settings, s, config, now);
+    }
+    observed(obj, pod, s, now)
+}
 
+/// The step after the Pod create answered `outcome` (D1 b). `obj` is the object **as written** by the
+/// [`Action::MarkPodCreated`] pass, with `PodCreated` set: given an older one, this answers nothing rather than
+/// ask for a create again (review d755a152 nit 1).
+#[must_use]
+pub fn after_create(
+    obj: &KrishivCompute,
+    outcome: &CreateOutcome,
+    config: &OperatorConfig,
+    now: &Time,
+) -> Step {
+    let mut s = Status::of(obj);
+    if !s.pod_created() {
+        return Step::none();
+    }
+    let grace = obj.spec.drain_grace_seconds;
+    match outcome {
+        CreateOutcome::Created(f) => created(obj, f, false, s, now),
+        CreateOutcome::Unknown(PodView::Present(f)) => created(obj, f, true, s, now),
+        CreateOutcome::AlreadyExists(view) => {
+            if let Some(action) = settled(obj, view, &mut s, config, now) {
+                return s.step(action);
+            }
+            observed(obj, view, s, now)
+        }
+        CreateOutcome::QuotaExceeded(m) => {
+            s.exit(reason::QUOTA, Some(m), now);
+            s.step(Action::None)
+        }
+        CreateOutcome::Rejected(m) => {
+            s.refuse(reason::POD_REJECTED, m, now);
+            s.step(Action::None)
+        }
+        CreateOutcome::Unknown(PodView::Absent) => {
+            s.exit(reason::POD_CREATE_LOST, None, now);
+            s.step(Action::DeletePod {
+                grace_seconds: grace,
+            })
+        }
+    }
+}
+
+/// Whether `f` is the object's own Pod: its controller owner is the object's uid.
+fn ours(obj: &KrishivCompute, f: &PodFacts) -> bool {
+    f.owner_uid.is_some() && f.owner_uid == obj.metadata.uid
+}
+
+/// A delete of `f` when it is ours and not already going.
+fn delete_ours(obj: &KrishivCompute, f: &PodFacts) -> Action {
+    if ours(obj, f) && !f.deleting {
+        Action::DeletePod {
+            grace_seconds: obj.spec.drain_grace_seconds,
+        }
+    } else {
+        Action::None
+    }
+}
+
+/// The checks of every pass before any Pod is made or read: another install's object, a refused spec, an
+/// ended member. `Some` is the pass's whole answer.
+fn settled(
+    obj: &KrishivCompute,
+    pod: &PodView,
+    s: &mut Status,
+    config: &OperatorConfig,
+    now: &Time,
+) -> Option<Action> {
+    let remove = |pod: &PodView| match pod {
+        PodView::Present(f) => delete_ours(obj, f),
+        PodView::Absent => Action::None,
+    };
     match admit::decide(obj, config) {
-        Decision::NotMine => return Step::none(),
+        Decision::NotMine => {
+            // No status write either: the object is not this operator's.
+            *s = Status::unchanged(obj);
+            return Some(Action::None);
+        }
         Decision::Refuse { reason, message } => {
             s.refuse(reason, &message, now);
-            let action = match pod {
-                PodView::Present(f) => delete_ours(f),
-                PodView::Absent => Action::None,
-            };
-            return s.step(action);
+            return Some(remove(pod));
         }
         Decision::Accept => {}
     }
-
     // An ended member stays ended; any Pod of ours is removed on sight (D1 a).
     if matches!(s.phase(), Phase::Exited | Phase::Refused) {
-        let action = match pod {
-            PodView::Present(f) => delete_ours(f),
-            PodView::Absent => Action::None,
-        };
-        return s.step(action);
+        return Some(remove(pod));
     }
+    None
+}
 
-    if !s.pod_created() {
-        if obj.spec.suspend {
-            s.exit(reason::SUSPENDED, None, now);
+/// The pass before `PodCreated`: refuse, or ask for the status write and the create.
+fn start(
+    obj: &KrishivCompute,
+    pod: &PodView,
+    settings: &Settings,
+    mut s: Status,
+    config: &OperatorConfig,
+    now: &Time,
+) -> Step {
+    if obj.spec.suspend {
+        s.exit(reason::SUSPENDED, None, now);
+        return s.step(Action::None);
+    }
+    if let PodView::Present(f) = pod
+        && !ours(obj, f)
+    {
+        s.refuse(reason::POD_NAME_TAKEN, NAME_TAKEN, now);
+        return s.step(Action::None);
+    }
+    let conf = match settings::conf_args(&obj.spec.image, settings, config) {
+        Ok(conf) => conf,
+        Err(Refusal::LookAgain) => return Step::none_with(Action::LookAgain),
+        Err(Refusal::Refuse { reason, message }) => {
+            s.refuse(reason, &message, now);
             return s.step(Action::None);
         }
-        if let PodView::Present(f) = pod
-            && !ours(f)
-        {
-            s.refuse(
-                reason::POD_NAME_TAKEN,
-                "a Pod of this object's name has another owner",
-                now,
-            );
-            return s.step(Action::None);
+    };
+    match pod::build(obj, config, &conf) {
+        Ok(_) => {
+            s.set(condition::POD_CREATED, true, ASKED, "", now);
+            s.set_phase(Phase::Pending, None);
+            s.step(Action::MarkPodCreated { conf })
         }
-        return match pod::build(obj, config) {
-            Ok(_) => {
-                s.set(condition::POD_CREATED, true, ASKED, "", now);
-                s.set_phase(Phase::Pending, None);
-                s.step(Action::MarkPodCreated)
-            }
-            Err(BuildError::NotStored(_)) => Step::none(),
-            Err(e) => {
-                s.refuse(reason::POD_REJECTED, &e.to_string(), now);
-                s.step(Action::None)
-            }
-        };
+        Err(BuildError::NotStored(_)) => Step::none(),
+        Err(e @ BuildError::SizeTooSmall(_)) => {
+            s.refuse(reason::SIZE_TOO_SMALL, &e.to_string(), now);
+            s.step(Action::None)
+        }
+        Err(e @ BuildError::EnvironmentTooLarge { .. }) => {
+            s.refuse(reason::ENVIRONMENT_TOO_LARGE, &e.to_string(), now);
+            s.step(Action::None)
+        }
     }
+}
 
+/// A pass after `PodCreated`: read the Pod into the status.
+fn observed(obj: &KrishivCompute, pod: &PodView, mut s: Status, now: &Time) -> Step {
     match pod {
         PodView::Absent => {
             let why = if obj.spec.suspend {
@@ -225,73 +332,49 @@ pub fn next(obj: &KrishivCompute, pod: &PodView, config: &OperatorConfig, now: &
                 grace_seconds: obj.spec.drain_grace_seconds,
             })
         }
-        PodView::Present(f) if !ours(f) => {
-            s.refuse(
-                reason::POD_NAME_TAKEN,
-                "a Pod of this object's name has another owner",
-                now,
-            );
+        PodView::Present(f) if !ours(obj, f) => {
+            s.refuse(reason::POD_NAME_TAKEN, NAME_TAKEN, now);
             s.step(Action::None)
         }
         PodView::Present(f) => {
             s.mark_pod_seen(now);
-            s.observe_pod(f, obj.spec.queue_name.is_some(), now);
+            s.observe_pod(f, &obj.spec, now);
             if s.phase() == Phase::Exited {
                 return s.step(Action::None);
             }
             if obj.spec.suspend {
-                return s.step(delete_ours(f));
+                return s.step(delete_ours(obj, f));
             }
             s.step(Action::None)
         }
     }
 }
 
-/// The step after the Pod create answered `outcome` (D1 b).
-#[must_use]
-pub fn after_create(
-    obj: &KrishivCompute,
-    outcome: &CreateOutcome,
-    config: &OperatorConfig,
-    now: &Time,
-) -> Step {
-    let mut s = Status::of(obj);
-    let grace = obj.spec.drain_grace_seconds;
-    match outcome {
-        CreateOutcome::Created(f) => {
-            if obj.spec.queue_name.is_some() && !f.gated {
-                s.refuse(
-                    reason::QUEUE_NOT_MANAGED,
-                    "the Pod has a Kueue queue label but no admission gate: Kueue's Pod integration does not manage \
-                     this namespace",
-                    now,
-                );
-                return s.step(Action::DeletePod { grace_seconds: 0 });
-            }
-            s.mark_pod_seen(now);
-            s.observe_pod(f, obj.spec.queue_name.is_some(), now);
-            s.step(Action::None)
-        }
-        CreateOutcome::AlreadyExists(view) => next(obj, view, config, now),
-        CreateOutcome::QuotaExceeded(m) => {
-            s.exit(reason::QUOTA, Some(m), now);
-            s.step(Action::None)
-        }
-        CreateOutcome::Rejected(m) => {
-            s.refuse(reason::POD_REJECTED, m, now);
-            s.step(Action::None)
-        }
-        CreateOutcome::Unknown(PodView::Present(f)) => {
-            after_create(obj, &CreateOutcome::Created(f.clone()), config, now)
-        }
-        CreateOutcome::Unknown(PodView::Absent) => {
-            s.exit(reason::POD_CREATE_LOST, None, now);
-            s.step(Action::DeletePod {
-                grace_seconds: grace,
-            })
-        }
+/// The create's answer named a Pod: `unknown` when it was read by name after a lost answer. A Pod that is not
+/// ours is never read into the status nor deleted (review d755a152 F4).
+fn created(obj: &KrishivCompute, f: &PodFacts, unknown: bool, mut s: Status, now: &Time) -> Step {
+    if !ours(obj, f) {
+        s.refuse(reason::POD_NAME_TAKEN, NAME_TAKEN, now);
+        return s.step(Action::None);
     }
+    // Kueue may have admitted the Pod (gate removed, node set) before a GET after a lost answer (nit 2).
+    let admitted = unknown && f.scheduled;
+    if obj.spec.queue_name.is_some() && !f.gated && !admitted {
+        s.refuse(
+            reason::QUEUE_NOT_MANAGED,
+            "the Pod has a Kueue queue label but no admission gate: Kueue's Pod integration does not manage \
+             this namespace",
+            now,
+        );
+        return s.step(Action::DeletePod { grace_seconds: 0 });
+    }
+    s.mark_pod_seen(now);
+    s.observe_pod(f, &obj.spec, now);
+    s.step(Action::None)
 }
+
+/// The message of `PodNameTaken`.
+const NAME_TAKEN: &str = "a Pod of this object's name has another owner";
 
 /// `PodCreated`'s reason once the Pod was seen; before that it is [`ASKED`]. A Pod that is then gone was deleted
 /// (`PodDeleted`); one never seen was lost (`PodCreateLost`).
@@ -317,6 +400,16 @@ impl Status {
         Self {
             old,
             new,
+            generation: obj.metadata.generation,
+        }
+    }
+
+    /// A status that writes nothing.
+    fn unchanged(obj: &KrishivCompute) -> Self {
+        let old = obj.status.clone().unwrap_or_default();
+        Self {
+            new: old.clone(),
+            old,
             generation: obj.metadata.generation,
         }
     }
@@ -381,12 +474,29 @@ impl Status {
     }
 
     /// Reads a Pod of ours into phase, reason, `Admitted`, `Ready` and the times.
-    fn observe_pod(&mut self, f: &PodFacts, queued: bool, now: &Time) {
+    ///
+    /// Once the engine has ended, the reason is decided in this order (review d755a152 F2), so that only an
+    /// engine's own exit is `EngineExited`, the one reason that counts toward 6.5's crash loop:
+    /// 1. `spec.suspend`: `Suspended` (`platformd`'s own stop; the engine drained on `SIGTERM`);
+    /// 2. a true `DisruptionTarget`: Kueue's reason is `QueueEviction`, any other (`EvictionByEvictionAPI`,
+    ///    `PreemptionByScheduler`, `DeletionByTaintManager`, ...) is `Evicted`; so is a kubelet eviction;
+    /// 3. a deletion the operator did not ask for (it asks only once `suspend` is set): `PodDeleted`;
+    /// 4. otherwise `EngineExited`.
+    fn observe_pod(&mut self, f: &PodFacts, spec: &KrishivComputeSpec, now: &Time) {
+        let queued = spec.queue_name.is_some();
         if let Some((code, at)) = &f.engine_ended {
-            let why = if f.disruption.as_deref().is_some_and(|d| d.contains("Kueue")) {
-                reason::QUEUE_EVICTION
+            let why = if spec.suspend {
+                reason::SUSPENDED
+            } else if let Some(d) = &f.disruption {
+                if d.contains("Kueue") {
+                    reason::QUEUE_EVICTION
+                } else {
+                    reason::EVICTED
+                }
             } else if f.pod_reason.as_deref() == Some("Evicted") {
                 reason::EVICTED
+            } else if f.deleting {
+                reason::POD_DELETED
             } else {
                 reason::ENGINE_EXITED
             };
@@ -426,9 +536,13 @@ impl Status {
 
 impl Step {
     fn none() -> Self {
+        Self::none_with(Action::None)
+    }
+
+    fn none_with(action: Action) -> Self {
         Self {
             status: None,
-            action: Action::None,
+            action,
         }
     }
 }
@@ -477,10 +591,26 @@ mod tests {
     const CONFIG: &str = r#"
 [operator]
 install_id = "inst-1"
+namespace = "krishiv-computes"
 image_prefixes = ["ghcr.io/krishiv-ai/"]
-fetch_image = "ghcr.io/krishiv-ai/fetch:1"
+operator_image = "ghcr.io/krishiv-ai/operator:1"
 collector_image = "ghcr.io/krishiv-ai/collector:1"
+engine_min_version = "0.4.0"
 "#;
+
+    /// The trust settings `platformd` writes for every member.
+    fn good() -> Settings {
+        Settings::Found(BTreeMap::from([
+            (
+                "krishiv.auth.clientCertificates".to_owned(),
+                "required".to_owned(),
+            ),
+            (
+                "krishiv.auth.clientCa".to_owned(),
+                format!("file:{}", krishiv_platform_compute_backend::CLIENT_CA_PATH),
+            ),
+        ]))
+    }
 
     #[expect(
         clippy::panic,
@@ -507,7 +637,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             "m-abc",
             KrishivComputeSpec {
                 member_id: "mem_1".to_owned(),
-                image: "ghcr.io/krishiv-ai/krishiv@sha256:00".to_owned(),
+                image: "ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00".to_owned(),
                 spark_version: "4.2".to_owned(),
                 workers: 0,
                 managed_by: None,
@@ -532,10 +662,10 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
         obj.metadata.namespace = Some("krishiv-computes".to_owned());
         obj.metadata.uid = Some("uid-1".to_owned());
         obj.metadata.generation = Some(1);
-        obj.metadata.labels = Some(BTreeMap::from([(
-            INSTALL_LABEL.to_owned(),
-            "inst-1".to_owned(),
-        )]));
+        obj.metadata.labels = Some(BTreeMap::from([
+            (INSTALL_LABEL.to_owned(), "inst-1".to_owned()),
+            (pod::MEMBER_LABEL.to_owned(), "mem_1".to_owned()),
+        ]));
         obj
     }
 
@@ -571,8 +701,11 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
     /// The first pass asks for the status write, and the create follows it in the same pass.
     fn started(queue: Option<&str>) -> KrishivCompute {
         let mut obj = object(queue);
-        let s = next(&obj, &PodView::Absent, &config(), &at(1));
-        assert_eq!(s.action, Action::MarkPodCreated);
+        let s = next(&obj, &PodView::Absent, &good(), &config(), &at(1));
+        assert!(
+            matches!(&s.action, Action::MarkPodCreated { conf } if conf.len() == 4),
+            "{s:?}"
+        );
         apply(&mut obj, &s);
         obj
     }
@@ -594,7 +727,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
     #[test]
     fn a_crash_between_the_write_and_the_create_costs_a_start_never_a_second_pod() {
         let mut obj = started(None);
-        let s = next(&obj, &PodView::Absent, &config(), &at(2));
+        let s = next(&obj, &PodView::Absent, &good(), &config(), &at(2));
         assert_eq!(s.action, Action::DeletePod { grace_seconds: 300 });
         apply(&mut obj, &s);
         assert_eq!(
@@ -602,10 +735,10 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             (Phase::Exited, Some(reason::POD_CREATE_LOST.into()))
         );
         // Ended stays ended: a Pod that lands later is deleted, nothing is created.
-        let s = next(&obj, &PodView::Present(ours()), &config(), &at(3));
+        let s = next(&obj, &PodView::Present(ours()), &good(), &config(), &at(3));
         assert_eq!(s.action, Action::DeletePod { grace_seconds: 300 });
         assert_eq!(
-            next(&obj, &PodView::Absent, &config(), &at(4)).action,
+            next(&obj, &PodView::Absent, &good(), &config(), &at(4)).action,
             Action::None
         );
     }
@@ -641,10 +774,14 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
                         let s = next(
                             &obj,
                             v,
+                            &good(),
                             &config(),
                             &at(10 + i64::try_from(i).unwrap_or_default()),
                         );
-                        assert_ne!(s.action, Action::MarkPodCreated, "{a:?} {b:?} {c:?}");
+                        assert!(
+                            !matches!(s.action, Action::MarkPodCreated { .. }),
+                            "{a:?} {b:?} {c:?}"
+                        );
                         apply(&mut obj, &s);
                     }
                 }
@@ -666,14 +803,14 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             ready: true,
             ..ours()
         });
-        let s = next(&obj, &ready, &config(), &at(5));
+        let s = next(&obj, &ready, &good(), &config(), &at(5));
         apply(&mut obj, &s);
         assert_eq!(phase(&obj).0, Phase::Running);
         assert_eq!(
             obj.status.as_ref().and_then(|s| s.ready_at.clone()),
             Some(at(5))
         );
-        let again = next(&obj, &ready, &config(), &at(9));
+        let again = next(&obj, &ready, &good(), &config(), &at(9));
         assert_eq!(
             again,
             Step {
@@ -688,7 +825,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
         let mut obj = started(None);
         let st = after_create(&obj, &CreateOutcome::Created(ours()), &config(), &at(2));
         apply(&mut obj, &st);
-        let s = next(&obj, &PodView::Absent, &config(), &at(3));
+        let s = next(&obj, &PodView::Absent, &good(), &config(), &at(3));
         assert_eq!(s.action, Action::DeletePod { grace_seconds: 300 });
         apply(&mut obj, &s);
         assert_eq!(
@@ -731,7 +868,13 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             let mut obj = started(None);
             let st = after_create(&obj, &CreateOutcome::Created(ours()), &config(), &at(2));
             apply(&mut obj, &st);
-            let s = next(&obj, &PodView::Present(facts.clone()), &config(), &at(8));
+            let s = next(
+                &obj,
+                &PodView::Present(facts.clone()),
+                &good(),
+                &config(),
+                &at(8),
+            );
             apply(&mut obj, &s);
             assert_eq!(phase(&obj), (Phase::Exited, Some(want.into())));
             let st = obj.status.clone().unwrap_or_default();
@@ -841,7 +984,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             queued: true,
             ..ours()
         });
-        let st = next(&obj, &admitted, &config(), &at(6));
+        let st = next(&obj, &admitted, &good(), &config(), &at(6));
         apply(&mut obj, &st);
         assert_eq!(phase(&obj).0, Phase::Starting);
         assert_eq!(
@@ -867,6 +1010,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
                 ready: true,
                 ..ours()
             }),
+            &good(),
             &config(),
             &at(3),
         );
@@ -878,10 +1022,10 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             ..ours()
         });
         assert_eq!(
-            next(&obj, &deleting, &config(), &at(4)).action,
+            next(&obj, &deleting, &good(), &config(), &at(4)).action,
             Action::None
         );
-        let s = next(&obj, &PodView::Absent, &config(), &at(5));
+        let s = next(&obj, &PodView::Absent, &good(), &config(), &at(5));
         apply(&mut obj, &s);
         assert_eq!(phase(&obj), (Phase::Exited, Some(reason::SUSPENDED.into())));
     }
@@ -890,7 +1034,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
     fn a_suspended_object_never_makes_a_pod() {
         let mut obj = object(None);
         obj.spec.suspend = true;
-        let s = next(&obj, &PodView::Absent, &config(), &at(1));
+        let s = next(&obj, &PodView::Absent, &good(), &config(), &at(1));
         assert_eq!(s.action, Action::None);
         apply(&mut obj, &s);
         assert_eq!(phase(&obj), (Phase::Exited, Some(reason::SUSPENDED.into())));
@@ -900,7 +1044,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
     fn a_refused_image_makes_no_pod_and_removes_one_of_ours() {
         let mut obj = object(None);
         obj.spec.image = "docker.io/evil:1".to_owned();
-        let s = next(&obj, &PodView::Absent, &config(), &at(1));
+        let s = next(&obj, &PodView::Absent, &good(), &config(), &at(1));
         assert_eq!(s.action, Action::None);
         apply(&mut obj, &s);
         assert_eq!(
@@ -908,7 +1052,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             (Phase::Refused, Some(reason::IMAGE_NOT_ALLOWED.into()))
         );
         assert_eq!(
-            next(&obj, &PodView::Present(ours()), &config(), &at(2)).action,
+            next(&obj, &PodView::Present(ours()), &good(), &config(), &at(2)).action,
             Action::DeletePod { grace_seconds: 300 }
         );
     }
@@ -921,7 +1065,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             "inst-2".to_owned(),
         )]));
         assert_eq!(
-            next(&obj, &PodView::Present(ours()), &config(), &at(1)),
+            next(&obj, &PodView::Present(ours()), &good(), &config(), &at(1)),
             Step {
                 status: None,
                 action: Action::None
@@ -936,7 +1080,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             owner_uid: Some("other".into()),
             ..PodFacts::default()
         });
-        let s = next(&obj, &other, &config(), &at(2));
+        let s = next(&obj, &other, &good(), &config(), &at(2));
         assert_eq!(s.action, Action::None);
     }
 
@@ -968,5 +1112,208 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
         assert!(f.engine_ended.and_then(|e| e.1).is_some());
         assert_eq!(f.pod_reason.as_deref(), Some("Evicted"));
         assert_eq!(f.disruption.as_deref(), Some("EvictedByKueue"));
+    }
+
+    fn exited_with(facts: PodFacts, suspend: bool) -> KrishivCompute {
+        let mut obj = started(None);
+        let st = after_create(&obj, &CreateOutcome::Created(ours()), &config(), &at(2));
+        apply(&mut obj, &st);
+        obj.spec.suspend = suspend;
+        let s = next(&obj, &PodView::Present(facts), &good(), &config(), &at(8));
+        apply(&mut obj, &s);
+        obj
+    }
+
+    #[test]
+    fn only_the_engines_own_exit_is_engine_exited() {
+        let ended = |f: PodFacts| PodFacts {
+            engine_ended: Some((0, None)),
+            ..f
+        };
+        // platformd's stop: the engine drained on SIGTERM while the collector is still stopping.
+        let obj = exited_with(
+            ended(PodFacts {
+                deleting: true,
+                ..ours()
+            }),
+            true,
+        );
+        assert_eq!(phase(&obj), (Phase::Exited, Some(reason::SUSPENDED.into())));
+        let obj = exited_with(ended(ours()), true);
+        assert_eq!(phase(&obj), (Phase::Exited, Some(reason::SUSPENDED.into())));
+        // A drain and a preemption are evictions, never crashes.
+        for d in [
+            "EvictionByEvictionAPI",
+            "PreemptionByScheduler",
+            "DeletionByTaintManager",
+        ] {
+            let obj = exited_with(
+                ended(PodFacts {
+                    disruption: Some(d.into()),
+                    deleting: true,
+                    ..ours()
+                }),
+                false,
+            );
+            assert_eq!(
+                phase(&obj),
+                (Phase::Exited, Some(reason::EVICTED.into())),
+                "{d}"
+            );
+        }
+        // A delete the operator did not ask for.
+        let obj = exited_with(
+            ended(PodFacts {
+                deleting: true,
+                ..ours()
+            }),
+            false,
+        );
+        assert_eq!(
+            phase(&obj),
+            (Phase::Exited, Some(reason::POD_DELETED.into()))
+        );
+        let obj = exited_with(ended(ours()), false);
+        assert_eq!(
+            phase(&obj),
+            (Phase::Exited, Some(reason::ENGINE_EXITED.into()))
+        );
+    }
+
+    #[test]
+    fn a_create_answer_naming_another_owners_pod_never_reads_or_deletes_it() {
+        let other = PodFacts {
+            owner_uid: Some("other".into()),
+            queued: true,
+            ..PodFacts::default()
+        };
+        for outcome in [
+            CreateOutcome::Unknown(PodView::Present(other.clone())),
+            CreateOutcome::Created(other.clone()),
+            CreateOutcome::AlreadyExists(PodView::Present(other.clone())),
+        ] {
+            let mut obj = started(Some("team-a"));
+            let s = after_create(&obj, &outcome, &config(), &at(2));
+            assert_eq!(s.action, Action::None, "{outcome:?}");
+            apply(&mut obj, &s);
+            assert_eq!(
+                phase(&obj),
+                (Phase::Refused, Some(reason::POD_NAME_TAKEN.into())),
+                "{outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_pod_kueue_admitted_before_the_get_after_a_lost_answer_is_kept() {
+        let mut obj = started(Some("team-a"));
+        let admitted = PodFacts {
+            queued: true,
+            scheduled: true,
+            ..ours()
+        };
+        let s = after_create(
+            &obj,
+            &CreateOutcome::Unknown(PodView::Present(admitted)),
+            &config(),
+            &at(2),
+        );
+        assert_eq!(s.action, Action::None);
+        apply(&mut obj, &s);
+        assert_eq!(phase(&obj).0, Phase::Starting);
+    }
+
+    #[test]
+    fn a_409_given_the_object_from_before_the_write_asks_for_nothing() {
+        let obj = object(None);
+        let s = after_create(
+            &obj,
+            &CreateOutcome::AlreadyExists(PodView::Absent),
+            &config(),
+            &at(2),
+        );
+        assert_eq!(
+            s,
+            Step {
+                status: None,
+                action: Action::None
+            }
+        );
+    }
+
+    #[test]
+    fn sizes_and_environments_platformd_refuses_get_their_own_reason() {
+        let mut small = object(None);
+        small.spec.size.cpu_millis = 199;
+        let mut big = object(None);
+        big.spec.environment_ref = Some(krishiv_platform_compute_kubernetes::crd::EnvironmentRef {
+            lock_hash: "lh".into(),
+            archive_sha256: "ah".into(),
+            unpacked_bytes: 60 << 30,
+        });
+        for (mut obj, want) in [
+            (small, reason::SIZE_TOO_SMALL),
+            (big, reason::ENVIRONMENT_TOO_LARGE),
+        ] {
+            let s = next(&obj, &PodView::Absent, &good(), &config(), &at(1));
+            assert_eq!(s.action, Action::None);
+            apply(&mut obj, &s);
+            assert_eq!(phase(&obj), (Phase::Refused, Some(want.into())));
+        }
+    }
+
+    #[test]
+    fn an_image_or_settings_the_engine_cannot_take_get_no_pod() {
+        let mut digest_only = object(None);
+        digest_only.spec.image = "ghcr.io/krishiv-ai/krishiv@sha256:00".into();
+        let mut old = object(None);
+        old.spec.image = "ghcr.io/krishiv-ai/krishiv:0.3.1@sha256:00".into();
+        let no_trust = Settings::Found(BTreeMap::new());
+        let cases = [
+            (digest_only, good(), reason::ENGINE_TOO_OLD),
+            (old, good(), reason::ENGINE_TOO_OLD),
+            (object(None), no_trust, reason::ENGINE_CONFIG_INVALID),
+            (
+                object(None),
+                Settings::Missing { again: true },
+                reason::ENGINE_CONFIG_MISSING,
+            ),
+        ];
+        for (mut obj, settings, want) in cases {
+            let s = next(&obj, &PodView::Absent, &settings, &config(), &at(1));
+            assert_eq!(s.action, Action::None, "{want}");
+            apply(&mut obj, &s);
+            assert_eq!(phase(&obj), (Phase::Refused, Some(want.into())));
+            assert_eq!(cond(&obj, condition::POD_CREATED), None, "{want}");
+        }
+        // A ConfigMap not there yet is looked for once more, with nothing written.
+        let s = next(
+            &object(None),
+            &PodView::Absent,
+            &Settings::Missing { again: false },
+            &config(),
+            &at(1),
+        );
+        assert_eq!(
+            s,
+            Step {
+                status: None,
+                action: Action::LookAgain
+            }
+        );
+    }
+
+    #[test]
+    fn an_object_in_another_namespace_is_left_alone() {
+        let mut obj = object(None);
+        obj.metadata.namespace = Some("default".into());
+        let s = next(&obj, &PodView::Present(ours()), &good(), &config(), &at(1));
+        assert_eq!(
+            s,
+            Step {
+                status: None,
+                action: Action::None
+            }
+        );
     }
 }

@@ -49,7 +49,9 @@ pub const CRD_REVISION: u32 = 1;
 pub struct KrishivComputeSpec {
     /// The member's id (TA4.11 form), also the `krishiv.ai/member` label.
     pub member_id: String,
-    /// The engine image, by digest; the operator admits it only from its own allow-list (TA2.4 rule 3).
+    /// The engine image as `<repository>:<version>@sha256:<digest>`: `platformd` writes the pair from its own image
+    /// table, the digest pins the bytes and the tag names the engine version the operator checks. The operator admits
+    /// it only from its own allow-list (TA2.4 rule 3).
     pub image: String,
     /// The Spark version the member serves (`MemberSpec::spark_version`; review F1).
     pub spark_version: String,
@@ -87,8 +89,9 @@ pub struct KrishivComputeSpec {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Size {
-    /// CPU in thousandths of a core.
-    #[schemars(range(min = 1), extend("format" = "int64"))]
+    /// CPU in thousandths of a core. The maximum is the Rust type's: a larger value is refused by the API server,
+    /// never stored where no operator can read it.
+    #[schemars(range(min = 1, max = 4_294_967_295_u32), extend("format" = "int64"))]
     pub cpu_millis: u32,
     /// Memory in bytes.
     #[schemars(range(min = 1), extend("format" = "int64"))]
@@ -268,6 +271,19 @@ pub mod reason {
     pub const SUSPENDED: &str = "Suspended";
     /// The fetched environment archive did not match `archiveSha256` (delta D4).
     pub const ENVIRONMENT_MISMATCH: &str = "EnvironmentMismatch";
+    /// The size is under twice the collector's share in some dimension (a hand-written or stale object).
+    pub const SIZE_TOO_SMALL: &str = "SizeTooSmall";
+    /// The environment leaves less than half of `ephemeralStorageBytes` for spill.
+    pub const ENVIRONMENT_TOO_LARGE: &str = "EnvironmentTooLarge";
+    /// The `krishiv.ai/member` label is missing or differs from `spec.memberId` (review d755a152 F3).
+    pub const MEMBER_LABEL_MISMATCH: &str = "MemberLabelMismatch";
+    /// The `engineConfigRef` ConfigMap is missing or cannot be read (delta 03272f025 P2 3).
+    pub const ENGINE_CONFIG_MISSING: &str = "EngineConfigMissing";
+    /// A setting cannot be passed to the engine, or a trust setting is absent (delta 03272f025 P2 3).
+    pub const ENGINE_CONFIG_INVALID: &str = "EngineConfigInvalid";
+    /// The image's engine is older than the operator's `engine_min_version`, or its reference has no version tag
+    /// (delta 03272f025 P2 3; review d755a152 F6).
+    pub const ENGINE_TOO_OLD: &str = "EngineTooOld";
 }
 
 #[cfg(test)]
@@ -338,13 +354,18 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_bounds_workers_managed_by_and_the_grace() {
+    fn the_schema_bounds_workers_managed_by_the_grace_and_cpu() {
         let crd = serde_json::to_value(KrishivCompute::crd()).unwrap_or_default();
         let spec = &crd["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"];
         assert_eq!(spec["workers"]["maximum"], 0.0);
         assert_eq!(spec["managedBy"]["maxLength"], 0);
         assert_eq!(spec["drainGraceSeconds"]["minimum"], 1.0);
         assert_eq!(spec["drainGraceSeconds"]["maximum"], 86_400.0);
+        // Every integer the operator reads as u32 is bounded at u32's maximum or below, so the API server refuses
+        // a value no operator could read (review d755a152 F5).
+        let size = &spec["size"]["properties"];
+        assert_eq!(size["cpuMillis"]["maximum"], f64::from(u32::MAX));
+        assert_eq!(size["cpuMillis"]["minimum"], 1.0);
         assert_eq!(
             crd["spec"]["versions"][0]["subresources"]["status"],
             serde_json::json!({})

@@ -8,6 +8,12 @@
 # Required: the chart refuses an empty value.
 installId: ""
 
+# The namespace compute members run in: their KrishivCompute objects, Pods, Services, Secrets and ConfigMaps. The
+# operator's and platformd's Roles are made there. It is made by the cluster's operator, with Pod Security
+# `restricted` enforced, never by this chart; keep platformd and the operator out of it (their own namespace is
+# the release's).
+computeNamespace: krishiv-computes
+
 platformd:
   image: ghcr.io/krishiv-ai/platformd:0.1.0-dev
   # The Secret holding the database URL files (keys: database_app_url, database_xorg_url, database_position_url,
@@ -25,8 +31,12 @@ operator:
   # `SpecAccepted=False`, phase `Refused`, and no Pod.
   imagePrefixes:
     - ghcr.io/krishiv-ai/
-  # The image of the operator's own environment-fetch init container (used when `spec.environmentRef` is set).
-  fetchImage: ghcr.io/krishiv-ai/krishiv-fetch:0.1.0-dev
+  # The first engine release whose `server` takes every setting platformd writes. A member whose image tag is an
+  # older version, or that has no version tag, is refused with `EngineTooOld` and gets no Pod.
+  engineMinVersion: "0.4.0"
+  # The most entries (files, directories, links) the environment fetch unpacks (`krishiv-operator fetch`, run from
+  # the operator's own image in each member Pod that has an environment).
+  fetchMaxEntries: 500000
   # The image of the collector sidecar in every member Pod (computes §6.8); it must be under imagePrefixes.
   collectorImage: ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev
   resources:

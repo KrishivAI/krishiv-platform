@@ -87,7 +87,7 @@
                     "type": "object"
                   },
                   "image": {
-                    "description": "The engine image, by digest; the operator admits it only from its own allow-list (TA2.4 rule 3).",
+                    "description": "The engine image as `<repository>:<version>@sha256:<digest>`: `platformd` writes the pair from its own image\ntable, the digest pins the bytes and the tag names the engine version the operator checks. The operator admits\nit only from its own allow-list (TA2.4 rule 3).",
                     "type": "string"
                   },
                   "managedBy": {
@@ -109,8 +109,9 @@
                     "description": "Requests, equal to limits (K3).",
                     "properties": {
                       "cpuMillis": {
-                        "description": "CPU in thousandths of a core.",
+                        "description": "CPU in thousandths of a core. The maximum is the Rust type's: a larger value is refused by the API server,\nnever stored where no operator can read it.",
                         "format": "int64",
+                        "maximum": 4294967295.0,
                         "minimum": 1.0,
                         "type": "integer"
                       },

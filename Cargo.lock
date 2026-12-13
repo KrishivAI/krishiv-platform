@@ -2271,6 +2271,7 @@ name = "krishiv-operator"
 version = "0.1.0-dev"
 dependencies = [
  "k8s-openapi",
+ "krishiv-platform-compute-backend",
  "krishiv-platform-compute-kubernetes",
  "kube",
  "serde",

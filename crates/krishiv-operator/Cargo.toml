@@ -13,6 +13,7 @@ publish.workspace = true
 [dependencies]
 k8s-openapi = { workspace = true }
 kube = { workspace = true }
+krishiv-platform-compute-backend = { workspace = true }
 krishiv-platform-compute-kubernetes = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }

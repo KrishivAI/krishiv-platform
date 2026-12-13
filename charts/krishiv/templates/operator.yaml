@@ -4,7 +4,9 @@ Copyright 2026 Krishiv authors
 
 The KrishivCompute operator (computes §5.2, #190 K1.2): one Pod (restart Never) and one Service per object.
 RBAC: the operator owns only its kind (OD2). It has no right on Secrets (F4: the kubelet mounts the Secrets a Pod
-names) and names no Kueue kind (TA2.10). crates/krishiv-platform-compute-kubernetes/tests/chart.rs checks both.
+names) and names no Kueue kind (TA2.10). It reads the member's settings ConfigMap (it holds no secret) to pass each
+setting as `--conf` (#190 delta 03272f025 P2 3). Its Role is in the compute namespace, bound to its service account
+in the release namespace. crates/krishiv-platform-compute-kubernetes/tests/chart.rs checks all of it.
 */}}
 apiVersion: v1
 kind: ServiceAccount
@@ -18,6 +20,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: {{ .Release.Name }}-operator
+  namespace: {{ include "krishiv.computeNamespace" . }}
   labels:
     {{- include "krishiv.labels" . | nindent 4 }}
 rules:
@@ -35,6 +38,10 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "services"]
     verbs: ["get", "list", "watch", "create", "delete"]
+  # The member's settings, passed as `--conf` until the engine reads a settings directory (KB-E1).
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get"]
   - apiGroups: ["", "events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch"]
@@ -44,6 +51,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: {{ .Release.Name }}-operator
+  namespace: {{ include "krishiv.computeNamespace" . }}
   labels:
     {{- include "krishiv.labels" . | nindent 4 }}
 roleRef:
@@ -65,9 +73,12 @@ data:
   operator.toml: |
     [operator]
     install_id = {{ include "krishiv.installId" . | quote }}
+    namespace = {{ include "krishiv.computeNamespace" . | quote }}
     image_prefixes = [{{ range $i, $p := .Values.operator.imagePrefixes }}{{ if $i }}, {{ end }}{{ $p | quote }}{{ end }}]
-    fetch_image = {{ .Values.operator.fetchImage | quote }}
+    operator_image = {{ .Values.operator.image | quote }}
     collector_image = {{ .Values.operator.collectorImage | quote }}
+    engine_min_version = {{ .Values.operator.engineMinVersion | quote }}
+    fetch_max_entries = {{ .Values.operator.fetchMaxEntries | int64 }}
 ---
 apiVersion: apps/v1
 kind: Deployment

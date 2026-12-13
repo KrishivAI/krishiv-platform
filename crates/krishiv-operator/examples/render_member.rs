@@ -10,17 +10,26 @@ use std::collections::BTreeMap;
 
 use krishiv_operator::config::OperatorConfig;
 use krishiv_operator::pod::{MEMBER_LABEL, build};
+use krishiv_operator::settings::{Settings, conf_args};
+use krishiv_platform_compute_backend::CLIENT_CA_PATH;
 use krishiv_platform_compute_kubernetes::crd::{
     EnvironmentRef, INSTALL_LABEL, KrishivCompute, KrishivComputeSpec, Size, TrustRefs,
 };
 
-const CONFIG: &str = r#"
+/// The operator's configuration for namespace `{ns}`.
+fn config(ns: &str) -> String {
+    format!(
+        r#"
 [operator]
 install_id = "sk8"
+namespace = "{ns}"
 image_prefixes = ["ghcr.io/krishiv-ai/"]
-fetch_image = "ghcr.io/krishiv-ai/krishiv-fetch:0.1.0-dev"
+operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.1.0-dev"
 collector_image = "ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev"
-"#;
+engine_min_version = "0.4.0"
+"#
+    )
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
@@ -32,7 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "m-smoke",
         KrishivComputeSpec {
             member_id: "mem_smoke".to_owned(),
-            image: "ghcr.io/krishiv-ai/krishiv:0.3.2".to_owned(),
+            image: format!("ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:{}", "0".repeat(64)),
             spark_version: "4.2".to_owned(),
             workers: 0,
             managed_by: None,
@@ -58,6 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             queue_name: None,
         },
     );
+    let config = OperatorConfig::parse(&config(&namespace))?;
     obj.metadata.namespace = Some(namespace);
     obj.metadata.labels = Some(BTreeMap::from([
         (INSTALL_LABEL.to_owned(), "sk8".to_owned()),
@@ -68,7 +78,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("KRISHIV_SMOKE_UID")
             .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000000".to_owned()),
     );
-    let member = build(&obj, &OperatorConfig::parse(CONFIG)?)?;
+    // The trust settings `platformd` writes for every member, as the ConfigMap would hold them.
+    let settings = Settings::Found(BTreeMap::from([
+        (
+            "krishiv.auth.clientCertificates".to_owned(),
+            "required".to_owned(),
+        ),
+        (
+            "krishiv.auth.clientCa".to_owned(),
+            format!("file:{CLIENT_CA_PATH}"),
+        ),
+    ]));
+    let conf = conf_args(&obj.spec.image, &settings, &config)
+        .map_err(|r| format!("settings refused: {r:?}"))?;
+    let member = build(&obj, &config, &conf)?;
     obj.metadata.uid = None;
     let list = serde_json::json!({
         "apiVersion": "v1",

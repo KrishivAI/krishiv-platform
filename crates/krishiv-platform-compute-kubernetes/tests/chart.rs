@@ -4,8 +4,11 @@
 //! the rendered-chart tests run on a cluster, #190 K1.3):
 //!
 //! - the CRD revision the chart's preflight needs is this crate's [`crd::CRD_REVISION`];
-//! - the operator's Role has no right on Secrets (F4: the kubelet mounts the Secrets a Pod names) and names no
-//!   Kueue kind (TA2.10 "Kueue: no code"), and its only custom kind is `compute.krishiv.ai` (OD2).
+//! - the operator's Role has no right on Secrets (F4: the kubelet mounts the Secrets a Pod names) and no wildcard,
+//!   quoted or not, names no Kueue kind (TA2.10 "Kueue: no code"), and its only custom kind is
+//!   `compute.krishiv.ai` (OD2);
+//! - the operator's and `platformd`'s Roles and RoleBindings are in the compute namespace, never the release's
+//!   (review d755a152 F9), and bind the service accounts of the release namespace.
 
 use std::path::PathBuf;
 
@@ -53,12 +56,102 @@ fn the_chart_needs_this_crates_crd_revision() -> Result<(), String> {
     }
 }
 
+/// The rules without comments, quotes or case, so `'*'`, `*` and `"*"` or `Secrets` and `secrets` read the same.
+fn normalised(rules: &str) -> String {
+    rules
+        .lines()
+        .map(|l| l.split_once('#').map_or(l, |(code, _)| code))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace(['"', '\''], "")
+        .to_lowercase()
+}
+
 #[test]
-fn the_operator_has_no_right_on_secrets() -> Result<(), String> {
-    let rules = operator_rules()?;
-    for word in ["secrets", "\"*\""] {
+fn the_operator_has_no_right_on_secrets_and_no_wildcard() -> Result<(), String> {
+    let rules = normalised(&operator_rules()?);
+    for word in ["secret", "*"] {
         if rules.contains(word) {
             return Err(format!("the operator's Role names {word}:\n{rules}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_wildcard_check_reads_every_spelling() {
+    for spelling in [
+        "verbs: ['*']",
+        "verbs: [*]",
+        "resources: [\"*\"]",
+        "- *",
+        "resources: [Secrets]",
+        "resources: ['SECRETS']",
+    ] {
+        let rules = normalised(spelling);
+        assert!(
+            rules.contains('*') || rules.contains("secret"),
+            "{spelling}"
+        );
+    }
+    assert!(!normalised("verbs: [get] # not * here").contains('*'));
+}
+
+#[test]
+fn the_operator_reads_only_configmaps_beyond_its_pods_services_and_events() -> Result<(), String> {
+    let rules = normalised(&operator_rules()?);
+    let (_, after) = rules
+        .split_once("resources: [configmaps]")
+        .ok_or("the operator's Role has no configmaps rule")?;
+    let verbs = after
+        .lines()
+        .find(|l| l.contains("verbs:"))
+        .ok_or("the configmaps rule has no verbs")?;
+    if verbs.trim() == "verbs: [get]" {
+        Ok(())
+    } else {
+        Err(format!("configmaps: {verbs} (only get)"))
+    }
+}
+
+#[test]
+fn both_roles_are_in_the_compute_namespace() -> Result<(), String> {
+    let want = r#"namespace: {{ include "krishiv.computeNamespace" . }}"#;
+    for file in [
+        "charts/krishiv/templates/operator.yaml",
+        "charts/krishiv/templates/platformd.yaml",
+    ] {
+        let text = read(file)?;
+        let mut found = 0;
+        for doc in text.split("\n---\n") {
+            let kind = doc
+                .lines()
+                .find_map(|l| l.strip_prefix("kind: "))
+                .map(str::trim);
+            if !matches!(kind, Some("Role" | "RoleBinding")) {
+                continue;
+            }
+            found += 1;
+            let (meta, rest) = doc
+                .split_once("metadata:")
+                .and_then(|(_, m)| m.split_once("\n  labels:"))
+                .ok_or_else(|| format!("{file}: a {kind:?} without metadata"))?;
+            if !meta.contains(want) {
+                return Err(format!(
+                    "{file}: a {kind:?} is not in the compute namespace"
+                ));
+            }
+            if kind == Some("RoleBinding") && !rest.contains("namespace: {{ .Release.Namespace }}")
+            {
+                return Err(format!(
+                    "{file}: the RoleBinding's subject is not the release namespace's service account"
+                ));
+            }
+        }
+        if found != 2 {
+            return Err(format!(
+                "{file}: {found} Role and RoleBinding documents, not 2"
+            ));
         }
     }
     Ok(())

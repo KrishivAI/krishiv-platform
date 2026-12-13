@@ -22,7 +22,15 @@
 //!   in the fetch only.
 //! - **Kueue** (D6): `spec.queueName` becomes the Pod's `kueue.x-k8s.io/queue-name` label; the admission gate is
 //!   Kueue's to add.
-//! - **Ready** (nit 4): the kubelet's `httpGet` on the engine's admin port, [`READY_PATH`].
+//! - **Ready** (nit 4): the kubelet's `httpGet` on the engine's admin port, [`READY_PATH`], over HTTPS: with the
+//!   TLS files set both of the engine's listeners speak TLS, and the kubelet does not check the certificate of a
+//!   probe *(memory)* (review d755a152 F1).
+//! - **Settings** (delta 03272f025 P2 3): the engine gets the operator's own `--conf` arguments (TLS files, spill
+//!   directory), then the member's, which [`crate::settings::conf_args`] made from `engineConfigRef`.
+//! - **Member label** (review d755a152 F3): `krishiv.ai/member` on the Pod and Service, and so the Service's
+//!   selector, is `spec.memberId`, never copied from the object's labels.
+//! - **Fetch** (delta 03272f025 P2 2; review d755a152 F7): the init container runs the operator's own image as
+//!   `krishiv-operator fetch`, given the archive hash, `unpackedBytes` and `fetch_max_entries` as its hard counts.
 
 use std::collections::BTreeMap;
 
@@ -57,7 +65,7 @@ pub const COPIED_LABELS: [&str; 5] = [
     "krishiv.ai/compute",
     MEMBER_LABEL,
 ];
-/// The member label, the Service's selector with the install label.
+/// The member label, the Service's selector with the install label; its value is `spec.memberId`.
 pub const MEMBER_LABEL: &str = "krishiv.ai/member";
 /// The uid and gid every container runs as (`restricted`: never root).
 pub const RUN_AS: i64 = 65_532;
@@ -66,6 +74,10 @@ pub const RUN_AS: i64 = 65_532;
 pub mod paths {
     /// `materialRef`: certificate, key, verification keys and `client-ca.pem` (engine).
     pub const IDENTITY: &str = "/var/run/krishiv/identity";
+    /// The client certificates' anchor in [`IDENTITY`].
+    pub const CLIENT_CA_FILE: &str = "client-ca.pem";
+    /// The token's file in [`MEMBER_TOKEN`].
+    pub const TOKEN_FILE: &str = "token";
     /// `memberTokenRef` (engine, fetch).
     pub const MEMBER_TOKEN: &str = "/var/run/krishiv/member-token";
     /// `collectorTokenRef` (collector).
@@ -137,11 +149,16 @@ pub fn env_limit(unpacked: u64) -> u64 {
     unpacked.saturating_add(unpacked.div_ceil(10))
 }
 
-/// Builds the Pod and the Service of `obj`.
+/// Builds the Pod and the Service of `obj`; `conf` is the member's `--conf` arguments from
+/// [`crate::settings::conf_args`], put after the operator's own.
 ///
 /// # Errors
 /// [`BuildError`]: a size or environment `platformd` would have refused, or an object never stored.
-pub fn build(obj: &KrishivCompute, config: &OperatorConfig) -> Result<Member, BuildError> {
+pub fn build(
+    obj: &KrishivCompute,
+    config: &OperatorConfig,
+    conf: &[String],
+) -> Result<Member, BuildError> {
     let spec = &obj.spec;
     let name = obj
         .metadata
@@ -160,6 +177,7 @@ pub fn build(obj: &KrishivCompute, config: &OperatorConfig) -> Result<Member, Bu
 
     let mut labels: BTreeMap<String, String> = COPIED_LABELS
         .iter()
+        .filter(|k| **k != MEMBER_LABEL)
         .filter_map(|k| {
             obj.metadata
                 .labels
@@ -168,6 +186,7 @@ pub fn build(obj: &KrishivCompute, config: &OperatorConfig) -> Result<Member, Bu
                 .map(|v| ((*k).to_owned(), v.clone()))
         })
         .collect();
+    labels.insert(MEMBER_LABEL.to_owned(), spec.member_id.clone());
     let selector: BTreeMap<String, String> = labels
         .iter()
         .filter(|(k, _)| k.as_str() == INSTALL_LABEL || k.as_str() == MEMBER_LABEL)
@@ -214,10 +233,19 @@ pub fn build(obj: &KrishivCompute, config: &OperatorConfig) -> Result<Member, Bu
         engine_mounts.push(mount("env", paths::ENV, true));
         init_containers.push(Container {
             name: "fetch".to_owned(),
-            image: Some(config.fetch_image().to_owned()),
+            image: Some(config.operator_image().to_owned()),
+            args: Some(vec!["fetch".to_owned()]),
             env: Some(vec![
                 env_var("KRISHIV_ENV_LOCK_HASH", &env.lock_hash),
                 env_var("KRISHIV_ENV_ARCHIVE_SHA256", &env.archive_sha256),
+                env_var(
+                    "KRISHIV_ENV_UNPACKED_BYTES",
+                    &env.unpacked_bytes.to_string(),
+                ),
+                env_var(
+                    "KRISHIV_ENV_MAX_ENTRIES",
+                    &config.fetch_max_entries().to_string(),
+                ),
                 env_var("KRISHIV_ENV_DIR", paths::ENV),
                 env_var("KRISHIV_MEMBER_TOKEN_DIR", paths::MEMBER_TOKEN),
             ]),
@@ -234,7 +262,7 @@ pub fn build(obj: &KrishivCompute, config: &OperatorConfig) -> Result<Member, Bu
     let engine = Container {
         name: "engine".to_owned(),
         image: Some(spec.image.clone()),
-        args: Some(engine_args()),
+        args: Some(engine_args(conf)),
         env: Some(vec![
             env_var("TMPDIR", paths::SPILL),
             env_var("KRISHIV_SPARK_VERSION", &spec.spark_version),
@@ -247,6 +275,7 @@ pub fn build(obj: &KrishivCompute, config: &OperatorConfig) -> Result<Member, Bu
             http_get: Some(HTTPGetAction {
                 path: Some(READY_PATH.to_owned()),
                 port: IntOrString::String("admin".to_owned()),
+                scheme: Some("HTTPS".to_owned()),
                 ..HTTPGetAction::default()
             }),
             period_seconds: Some(5),
@@ -336,9 +365,10 @@ fn shares(spec: &KrishivComputeSpec) -> Result<(Share, u64, Option<u64>), BuildE
     ))
 }
 
-/// The engine's arguments: the ports and the TLS files are the operator's; the engine's own settings come from
-/// the mounted `engineConfigRef` (reading a configuration directory is an engine need, #190).
-fn engine_args() -> Vec<String> {
+/// The engine's arguments: the ports, the TLS files and the spill directory are the operator's; `conf` (the
+/// member's settings from `engineConfigRef`) follows. Once the engine reads a settings directory (engine row
+/// KB-E1) the mounted ConfigMap takes `conf`'s place.
+fn engine_args(conf: &[String]) -> Vec<String> {
     let mut args: Vec<String> = ["server", "--host", "0.0.0.0", "--port"]
         .map(str::to_owned)
         .into();
@@ -353,6 +383,7 @@ fn engine_args() -> Vec<String> {
         args.push("--conf".to_owned());
         args.push(conf);
     }
+    args.extend(conf.iter().cloned());
     args
 }
 
@@ -475,9 +506,12 @@ mod tests {
     const CONFIG: &str = r#"
 [operator]
 install_id = "inst-1"
+namespace = "krishiv-computes"
 image_prefixes = ["ghcr.io/krishiv-ai/"]
-fetch_image = "ghcr.io/krishiv-ai/fetch:1"
+operator_image = "ghcr.io/krishiv-ai/operator:1"
 collector_image = "ghcr.io/krishiv-ai/collector:1"
+engine_min_version = "0.4.0"
+fetch_max_entries = 1000
 "#;
     const GIB: u64 = 1 << 30;
 
@@ -490,7 +524,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             "m-abc",
             KrishivComputeSpec {
                 member_id: "mem_1".to_owned(),
-                image: "ghcr.io/krishiv-ai/krishiv@sha256:00".to_owned(),
+                image: "ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00".to_owned(),
                 spark_version: "4.2".to_owned(),
                 workers: 0,
                 managed_by: None,
@@ -528,7 +562,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
     }
 
     fn built(obj: &KrishivCompute) -> Result<Member, String> {
-        build(obj, &config()?).map_err(|e| e.to_string())
+        build(obj, &config()?, &[]).map_err(|e| e.to_string())
     }
 
     fn pod_spec(m: &Member) -> PodSpec {
@@ -674,9 +708,25 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             by_name("collector").restart_policy.as_deref(),
             Some("Always")
         );
+        let fetch = by_name("fetch");
         assert_eq!(
-            by_name("fetch").image.as_deref(),
-            Some("ghcr.io/krishiv-ai/fetch:1")
+            fetch.image.as_deref(),
+            Some("ghcr.io/krishiv-ai/operator:1")
+        );
+        assert_eq!(fetch.args, Some(vec!["fetch".to_owned()]));
+        let env: BTreeMap<String, String> = fetch
+            .env
+            .iter()
+            .flatten()
+            .map(|e| (e.name.clone(), e.value.clone().unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            env.get("KRISHIV_ENV_UNPACKED_BYTES").map(String::as_str),
+            Some("1073741824")
+        );
+        assert_eq!(
+            env.get("KRISHIV_ENV_MAX_ENTRIES").map(String::as_str),
+            Some("1000")
         );
         for c in spec
             .containers
@@ -761,6 +811,7 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
             .unwrap_or_default();
         assert_eq!(probe.path.as_deref(), Some(READY_PATH));
         assert_eq!(probe.port, IntOrString::String("admin".to_owned()));
+        assert_eq!(probe.scheme.as_deref(), Some("HTTPS"));
         let args = engine.args.clone().unwrap_or_default().join(" ");
         assert!(args.contains("--port 4040 --connect-port 15002"), "{args}");
         assert!(
@@ -769,8 +820,44 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
         );
         assert_eq!(
             engine.image.as_deref(),
-            Some("ghcr.io/krishiv-ai/krishiv@sha256:00")
+            Some("ghcr.io/krishiv-ai/krishiv:0.4.0@sha256:00")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn the_members_settings_follow_the_operators_own() -> Result<(), String> {
+        let conf = ["--conf".to_owned(), "krishiv.a=b".to_owned()];
+        let m = build(&object(None, None), &config()?, &conf).map_err(|e| e.to_string())?;
+        let args = pod_spec(&m).containers[0].args.clone().unwrap_or_default();
+        assert_eq!(args[args.len() - 2..], conf);
+        let spill = args
+            .iter()
+            .position(|a| a.starts_with("krishiv.spill.dir="));
+        assert!(spill.is_some_and(|i| i < args.len() - 2), "{args:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn the_member_label_and_selector_are_spec_member_id() -> Result<(), String> {
+        let mut obj = object(None, None);
+        if let Some(l) = obj.metadata.labels.as_mut() {
+            l.insert(MEMBER_LABEL.to_owned(), "mem_other".to_owned());
+        }
+        let m = built(&obj)?;
+        for labels in [
+            m.pod.metadata.labels.clone(),
+            m.service.metadata.labels.clone(),
+            m.service.spec.clone().and_then(|s| s.selector),
+        ] {
+            assert_eq!(
+                labels
+                    .unwrap_or_default()
+                    .get(MEMBER_LABEL)
+                    .map(String::as_str),
+                Some("mem_1")
+            );
+        }
         Ok(())
     }
 
@@ -779,37 +866,37 @@ collector_image = "ghcr.io/krishiv-ai/collector:1"
         let mut small = object(None, None);
         small.spec.size.cpu_millis = 199;
         assert_eq!(
-            build(&small, &config()?),
+            build(&small, &config()?, &[]),
             Err(BuildError::SizeTooSmall("cpuMillis"))
         );
         let mut small = object(None, None);
         small.spec.size.memory_bytes = 255 << 20;
         assert_eq!(
-            build(&small, &config()?),
+            build(&small, &config()?, &[]),
             Err(BuildError::SizeTooSmall("memoryBytes"))
         );
         let mut small = object(None, None);
         small.spec.size.ephemeral_storage_bytes = 511 << 20;
         assert_eq!(
-            build(&small, &config()?),
+            build(&small, &config()?, &[]),
             Err(BuildError::SizeTooSmall("ephemeralStorageBytes"))
         );
         // 45 GiB + 10% = 49.5 GiB: spill keeps 50.25 GiB of 100, just over half; 46 GiB leaves 49.15 GiB.
-        assert!(build(&object(Some(45 * GIB), None), &config()?).is_ok());
+        assert!(build(&object(Some(45 * GIB), None), &config()?, &[]).is_ok());
         assert!(matches!(
-            build(&object(Some(46 * GIB), None), &config()?),
+            build(&object(Some(46 * GIB), None), &config()?, &[]),
             Err(BuildError::EnvironmentTooLarge { .. })
         ));
         let mut unstored = object(None, None);
         unstored.metadata.uid = None;
         assert_eq!(
-            build(&unstored, &config()?),
+            build(&unstored, &config()?, &[]),
             Err(BuildError::NotStored("uid"))
         );
         let mut unstored = object(None, None);
         unstored.metadata.namespace = None;
         assert_eq!(
-            build(&unstored, &config()?),
+            build(&unstored, &config()?, &[]),
             Err(BuildError::NotStored("namespace"))
         );
         Ok(())

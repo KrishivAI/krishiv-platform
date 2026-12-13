@@ -61,4 +61,12 @@ if kubectl apply -f "$tmp/bad.json" 2>"$tmp/bad.err"; then
 fi
 grep -q "spec.workers" "$tmp/bad.err"
 
+step "a cpuMillis over u32 (what the operator reads) is refused"
+jq '.spec.size.cpuMillis = 4294967296' "$tmp/object.json" >"$tmp/bad.json"
+if kubectl apply -f "$tmp/bad.json" 2>"$tmp/bad.err"; then
+  echo "cpuMillis = 4294967296 was accepted" >&2
+  exit 1
+fi
+grep -q "spec.size.cpuMillis" "$tmp/bad.err"
+
 step "ok"

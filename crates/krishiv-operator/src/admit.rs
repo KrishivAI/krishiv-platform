@@ -6,12 +6,17 @@
 //! - An object without this install's `krishiv.ai/install` label is not this operator's: [`Decision::NotMine`].
 //!   The watch already selects by the label, so this guards a label changed by hand between the watch and the
 //!   reconcile (#190 nit 3: the object leaves every operator's view, its Pod keeps running).
+//!   An object outside the operator's `namespace` is not its either.
 //! - An image off the allow-list is refused: `SpecAccepted=False` with reason `ImageNotAllowed`, phase
 //!   `Refused`, and no Pod, ever, for that object.
+//! - A `krishiv.ai/member` label that is missing or differs from `spec.memberId` is refused
+//!   (`MemberLabelMismatch`, review d755a152 F3): the label selects the member's Pod for its Service, so a wrong
+//!   one would point clients at another member's Pod, or at every Pod of the install.
 
 use krishiv_platform_compute_kubernetes::crd::{self, KrishivCompute};
 
 use crate::config::OperatorConfig;
+use crate::pod::MEMBER_LABEL;
 
 /// What the reconcile does with one object.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +42,9 @@ pub fn decide(object: &KrishivCompute, config: &OperatorConfig) -> Decision {
         .labels
         .as_ref()
         .and_then(|l| l.get(crd::INSTALL_LABEL));
-    if install.map(String::as_str) != Some(config.install_id()) {
+    if install.map(String::as_str) != Some(config.install_id())
+        || object.metadata.namespace.as_deref() != Some(config.namespace())
+    {
         return Decision::NotMine;
     }
     if !config.image_allowed(&object.spec.image) {
@@ -46,6 +53,20 @@ pub fn decide(object: &KrishivCompute, config: &OperatorConfig) -> Decision {
             message: format!(
                 "the image {:?} is not under this operator's allowed registry prefixes",
                 object.spec.image
+            ),
+        };
+    }
+    let member = object
+        .metadata
+        .labels
+        .as_ref()
+        .and_then(|l| l.get(MEMBER_LABEL));
+    if member != Some(&object.spec.member_id) {
+        return Decision::Refuse {
+            reason: crd::reason::MEMBER_LABEL_MISMATCH,
+            message: format!(
+                "the {MEMBER_LABEL} label is {:?}, not spec.memberId {:?}",
+                member, object.spec.member_id
             ),
         };
     }
@@ -58,22 +79,24 @@ mod tests {
 
     fn config() -> Result<OperatorConfig, String> {
         OperatorConfig::parse(
-            "[operator]\ninstall_id = \"inst-1\"\nimage_prefixes = [\"registry.example/\"]\n\
-             fetch_image = \"registry.example/fetch:1\"\n\
-             collector_image = \"registry.example/collector:1\"\n",
+            "[operator]\ninstall_id = \"inst-1\"\nnamespace = \"krishiv-computes\"\n\
+             image_prefixes = [\"registry.example/\"]\n\
+             operator_image = \"registry.example/operator:1\"\n\
+             collector_image = \"registry.example/collector:1\"\n\
+             engine_min_version = \"0.4.0\"\n",
         )
         .map_err(|e| e.to_string())
     }
 
     fn object(install: Option<&str>, image: &str) -> Result<KrishivCompute, String> {
         let labels = install.map_or(
-            serde_json::json!({}),
-            |i| serde_json::json!({ crd::INSTALL_LABEL: i }),
+            serde_json::json!({ MEMBER_LABEL: "mem_0000000000000000000000000" }),
+            |i| serde_json::json!({ crd::INSTALL_LABEL: i, MEMBER_LABEL: "mem_0000000000000000000000000" }),
         );
         serde_json::from_value(serde_json::json!({
             "apiVersion": "compute.krishiv.ai/v1alpha1",
             "kind": "KrishivCompute",
-            "metadata": {"name": "m-x", "labels": labels},
+            "metadata": {"name": "m-x", "namespace": "krishiv-computes", "labels": labels},
             "spec": {
                 "memberId": "mem_0000000000000000000000000",
                 "image": image,
@@ -105,6 +128,29 @@ mod tests {
         for install in [Some("inst-2"), Some(""), None] {
             let d = decide(&object(install, "registry.example/krishiv:1")?, &c);
             assert_eq!(d, Decision::NotMine, "install label {install:?}");
+        }
+        let mut elsewhere = object(Some("inst-1"), "registry.example/krishiv:1")?;
+        elsewhere.metadata.namespace = Some("default".to_owned());
+        assert_eq!(decide(&elsewhere, &c), Decision::NotMine);
+        Ok(())
+    }
+
+    #[test]
+    fn an_object_whose_member_label_is_missing_or_another_gets_no_pod() -> Result<(), String> {
+        let c = config()?;
+        for label in [None, Some("mem_1111111111111111111111111"), Some("")] {
+            let mut obj = object(Some("inst-1"), "registry.example/krishiv:1")?;
+            let labels = obj.metadata.labels.get_or_insert_default();
+            match label {
+                Some(l) => labels.insert(MEMBER_LABEL.to_owned(), l.to_owned()),
+                None => labels.remove(MEMBER_LABEL),
+            };
+            match decide(&obj, &c) {
+                Decision::Refuse { reason, .. } => {
+                    assert_eq!(reason, crd::reason::MEMBER_LABEL_MISMATCH, "{label:?}");
+                }
+                other => return Err(format!("{label:?}: {other:?}")),
+            }
         }
         Ok(())
     }
