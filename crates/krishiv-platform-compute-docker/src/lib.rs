@@ -9,10 +9,15 @@
 //!   `no-new-privileges`. Ports [`CONNECT_PORT`] and [`ADMIN_PORT`] are published on the configured address at
 //!   ports the engine picks; `observe` reads them back. The backend never pulls: an image that is not on the
 //!   engine fails `validate`.
-//! - **Trust material**: written by `platformd` to `<root>/<member>/identity/` (directory 0700, files 0600, each
-//!   replaced by a rename) and bind-mounted read-only at [`IDENTITY_DIR`]; `update_trust` rewrites the files in
-//!   place and sends `SIGHUP`, so the container and its process stay. [`DockerConfig::user`] must be able to read
-//!   them.
+//! - **Trust material**: written by `platformd` to `<root>/<member>/identity/` (directory 0700, files 0600,
+//!   each replaced by a rename) and bind-mounted read-only at [`IDENTITY_DIR`]; `update_trust` rewrites the files
+//!   in place and sends `SIGHUP`, so the container and its process stay. [`DockerConfig::user`] must be able to
+//!   read them.
+//! - **Resource groups**: the member's first group document is written once to
+//!   `<root>/<member>/groups/` (0700, the file 0600), bind-mounted **writable** at [`GROUPS_DIR`]: the engine
+//!   replaces its group file by a new file beside it and a rename, and only a file its own user owns. So
+//!   [`DockerConfig::user`] must be the owner of what `platformd` writes. It is the only host directory a member may
+//!   write: after the create `platformd` opens nothing in it, and removes it as a tree customer code made.
 //! - **Stop**: `SIGTERM` (the engine's drain), then `SIGKILL` once the grace ends, both by the Engine API's kill
 //!   call, so no call waits on the engine longer than [`client::CALL_TIMEOUT_SECS`]. One member is one process
 //!   lifetime: a container that ended is never started again.
@@ -61,6 +66,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
+use krishiv_platform_compute_backend::tree::remove_tree;
 use krishiv_platform_compute_backend::{
     BackendCaps, BackendError, BackendRef, CLIENT_CA_PATH, COMPUTE_INTERNAL_URL, ClientEndpoints,
     ComputeBackend, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
@@ -82,6 +88,8 @@ pub const CONNECT_PORT: u16 = 15002;
 pub const ADMIN_PORT: u16 = 4040;
 /// Where the identity directory is mounted inside the container.
 pub const IDENTITY_DIR: &str = "/var/run/krishiv/identity";
+/// Where the directory of the member's resource-group file is mounted inside the container.
+pub const GROUPS_DIR: &str = "/var/run/krishiv/groups";
 /// The smallest memory limit the engine accepts.
 pub const MIN_MEMORY_BYTES: u64 = 6 << 20;
 /// The most processes and threads one member may hold (where the engine has the pids controller).
@@ -114,6 +122,10 @@ const PORT_TAKEN_TRIES: u32 = 3;
 const TLS_CERT_KEY: &str = "krishiv.server.tls.certFile";
 /// See [`TLS_CERT_KEY`].
 const TLS_KEY_KEY: &str = "krishiv.server.tls.keyFile";
+/// See [`TLS_CERT_KEY`].
+const GROUPS_FILE_KEY: &str = "krishiv.workload.resourceGroups.file";
+/// The resource-group file, in the member's `groups/` (the name as `local`).
+const GROUPS_FILE: &str = "resource-groups.json";
 /// The trust files of the identity directory (as `local`).
 const CERT_FILE: &str = "cert.pem";
 /// See [`CERT_FILE`].
@@ -602,10 +614,9 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
             if renewed {
                 continue;
             }
-            match fs::remove_dir_all(self.dir(m)) {
+            match self.remove_member_dir(m).await {
                 Ok(()) => sweep.removed.push(m),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => sweep.kept.push((m, unavailable("sweep", &e))),
+                Err(e) => sweep.kept.push((m, e)),
             }
         }
         sweep.removed.sort();
@@ -656,18 +667,15 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
         Ok(held)
     }
 
-    /// Removes the member's directory on a blocking worker; one already gone is no error. The caller holds the
+    /// Removes the member's directory on a blocking worker, also when the member left its `groups/` unreadable
+    /// ([`remove_tree`]); one already gone is no error. The caller holds the
     /// member's lock.
     async fn remove_member_dir(&self, m: MemberId) -> Result<(), BackendError> {
         let dir = self.dir(m);
-        let removed = tokio::task::spawn_blocking(move || fs::remove_dir_all(dir))
+        tokio::task::spawn_blocking(move || remove_tree(&dir))
             .await
-            .map_err(|e| unavailable("member directory", &io::Error::other(e)))?;
-        match removed {
-            Ok(()) => Ok(()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(unavailable("member directory", &e)),
-        }
+            .map_err(|e| unavailable("member directory", &io::Error::other(e)))?
+            .map_err(|e| unavailable("member directory", &e))
     }
 
     /// The member directory of a create that failed for good: nothing names it any more, so its key goes now.
@@ -725,12 +733,6 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
                 "run_as {uid}: compute.local_users is the local backend's (computes.md 6.8)"
             )));
         }
-        // Refused, not left out: a member without its group file would take no limits, and nothing would say so.
-        if spec.resource_groups.is_some() {
-            return Err(invalid(
-                "resource groups: this backend does not give a member a group file yet",
-            ));
-        }
         if spec.size.memory_bytes < MIN_MEMORY_BYTES
             || i64::try_from(spec.size.memory_bytes).is_err()
         {
@@ -768,10 +770,16 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
             cmd.push("--conf".to_owned());
             cmd.push(format!("{key}={IDENTITY_DIR}/{file}"));
         }
+        // The spec cannot name another file than the one the member was given.
+        let own_groups = spec.resource_groups.is_some();
+        if own_groups {
+            cmd.push("--conf".to_owned());
+            cmd.push(format!("{GROUPS_FILE_KEY}={GROUPS_DIR}/{GROUPS_FILE}"));
+        }
         let client_ca = format!("{IDENTITY_DIR}/{CLIENT_CA_FILE}");
         let token = format!("{IDENTITY_DIR}/{TOKEN_FILE}");
         for (key, value) in &spec.engine_config {
-            if key == TLS_CERT_KEY || key == TLS_KEY_KEY {
+            if key == TLS_CERT_KEY || key == TLS_KEY_KEY || (own_groups && key == GROUPS_FILE_KEY) {
                 continue;
             }
             let mut value = value
@@ -832,6 +840,18 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
             IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::from([0, 0, 0, 0, 0, 0, 0, 1]),
             ip => ip,
         };
+        let mut binds = vec![Bind {
+            source: self.dir(m).join("identity").display().to_string(),
+            target: IDENTITY_DIR.to_owned(),
+            read_only: true,
+        }];
+        if spec.resource_groups.is_some() {
+            binds.push(Bind {
+                source: self.dir(m).join("groups").display().to_string(),
+                target: GROUPS_DIR.to_owned(),
+                read_only: false,
+            });
+        }
         ContainerSpec {
             name: container_name(m),
             hostname: m.0.to_string(),
@@ -852,11 +872,7 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
                     host_ip: admin_ip.to_string(),
                 },
             ],
-            binds: vec![Bind {
-                source: self.dir(m).join("identity").display().to_string(),
-                target: IDENTITY_DIR.to_owned(),
-                read_only: true,
-            }],
+            binds,
         }
     }
 
@@ -895,6 +911,16 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
         }
         self.drop_half_object(m).await;
         invalid(reason)
+    }
+
+    /// The member's first group document, before its container exists. Never over a file that is there: a container
+    /// another `platformd` made meanwhile may have replaced it, and the engine refuses a file edited under it.
+    fn write_groups(&self, m: MemberId, document: &str) -> Result<(), BackendError> {
+        let dir = self.dir(m).join("groups");
+        make_dir(&dir).map_err(|e| unavailable("groups directory", &e))?;
+        write_once(&dir.join(GROUPS_FILE), document.as_bytes())
+            .map(|_| ())
+            .map_err(|e| unavailable(GROUPS_FILE, &e))
     }
 
     fn write_trust(&self, m: MemberId, t: &TrustMaterial) -> Result<(), BackendError> {
@@ -1008,6 +1034,9 @@ impl<E: Engine, P: ReadyProbe> ComputeBackend for DockerBackend<E, P> {
             return Err(invalid(reason));
         }
         self.write_trust(m, &spec.trust)?;
+        if let Some(document) = &spec.resource_groups {
+            self.write_groups(m, document)?;
+        }
         let container = self.container_spec(spec, image);
         let kept = serde_json::to_vec(&container)
             .map_err(|e| unavailable(SPEC_FILE, &io::Error::other(e)))?;

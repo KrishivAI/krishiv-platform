@@ -84,6 +84,7 @@ use serde_json::Value;
 use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
+use crate::backend::tree::remove_tree;
 use crate::backend::{
     BackendCaps, BackendError, BackendRef, CLIENT_CA_PATH, COMPUTE_INTERNAL_URL, ClientEndpoints,
     ComputeBackend, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
@@ -103,7 +104,6 @@ pub mod launch;
 pub mod own_file;
 mod procfs;
 mod records;
-mod tree;
 pub mod users;
 mod writer;
 
@@ -1354,7 +1354,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
 }
 
 /// Removes a member's directory; a directory already gone is not an error. A tree customer code made
-/// unremovable is given back its permissions, at any depth ([`tree::remove_tree`]).
+/// unremovable is given back its permissions, at any depth ([`remove_tree`]).
 fn remove_dir(dir: &Path) -> Result<(), BackendError> {
     // `member.json` goes first, so a delete cut short leaves a half object, never a whole one without its files.
     match fs::remove_file(dir.join("member.json")) {
@@ -1362,7 +1362,7 @@ fn remove_dir(dir: &Path) -> Result<(), BackendError> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(unavailable("delete", &e)),
     }
-    tree::remove_tree(dir).map_err(|e| unavailable("delete", &e))
+    remove_tree(dir).map_err(|e| unavailable("delete", &e))
 }
 
 /// The file in a member's data directory that names its `compute.local_users` user, written by `create` before

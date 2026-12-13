@@ -2014,6 +2014,7 @@ name = "krishiv-platform-compute-backend"
 version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
+ "rustix",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
