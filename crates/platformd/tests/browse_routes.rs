@@ -1,0 +1,791 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The catalog's browse routes, lookup, commits and `PATCH` as `platformd` decides them (`catalog.md` sections 3.3 and
+//! 11): the caller's real grants, what is hidden, the pages, and what a change leaves in the audit log and the outbox.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode};
+use axum::{Extension, Router};
+use krishiv_platform_access::cache::Cache;
+use krishiv_platform_access::check::DecisionCheck;
+use krishiv_platform_api::idempotency::Idempotency;
+use krishiv_platform_api::{ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteTable};
+use krishiv_platform_catalog::api::browse::{entries, mount_browse};
+use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
+use krishiv_platform_catalog::iceberg::commit::route::{
+    CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
+};
+use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::clock::SystemClock;
+use krishiv_platform_types::{PlatformId, WorkspaceId};
+use platformd::trash::browse_routes;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+type Answer = (u16, Option<String>, Value);
+
+/// One metadata file at `s3://b/orders/metadata/2.json`, and no other file.
+struct OneFile;
+
+impl Files for OneFile {
+    fn read<'a>(&'a self, path: &'a str, _: u64) -> ReadFuture<'a> {
+        Box::pin(async move {
+            if path != "s3://b/orders/metadata/2.json" {
+                return Err(ReadError::Missing);
+            }
+            let metadata = json!({
+                "current-schema-id": 0,
+                "schemas": [{"schema-id": 0, "fields": [
+                    {"id": 1, "name": "id", "required": true, "type": "long"},
+                    {"id": 2, "name": "note", "required": false, "type": "string", "doc": "free text"},
+                ]}],
+                "snapshots": [{"snapshot-id": 9_007_199_254_740_993_i64, "summary": {"operation": "append"}}],
+            });
+            Ok(metadata.to_string().into_bytes())
+        })
+    }
+}
+
+impl TableFiles for OneFile {
+    fn put_new<'a>(&'a self, _: &'a str, _: Vec<u8>) -> WriteFuture<'a> {
+        Box::pin(async { Err(WriteError::NotWritten("a read writes nothing".to_owned())) })
+    }
+}
+
+impl Commits for OneFile {
+    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+        unreachable!("a browse route commits nothing")
+    }
+    fn facts<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Caller,
+        _: &'a TableRow,
+    ) -> TxFuture<'a, CommitFacts> {
+        unreachable!("a browse route commits nothing")
+    }
+    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+        Arc::new(OneFile)
+    }
+    fn managed_root(&self, _: Uuid, _: Uuid) -> String {
+        unreachable!("a browse route makes no table")
+    }
+}
+
+/// A workspace whose default catalog `main` with the schema `sales` is `boss`'s; `reader` is a plain member.
+struct World {
+    db: TestDb,
+    org: Uuid,
+    ws: Uuid,
+    boss: Uuid,
+    reader: Uuid,
+    catalog: Uuid,
+    schema: Uuid,
+}
+
+async fn world() -> Result<World, Box<dyn Error>> {
+    let db = TestDb::new().await?;
+    let [org, ws, boss, reader, catalog, schema] = std::array::from_fn(|_| Uuid::new_v4());
+    let mut tx = db.store.organization(org).await?;
+    for (sql, name) in [
+        (
+            "INSERT INTO organizations (id, name, name_key) SELECT $1, $3, $3 WHERE $2::uuid IS NOT NULL",
+            "o",
+        ),
+        (
+            "INSERT INTO endpoint_labels (region, label) SELECT $3, $2::text WHERE $1::uuid IS NOT NULL",
+            "local",
+        ),
+        (
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, $3, $3, $2::text, 'local')",
+            "a",
+        ),
+    ] {
+        sqlx::query(sql)
+            .bind(org)
+            .bind(ws)
+            .bind(name)
+            .execute(&mut *tx)
+            .await?;
+    }
+    for (id, name) in [(boss, "boss"), (reader, "reader")] {
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@example.com', $3 || '@example.com')",
+        )
+        .bind(org)
+        .bind(id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    let w = World {
+        db,
+        org,
+        ws,
+        boss,
+        reader,
+        catalog,
+        schema,
+    };
+    let mut tx = w.db.store.workspace(org, ws).await?;
+    for id in [boss, reader] {
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    w.catalog(catalog, "main", "managed", Some("workspace"))
+        .await?;
+    w.schema(schema, catalog, "sales", None).await?;
+    Ok(w)
+}
+
+impl World {
+    async fn catalog(&self, id: Uuid, name: &str, kind: &str, role: Option<&str>) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, connection_id, owner_id, \
+                                   created_by) \
+             VALUES ($1, $2, $3, $4, $4, $5, $6, CASE $5 WHEN 'foreign' THEN $3 END, $7, $7)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .bind(name)
+        .bind(kind)
+        .bind(role)
+        .bind(self.boss)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn schema(
+        &self,
+        id: Uuid,
+        catalog: Uuid,
+        name: &str,
+        personal: Option<Uuid>,
+    ) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, personal_of, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, $3, $4, $5, $5, $6, coalesce($6, $7), $7)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .bind(catalog)
+        .bind(name)
+        .bind(personal)
+        .bind(self.boss)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// A live object of `boss` in `schema`, with `ns` its name space.
+    async fn object(
+        &self,
+        schema: Uuid,
+        kind: &str,
+        ns: &str,
+        name: &str,
+    ) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let id = sqlx::query_scalar(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, $6, lower($6), $7, $7) RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(schema)
+        .bind(kind)
+        .bind(ns)
+        .bind(name)
+        .bind(self.boss)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// The Iceberg table `Orders` in `sales` with its metadata at `metadata`.
+    async fn table(&self, metadata: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = self
+            .object(self.schema, "table", "relation", "Orders")
+            .await?;
+        self.run(
+            &format!(
+                "INSERT INTO tables (org_id, workspace_id, object_id, format, location, metadata_location, managed, \
+                                     stored_bytes, created_by) \
+                 VALUES ($1, $2, $3, 'iceberg', 's3://b/orders', 's3://b/orders/metadata/{metadata}', true, 12, $3)"
+            ),
+            id,
+        )
+        .await?;
+        Ok(id)
+    }
+
+    /// A statement on the organization `$1`, the workspace `$2` and `id` `$3`.
+    async fn run(&self, sql: &str, id: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+            .bind(self.org)
+            .bind(self.ws)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn grant(&self, to: Uuid, verb: &str, on: &str, id: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
+                                 granted_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, '', $6, $6)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(on)
+        .bind(id.to_string())
+        .bind(verb)
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// `USE` for `reader` on `main` and `sales`.
+    async fn enter(&self) -> TestResult {
+        self.grant(self.reader, "USE", "catalog", self.catalog)
+            .await?;
+        self.grant(self.reader, "USE", "schema", self.schema).await
+    }
+
+    fn app(&self, who: Uuid) -> Result<Router, Box<dyn Error>> {
+        let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
+        let store = self.db.store.clone();
+        let router = ApiRouter::new(table, Listener::Public)
+            .access(Arc::new(DecisionCheck::new(
+                store.clone(),
+                Arc::new(Cache::default()),
+            )))
+            .authenticate(Extension(Caller {
+                org_id: self.org,
+                principal_id: who,
+            }))
+            .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)));
+        Ok(
+            mount_browse(router, &browse_routes(store, Arc::new(OneFile)))?
+                .finish((), FrameConfig::default())?,
+        )
+    }
+
+    async fn send(&self, who: Uuid, request: Request<Body>) -> Result<Answer, Box<dyn Error>> {
+        let response = self.app(who)?.oneshot(request).await?;
+        let status = response.status().as_u16();
+        let tag = response
+            .headers()
+            .get("etag")
+            .and_then(|t| t.to_str().ok())
+            .map(str::to_owned);
+        let bytes = to_bytes(response.into_body(), 1 << 22).await?;
+        Ok((status, tag, serde_json::from_slice(&bytes)?))
+    }
+
+    async fn get(&self, who: Uuid, what: &str) -> Result<Answer, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let request = Request::get(format!("/api/v1/w/{ws}/{what}")).body(Body::empty())?;
+        self.send(who, request).await
+    }
+
+    /// `GET`, which answers `200`.
+    async fn ok(&self, who: Uuid, what: &str) -> Result<Value, Box<dyn Error>> {
+        let (status, _, body) = self.get(who, what).await?;
+        assert_eq!(status, 200, "{what}: {body}");
+        Ok(body)
+    }
+
+    async fn patch(
+        &self,
+        who: Uuid,
+        id: Uuid,
+        tag: Option<&str>,
+        body: &Value,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let mut request = Request::patch(format!("/api/v1/w/{ws}/objects/{id}"))
+            .header("content-type", "application/json");
+        if let Some(tag) = tag {
+            request = request.header("if-match", tag);
+        }
+        self.send(who, request.body(Body::from(body.to_string()))?)
+            .await
+    }
+
+    /// `action outcome` of every audit record, then `type seq` of every event.
+    async fn traces(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let mut all: Vec<String> = sqlx::query_scalar(
+            "SELECT action || ' ' || outcome FROM audit_records ORDER BY action, outcome",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        all.extend(
+            sqlx::query_scalar::<_, String>("SELECT type || ' ' || seq FROM outbox ORDER BY seq")
+                .fetch_all(&mut *tx)
+                .await?,
+        );
+        tx.rollback().await?;
+        Ok(all)
+    }
+}
+
+/// The `name` of each item of a list's answer.
+fn names(body: &Value) -> Vec<&str> {
+    body["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["name"].as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_caller_sees_what_its_grants_show_and_the_rest_is_absent() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let hidden = w
+        .object(w.schema, "view", "relation", "secret_view")
+        .await?;
+    let model = w
+        .object(w.schema, "registered_model", "model", "churn")
+        .await?;
+    let (catalogs, schemas, objects) = (
+        "catalogs",
+        format!("catalogs/{}/schemas", w.catalog),
+        format!("schemas/{}/objects", w.schema),
+    );
+
+    // Nothing granted: an empty list at the top, and every id below is absent.
+    assert!(names(&w.ok(w.reader, catalogs).await?).is_empty());
+    for path in [
+        format!("catalogs/{}", w.catalog),
+        schemas.clone(),
+        format!("schemas/{}", w.schema),
+        objects.clone(),
+        format!("objects/{table}"),
+        format!("tables/{table}/commits"),
+        "objects/not-an-id".to_owned(),
+        "lookup?name=main.sales.orders".to_owned(),
+    ] {
+        assert_eq!(w.get(w.reader, &path).await?.0, 404, "{path}");
+    }
+
+    w.enter().await?;
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(names(&w.ok(w.reader, catalogs).await?), ["main"]);
+    assert_eq!(names(&w.ok(w.reader, &schemas).await?), ["sales"]);
+    assert_eq!(names(&w.ok(w.reader, &objects).await?), ["Orders"]);
+    for id in [hidden, model] {
+        assert_eq!(w.get(w.reader, &format!("objects/{id}")).await?.0, 404);
+    }
+    // The owner of all sees all, by name; a kind with no word in the access model shows to who manages the schema.
+    assert_eq!(
+        names(&w.ok(w.boss, &objects).await?),
+        ["churn", "Orders", "secret_view"]
+    );
+    assert_eq!(
+        names(&w.ok(w.boss, &format!("{objects}?kind=view")).await?),
+        ["secret_view"]
+    );
+    assert_eq!(
+        w.get(w.boss, &format!("{objects}?kind=catalog")).await?.0,
+        400
+    );
+
+    let (_, tag, catalog) = w.get(w.reader, &format!("catalogs/{}", w.catalog)).await?;
+    assert_eq!(tag.as_deref(), Some("\"1\""));
+    assert_eq!(catalog["kind"], "managed");
+    let (_, tag, schema) = w.get(w.reader, &format!("schemas/{}", w.schema)).await?;
+    assert_eq!(tag.as_deref(), Some("\"1\""));
+    assert_eq!(schema["catalog_id"], w.catalog.to_string());
+    assert_eq!(schema["personal_of"], Value::Null);
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_the_platform_keeps_staged_dropped_or_for_itself_is_absent_to_its_owner() -> TestResult
+{
+    let w = world().await?;
+    let own = w.object(w.schema, "volume", "volume", "__files").await?;
+    let staged = w.object(w.schema, "view", "relation", "staged").await?;
+    w.run(
+        "UPDATE objects SET state = 'staged', expires_at = now() \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        staged,
+    )
+    .await?;
+    let dropped = w.object(w.schema, "view", "relation", "dropped").await?;
+    w.run(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        dropped,
+    )
+    .await?;
+    let under = Uuid::new_v4();
+    w.schema(under, w.catalog, "__workspace", None).await?;
+    let below = w.object(under, "volume", "volume", "files").await?;
+    for id in [own, staged, dropped, below] {
+        assert_eq!(w.get(w.boss, &format!("objects/{id}")).await?.0, 404);
+    }
+    let objects = w
+        .ok(w.boss, &format!("schemas/{}/objects", w.schema))
+        .await?;
+    assert!(names(&objects).is_empty());
+    let schemas = w
+        .ok(w.boss, &format!("catalogs/{}/schemas", w.catalog))
+        .await?;
+    assert_eq!(names(&schemas), ["sales"]);
+    for name in [
+        "main.__workspace",
+        "main.sales.__files",
+        "main.sales.staged",
+    ] {
+        assert_eq!(w.get(w.boss, &format!("lookup?name={name}")).await?.0, 404);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_objects_columns_and_definition_take_read() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let view = w.object(w.schema, "view", "relation", "v").await?;
+    w.run(
+        r#"INSERT INTO views (org_id, workspace_id, object_id, dialects, schema_json, created_by)
+           VALUES ($1, $2, $3, '{"spark": "SELECT 1 AS one"}',
+                   '{"fields": [{"id": 1, "name": "one", "required": true, "type": "int"}]}', $3)"#,
+        view,
+    )
+    .await?;
+    w.enter().await?;
+
+    let full = w.ok(w.boss, &format!("objects/{table}")).await?;
+    assert_eq!(full["full_name"], "main.sales.Orders");
+    assert_eq!(
+        full["details"],
+        json!({"format": "iceberg", "location": "s3://b/orders", "managed": true, "stored_bytes": 12})
+    );
+    assert_eq!(
+        full["columns"],
+        json!([
+            {"name": "id", "type": "bigint", "nullable": false, "comment": null, "masked": false},
+            {"name": "note", "type": "string", "nullable": true, "comment": "free text", "masked": false},
+        ])
+    );
+    let full = w.ok(w.boss, &format!("objects/{view}")).await?;
+    assert_eq!(
+        full["details"],
+        json!({"security": "definer", "dialects": {"spark": "SELECT 1 AS one"}})
+    );
+    assert_eq!(full["columns"][0]["type"], "int");
+
+    // `WRITE` shows the table and reads nothing of it.
+    w.grant(w.reader, "WRITE", "table", table).await?;
+    let seen = w.ok(w.reader, &format!("objects/{table}")).await?;
+    assert_eq!(seen["name"], "Orders");
+    assert!(seen.get("columns").is_none(), "{seen}");
+
+    // A metadata file that is gone leaves the rest of the answer.
+    w.run(
+        "UPDATE tables SET metadata_location = 's3://b/orders/metadata/gone.json' \
+         WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
+        table,
+    )
+    .await?;
+    let gone = w.ok(w.boss, &format!("objects/{table}")).await?;
+    assert_eq!(gone["name"], "Orders");
+    assert!(gone.get("columns").is_none(), "{gone}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lookup_finds_every_visible_securable_of_the_name() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let function = w.object(w.schema, "function", "function", "orders").await?;
+    let odd = w.object(w.schema, "view", "relation", "a.b`c").await?;
+    let (users, mine) = (Uuid::new_v4(), Uuid::new_v4());
+    w.catalog(users, "users", "managed", Some("users")).await?;
+    w.schema(mine, users, "boss", Some(w.boss)).await?;
+    let note = w.object(mine, "volume", "volume", "files").await?;
+
+    let ids = |body: &Value| -> Vec<String> {
+        body["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    for (name, found) in [
+        ("MAIN", vec![w.catalog]),
+        ("workspace", vec![w.catalog]),
+        ("workspace.sales", vec![w.schema]),
+        ("main.Sales.ORDERS", vec![table, function]),
+        ("main.sales.orders%26kind=function", vec![]),
+        ("main.sales.orders&kind=function", vec![function]),
+        ("main.sales.%60a.b%60%60c%60", vec![odd]),
+        ("me", vec![mine]),
+        ("me.files", vec![note]),
+        ("users.boss.files", vec![note]),
+        ("me.files.more", vec![]),
+        ("none", vec![]),
+        ("main.none.orders", vec![]),
+        ("main.sales.orders&kind=view", vec![]),
+        ("main.sales.%00", vec![]),
+        ("main.%00", vec![]),
+    ] {
+        let (status, _, body) = w.get(w.boss, &format!("lookup?name={name}")).await?;
+        assert_eq!(status, if found.is_empty() { 404 } else { 200 }, "{name}");
+        let found: Vec<String> = found.iter().map(Uuid::to_string).collect();
+        assert_eq!(ids(&body), found, "{name}");
+    }
+    for bad in ["", "a..b", "a.b.c.d", "a&kind=tables"] {
+        let (status, ..) = w.get(w.boss, &format!("lookup?name={bad}")).await?;
+        assert_eq!(status, 400, "{bad}");
+    }
+    let odd = w
+        .ok(w.boss, "lookup?name=main.sales.%60a.b%60%60c%60")
+        .await?;
+    assert_eq!(odd["items"][0]["full_name"], "main.sales.`a.b``c`");
+
+    // Only what the caller sees, and `me` is the caller's own.
+    w.enter().await?;
+    w.grant(w.reader, "READ", "table", table).await?;
+    let seen = w.ok(w.reader, "lookup?name=main.sales.orders").await?;
+    assert_eq!(ids(&seen), [table.to_string()]);
+    assert_eq!(w.get(w.reader, "lookup?name=me").await?.0, 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_foreign_catalog_shows_by_the_grants_of_its_own_kind() -> TestResult {
+    let w = world().await?;
+    let (crm, public) = (Uuid::new_v4(), Uuid::new_v4());
+    w.catalog(crm, "crm", "foreign", None).await?;
+    w.schema(public, crm, "public", None).await?;
+    let table = w.object(public, "table", "relation", "leads").await?;
+    w.grant(w.reader, "USE", "catalog", crm).await?;
+    assert!(names(&w.ok(w.reader, "catalogs").await?).is_empty());
+    w.grant(w.reader, "USE", "foreign_catalog", crm).await?;
+    w.grant(w.reader, "USE", "schema", public).await?;
+    w.grant(w.reader, "READ", "table", table).await?;
+    let listed = w.ok(w.reader, "catalogs").await?;
+    assert_eq!(listed["items"][0]["kind"], "foreign");
+    let seen = w.ok(w.reader, &format!("objects/{table}")).await?;
+    assert_eq!(seen["full_name"], "crm.public.leads");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_commits_come_newest_first_to_who_may_read_the_table() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    let view = w.object(w.schema, "view", "relation", "v").await?;
+    w.run(
+        "INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, snapshot_id, committed_by) \
+         SELECT $1, $2, $3, n, 'm', CASE n WHEN 2 THEN 9007199254740993 WHEN 3 THEN 5 END, $3 \
+         FROM generate_series(1, 3) n",
+        table,
+    )
+    .await?;
+    let path = format!("tables/{table}/commits");
+    let page = w.ok(w.boss, &format!("{path}?page_size=2")).await?;
+    let brief = |page: &Value| -> Vec<(Value, Value, Value)> {
+        page["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| {
+                (
+                    c["id"].clone(),
+                    c["snapshot_id"].clone(),
+                    c["operation"].clone(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        brief(&page),
+        [
+            // The table no longer keeps this snapshot.
+            (json!(3), json!("5"), Value::Null),
+            (json!(2), json!("9007199254740993"), json!("append")),
+        ]
+    );
+    let token = page["next_page_token"].as_str().ok_or("no token")?;
+    let page = w
+        .ok(w.boss, &format!("{path}?page_size=2&page_token={token}"))
+        .await?;
+    assert_eq!(brief(&page), [(json!(1), Value::Null, Value::Null)]);
+    assert!(page.get("next_page_token").is_none());
+    assert_eq!(
+        w.get(w.boss, &format!("tables/{view}/commits")).await?.0,
+        404
+    );
+    // A token of another list.
+    let first = w.ok(w.boss, "catalogs?page_size=1").await?;
+    assert!(first.get("next_page_token").is_none());
+
+    w.enter().await?;
+    w.grant(w.reader, "WRITE", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 403);
+    assert_eq!(w.traces().await?, ["table.read denied"]);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.get(w.reader, &path).await?.0, 200);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_comment_changes_by_version_and_leaves_a_record_and_an_event() -> TestResult {
+    let w = world().await?;
+    let table = w.table("2.json").await?;
+    w.enter().await?;
+    let note = json!({"comment": "raw"});
+    assert_eq!(w.patch(w.reader, table, None, &note).await?.0, 404);
+    w.grant(w.reader, "READ", "table", table).await?;
+    assert_eq!(w.patch(w.reader, table, None, &note).await?.0, 403);
+
+    let (status, tag, body) = w.patch(w.boss, table, Some("\"1\""), &note).await?;
+    assert_eq!((status, tag.as_deref()), (200, Some("\"2\"")), "{body}");
+    assert_eq!(
+        (&body["comment"], &body["version"]),
+        (&json!("raw"), &json!(2))
+    );
+    assert_eq!(body["columns"][0]["name"], "id");
+    assert_eq!(
+        w.patch(w.boss, table, Some("\"1\""), &note).await?.0,
+        StatusCode::PRECONDITION_FAILED.as_u16()
+    );
+    // Nothing named, nothing changed.
+    let (_, tag, body) = w.patch(w.boss, table, None, &json!({})).await?;
+    assert_eq!(
+        (tag.as_deref(), &body["comment"]),
+        (Some("\"2\""), &json!("raw"))
+    );
+    let (_, tag, body) = w
+        .patch(w.boss, table, None, &json!({"comment": null}))
+        .await?;
+    assert_eq!(
+        (tag.as_deref(), &body["comment"]),
+        (Some("\"3\""), &Value::Null)
+    );
+    for bad in ["a\0".to_owned(), "x".repeat(4_001)] {
+        let bad = w
+            .patch(w.boss, table, None, &json!({"comment": bad}))
+            .await?;
+        assert_eq!(bad.0, 400);
+    }
+    assert_eq!(
+        w.traces().await?,
+        [
+            "object.update allowed",
+            "object.update allowed",
+            "object.update denied",
+            "object.altered 2",
+            "object.altered 3",
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn nobody_changes_what_lies_in_the_system_catalog() -> TestResult {
+    let w = world().await?;
+    let (system, access) = (Uuid::new_v4(), Uuid::new_v4());
+    w.catalog(system, "system", "system", Some("system"))
+        .await?;
+    w.schema(access, system, "access", None).await?;
+    let audit = w.object(access, "view", "relation", "audit").await?;
+    let answer = w
+        .patch(w.boss, audit, None, &json!({"comment": "mine"}))
+        .await?;
+    assert_eq!(answer.0, 403);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_list_goes_on_past_more_hidden_rows_than_one_page_reads() -> TestResult {
+    let w = world().await?;
+    w.run(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+         SELECT $1, $2, gen_random_uuid(), $3, 'view', 'relation', k, k, o.owner_id, o.owner_id \
+         FROM schemas o, generate_series(1, 10005) n, LATERAL (SELECT 'h' || lpad(n::text, 5, '0') AS k) x \
+         WHERE o.id = $3",
+        w.schema,
+    )
+    .await?;
+    w.enter().await?;
+    for name in ["a", "b", "z"] {
+        let id = w.object(w.schema, "view", "relation", name).await?;
+        w.grant(w.reader, "READ", "view", id).await?;
+    }
+    let path = format!("schemas/{}/objects?page_size=2", w.schema);
+    let first = w.ok(w.reader, &path).await?;
+    assert_eq!(names(&first), ["a", "b"]);
+    let token = first["next_page_token"].as_str().ok_or("no token")?;
+    let second = w
+        .ok(w.reader, &format!("{path}&page_token={token}"))
+        .await?;
+    assert!(names(&second).is_empty());
+    let token = second["next_page_token"].as_str().ok_or("no token")?;
+    // The hidden row it ended at is not named in the token (its JSON is hex).
+    let hex = |s: &str| s.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    assert!(!token.contains(&hex("h10")), "{token}");
+    let last = w
+        .ok(w.reader, &format!("{path}&page_token={token}"))
+        .await?;
+    assert_eq!(names(&last), ["z"]);
+    assert!(last.get("next_page_token").is_none());
+
+    // The row is gone for good: the list starts again.
+    w.run(
+        "DELETE FROM objects WHERE org_id = $1 AND workspace_id = $2 AND schema_id = $3 AND starts_with(name, 'h')",
+        w.schema,
+    )
+    .await?;
+    let ended = w
+        .get(w.reader, &format!("{path}&page_token={token}"))
+        .await?;
+    assert_eq!(ended.0, 400);
+    // Filters and lists do not share tokens.
+    let other = format!("schemas/{}/objects?kind=view&page_token={token}", w.schema);
+    assert_eq!(w.get(w.reader, &other).await?.0, 400);
+    Ok(())
+}

@@ -726,6 +726,29 @@ fn table_row(row: &sqlx::postgres::PgRow) -> Result<TableRow, sqlx::Error> {
     })
 }
 
+/// The live, committed Iceberg table with this id, whatever lies above it.
+///
+/// # Errors
+/// The store failed.
+pub async fn table_by_id(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<TableRow>, sqlx::Error> {
+    sqlx::query(concat!(
+        "SELECT ",
+        table_columns!(),
+        " ",
+        table_from!(),
+        " AND o.id = $1"
+    ))
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .as_ref()
+    .map(table_row)
+    .transpose()
+}
+
 /// A page of a schema's Iceberg tables after `after` (a key), filtered by `visible`.
 ///
 /// # Errors

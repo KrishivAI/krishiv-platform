@@ -31,13 +31,13 @@ use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
 };
-use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem};
 use uuid::Uuid;
 
+use super::refusal::Refusal;
 use super::routes;
 use super::trash_gate::{Step, TrashGate, TrashRights};
 use super::wire::{PurgeAnswer, SecurableKind, UndropAnswer, UndropRequest, dotted};
@@ -346,7 +346,7 @@ impl TrashRoutes {
         })
     }
 
-    /// The record of a refusal, in a transaction of its own: the change's was rolled back.
+    /// The record of a refusal.
     async fn denied(
         &self,
         request: &Request,
@@ -354,47 +354,18 @@ impl TrashRoutes {
         party: &(String, PrincipalKind),
         kind: SecurableKind,
     ) -> Result<(), StoreError> {
-        let mut tx = self
-            .store
-            .workspace(request.caller.org_id, request.workspace)
-            .await?;
-        let reason = ErrorCode::PermissionDenied.as_str();
-        let id = request.id.to_string();
-        let mut record = AuditRecord::new(
-            Uuid::new_v4(),
-            RecordTable::Workspace,
-            action(request.entry),
-            Outcome::Denied {
-                chain: None,
-                reason_class: Some(reason),
-            },
-        );
-        record.principal = Some(Party {
-            id: &party.0,
-            name: None,
-            kind: party.1,
-        });
-        record.object = Some(Object {
-            kind: kind.word(),
-            id: Some(&id),
-            name: None,
-        });
-        record.privilege = Some(privilege);
-        request.sent.stamp(&mut record);
-        let denial = Denial::Data {
-            principal_id: &party.0,
-            action: record.action,
-            object_id: &id,
-            reason_class: reason,
-        };
-        let now = self.clock.now();
-        let minute =
-            Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now);
-        if count_denial(&mut tx, &denial, minute, record.id).await? != Verdict::CountOnly {
-            write_record(&mut tx, &record).await?;
+        Refusal {
+            org: request.caller.org_id,
+            workspace: request.workspace,
+            action: action(request.entry),
+            privilege,
+            party,
+            kind,
+            id: request.id,
+            sent: &request.sent,
         }
-        tx.commit().await?;
-        Ok(())
+        .record(&self.store, self.clock.now())
+        .await
     }
 }
 
@@ -661,7 +632,7 @@ fn action(entry: &'static RouteEntry) -> &'static str {
     }
 }
 
-fn busy() -> ApiError {
+pub(super) fn busy() -> ApiError {
     ApiError::new(
         ErrorCode::Unavailable,
         "Another change of the same objects is running. Nothing was changed.",
@@ -670,7 +641,7 @@ fn busy() -> ApiError {
 }
 
 /// A lock waited for too long, a deadlock: [`busy`]; anything else is the server's failure.
-fn failure(error: &StoreError) -> ApiError {
+pub(super) fn failure(error: &StoreError) -> ApiError {
     if let StoreError::Database(sqlx::Error::Database(db)) = error
         && matches!(db.code().as_deref(), Some("55P03" | "40P01"))
     {
@@ -679,7 +650,7 @@ fn failure(error: &StoreError) -> ApiError {
     internal(store_cause(error))
 }
 
-fn internal(cause: Cause) -> ApiError {
+pub(super) fn internal(cause: Cause) -> ApiError {
     ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
 }
 
@@ -706,7 +677,7 @@ fn new_name(level: Level, body: &UndropRequest) -> Result<Option<Name>, ApiError
 }
 
 /// An id in a path; anything else names no securable.
-fn id_of(id: &str) -> Result<Uuid, ApiError> {
+pub(super) fn id_of(id: &str) -> Result<Uuid, ApiError> {
     Uuid::try_parse(id).map_err(|_| ApiError::not_found())
 }
 

@@ -6,9 +6,12 @@
 //!
 //! [`wire`] holds the bodies and [`routes`] the paths, verbs, audit actions and documents. [`trash_routes`] answers
 //! `GET /dropped`, `:undrop` and `:purge`, asking [`trash_gate`] about the caller, and [`securable`] reads the paths the grants
-//! routes decide on. The browse reads and `PATCH` have no handler yet;
+//! routes decide on. [`browse`] answers the reads of live securables, the lookup, a table's commits and `PATCH`.
 //! `crates/platformd/tests/trash_routes.rs` says where each step of J17's recover half is tested.
 
+pub mod browse;
+mod columns;
+mod refusal;
 pub mod routes;
 pub mod securable;
 pub mod trash_gate;
@@ -17,27 +20,12 @@ pub mod wire;
 
 use krishiv_platform_api::RouteEntry;
 
-/// The catalog API's entries, for `platformd::entries` once their handlers are mounted.
+/// The catalog API's entries.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![
-        &routes::CATALOGS,
-        &routes::CATALOG,
-        &routes::SCHEMAS,
-        &routes::SCHEMA,
-        &routes::OBJECTS,
-        &routes::OBJECT,
-        &routes::OBJECT_PATCH,
-        &routes::LOOKUP,
-        &routes::TABLE_COMMITS,
-        &routes::DROPPED,
-        &routes::CATALOG_UNDROP,
-        &routes::SCHEMA_UNDROP,
-        &routes::OBJECT_UNDROP,
-        &routes::CATALOG_PURGE,
-        &routes::SCHEMA_PURGE,
-        &routes::OBJECT_PURGE,
-    ]
+    let mut all = browse::entries();
+    all.extend(trash_routes::entries());
+    all
 }
 
 #[cfg(test)]

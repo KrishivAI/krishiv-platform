@@ -18,7 +18,7 @@ use krishiv_platform_access::grant_routes::principal_party;
 use krishiv_platform_access::purge::direct_grants;
 use krishiv_platform_access::read::{Read, lock_permissions, lock_principal, read_workspace_in};
 use krishiv_platform_api::Caller;
-use krishiv_platform_catalog::api::trash_gate::{Step, TrashGate, TrashRights};
+use krishiv_platform_catalog::api::trash_gate::{Need, Step, TrashGate, TrashRights};
 use krishiv_platform_catalog::api::wire::SecurableKind;
 use krishiv_platform_catalog::trash::BoxFuture;
 use krishiv_platform_store::records::audit::PrincipalKind;
@@ -171,6 +171,26 @@ impl TrashRights for Rights {
     fn may_create(&self, parent: &[Step], kind: SecurableKind) -> bool {
         let verb = node_kind(kind).map_or(Verb::Manage, Verb::Create);
         self.decide(&self.path(parent), verb) == Outcome::Allowed
+    }
+
+    fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool {
+        let mut nodes = self.path(path);
+        if foreign && let Some(catalog) = nodes.get_mut(1) {
+            catalog.kind = NodeKind::ForeignCatalog;
+        }
+        let verb = match need {
+            // The last step's kind has no word in the access model: `nodes` ends at what it lies in.
+            _ if nodes.len() <= path.len() => Verb::Manage,
+            Need::See => {
+                return matches!(
+                    self.decide(&nodes, Verb::Use),
+                    Outcome::Allowed | Outcome::Denied
+                );
+            }
+            Need::Read => Verb::Read,
+            Need::Manage => Verb::Manage,
+        };
+        self.decide(&nodes, verb) == Outcome::Allowed
     }
 
     fn party(&self) -> (&str, PrincipalKind) {

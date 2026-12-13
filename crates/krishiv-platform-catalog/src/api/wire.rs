@@ -119,15 +119,15 @@ pub fn dotted(parts: &[String]) -> String {
     quoted.join(".")
 }
 
-/// `GET /catalogs` item (§11): a catalog the caller may `USE`.
+/// `GET /catalogs` item: a catalog the caller may `USE`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CatalogItem {
     /// The catalog's id.
     pub id: String,
     /// Its name as created (the case kept).
     pub name: String,
-    /// `managed`, `external` (its files at the customer's location), `foreign` (a connection's, §5.6), `system`, or
-    /// `shared_in` (§9).
+    /// `managed`, `external` (its files at the customer's location), `foreign` (a connection's), `system`, or
+    /// `shared_in`.
     pub kind: String,
     /// Its owner's principal id.
     pub owner: String,
@@ -139,7 +139,7 @@ pub struct CatalogItem {
     pub version: i64,
 }
 
-/// `GET /catalogs/{cat}/schemas` item (§11).
+/// `GET /catalogs/{cat}/schemas` item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SchemaItem {
     /// The schema's id.
@@ -148,7 +148,7 @@ pub struct SchemaItem {
     pub catalog_id: String,
     /// Its name as created.
     pub name: String,
-    /// The principal whose personal schema this is (§4.2), else `null`.
+    /// The principal whose personal schema this is, else `null`.
     pub personal_of: Option<String>,
     /// Its owner's principal id.
     pub owner: String,
@@ -160,9 +160,10 @@ pub struct SchemaItem {
     pub version: i64,
 }
 
-/// `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer (§11): any object, its kind-specific fields in
-/// `details` (a table's format, location and managed flag; a volume's kind; a view's dialects). A snapshot id in
-/// `details` is a string.
+/// `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
+/// `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
+/// `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
+/// `dialects`, a function's `signature` and `body`. A snapshot id in `details` is a string.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct ObjectItem {
     /// The object's id.
@@ -186,7 +187,8 @@ pub struct ObjectItem {
     /// The row's version.
     pub version: i64,
     /// The columns of a table, view, metric view, materialized view or streaming table, in `GET /objects/{id}` only:
-    /// absent (not `null`) from lists and for the other kinds.
+    /// absent (not `null`) from lists, for the other kinds, for a caller without `READ` on the object, for a table
+    /// that is not Iceberg's, and while the table's metadata file cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub columns: Option<Vec<CatalogColumn>>,
@@ -220,7 +222,7 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// `PATCH /objects/{id}` body (§11): a JSON merge patch; a field left out is unchanged, so `{}` changes nothing.
+/// `PATCH /objects/{id}` body: a JSON merge patch; a field left out is unchanged, so `{}` changes nothing.
 /// Takes `If-Match`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -236,7 +238,7 @@ pub struct ObjectPatch {
 }
 
 /// `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
-/// space of §3.2) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
+/// space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
 /// `404`, never an empty list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct LookupAnswer {
@@ -244,7 +246,7 @@ pub struct LookupAnswer {
     pub items: Vec<LookupItem>,
 }
 
-/// One securable of a [`LookupAnswer`] (§11, §3.2 alias rules).
+/// One securable of a [`LookupAnswer`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct LookupItem {
     /// The securable's id.
@@ -255,7 +257,7 @@ pub struct LookupItem {
     pub full_name: String,
 }
 
-/// `GET /tables/{id}/commits` item (§11, §8.3): one row of the table's `commit_log`, newest first.
+/// `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CommitItem {
     /// The commit's sequence number on the table (`commit_log.seq`): the list's order.
@@ -268,7 +270,7 @@ pub struct CommitItem {
     /// Who (principal id; the platform's service principal for maintenance).
     pub committed_by: String,
     /// The snapshot's Iceberg operation (`append`, `overwrite`, `delete`, `replace`), from its summary; `null`
-    /// without a snapshot.
+    /// without a snapshot, and for one the table no longer keeps or whose metadata file cannot be read.
     pub operation: Option<String>,
     /// The SQL that restores the table to this snapshot (`RESTORE TABLE ... TO VERSION AS OF <snapshot_id>`), for
     /// the console's copy button; `null` without a snapshot, and always `null` until the engine parses

@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
 //! The route entries of the catalog's platform API (`catalog.md` §11; 0.2 bundle C1, draft): their paths, verbs,
-//! audit actions and documents. [`super::trash_routes`] mounts the trash's. The others have no handler yet,
-//! so `platformd` does not list them (its `finish` refuses an unmounted entry); [`super::entries`] does, and the
-//! module's test builds a route table from them.
+//! audit actions and documents. [`super::trash_routes`] mounts the trash's, [`super::browse`] the others.
 //!
 //! **Access.** The frame checks only workspace membership (`use` on the workspace); the handlers decide on the
 //! securable, as the Iceberg routes do through the gate: a list answers what `visible()` lets the caller see (hidden
@@ -120,6 +118,7 @@ const DROPPED_QUERY: &[QueryParam] = &[
     ),
 ];
 
+const NO_READ: Answer = Answer::empty(403, "The caller sees the table but has no `READ` on it.");
 const NOT_VISIBLE: Answer = Answer::empty(404, "No such securable, or the caller cannot see it.");
 const UNDROP_404: Answer = Answer::empty(
     404,
@@ -289,6 +288,10 @@ pub static OBJECT_PATCH: RouteEntry = RouteEntry::new(
     answers: &[
         Answer::json(200, "The object after the change.", schema::<ObjectItem>),
         Answer::empty(
+            400,
+            "The comment is longer than 4,000 characters or holds U+0000.",
+        ),
+        Answer::empty(
             403,
             "The caller sees the object but has neither `MANAGE` on it nor owns it.",
         ),
@@ -312,6 +315,7 @@ pub static LOOKUP: RouteEntry = RouteEntry::new(
     request: None,
     answers: &[
         Answer::json(200, "The securables.", schema::<LookupAnswer>),
+        Answer::empty(400, "`name` is not one to three dotted parts."),
         NOT_VISIBLE,
     ],
 });
@@ -327,10 +331,11 @@ pub static TABLE_COMMITS: RouteEntry = RouteEntry::new(
 .lists(&["id"])
 .doc(Doc {
     operation_id: "list_table_commits",
-    summary: "The table's commit log, newest first.",
+    summary: "The table's commit log, newest first. Needs `READ` on the table.",
     request: None,
     answers: &[
         Answer::json(200, "A page of commits.", page_of::<CommitItem>),
+        NO_READ,
         NOT_VISIBLE,
     ],
 });

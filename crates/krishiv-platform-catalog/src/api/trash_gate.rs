@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! What the trash's routes ask about the caller (`catalog.md` §10): the port `platformd` implements over the access
+//! What the catalog API's routes ask about the caller (`catalog.md` §3.3, §10): the port `platformd` implements over the access
 //! module's decision, as it does the Iceberg gate. The catalog builds the path from its own rows, also the dropped
 //! ones; the port answers on that path as if every row were live, since a grant outlives its object's drop (§5.1a).
 
@@ -25,6 +25,17 @@ pub struct Step {
     pub owner: Uuid,
 }
 
+/// What a route asks about a live securable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// To see it: any verb on it, with `USE` above (`visible()`, §3.3). Without it the securable is absent.
+    See,
+    /// `READ` on it, with `USE` above.
+    Read,
+    /// `MANAGE` on it (its owner has it), with `USE` above.
+    Manage,
+}
+
 /// The caller's rights in one workspace, as read once in the route's transaction.
 pub trait TrashRights: Send + Sync {
     /// The caller is an admin of the workspace. The organization admin role alone is not (it gives no data right).
@@ -36,6 +47,10 @@ pub trait TrashRights: Send + Sync {
     /// The caller may create a `kind` in the last step of `parent` (in the workspace when it is empty), with `USE`
     /// above.
     fn may_create(&self, parent: &[Step], kind: SecurableKind) -> bool;
+
+    /// The caller has `need` on the last step of `path`; `foreign` says the path's catalog is a foreign one. A
+    /// securable of a kind no grant can name is there for who has `MANAGE` on what it lies in.
+    fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool;
 
     /// The caller's wire id and kind, for the audit record.
     fn party(&self) -> (&str, PrincipalKind);
