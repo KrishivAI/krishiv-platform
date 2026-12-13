@@ -11,5 +11,4 @@
   force. For now every limit answers `pending`: it is stored and not yet sent to the engine, as in 0.1.
 - Changed: a compute starts with a workload group file of its own, which follows its profile: `sql` computes get a separate
   group for small jobs. It sets no limit yet.
-- Internal: the note adds a reason beside `pending` and a separate program certificate for setting limits on a running
-  compute. `krishiv-launch` has a new call, `groups`.
+- Internal: `krishiv-launch` has a new call, `groups`.
