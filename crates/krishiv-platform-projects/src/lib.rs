@@ -8,3 +8,4 @@ pub mod bundles;
 pub mod room;
 pub mod routes;
 pub mod stored;
+pub mod suffix;

@@ -2252,12 +2252,14 @@ dependencies = [
  "krishiv-platform-store",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
+ "serde",
  "serde_json",
  "sha2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tower",
+ "utoipa",
  "uuid",
 ]
 

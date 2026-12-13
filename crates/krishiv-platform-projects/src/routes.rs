@@ -13,17 +13,20 @@ use axum::body::Bytes;
 use axum::extract::{FromRequest, Path, Request};
 use axum::http::StatusCode;
 use krishiv_platform_api::access::HoldsCheck;
-use krishiv_platform_api::openapi::{Answer, Doc};
+use krishiv_platform_api::openapi::{Answer, Doc, schema};
+use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
+    ApiJson, ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
     not_a_workspace_id, store_error,
 };
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, PlatformId, WorkspaceId};
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::bundles::{self, BUNDLE_BYTES, Bundle, NotStored};
 use crate::room::{Full, Hash, Limits};
+use crate::suffix;
 
 /// `PUT /api/v1/w/{ws}/projects/{project}/bundles/{version}`. An upload leaves no audit record: it changes nothing
 /// that anyone else can see, and the deployment that uses it has one.
@@ -46,10 +49,37 @@ pub static PUT_BUNDLE: RouteEntry = RouteEntry::new(
     answers: &[Answer::empty(204, "The bundle is stored.")],
 });
 
+/// `POST /api/v1/w/{ws}/projects:suffix`. The first call makes the suffix, every later one answers the same. It leaves
+/// no audit record: it gives no right, and nobody else's answer changes.
+pub static MAKE_SUFFIX: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/projects:suffix",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "make_project_suffix",
+    summary: "The caller's own suffix, which the names of their objects end in on a target with a row for each \
+              person. The first call makes it; it never changes.",
+    request: None,
+    answers: &[Answer::json(200, "The suffix.", schema::<SuffixBody>)],
+});
+
+/// The answer of [`MAKE_SUFFIX`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct SuffixBody {
+    /// The suffix: a lower case letter, then at most 15 of `a-z` and `0-9`.
+    pub suffix: String,
+}
+
 /// The entries of this module.
 #[must_use]
 pub fn project_entries() -> Vec<&'static RouteEntry> {
-    vec![&PUT_BUNDLE]
+    vec![&PUT_BUNDLE, &MAKE_SUFFIX]
 }
 
 /// The project routes: the store, the limits, and the question whether the caller may make a project.
@@ -174,6 +204,21 @@ impl Projects {
         tx.commit().await.map_err(store_error)
     }
 
+    async fn make_suffix(&self, caller: &Caller, ws: &str) -> Result<SuffixBody, ApiError> {
+        let workspace = workspace_of(ws)?.as_uuid();
+        let mut tx = self.workspace(caller, ws).await?;
+        let suffix = suffix::suffix(&mut tx, caller.org_id, workspace, caller.principal_id)
+            .await
+            .map_err(store_error)?;
+        tx.commit().await.map_err(store_error)?;
+        suffix.map(|suffix| SuffixBody { suffix }).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "Only a person or a service principal can have a target of its own.",
+            )
+        })
+    }
+
     /// The refusal at a limit. It says whose limit it is, and nothing of what others store.
     fn full(&self, full: Full) -> ApiError {
         let (quota, limit, message, hint) = match full {
@@ -198,6 +243,12 @@ impl Projects {
             .with_facts(facts)
             .with_hint(hint)
     }
+}
+
+fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
+    caller
+        .map(|Extension(caller)| caller)
+        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
 }
 
 fn workspace_of(text: &str) -> Result<WorkspaceId, ApiError> {
@@ -251,22 +302,29 @@ pub fn mount_projects<S>(
 where
     S: Clone + Send + Sync + 'static,
 {
-    let projects = projects.clone();
-    router.mount(
+    let upload = projects.clone();
+    let router = router.mount(
         &PUT_BUNDLE,
         move |caller: Option<Extension<Caller>>,
               Path((ws, project, version)): Path<(String, String, String)>,
               request: Request| async move {
-            let Some(Extension(caller)) = caller else {
-                return Err(HttpError(ApiError::new(
-                    ErrorCode::Unauthenticated,
-                    "Sign in first.",
-                )));
-            };
-            projects
-                .put_bundle(&caller, (&ws, &project, &version), request)
+            upload
+                .put_bundle(&signed_in(caller)?, (&ws, &project, &version), request)
                 .await
                 .map(|()| StatusCode::NO_CONTENT)
+                .map_err(HttpError)
+        },
+    )?;
+    let projects = projects.clone();
+    router.mount(
+        &MAKE_SUFFIX,
+        move |caller: Option<Extension<Caller>>, Path(ws): Path<String>, body: Bytes| async move {
+            let caller = signed_in(caller)?;
+            no_fields(&body).map_err(HttpError)?;
+            projects
+                .make_suffix(&caller, &ws)
+                .await
+                .map(ApiJson)
                 .map_err(HttpError)
         },
     )

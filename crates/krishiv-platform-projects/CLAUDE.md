@@ -7,6 +7,7 @@ that owns a kind of object implements the kind trait of `krishiv-platform-api`, 
 - `src/room.rs` who loses stored bytes at a limit: pure, over a snapshot read under the workspace's lock.
 - `src/stored.rs` that snapshot from the database, the workspace's lock, writing what went, and the default rollback.
 - `src/bundles.rs` storing an upload; its answer's `lost` deployments each need an audit record from the caller.
+- `src/suffix.rs` what a person's names end in on a per-person target: made once, never changed.
 - `src/routes.rs` the routes. The gate asks only `use` on the workspace; the handler then says who may, and answers `404`
   to the others before it reads a body.
 - Tables: migration `project_deployments`. **Lock order: the project's row, the name's, the target's, then

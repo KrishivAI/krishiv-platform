@@ -211,3 +211,79 @@ fn the_document_says_that_the_body_is_a_tar() -> TestResult {
     assert!(put["requestBody"]["content"]["application/x-tar"].is_object());
     Ok(())
 }
+
+async fn suffix(w: &World, who: Uuid, body: &'static str) -> TestResult<(StatusCode, Value)> {
+    let ws = WorkspaceId::from_uuid(w.ws);
+    let request =
+        Request::post(format!("/api/v1/w/{ws}/projects:suffix")).body(Body::from(body))?;
+    let response = app(w, who, None, ROOMY)?.oneshot(request).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 20).await?;
+    Ok((status, serde_json::from_slice(&body)?))
+}
+
+/// Adds a principal of `kind` to the organization.
+async fn principal(w: &World, kind: &str, name: &str, email: Option<&str>) -> TestResult<Uuid> {
+    let id = Uuid::new_v4();
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, $3, $4, lower($4), $5, lower($5))",
+    )
+    .bind(w.org)
+    .bind(id)
+    .bind(kind)
+    .bind(name)
+    .bind(email)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn each_gets_a_suffix_of_their_own_and_keeps_it() -> TestResult {
+    let w = world().await?;
+    let one = principal(&w, "person", "One", Some("First.Last+x@example.com")).await?;
+    let two = principal(&w, "person", "Two", Some("firstlast@example.org")).await?;
+    // Both ask twice, all at once: two suffixes, and each the same answer both times.
+    let (a, b, c, d) = tokio::join!(
+        suffix(&w, one, ""),
+        suffix(&w, two, ""),
+        suffix(&w, one, ""),
+        suffix(&w, two, "")
+    );
+    let (a, b) = (a?, b?);
+    assert_eq!((&a, &b), (&c?, &d?));
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
+    let mut both = [a.1["suffix"].clone(), b.1["suffix"].clone()];
+    both.sort_by_key(ToString::to_string);
+    assert_eq!(both, ["firstlast", "firstlast2"]);
+    // A new address changes nothing.
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "UPDATE principals SET email = 'new@example.com', email_key = 'new@example.com' \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(w.org)
+    .bind(one)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(suffix(&w, one, "").await?, a);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_principal_has_a_suffix_and_an_agent_has_none() -> TestResult {
+    let w = world().await?;
+    let service = principal(&w, "service", "Nightly Deploy", None).await?;
+    let (status, body) = suffix(&w, service, "").await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::json!({"suffix": "nightlydeploy"}));
+    let agent = principal(&w, "agent", "Helper", None).await?;
+    assert_eq!(suffix(&w, agent, "").await?.0, StatusCode::FORBIDDEN);
+    let (status, _) = suffix(&w, w.ann, r#"{"suffix":"bob"}"#).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    Ok(())
+}
