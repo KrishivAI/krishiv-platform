@@ -225,9 +225,7 @@ test("router off: a member's own address, only the clients it publishes, and why
   await expect(page.getByText("These addresses work only on the machine the compute runs on.")).toBeVisible();
 });
 
-test("install roots: a download and snippets that trust them for the one connection", async ({
-  page,
-}) => {
+test("install roots: a download and snippets that trust them for the one connection", async ({ page }) => {
   const off = {
     ...COMPUTES.items[0],
     wake: null,
@@ -264,9 +262,7 @@ test("a registered compute: its own address, its admin's certificate, no roots d
   await expect(page.getByRole("link", { name: "Download the install's roots" })).toHaveCount(0);
 });
 
-test("a registered compute out of reach: why, its registered address, no Workload or Advisor", async ({
-  page,
-}) => {
+test("a registered compute out of reach: why, its registered address, no Workload or Advisor", async ({ page }) => {
   const reg = {
     ...COMPUTES.items[0],
     backend: "registered",

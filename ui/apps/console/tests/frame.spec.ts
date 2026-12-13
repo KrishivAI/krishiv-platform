@@ -58,9 +58,7 @@ test.describe("outside a workspace", () => {
     expect(stubs.sent.some((s) => s.path.endsWith("/me/capabilities"))).toBe(false);
   });
 
-  test("/org takes anyone else to their own profile, with only their own pages in the menu", async ({
-    page,
-  }) => {
+  test("/org takes anyone else to their own profile, with only their own pages in the menu", async ({ page }) => {
     await stubApi(page, { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } });
     await page.goto("/org");
     await expect(page).toHaveURL(/\/me$/);
