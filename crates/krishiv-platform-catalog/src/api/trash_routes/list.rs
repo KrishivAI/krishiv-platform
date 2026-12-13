@@ -324,7 +324,7 @@ impl TrashRoutes {
 
         let mut items = Vec::with_capacity(kept.len());
         for (row, dropped) in kept {
-            // Purged by the sweeper, or undropped, since the round that read it.
+            // Purged by the sweeper since the round that read it.
             let (Some(f), Some(kind)) = (facts.remove(&row.id), dropped.kind()) else {
                 continue;
             };

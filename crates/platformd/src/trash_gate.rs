@@ -107,7 +107,7 @@ struct Rights {
 }
 
 /// The access model's kind of a catalog's, or `None` for one it has no word for.
-fn node_kind(kind: SecurableKind) -> Option<NodeKind> {
+pub(crate) fn node_kind(kind: SecurableKind) -> Option<NodeKind> {
     Some(match kind {
         SecurableKind::Catalog => NodeKind::Catalog,
         SecurableKind::Schema => NodeKind::Schema,

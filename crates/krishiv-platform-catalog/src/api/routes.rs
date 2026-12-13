@@ -343,7 +343,7 @@ pub static DROPPED: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 )
 .phase(2)
-.lists(&["dropped_at", "id"])
+.lists(&["dropped_at descending", "id"])
 .query(DROPPED_QUERY)
 .doc(Doc {
     operation_id: "list_dropped",

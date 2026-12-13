@@ -303,8 +303,8 @@ pub struct DroppedObject {
     /// an object two levels down); `null` for a root and for a row dropped alone, also when its parent was dropped
     /// later (`parent_dropped` says that).
     pub within: Option<String>,
-    /// Objects dropped with it (a schema's or catalog's tree), restored by its `UNDROP` unless past their own
-    /// `purge_after`.
+    /// Objects (not schemas) dropped with it, a schema's or catalog's tree, restored by its `UNDROP` unless past
+    /// their own `purge_after`.
     pub children: i64,
     /// What `:purge` would delete: every row in the trash under it, also those dropped before it on their own, and
     /// itself. The console's confirmation shows it.

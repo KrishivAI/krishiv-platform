@@ -5,7 +5,7 @@
 //! audit log, and the sweeper keeps the 7-day period. Draft: each test names one step and is ignored until the
 //! routes of `krishiv_platform_catalog::api` are mounted; an ignored test that is run fails with what is missing.
 //! Step 2, "Recently deleted" with its filters, `:undrop`'s create right, its name rules and its refusals, and
-//! `:purge`'s rights and safety stop are tested over the composed routes in
+//! `:purge`'s rights and safety stop, and the grants routes over a securable in the trash, are tested over the composed routes in
 //! `crates/platformd/tests/trash_routes.rs`.
 
 use krishiv_platform_catalog::api::wire::UndropRequest;
@@ -46,22 +46,6 @@ fn j17_3_undrop_restores_grants() -> Outcome {
     assert_eq!(body.as_name.as_deref(), Some("orders_restored"));
     not_built("the :undrop handlers over Trash::undrop_*")
 }
-
-step!(
-    /// No grant is added on a securable in the trash, through any writer of `grant_write` (identity's `POST /grants`,
-    /// the catalog's `PUT`, SQL, an access request's `:approve`): each answers `404`, so nothing new comes back with
-    /// the undrop. (`grant_write` itself: `krishiv-platform-access`, `tests/write.rs`.)
-    j17_3_no_grant_is_added_in_the_trash,
-    "C1 draft: the grants routes over a securable in the trash"
-);
-
-step!(
-    /// A grant is revoked on a table in the trash by its owner, by an admin, and by an admin's removal of everything
-    /// the grantee holds: the record is `grant.delete`, `DroppedObject.grants` is one lower, and after the undrop
-    /// the grantee is still refused. A caller who does not see the row gets `404` and the grant stays.
-    j17_3_a_revoke_in_the_trash_stays_after_the_undrop,
-    "C1 draft: the grants routes over a securable in the trash"
-);
 
 step!(
     /// A `:purge` of a catalog, an `:undrop` of a schema in it, a drop of a table in that and a sweeper run, at once

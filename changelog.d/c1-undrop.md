@@ -15,7 +15,8 @@
   with another; an undrop can no longer restore an object under a schema, or a schema under a catalog, that is being
   dropped at the same time.
 - Changed: a grant can no longer be added on a catalog, schema or object that is in the trash (`404`); one can still
-  be revoked there, and stays revoked after an `UNDROP`. A grant on a secret that is being dropped waits for the drop
+  be revoked there by its owner, a workspace admin or the one who dropped it and still manages it, and stays revoked
+  after an `UNDROP`. A grant on a secret that is being dropped waits for the drop
   and is then refused, so none is left behind.
 - Added: `platformd` runs the purge of the trash (`catalog.trash_purge`), and the grants on a purged or hard-deleted
   catalog, schema or object, and on the paths of a volume, are deleted with it. It logs `trash_purge_held` when the

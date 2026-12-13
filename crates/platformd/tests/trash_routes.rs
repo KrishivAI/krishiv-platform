@@ -13,12 +13,17 @@ use axum::{Extension, Router};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::DecisionCheck;
+use krishiv_platform_access::explain::mount_explain;
+use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
+use krishiv_platform_access::grants;
+use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::api::trash_routes::{entries, mount_trash};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{PlatformId, WorkspaceId};
+use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
+use platformd::catalog_objects::with_catalog_objects;
 use platformd::trash::{trash, trash_routes};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -134,7 +139,15 @@ async fn world() -> Result<World, Box<dyn Error>> {
 
 impl World {
     fn app(&self, who: Uuid) -> Result<Router, Box<dyn Error>> {
-        let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
+        let mut served = entries();
+        served.extend([
+            &grants::GRANTS,
+            &grants::GRANT_ADD,
+            &grants::GRANT_REMOVE,
+            &grants::EXPLAIN,
+            &grants::SHARED,
+        ]);
+        let table = RouteTable::new(served).map_err(|p| format!("{p:?}"))?;
         let store = self.db.store.clone();
         let router = ApiRouter::new(table, Listener::Public)
             .access(Arc::new(DecisionCheck::new(
@@ -146,6 +159,11 @@ impl World {
                 principal_id: who,
             }))
             .idempotency(Idempotency::new(store.clone(), Arc::new(SystemClock)));
+        let objects = with_catalog_objects(GrantRoutes::new(store.clone()));
+        let router = mount_shared(
+            mount_explain(mount_grants(router, &objects)?, &objects)?,
+            &objects,
+        )?;
         Ok(mount_trash(router, &trash_routes(store))?.finish((), FrameConfig::default())?)
     }
 
@@ -260,6 +278,47 @@ impl World {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// `method` on `…/grants` for `READ` of `to` on `object`, answered to `who`.
+    async fn change_grant(
+        &self,
+        method: &str,
+        who: Uuid,
+        object: &str,
+        to: Uuid,
+    ) -> Result<u16, Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let body = json!({
+            "object": object, "verbs": ["READ"], "grantee": PersonId::from_uuid(to).to_string(),
+        });
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/api/v1/w/{ws}/grants"))
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))?;
+        Ok(self.app(who)?.oneshot(request).await?.status().as_u16())
+    }
+
+    /// `GET /{what}` as `who`.
+    async fn read(&self, who: Uuid, what: &str) -> Result<(u16, Value), Box<dyn Error>> {
+        let ws = WorkspaceId::from_uuid(self.ws);
+        let request = Request::get(format!("/api/v1/w/{ws}/{what}")).body(Body::empty())?;
+        let response = self.app(who)?.oneshot(request).await?;
+        let status = response.status().as_u16();
+        let bytes = to_bytes(response.into_body(), 1 << 20).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    /// How many grants are on `id` itself.
+    async fn grants_on(&self, id: Uuid) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let n = sqlx::query_scalar("SELECT count(*) FROM grants WHERE object_id = $1")
+            .bind(id.to_string())
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        Ok(n)
     }
 
     /// `USE` on the catalog and the schema, so what lies in them can be seen.
@@ -799,5 +858,156 @@ async fn the_list_pages_without_a_gap_also_past_rows_the_caller_lost() -> TestRe
     let token = body["next_page_token"].as_str().unwrap_or_default();
     let other = w.dropped(w.admin, &format!("page_token={token}")).await?;
     assert_eq!(code(&other), (400, "invalid_request"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_live_securable_takes_grants_and_one_in_the_trash_is_absent_to_all_but_a_revoke()
+-> TestResult {
+    let w = world().await?;
+    let table = w.object("table", "t", w.owner).await?;
+    w.enter(w.owner).await?;
+    w.enter(w.other).await?;
+    let object = format!("table/{table}");
+    let get = format!("grants?object={object}");
+
+    // Live: the owner grants, the grantee sees the object, and it is listed as shared. An id under another kind's
+    // word, of no row, or that is no id, is absent.
+    assert_eq!(
+        w.change_grant("POST", w.owner, &object, w.other).await?,
+        200
+    );
+    assert_eq!(w.read(w.other, &get).await?.0, 200);
+    let shared = "shared?direction=with_me&kind=table";
+    assert_eq!(w.read(w.other, shared).await?.1["items"][0]["name"], "t");
+    for absent in [
+        format!("view/{table}"),
+        format!("table/{}", Uuid::new_v4()),
+        "table/x".to_owned(),
+    ] {
+        for method in ["POST", "DELETE"] {
+            assert_eq!(
+                w.change_grant(method, w.admin, &absent, w.other).await?,
+                404,
+                "{method} {absent}"
+            );
+        }
+    }
+    // A managed catalog is no foreign one.
+    let foreign = format!("grants?object=foreign_catalog/{}", w.catalog);
+    assert_eq!(w.read(w.admin, &foreign).await?.0, 404);
+    for (kind, id) in [("catalog", w.catalog), ("schema", w.schema)] {
+        let (status, body) = w
+            .read(w.admin, &format!("grants?object={kind}/{id}"))
+            .await?;
+        assert_eq!(status, 200, "{kind}: {body}");
+    }
+
+    // In the trash: no one reads or adds a grant on it, and the grant that was there stays.
+    w.drop_object(table, w.owner).await?;
+    for who in [w.admin, w.owner, w.other] {
+        assert_eq!(w.read(who, &get).await?.0, 404);
+        assert_eq!(w.change_grant("POST", who, &object, w.boss).await?, 404);
+    }
+    let items = w.read(w.other, shared).await?.1["items"].clone();
+    assert_eq!(items, json!([]));
+    assert_eq!(w.grants_on(table).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_revoke_in_the_trash_is_for_who_sees_it_there_and_stays_after_the_undrop() -> TestResult {
+    let w = world().await?;
+    let table = w.object("table", "t", w.owner).await?;
+    let view = w.object("view", "v", w.owner).await?;
+    for who in [w.owner, w.other] {
+        w.enter(who).await?;
+    }
+    for id in [table, view] {
+        let kind = if id == table { "table" } else { "view" };
+        w.grant(w.boss, "READ", "", kind, id).await?;
+        w.grant(w.other, "READ", "", kind, id).await?;
+    }
+    // `other` manages the table, but neither owns it nor dropped it.
+    w.grant(w.other, "MANAGE", "", "table", table).await?;
+    w.drop_object(table, w.owner).await?;
+    w.drop_object(view, w.owner).await?;
+    let (on_table, on_view) = (format!("table/{table}"), format!("view/{view}"));
+
+    // A manager of it and a reader of it do not see it in the trash: `404`, no record, and the grants stay.
+    for object in [&on_table, &on_view] {
+        assert_eq!(
+            w.change_grant("DELETE", w.other, object, w.boss).await?,
+            404
+        );
+    }
+    assert_eq!(
+        (w.grants_on(table).await?, w.grants_on(view).await?),
+        (3, 2)
+    );
+    assert_eq!(w.traces().await?.0, Vec::<String>::new());
+
+    // Its owner and an admin revoke there, each with its record, and the trash counts one less.
+    assert_eq!(
+        w.change_grant("DELETE", w.owner, &on_table, w.other)
+            .await?,
+        204
+    );
+    assert_eq!(
+        w.change_grant("DELETE", w.admin, &on_table, w.boss).await?,
+        204
+    );
+    assert_eq!(w.traces().await?.0, ["grant.delete allowed"; 2]);
+    let body = w.dropped(w.admin, "kind=table").await?.1;
+    assert_eq!(body["items"][0]["grants"], 1);
+
+    // The undrop brings the rest back, not what was revoked: `boss` manages it through the schema, so `other` shows.
+    assert_eq!(w.undrop(w.admin, &format!("objects/{table}")).await?.0, 200);
+    assert_eq!(w.grants_on(table).await?, 1);
+
+    // The one who dropped it revokes while they still manage it.
+    w.drop_object(table, w.other).await?;
+    w.grant(w.boss, "READ", "", "table", table).await?;
+    assert_eq!(
+        w.change_grant("DELETE", w.other, &on_table, w.boss).await?,
+        204
+    );
+    assert_eq!(w.grants_on(table).await?, 1);
+
+    // The organization admin role alone does not see the trash.
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+    )
+    .bind(w.org)
+    .bind(w.boss)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let own = w.object("view", "v2", w.owner).await?;
+    w.grant(w.other, "READ", "", "view", own).await?;
+    w.drop_object(own, w.owner).await?;
+    give_parents(&w, w.admin).await?;
+    let object = format!("view/{own}");
+    assert_eq!(
+        w.change_grant("DELETE", w.boss, &object, w.other).await?,
+        404
+    );
+    assert_eq!(w.grants_on(own).await?, 1);
+    Ok(())
+}
+
+/// Gives the catalog and the schema to `to`, so `boss` owns nothing above an object.
+async fn give_parents(w: &World, to: Uuid) -> TestResult {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE catalogs SET owner_id = $1")
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE schemas SET owner_id = $1")
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     Ok(())
 }

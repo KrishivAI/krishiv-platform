@@ -59,10 +59,10 @@ use uuid::Uuid;
 
 use crate::check::{stand_in, workspace_node};
 use crate::decide::failure;
-use crate::decision::{Kind, Node, Outcome, Verb};
+use crate::decision::{Kind, Node, Outcome, Role, Verb};
 use crate::grant_read::{Named, Viewer, object_grants, teams_of};
 use crate::grants::{self, GrantChange};
-use crate::read::{decide_many, decide_many_in, lock_permissions, lock_principal};
+use crate::read::{decide_many, decide_many_in, lock_permissions, lock_principal, read_in};
 use crate::write::{self, Entry, GrantWrite, WriteError};
 
 /// The class of `400` when an add would give an agent `MANAGE`, `WRITE` or a secret's `READ`
@@ -88,6 +88,29 @@ pub trait ObjectPath: Send + Sync + 'static {
         id: &'a str,
     ) -> PathFuture<'a>;
 
+    /// The object `id` as [`ObjectPath::path`] answers it, and one in its module's trash too: `DELETE …/grants`
+    /// reads its object here, because a grant on an object in the trash can still be revoked (`catalog.md`
+    /// section 10). One read either way, so a live, a dropped and an absent object cost the same. A kind without a
+    /// trash keeps this default.
+    ///
+    /// # Errors
+    /// The store read's.
+    fn removable<'a>(
+        &'a self,
+        store: &'a Store,
+        org: Uuid,
+        workspace: Uuid,
+        id: &'a str,
+    ) -> RemovableFuture<'a> {
+        Box::pin(async move {
+            let path = self.path(store, org, workspace, id).await?;
+            Ok(path.map(|path| Removable {
+                path,
+                dropped: None,
+            }))
+        })
+    }
+
     /// The path and name of each of `ids` (node ids of this kind in `workspace` of `org`, as `grants.object_id`
     /// holds them, not wire ids), in `ids`' order:
     /// `None` for one that is not an object. `GET …/shared` reads a round's candidates of a kind through one call,
@@ -103,6 +126,26 @@ pub trait ObjectPath: Send + Sync + 'static {
         ids: &'a [String],
     ) -> ListedFuture<'a>;
 }
+
+/// An object a grant can be removed from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removable {
+    /// The path, `path[0]` the workspace, as [`ObjectPath::path`] answers it.
+    pub path: Vec<Named>,
+    /// Set for an object in the trash.
+    pub dropped: Option<Dropped>,
+}
+
+/// The drop of an object in the trash.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dropped {
+    /// Who dropped it, when that is known.
+    pub by: Option<Uuid>,
+}
+
+/// The future an [`ObjectPath::removable`] answers with.
+pub type RemovableFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<Option<Removable>, StoreError>> + Send + 'a>>;
 
 /// An object as a list names it: its path from the workspace down and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -251,6 +294,26 @@ impl GrantRoutes {
             }))
     }
 
+    /// As [`Self::resolve`], an object in the trash included ([`ObjectPath::removable`]).
+    async fn resolve_removable(
+        &self,
+        org: Uuid,
+        workspace: Uuid,
+        object: &str,
+    ) -> Result<Option<Removable>, ApiError> {
+        let (kind, id) = parse_object(object)?;
+        let resolver = self.objects.get(&kind).ok_or_else(ApiError::not_found)?;
+        Ok(resolver
+            .removable(&self.store, org, workspace, id)
+            .await
+            .map_err(|e| failure(&e))?
+            .filter(|r| {
+                r.path
+                    .first()
+                    .is_some_and(|n| n.node == workspace_node(workspace))
+            }))
+    }
+
     /// The nodes a decision on `object` takes: its path's, or for an absent one ([`Self::resolve`]'s `None`)
     /// [`stand_in`]'s, so an absent object costs a decision of its own as a hidden one does (section 8, "response
     /// time does not tell the two apart").
@@ -309,6 +372,39 @@ impl GrantRoutes {
             .await
             .map_err(|e| failure(&e))?;
         Ok(decided.first().map_or(Outcome::Hidden, |d| d.outcome))
+    }
+
+    /// Whether the caller may remove a grant from the object in the trash at the end of `nodes`, after the locks of
+    /// [`Self::manage_in`] in `tx`: [`Outcome::Allowed`] for a caller who sees it there (`catalog.md` section 10:
+    /// an admin of the workspace, its owner, or the one who dropped it and still manages it), else
+    /// [`Outcome::Hidden`], never a refusal that would tell the object is in the trash. The organization admin role
+    /// alone is no workspace admin here, as at the trash's own routes.
+    async fn manage_dropped_in(
+        tx: &mut TenantTx,
+        caller: Caller,
+        workspace: Uuid,
+        nodes: &[Node],
+        dropped: Dropped,
+    ) -> Result<Outcome, ApiError> {
+        let mut read = read_in(tx, workspace, caller.principal_id, &[nodes])
+            .await
+            .map_err(|e| failure(&e))?;
+        read.subject.org_admin = false;
+        let root = [workspace_node(workspace)];
+        let on = |path: &[Node], verb| read.decide(workspace, path, verb).outcome;
+        if !matches!(on(&root, Verb::Use), Outcome::Allowed | Outcome::Denied) {
+            return Ok(Outcome::Hidden);
+        }
+        let admin = read.subject.roles.iter().any(|(r, _)| *r == Role::Admin)
+            && on(&root, Verb::Manage) == Outcome::Allowed;
+        let owner = nodes.last().and_then(|n| n.owner) == Some(caller.principal_id);
+        let dropper =
+            dropped.by == Some(caller.principal_id) && on(nodes, Verb::Manage) == Outcome::Allowed;
+        Ok(if admin || owner || dropper {
+            Outcome::Allowed
+        } else {
+            Outcome::Hidden
+        })
     }
 
     pub(crate) async fn begin(
@@ -384,10 +480,20 @@ impl GrantRoutes {
         let (kind, wire_id) = parse_object(&body.object)?;
         let verbs = verbs_of(kind, &body)?;
         let grantee = grantee_of(&body.grantee, "grantee")?;
-        let found = self.resolve(caller.org_id, workspace, &body.object).await?;
+        let (found, dropped) = if add {
+            let found = self.resolve(caller.org_id, workspace, &body.object).await?;
+            (found, None)
+        } else {
+            self.resolve_removable(caller.org_id, workspace, &body.object)
+                .await?
+                .map_or((None, None), |r| (Some(r.path), r.dropped))
+        };
         let nodes = Self::nodes(workspace, &body.object, found.as_deref());
         let mut tx = self.begin(caller, workspace).await?;
-        let decided = Self::manage_in(&mut tx, caller, workspace, &nodes).await?;
+        let mut decided = Self::manage_in(&mut tx, caller, workspace, &nodes).await?;
+        if let Some(dropped) = dropped {
+            decided = Self::manage_dropped_in(&mut tx, caller, workspace, &nodes, dropped).await?;
+        }
         let Some(object) = found.as_deref().and_then(<[Named]>::last) else {
             return Err(ApiError::not_found());
         };
