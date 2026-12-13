@@ -240,22 +240,8 @@ impl IcebergState {
             Err(error) => error,
         };
         let status = error.status();
-        let store_failure = match &error {
-            IcebergError::ObjectStore(message) => Some(message),
-            _ => None,
-        };
-        if status >= 500 || store_failure.is_some() {
-            // The kind, and of the store's failures their own value-free cause; of an object store's message only
-            // its length (its text can name a key, and a key such as `payroll.parquet` has an id's form).
-            let mut cause = Cause::new("").words(error.kind());
-            match &error {
-                IcebergError::Store(e) => cause = cause.words(": ").cause(&database_cause(e)),
-                IcebergError::Transaction(e) => cause = cause.words(": ").cause(&store_cause(e)),
-                _ => {}
-            }
-            if let Some(message) = store_failure {
-                cause = cause.words(": object store: ").length_of(message);
-            }
+        if status >= 500 || matches!(error, IcebergError::ObjectStore(_)) {
+            let cause = log_cause(&error);
             (self.failures)(&ErrorLine {
                 support_id: support_id.to_owned(),
                 status,
@@ -271,6 +257,18 @@ impl IcebergState {
             response.headers_mut().insert(REQUEST_ID, value);
         }
         response
+    }
+}
+
+/// What a log may hold of `error`: the kind, and of the store's failures their own value-free cause; of an object
+/// store's message only its length (its text can name a key, and a key such as `payroll.parquet` has an id's form).
+pub(crate) fn log_cause(error: &IcebergError) -> Cause {
+    let cause = Cause::new("").words(error.kind());
+    match error {
+        IcebergError::Store(e) => cause.words(": ").cause(&database_cause(e)),
+        IcebergError::Transaction(e) => cause.words(": ").cause(&store_cause(e)),
+        IcebergError::ObjectStore(message) => cause.words(": object store: ").length_of(message),
+        _ => cause,
     }
 }
 

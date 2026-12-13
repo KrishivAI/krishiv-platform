@@ -54,6 +54,7 @@ use crate::Name;
 use crate::iceberg::address::CatalogRef;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{Commits, stored};
+use crate::iceberg::routes::log_cause;
 use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 
@@ -540,12 +541,15 @@ impl BrowseRoutes {
     async fn metadata(&self, caller: &Caller, table: &TableRow) -> Option<TableMetadata> {
         let location = table.metadata_location.as_deref()?;
         let files = self.files.files(caller, table);
-        let why = match tokio::time::timeout(METADATA_WITHIN, stored(&*files, location)).await {
+        let cause = match tokio::time::timeout(METADATA_WITHIN, stored(&*files, location)).await {
             Ok(Ok(metadata)) => return Some(metadata),
-            Ok(Err(e)) => e.to_string(),
-            Err(_) => "the read took too long".to_owned(),
+            Ok(Err(e)) => log_cause(&e),
+            Err(_) => Cause::new("the read took too long"),
         };
-        tracing::warn!(table = %table.id, error = %why, "a table's metadata file was not read");
+        tracing::warn!(
+            cause = %Cause::new("table ").plain(&table.id.to_string()).words(": ").cause(&cause),
+            "a table's metadata file was not read"
+        );
         None
     }
 
