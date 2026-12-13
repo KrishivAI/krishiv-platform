@@ -268,6 +268,25 @@ impl World {
         self.grant(who, "USE", "", "schema", self.schema).await
     }
 
+    /// Returns once a transaction of this test's database waits for a lock another one holds.
+    async fn until_one_waits(&self) -> TestResult {
+        for _ in 0..3_000 {
+            let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+                                WHERE NOT l.granted AND a.datname = current_database())",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            tx.rollback().await?;
+            if waits {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Err("no transaction waited for a lock".into())
+    }
+
     /// `action outcome` of every audit record and `kind seq` of every event, each sorted.
     async fn traces(&self) -> Result<(Vec<String>, Vec<String>), Box<dyn Error>> {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
@@ -533,10 +552,12 @@ async fn a_row_another_change_holds_or_wrote_answers_unavailable() -> TestResult
 
     // Written between the decision and the lock: the undrop waits, then sees another version than it decided on.
     let held = hold().await?;
-    let (answer, ()) = tokio::join!(w.undrop(w.admin, &what), async {
-        tokio::time::sleep(Duration::from_millis(700)).await;
+    let (answer, waits) = tokio::join!(w.undrop(w.admin, &what), async {
+        let waits = w.until_one_waits().await;
         let _ = held.commit().await;
+        waits
     });
+    waits?;
     assert_eq!(code(&answer?), (503, "unavailable"));
     assert_eq!(w.traces().await?, (vec![], vec![]));
     assert_eq!(w.undrop(w.admin, &what).await?.0, StatusCode::OK);
