@@ -11,7 +11,8 @@ use std::sync::{Arc, Mutex};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_catalog::trash::{BoxFuture, OPEN_EDITION_PERIOD};
 use krishiv_platform_catalog::{
-    FolderPurge, Level, Name, NameLevel, PURGE_MARGIN, PurgeHook, Trash, TrashError, held_for_files,
+    FolderPurge, Level, Name, NameLevel, PURGE_MARGIN, PurgeHook, PurgeRefused, Purger, Trash,
+    TrashError, held_for_files, held_purges,
 };
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
@@ -1052,5 +1053,274 @@ async fn a_cascade_drop_locks_its_objects_before_its_hooks_run() -> TestResult {
     tx.commit().await?;
     // The schema's two objects in the trash are free; the foreign catalog's one is held through its three hooks.
     assert_eq!(*hook.free.lock().map_err(|_| "poisoned")?, [1, 2, 2, 2]);
+    Ok(())
+}
+
+/// An admin of the workspace, as the purge sees one.
+fn admin() -> Purger {
+    Purger {
+        principal: Uuid::new_v4(),
+        admin: true,
+    }
+}
+
+#[tokio::test]
+async fn a_purge_request_takes_the_whole_tree_and_nothing_of_it_is_undropped() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default().with_folder_purge(Arc::new(Folders(true)));
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let early = object(&mut tx, &w, w.schema, "table", "early").await?;
+    let table = object(&mut tx, &w, w.schema, "table", "t").await?;
+    let view = object(&mut tx, &w, w.schema, "view", "v").await?;
+    let sibling = schema(&mut tx, w.org, w.ws, w.catalog, w.owner, "sibling").await?;
+    let kept = object(&mut tx, &w, sibling, "table", "kept").await?;
+    // Before the drop there is nothing to purge.
+    let live = Trash::request_purge(&mut tx, Level::Schema, w.schema, admin(), now).await;
+    assert!(matches!(live, Err(PurgeRefused::NotFound)), "{live:?}");
+    trash.drop_object(&mut tx, early, w.owner, now, DAY).await?;
+    let later = now.checked_add(SignedDuration::from_secs(60))?;
+    trash
+        .drop_catalog(&mut tx, w.catalog, true, w.owner, later, DAY)
+        .await?;
+    let asked = Trash::request_purge(&mut tx, Level::Schema, w.schema, admin(), later).await?;
+    assert_eq!((asked.rows, asked.bytes), (4, 2000));
+    tx.commit().await?;
+
+    // `404` on every node of the tree, on a node whose clock is an hour behind too, and no second request.
+    let behind = later.checked_sub(PURGE_MARGIN)?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    for at in [later, behind] {
+        for id in [early, table, view] {
+            let refused = trash.undrop_object(&mut tx, id, None, at).await;
+            assert!(matches!(refused, Err(TrashError::NotFound)), "{refused:?}");
+        }
+        let refused = trash.undrop_schema(&mut tx, w.schema, None, at).await;
+        assert!(matches!(refused, Err(TrashError::NotFound)), "{refused:?}");
+        let again = Trash::request_purge(&mut tx, Level::Schema, w.schema, admin(), at).await;
+        assert!(matches!(again, Err(PurgeRefused::NotFound)), "{again:?}");
+    }
+    // The catalog comes back with the sibling, and without the purged schema that was dropped with it.
+    trash
+        .undrop_catalog(&mut tx, w.catalog, None, later)
+        .await?;
+    let deleted = |s: Option<(Option<i64>, Option<i64>, i64)>| s.map(|(at, _, _)| at.is_some());
+    assert_eq!(
+        deleted(state(&mut tx, "schemas", w.schema).await?),
+        Some(true)
+    );
+    assert_eq!(
+        deleted(state(&mut tx, "schemas", sibling).await?),
+        Some(false)
+    );
+    assert_eq!(deleted(state(&mut tx, "objects", kept).await?), Some(false));
+    tx.commit().await?;
+
+    purge(&db, &trash, later).await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    for id in [early, table, view] {
+        assert_eq!(state(&mut tx, "objects", id).await?, None);
+    }
+    assert_eq!(state(&mut tx, "schemas", w.schema).await?, None);
+    assert_eq!(deleted(state(&mut tx, "objects", kept).await?), Some(false));
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_purge_request_of_a_catalog_or_one_object_counts_its_own_rows() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default().with_folder_purge(Arc::new(Folders(true)));
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let one = object(&mut tx, &w, w.schema, "table", "one").await?;
+    object(&mut tx, &w, w.schema, "view", "v").await?;
+    trash.drop_object(&mut tx, one, w.owner, now, DAY).await?;
+    let asked = Trash::request_purge(&mut tx, Level::Object, one, admin(), now).await?;
+    assert_eq!((asked.rows, asked.bytes), (1, 1000));
+    trash
+        .drop_catalog(&mut tx, w.catalog, true, w.owner, now, DAY)
+        .await?;
+    // The catalog, the schema, the view and the table that already waits.
+    let asked = Trash::request_purge(&mut tx, Level::Catalog, w.catalog, admin(), now).await?;
+    assert_eq!((asked.rows, asked.bytes), (4, 1000));
+    tx.commit().await?;
+    purge(&db, &trash, now).await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    assert_eq!(state(&mut tx, "catalogs", w.catalog).await?, None);
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_admin_purges_files_or_another_owners_rows() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default();
+    let owner = Purger {
+        principal: w.owner,
+        admin: false,
+    };
+    let other = Purger {
+        principal: Uuid::new_v4(),
+        admin: false,
+    };
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let view = object(&mut tx, &w, w.schema, "view", "v").await?;
+    let table = object(&mut tx, &w, w.schema, "table", "t").await?;
+    trash.drop_object(&mut tx, view, w.owner, now, DAY).await?;
+    trash
+        .drop_schema(&mut tx, w.schema, true, w.owner, now, DAY)
+        .await?;
+    let before = state(&mut tx, "objects", table).await?;
+    for (level, id) in [(Level::Object, table), (Level::Schema, w.schema)] {
+        let refused = Trash::request_purge(&mut tx, level, id, owner, now).await;
+        assert!(matches!(refused, Err(PurgeRefused::Files)), "{refused:?}");
+    }
+    assert_eq!(state(&mut tx, "objects", table).await?, before);
+    let refused = Trash::request_purge(&mut tx, Level::Object, view, other, now).await;
+    assert!(
+        matches!(refused, Err(PurgeRefused::OthersRows)),
+        "{refused:?}"
+    );
+    let asked = Trash::request_purge(&mut tx, Level::Object, view, owner, now).await?;
+    assert_eq!((asked.rows, asked.bytes), (1, 0));
+    tx.commit().await?;
+    Ok(())
+}
+
+/// `n` tables dropped at `now` in workspace `w`, named from `prefix`.
+async fn dropped_tables(
+    conn: &mut PgConnection,
+    w: &Ws,
+    prefix: &str,
+    n: usize,
+    now: Timestamp,
+) -> Result<Vec<Uuid>, Box<dyn Error>> {
+    let mut ids = Vec::with_capacity(n);
+    for i in 0..n {
+        let id = object(conn, w, w.schema, "table", &format!("{prefix}{i}")).await?;
+        Trash::default()
+            .drop_object(conn, id, w.owner, now, DAY)
+            .await?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+#[tokio::test]
+async fn the_stop_of_requested_purges_is_per_workspace() -> TestResult {
+    let db = TestDb::new().await?;
+    let (a, b) = (workspace(&db).await?, workspace(&db).await?);
+    let now = Timestamp::now();
+    let mut tx = db.store.workspace(a.org, a.ws).await?;
+    let tables = dropped_tables(&mut tx, &a, "t", 51, now).await?;
+    for id in &tables[..50] {
+        Trash::request_purge(&mut tx, Level::Object, *id, admin(), now).await?;
+    }
+    let refused = Trash::request_purge(&mut tx, Level::Object, tables[50], admin(), now).await;
+    assert!(
+        matches!(
+            refused,
+            Err(PurgeRefused::TooLarge {
+                objects: 51,
+                bytes: 51_000
+            })
+        ),
+        "{refused:?}"
+    );
+    // Refused, so still undroppable. A row without files never counts against the stop.
+    Trash::default()
+        .undrop_object(&mut tx, tables[50], None, now)
+        .await?;
+    let view = object(&mut tx, &a, a.schema, "view", "v").await?;
+    Trash::default()
+        .drop_object(&mut tx, view, a.owner, now, DAY)
+        .await?;
+    Trash::request_purge(&mut tx, Level::Object, view, admin(), now).await?;
+    // One waiting table grows past the stop's bytes: the sweeper holds this workspace's files alone.
+    sqlx::query("UPDATE tables SET stored_bytes = 6000000000000 WHERE object_id = $1")
+        .bind(tables[0])
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let mut tx = db.store.workspace(b.org, b.ws).await?;
+    let timed = dropped_tables(&mut tx, &b, "t", 2, now).await?;
+    tx.commit().await?;
+
+    let due = now.checked_add(DAY * 2)?;
+    let trash = Trash::default().with_folder_purge(Arc::new(Folders(true)));
+    purge(&db, &trash, due).await?;
+    let mut tx = db.store.workspace(b.org, b.ws).await?;
+    for id in timed {
+        assert_eq!(state(&mut tx, "objects", id).await?, None);
+    }
+    tx.commit().await?;
+    let mut tx = db.store.workspace(a.org, a.ws).await?;
+    assert!(state(&mut tx, "objects", tables[0]).await?.is_some());
+    assert!(state(&mut tx, "objects", tables[1]).await?.is_some());
+    assert_eq!(state(&mut tx, "objects", view).await?, None);
+    tx.commit().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let held = held_purges(&mut tx).await?;
+    tx.commit().await?;
+    assert_eq!(held.len(), 1);
+    assert_eq!((held[0].org_id, held[0].workspace_id), (a.org, a.ws));
+    assert_eq!((held[0].objects, held[0].oldest), (50, micros(now)));
+
+    // Under the stop again, the next run finishes them.
+    let mut tx = db.store.workspace(a.org, a.ws).await?;
+    sqlx::query("UPDATE tables SET stored_bytes = 1 WHERE object_id = $1")
+        .bind(tables[0])
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    purge(&db, &trash, due).await?;
+    let mut tx = db.store.workspace(a.org, a.ws).await?;
+    assert_eq!(state(&mut tx, "objects", tables[0]).await?, None);
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Two requests that pass the stop only together: the second waits for the first, counts its rows and is refused.
+#[tokio::test]
+async fn two_purge_requests_at_once_do_not_pass_the_stop_together() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let first = w.schema;
+    dropped_tables(&mut tx, &w, "a", 30, now).await?;
+    let second = schema(&mut tx, w.org, w.ws, w.catalog, w.owner, "second").await?;
+    for i in 0..30 {
+        object(&mut tx, &w, second, "table", &format!("b{i}")).await?;
+    }
+    for id in [first, second] {
+        Trash::default()
+            .drop_schema(&mut tx, id, true, w.owner, now, DAY)
+            .await?;
+    }
+    tx.commit().await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    Trash::request_purge(&mut tx, Level::Schema, first, admin(), now).await?;
+    let store = db.store.clone();
+    let (org, ws) = (w.org, w.ws);
+    let waits = tokio::spawn(async move {
+        let mut tx = store.workspace(org, ws).await?;
+        let asked = Trash::request_purge(&mut tx, Level::Schema, second, admin(), now).await;
+        drop(tx);
+        Ok::<_, StoreError>(asked)
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!waits.is_finished());
+    tx.commit().await?;
+    let refused = waits.await??;
+    assert!(
+        matches!(refused, Err(PurgeRefused::TooLarge { objects: 60, .. })),
+        "{refused:?}"
+    );
     Ok(())
 }

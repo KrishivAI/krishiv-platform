@@ -20,5 +20,6 @@ pub use names::{
     FOLD_VERSION, FOLD_VERSION_SETTING, Name, NameError, NameLevel, name_key, reserved_catalog_name,
 };
 pub use trash::{
-    FolderPurge, Level, PURGE_MARGIN, PurgeHook, Trash, TrashError, TrashPurge, held_for_files,
+    FolderPurge, HeldPurges, Level, PURGE_MARGIN, PurgeHook, PurgeRefused, Purger, Requested,
+    Trash, TrashError, TrashPurge, held_for_files, held_purges,
 };
