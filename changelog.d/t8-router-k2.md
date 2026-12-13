@@ -14,3 +14,10 @@
 - Changed: a compute starts with a workload group file of its own, which follows its profile: `sql` computes get a separate
   group for small jobs. It sets no limit yet.
 - Internal: `krishiv-launch` has a new call, `groups`; the `docker` backend mounts the group file's directory writable.
+- Added: `platformd upgrade-check` lists the computes with limits that 0.1 stored and no admin has confirmed. It only
+  reads, and answers the same before and after `platformd migrate`.
+- Upgrade: a migration adds `computes.limits_confirmed`; nothing to do before or after it. A limit that 0.1 stored on a
+  compute had no effect there and does not begin to apply at the upgrade: it waits until an admin confirms it.
+  `platformd upgrade-check` lists those limits (in the compose install:
+  `docker compose exec platformd platformd upgrade-check`). To confirm one, send a `PATCH` of the compute that names it
+  in `limits`, also with the same value; `null` removes it.

@@ -40,6 +40,7 @@ pub mod start;
 pub mod statement_api;
 mod statement_history;
 pub mod statements;
+pub mod stored_limits;
 pub mod wake_route;
 
 /// The backend interface, in its own crate so backend crates need no store.

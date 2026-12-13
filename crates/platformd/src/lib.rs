@@ -28,6 +28,7 @@ pub mod serve;
 pub mod setup;
 mod statement_access;
 pub mod status;
+pub mod upgrade_check;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 

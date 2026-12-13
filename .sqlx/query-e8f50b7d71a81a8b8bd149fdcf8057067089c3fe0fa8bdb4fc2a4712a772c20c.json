@@ -1,0 +1,69 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT c.workspace_id, c.id, c.name, c.limits,\n                  coalesce(to_jsonb(c) -> 'limits_confirmed', '{}') AS \"confirmed!\"\n           FROM computes c\n           WHERE c.deleted_at IS NULL AND jsonb_strip_nulls(c.limits) <> '{}'\n           ORDER BY c.org_id, c.workspace_id, c.name_key, c.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "workspace_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "workspace_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "limits",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "limits"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "confirmed!",
+        "type_info": "Jsonb",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "e8f50b7d71a81a8b8bd149fdcf8057067089c3fe0fa8bdb4fc2a4712a772c20c"
+}
