@@ -125,6 +125,7 @@ pub async fn claim(
     lease: SignedDuration,
 ) -> Result<Option<Claim>, StoreError> {
     let lease_us = micros(lease)?;
+    let slack_us = micros(CLOCK_SLACK)?;
     let now_us = now.as_microsecond();
     let row = sqlx::query!(
         "UPDATE queue_tasks SET holder = $1, epoch = epoch + 1, \
@@ -141,7 +142,7 @@ pub async fn claim(
         now_us,
         lease_us,
         names,
-        micros(CLOCK_SLACK)?,
+        slack_us,
     )
     .fetch_optional(&mut **tx)
     .await?;
