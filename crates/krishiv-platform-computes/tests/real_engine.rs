@@ -11,11 +11,15 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use krishiv_platform_computes::resource_groups::{document, in_force};
+use krishiv_platform_computes::settings::{Limits, Profile};
 use krishiv_platform_computes::statement_api::{
     CONSOLE_PAGE, CancelAnswer, ConnectEngine, EngineFailure, PageRead, Progress, READ_ONLY,
     STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target,
 };
 use krishiv_platform_engine_client::TlsMaterial;
+use krishiv_platform_engine_client::admin::{AdminClient, GROUPS_READ_ONLY, PRECONDITION_FAILED};
+use krishiv_platform_engine_client::client::CallError;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -25,6 +29,11 @@ struct Server {
     child: Child,
     dir: PathBuf,
     address: SocketAddr,
+    admin: SocketAddr,
+    /// The statements' caller.
+    tls: TlsMaterial,
+    /// The caller that may change the member.
+    manager: TlsMaterial,
 }
 
 impl Drop for Server {
@@ -104,8 +113,21 @@ fn lake(dir: &Path) -> PathBuf {
     dir.join("lake")
 }
 
-/// A server whose only caller is the certificate `spiffe://test/platform`, which may act for the statements' group.
+/// A server with two callers: the certificate `spiffe://test/platform`, which may act for the statements' group, and
+/// `spiffe://test/manager`, an admin that may act for nobody.
 async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
+    start_with(None).await
+}
+
+/// The server's resource-group file in `dir`.
+fn group_file(dir: &Path) -> PathBuf {
+    dir.join("groups.json")
+}
+
+/// [`start`] with `groups` as the server's resource-group file.
+async fn start_with(
+    groups: Option<&serde_json::Value>,
+) -> Result<(Server, ConnectEngine), Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let dir = std::env::temp_dir().join(format!("krishiv-real-engine-{}", Uuid::now_v7()));
     std::fs::create_dir(&dir)?;
@@ -132,6 +154,7 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
     )?;
     leaf(&dir, "member", "DNS:member.test")?;
     leaf(&dir, "platform", "URI:spiffe://test/platform")?;
+    leaf(&dir, "manager", "URI:spiffe://test/manager")?;
     let free = || TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
     let (connect, admin) = (free()?, free()?);
     let principal = "krishiv.auth.principals.spiffe://test/platform";
@@ -150,6 +173,7 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
         "krishiv.auth.clientCertificates=required".to_owned(),
         format!("krishiv.auth.clientCa=file:{}", path("ca.pem")),
         "krishiv.auth.roles.operator=spiffe://test/platform".to_owned(),
+        "krishiv.auth.roles.admin=spiffe://test/manager".to_owned(),
         format!("{principal}.privileges=impersonate"),
         format!("{principal}.impersonates=group:{group}"),
         format!("krishiv.auth.impersonation.roles.operator={group}"),
@@ -159,6 +183,24 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
     ] {
         command.args(["--conf", &conf]);
     }
+    if let Some(groups) = groups {
+        let file = group_file(&dir);
+        std::fs::write(&file, groups.to_string())?;
+        command.arg("--conf").arg(format!(
+            "krishiv.workload.resourceGroups.file={}",
+            file.display()
+        ));
+    }
+    let read = |f: &str| std::fs::read_to_string(dir.join(f));
+    let of = |name: &str| -> std::io::Result<TlsMaterial> {
+        Ok(TlsMaterial {
+            ca_pem: read("ca.pem")?,
+            cert_pem: read(&format!("{name}.pem"))?,
+            key_pem: read(&format!("{name}.key"))?.into(),
+            domain: "member.test".to_owned(),
+        })
+    };
+    let (tls, manager) = (of("platform")?, of("manager")?);
     let child = command
         .current_dir(&dir)
         .stdin(Stdio::null())
@@ -169,13 +211,9 @@ async fn start() -> Result<(Server, ConnectEngine), Box<dyn Error>> {
         child,
         dir,
         address: connect,
-    };
-    let read = |f: &str| std::fs::read_to_string(server.dir.join(f));
-    let tls = TlsMaterial {
-        ca_pem: read("ca.pem")?,
-        cert_pem: read("platform.pem")?,
-        key_pem: read("platform.key")?.into(),
-        domain: "member.test".to_owned(),
+        admin,
+        tls: tls.clone(),
+        manager,
     };
     for _ in 0..300 {
         if std::net::TcpStream::connect(connect).is_ok() {
@@ -557,5 +595,126 @@ async fn the_system_tables_show_a_person_their_own_rows_only() -> TestResult {
         engine.cancel(&running.target).await?,
         CancelAnswer::Cancelled
     );
+    Ok(())
+}
+
+/// The class of a refused admin call.
+fn refusal<T: std::fmt::Debug>(answer: Result<T, CallError>) -> Result<String, Box<dyn Error>> {
+    match answer {
+        Err(CallError::Engine(e)) => Ok(e.class.unwrap_or_default()),
+        other => Err(format!("expected a refusal, got {other:?}").into()),
+    }
+}
+
+/// The compute's limits reach a running member: the engine takes the document of each profile, a replace holds the
+/// sessions already open, and the file keeps it for a restart.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_replaced_group_document_limits_the_sessions_already_open() -> TestResult {
+    let seed = document(Profile::Sql, &Limits::default());
+    let (server, engine) = start_with(Some(&seed)).await?;
+    let admin = AdminClient::connect_lazy(&server.admin.to_string(), Some(&server.manager))?;
+    let held = admin.resource_groups().await?;
+    assert!(in_force(&held.document, &seed), "{held:?}");
+
+    // The statements' own certificate changes no limit.
+    let statements = AdminClient::connect_lazy(&server.admin.to_string(), Some(&server.tls))?;
+    let answer = statements
+        .replace_resource_groups(&seed.to_string(), &held.etag, "statements")
+        .await;
+    assert_eq!(refusal(answer)?, "KRISHIV_INSUFFICIENT_PERMISSIONS");
+    // And the manager's acts for nobody.
+    let manager = server.manager.clone();
+    let as_manager = ConnectEngine::new(
+        Arc::new(move |_| Ok(manager.clone())),
+        Duration::from_secs(1),
+    );
+    let acted = run(&as_manager, &submission(&server, "SELECT 1")).await;
+    assert!(!matches!(acted, Ok(Outcome::Rows(_))), "{acted:?}");
+
+    // Without limits two statements run at once.
+    let long =
+        "SELECT count(*) FROM range(0, 4000000) a JOIN range(0, 4000000) b ON a.id + b.id = -1";
+    let open = submission(&server, "SELECT 1");
+    assert!(matches!(run(&engine, &open).await?, Outcome::Rows(_)));
+    let busy = submission(&server, long);
+    assert_eq!(engine.submit(&busy).await?, ACCEPTED);
+    let again = |text: &str| {
+        let mut next = open.clone();
+        next.target.operation_id = Uuid::now_v7();
+        next.text = text.to_owned();
+        next
+    };
+    assert!(matches!(
+        run(&engine, &again("SELECT 2")).await?,
+        Outcome::Rows(_)
+    ));
+
+    // One slot and no queue: the open session's next statement is refused while the other runs.
+    let one = Limits {
+        concurrency: Some(1),
+        max_queued: Some(0),
+        ..Limits::default()
+    };
+    let wanted = document(Profile::Sql, &one);
+    let etag = admin
+        .replace_resource_groups(&wanted.to_string(), &held.etag, "one")
+        .await?;
+    let refused = run(&engine, &again("SELECT 3")).await?;
+    assert_eq!(
+        refused.class(),
+        "KRISHIV_RESOURCE_GROUP_QUEUE_FULL",
+        "{refused:?}"
+    );
+    assert_eq!(engine.cancel(&busy.target).await?, CancelAnswer::Cancelled);
+    assert_eq!(
+        engine.progress(&busy.target, LONG).await?,
+        Progress::Cancelled
+    );
+
+    // The replace is in the file, and the etag before it is refused.
+    let now = admin.resource_groups().await?;
+    assert!(in_force(&now.document, &wanted), "{now:?}");
+    assert_eq!((&now.etag, &now.file_etag), (&etag, &etag));
+    let file = std::fs::read_to_string(group_file(&server.dir))?;
+    assert!(in_force(&file, &wanted), "{file}");
+    let stale = admin
+        .replace_resource_groups(&seed.to_string(), &held.etag, "stale")
+        .await;
+    assert_eq!(refusal(stale)?, PRECONDITION_FAILED);
+
+    // A limit on a query's memory holds in the leaf the query runs in.
+    let memory = Limits {
+        memory_per_query_bytes: Some(1 << 20),
+        ..Limits::default()
+    };
+    let sorted = "SELECT max(s) FROM (SELECT collect_list(id) AS s FROM range(0, 4000000))";
+    let before = run(&engine, &submission(&server, sorted)).await?;
+    assert!(matches!(before, Outcome::Rows(_)), "{before:?}");
+    let mut etag = etag;
+    for profile in Profile::ALL {
+        let wanted = document(profile, &memory);
+        etag = admin
+            .replace_resource_groups(&wanted.to_string(), &etag, profile.as_str())
+            .await?;
+        let over = run(&engine, &submission(&server, sorted)).await?;
+        assert!(over.class().contains("MEMORY"), "{profile:?}: {over:?}");
+    }
+    Ok(())
+}
+
+/// A member started without a group file takes no limits: every backend has to give it one.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_member_without_a_group_file_refuses_a_replace() -> TestResult {
+    let (server, _) = start().await?;
+    let admin = AdminClient::connect_lazy(&server.admin.to_string(), Some(&server.manager))?;
+    let held = admin.resource_groups().await?;
+    assert_eq!(held.document, "");
+    let wanted = document(Profile::Agent, &Limits::default());
+    let answer = admin
+        .replace_resource_groups(&wanted.to_string(), &held.etag, "none")
+        .await;
+    assert_eq!(refusal(answer)?, GROUPS_READ_ONLY);
     Ok(())
 }
