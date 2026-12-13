@@ -67,8 +67,17 @@ spec:
         app.kubernetes.io/component: platformd
     spec:
       serviceAccountName: {{ .Release.Name }}-platformd
+      # The image's user (deploy/images/platformd-image.sh), pinned: the install authority's directory must be owned
+      # by the user that reads it (`owner_only`), on every start.
+      # fsGroup makes the volume's root writable to that group; OnRootMismatch changes modes only while the root does
+      # not match (the first mount). The default policy (Always) would add group bits to every file at every mount,
+      # and platformd refuses an authority directory with group bits: it would stop on its second start.
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -94,6 +103,10 @@ spec:
               value: /run/secrets/krishiv/database_position_url
             - name: KRISHIV_DATABASE_HOUSEKEEPING_URL_FILE
               value: /run/secrets/krishiv/database_housekeeping_url
+            # The install authority (computes §6.8), on the data volume: a start that finds it missing, or not the one
+            # the database recorded, stops (never a new one), so it lives as long as the database does.
+            - name: KRISHIV_AUTHORITY_DIR
+              value: /var/lib/krishiv/authority
           ports:
             - name: public
               containerPort: 8470
@@ -114,10 +127,36 @@ spec:
             - name: database
               mountPath: /run/secrets/krishiv
               readOnly: true
+            # The root filesystem is read-only: platformd writes only here (its state directory, as in compose).
+            - name: data
+              mountPath: /var/lib/krishiv
       volumes:
         - name: database
           secret:
             secretName: {{ .Values.platformd.databaseSecret | quote }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-platformd-data
+---
+# platformd's state: the install authority. Kept on `helm uninstall` (`resource-policy: keep`): the database keeps
+# the authority's record, and a reinstall over the same database refuses to start without the same directory.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-platformd-data
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+    app.kubernetes.io/component: platformd
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.platformd.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.platformd.persistence.size | quote }}
 ---
 apiVersion: v1
 kind: Service

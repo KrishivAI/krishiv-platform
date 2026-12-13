@@ -9,6 +9,8 @@
 //!   `compute.krishiv.ai` (OD2);
 //! - the operator's and `platformd`'s Roles and RoleBindings are in the compute namespace, never the release's
 //!   (review d755a152 F9), and bind the service accounts of the release namespace.
+//! - `platformd` runs as its image's user with a read-only root, and its install authority is on a data volume that
+//!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount (K1.3 open point 3).
 
 use std::path::PathBuf;
 
@@ -175,6 +177,87 @@ fn the_operator_names_no_kueue_kind_and_only_its_own_custom_group() -> Result<()
                 return Err(format!("the operator's Role names the group {group:?}"));
             }
         }
+    }
+    Ok(())
+}
+
+/// `platformd`'s Deployment document (the one whose `kind:` is `Deployment`).
+fn platformd_deployment() -> Result<String, String> {
+    let text = read("charts/krishiv/templates/platformd.yaml")?;
+    text.split("\n---\n")
+        .find(|doc| doc.lines().any(|l| l.trim() == "kind: Deployment"))
+        .map(str::to_owned)
+        .ok_or_else(|| "platformd.yaml has no Deployment".to_owned())
+}
+
+#[test]
+fn platformd_runs_as_the_image_user_and_never_regroups_its_volume_after_the_first_mount()
+-> Result<(), String> {
+    let deployment = platformd_deployment()?;
+    // The image's user (platformd-image.sh `--user 65532:65532`): the authority directory is checked to be owned by
+    // the user that reads it, so the uid may not change between starts.
+    let image = read("deploy/images/platformd-image.sh")?;
+    if !image.contains("--user 65532:65532") {
+        return Err(
+            "platformd-image.sh no longer sets user 65532:65532: change the chart's uid with it"
+                .to_owned(),
+        );
+    }
+    for want in [
+        "runAsUser: 65532",
+        "runAsGroup: 65532",
+        "fsGroup: 65532",
+        // `Always` (the default) adds group bits to every file at every mount, and platformd refuses an authority
+        // directory with group bits: its second start would stop.
+        "fsGroupChangePolicy: OnRootMismatch",
+        "readOnlyRootFilesystem: true",
+    ] {
+        if !deployment.lines().any(|l| l.trim() == want) {
+            return Err(format!("platformd's Deployment lacks `{want}`"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_install_authority_is_on_platformds_kept_data_volume() -> Result<(), String> {
+    let deployment = platformd_deployment()?;
+    let authority = deployment
+        .lines()
+        .skip_while(|l| l.trim() != "- name: KRISHIV_AUTHORITY_DIR")
+        .nth(1)
+        .and_then(|l| l.trim().strip_prefix("value: "))
+        .ok_or("platformd's Deployment sets no KRISHIV_AUTHORITY_DIR")?;
+    let data_mount = deployment
+        .lines()
+        .skip_while(|l| l.trim() != "- name: data")
+        .nth(1)
+        .and_then(|l| l.trim().strip_prefix("mountPath: "))
+        .ok_or("platformd's Deployment mounts no `data` volume")?;
+    if !authority.starts_with(&format!("{data_mount}/")) {
+        return Err(format!(
+            "the authority directory {authority} is not on the data volume ({data_mount})"
+        ));
+    }
+    let text = read("charts/krishiv/templates/platformd.yaml")?;
+    let claim = text
+        .split("\n---\n")
+        .find(|doc| {
+            doc.lines()
+                .any(|l| l.trim() == "kind: PersistentVolumeClaim")
+        })
+        .ok_or("platformd.yaml has no PersistentVolumeClaim")?;
+    // A reinstall over the same database refuses to start without the same authority: uninstall keeps the claim.
+    if !claim
+        .lines()
+        .any(|l| l.trim() == "helm.sh/resource-policy: keep")
+    {
+        return Err("platformd's data claim is not kept on uninstall".to_owned());
+    }
+    if !deployment.contains("claimName: {{ .Release.Name }}-platformd-data")
+        || !claim.contains("name: {{ .Release.Name }}-platformd-data")
+    {
+        return Err("the data volume is not platformd's claim".to_owned());
     }
     Ok(())
 }

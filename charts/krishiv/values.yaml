@@ -24,6 +24,11 @@ platformd:
   resources:
     requests: {cpu: 500m, memory: 512Mi}
     limits: {memory: 1Gi}
+  # The data volume (`/var/lib/krishiv`: the install authority). ReadWriteOnce, one copy (the Deployment is
+  # `Recreate`). Kept on uninstall. Empty storageClassName: the cluster's default class.
+  persistence:
+    size: 1Gi
+    storageClassName: ""
 
 operator:
   image: ghcr.io/krishiv-ai/krishiv-operator:0.1.0-dev
