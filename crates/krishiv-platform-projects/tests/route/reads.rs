@@ -325,3 +325,81 @@ async fn one_deployment_has_its_resources_in_their_order() -> TestResult {
     }
     Ok(())
 }
+
+type Recorded = (
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Value,
+);
+
+async fn records(w: &World) -> TestResult<Vec<Recorded>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows = sqlx::query_as(
+        "SELECT action, principal_id, principal_kind, object_kind, object_id, details FROM audit_records \
+         WHERE outcome = 'allowed' ORDER BY at, id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(rows)
+}
+
+#[tokio::test]
+async fn a_download_is_the_tar_and_leaves_one_record() -> TestResult {
+    let w = world().await?;
+    let target = w.target().await?;
+    let (old, now) = two_deployments(&w, target).await?;
+    // The files of the old one are stored again. It stays without them.
+    for tar in [b"old", b"now"] {
+        w.upload(w.bob, tar, ROOMY).await?;
+    }
+    let path = |id: &str| format!("/sales/targets/prod/deployments/{id}/bundle");
+
+    let (status, body) = get(&w, w.ann, NOBODY, &path(&dep(old))).await?;
+    assert_eq!(status, StatusCode::GONE, "{body}");
+    assert_eq!(body["error"]["code"], "not_found");
+    assert_eq!(
+        body["error"]["class"],
+        "KRISHIV_PROJECT_DEPLOYMENT_FILES_REMOVED"
+    );
+    // Bob deployed it, but the target is Ann's.
+    for (who, id) in [
+        (w.bob, dep(now)),
+        (w.ann, dep(target)),
+        (w.ann, "d1".into()),
+    ] {
+        let (status, _) = get(&w, who, NOBODY, &path(&id)).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{id}");
+    }
+    assert!(records(&w).await?.is_empty());
+
+    let ws = WorkspaceId::from_uuid(w.ws);
+    let uri = format!("/api/v1/w/{ws}/projects{}", path(&dep(now)));
+    let response = app_as(&w, w.ann, NOBODY, ROOMY)?
+        .oneshot(Request::get(uri).body(Body::empty())?)
+        .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok());
+    assert_eq!(header("content-type"), Some("application/x-tar"));
+    assert_eq!(header("x-content-type-options"), Some("nosniff"));
+    let name = format!("attachment; filename=\"{}.tar\"", dep(now));
+    assert_eq!(header("content-disposition"), Some(name.as_str()));
+    assert_eq!(&to_bytes(response.into_body(), 1 << 20).await?[..], b"now");
+    let details =
+        serde_json::json!({"project": "sales", "target": "prod", "version": version(b"now")});
+    assert_eq!(
+        records(&w).await?,
+        [(
+            "project_deployment.download".to_owned(),
+            Some(usr(w.ann)),
+            Some("person".to_owned()),
+            Some("project_deployment".to_owned()),
+            Some(dep(now)),
+            details,
+        )]
+    );
+    Ok(())
+}

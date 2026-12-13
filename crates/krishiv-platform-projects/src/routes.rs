@@ -16,17 +16,18 @@ use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError,
-    RouteEntry, not_a_workspace_id, store_error,
+    ApiJson, ApiQuery, ApiRouter, Audit, Caller, CallerToken, Credential, HttpError, Method,
+    MountError, RouteEntry, not_a_workspace_id, store_error,
 };
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, Page, PageToken, PlatformId, WorkspaceId,
+    ApiError, ErrorCode, FieldProblem, Page, PageToken, PlatformId, SupportId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::bundles::{self, BUNDLE_BYTES, Bundle, NotStored};
+use crate::download::{self, By, Files};
 use crate::reads::{
     self, Found, Paging, ProjectDeployment, ProjectDeploymentDetail, ProjectTarget,
     ProjectTargetItem, Sees,
@@ -47,7 +48,7 @@ pub static PUT_BUNDLE: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .body_limit(BUNDLE_BYTES)
-.bytes_body("application/x-tar")
+.bytes_body(download::TAR)
 .doc(Doc {
     operation_id: "put_project_bundle",
     summary: "Uploads the files of a project for a plan: a tar of at most 1 MiB, under its version: \
@@ -179,6 +180,25 @@ pub static GET_DEPLOYMENT: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `GET /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle`.
+pub static GET_BUNDLE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::AuditedRead(download::DOWNLOAD),
+)
+.phase(2)
+.query(PERSON)
+.doc(Doc {
+    operation_id: "get_project_deployment_bundle",
+    summary: "The files of a deployment, as the tar that was uploaded. `410` once they were removed to make room.",
+    request: None,
+    answers: &[Answer::bytes(200, "The files.", download::TAR)],
+});
+
 /// The entries of this module.
 #[must_use]
 pub fn project_entries() -> Vec<&'static RouteEntry> {
@@ -189,6 +209,7 @@ pub fn project_entries() -> Vec<&'static RouteEntry> {
         &GET_TARGET,
         &LIST_DEPLOYMENTS,
         &GET_DEPLOYMENT,
+        &GET_BUNDLE,
     ]
 }
 
@@ -412,6 +433,22 @@ impl Projects {
         Ok(detail)
     }
 
+    /// A deployment's files. Their record is committed before the first byte goes out, so a download that breaks off
+    /// has one too.
+    async fn bundle(
+        &self,
+        by: By,
+        at: &TargetPath,
+        id: &str,
+        person: Option<&str>,
+    ) -> Result<Files, ApiError> {
+        let (mut tx, _, found) = self.find(&by.caller, at, person).await?;
+        let files = download::files(&mut tx, &found, id).await?;
+        download::record(&mut tx, by, (&at.project, &at.target), &files).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(files)
+    }
+
     /// The refusal at a limit. It says whose limit it is, and nothing of what others store.
     fn full(&self, full: Full) -> ApiError {
         let (quota, limit, message, hint) = match full {
@@ -601,6 +638,30 @@ where
                 .deployments(&caller, &at, query.person.as_deref(), &paging)
                 .await
                 .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )?;
+    let bundle = projects.clone();
+    let router = router.mount(
+        &GET_BUNDLE,
+        move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
+              Path((ws, project, target, id)): Path<(String, String, String, String)>,
+              ApiQuery(query): ApiQuery<TargetQuery>| async move {
+            let by = By {
+                caller: signed_in(caller)?,
+                token: token.map(|Extension(token)| token),
+                support: support.map(|Extension(support)| support),
+            };
+            let at = TargetPath {
+                ws,
+                project,
+                target,
+            };
+            bundle
+                .bundle(by, &at, &id, query.person.as_deref())
+                .await
                 .map_err(HttpError)
         },
     )?;

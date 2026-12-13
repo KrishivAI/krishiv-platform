@@ -7,3 +7,5 @@
   served yet).
 - Internal: the reads of project deployments: `GET /api/v1/w/{ws}/projects`, a target, its deployments and one
   deployment with its resources (not served yet).
+- Internal: the download of a deployment's files, `GET .../deployments/{deployment}/bundle`, an audited read (not served
+  yet).

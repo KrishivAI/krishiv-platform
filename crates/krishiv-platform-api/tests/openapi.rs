@@ -484,6 +484,30 @@ static UPLOAD: RouteEntry = RouteEntry::new(
     answers: &[Answer::empty(204, "Stored.")],
 });
 
+static DOWNLOAD: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/files/{file}",
+    Credential::Public,
+    Audit::AuditedRead("file.download"),
+)
+.doc(Doc {
+    operation_id: "get_file",
+    summary: "Answers a file.",
+    request: None,
+    answers: &[Answer::bytes(200, "The file.", "application/x-tar")],
+});
+
+#[test]
+fn an_answer_of_bytes_has_its_media_type() -> Result<(), String> {
+    let table = RouteTable::new(vec![&DOWNLOAD]).map_err(|p| format!("{p:?}"))?;
+    let doc = document(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
+    assert_eq!(
+        doc["paths"]["/api/v1/w/{ws}/files/{file}"]["get"]["responses"]["200"]["content"],
+        serde_json::json!({"application/x-tar": {"schema": {"type": "string", "format": "binary"}}})
+    );
+    Ok(())
+}
+
 static BOTH_BODIES: RouteEntry = RouteEntry::new(
     Method::Put,
     "/api/v1/w/{ws}/files/{file}",

@@ -257,6 +257,11 @@ fn object_text(address: &str, id: Uuid) -> String {
     }
 }
 
+/// The deployment's id in a path.
+pub(crate) fn deployment_id(text: &str) -> Result<ProjectDeploymentId, ApiError> {
+    text.parse().map_err(|_| ApiError::not_found())
+}
+
 fn deployment_text(id: Uuid) -> String {
     ProjectDeploymentId::from_uuid(id).to_string()
 }
@@ -620,10 +625,7 @@ pub async fn one_deployment(
     found: &Found,
     id: &str,
 ) -> Result<ProjectDeploymentDetail, ApiError> {
-    let id = id
-        .parse::<ProjectDeploymentId>()
-        .map_err(|_| ApiError::not_found())?
-        .as_uuid();
+    let id = deployment_id(id)?.as_uuid();
     let row = found.row.ok_or_else(ApiError::not_found)?;
     let read = deployment_rows(tx, row, Some(id), None, 1).await?.pop();
     let deployment = deployment(read.ok_or_else(ApiError::not_found)?)?;

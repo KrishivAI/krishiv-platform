@@ -5,6 +5,7 @@
 //! YAML or unpacks a bundle.
 
 pub mod bundles;
+pub mod download;
 pub mod reads;
 pub mod room;
 pub mod routes;
