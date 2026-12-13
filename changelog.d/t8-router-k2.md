@@ -8,4 +8,5 @@
   (existing computes stay fixed).
 - A compute's `limits` take `max_queued`, the queries that may wait for a slot (0: none waits); `max_queued_time_s` is
   refused until the engine can enforce it. The compute answer's new `enforcement` says per limit whether it is in
-  force. For now every limit answers `pending`: it is stored and not yet sent to the engine, as in 0.1.
+  force. For now every limit answers `pending`: it is stored and not yet sent to the engine, as in 0.1. The design note
+  adds a reason beside `pending` and a separate program certificate for setting limits on a running compute.
