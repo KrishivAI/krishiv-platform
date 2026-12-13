@@ -737,6 +737,127 @@ async fn nobody_changes_what_lies_in_the_system_catalog() -> TestResult {
         .patch(w.boss, audit, None, &json!({"comment": "mine"}))
         .await?;
     assert_eq!(answer.0, 403);
+    // Nobody can grant it: no hint, no record.
+    assert!(!answer.2.to_string().contains("owner"), "{}", answer.2);
+    assert!(w.traces().await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_page_tells_nothing_of_the_hidden_rows_behind_it() -> TestResult {
+    // `USE` on a catalog shows its schemas; the viewer role shows every catalog and no schema.
+    for viewer in [false, true] {
+        let w = world().await?;
+        if viewer {
+            w.run(
+                "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+                 VALUES ($1, $2, $3, 'viewer', $3)",
+                w.reader,
+            )
+            .await?;
+            w.grant(w.reader, "USE", "schema", w.schema).await?;
+        } else {
+            w.enter().await?;
+        }
+        for name in ["a", "c"] {
+            let id = w.object(w.schema, "view", "relation", name).await?;
+            w.grant(w.reader, "READ", "view", id).await?;
+        }
+        let objects = format!("schemas/{}/objects", w.schema);
+        let parents = if viewer {
+            format!("catalogs/{}/schemas", w.catalog)
+        } else {
+            "catalogs".to_owned()
+        };
+        let lists = [(parents, 1), (objects.clone(), 2)];
+        let mut before = Vec::new();
+        for (list, size) in &lists {
+            let page = w.ok(w.reader, &format!("{list}?page_size={size}")).await?;
+            assert_eq!(names(&page).len(), *size, "{list}");
+            assert!(page.get("next_page_token").is_none(), "{list}");
+            before.push(page);
+        }
+
+        w.catalog(Uuid::new_v4(), "zz", "managed", None).await?;
+        w.schema(Uuid::new_v4(), w.catalog, "zz", None).await?;
+        for name in ["b", "zz"] {
+            w.object(w.schema, "view", "relation", name).await?;
+        }
+        for ((list, size), before) in lists.iter().zip(&before) {
+            let page = w.ok(w.reader, &format!("{list}?page_size={size}")).await?;
+            assert_eq!(&page, before, "{list}");
+        }
+
+        // A visible row behind a hidden one gives a token, and the next page has it.
+        let path = format!("{objects}?page_size=1");
+        let first = w.ok(w.reader, &path).await?;
+        assert_eq!(names(&first), ["a"]);
+        let token = first["next_page_token"].as_str().ok_or("no token")?;
+        let last = w
+            .ok(w.reader, &format!("{path}&page_token={token}"))
+            .await?;
+        assert_eq!(names(&last), ["c"]);
+        assert!(last.get("next_page_token").is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_written_token_answers_about_no_row_of_another_list() -> TestResult {
+    let w = world().await?;
+    w.enter().await?;
+    let (catalog, schema) = (Uuid::new_v4(), Uuid::new_v4());
+    w.catalog(catalog, "hidden", "managed", None).await?;
+    w.schema(schema, catalog, "hidden", None).await?;
+    let object = w.object(schema, "view", "relation", "secret").await?;
+    let own = w.object(w.schema, "view", "relation", "v").await?;
+    let now = krishiv_platform_types::clock::Clock::now(&SystemClock);
+    for (list, id, status) in [
+        (format!("schemas/{}/objects", w.schema), object, 400),
+        (format!("schemas/{}/objects", w.schema), Uuid::new_v4(), 400),
+        (format!("schemas/{}/objects", w.schema), own, 200),
+        (format!("catalogs/{}/schemas", w.catalog), schema, 400),
+        (
+            format!("catalogs/{}/schemas", w.catalog),
+            Uuid::new_v4(),
+            400,
+        ),
+        (format!("catalogs/{}/schemas", w.catalog), w.schema, 200),
+    ] {
+        let filters = krishiv_platform_api::page::filters_of(None);
+        let key = vec![Value::Null, id.to_string().into()];
+        let token = krishiv_platform_api::page::encode(key, &filters, now);
+        let path = format!("{list}?page_token={}", token.as_str());
+        assert_eq!(w.get(w.reader, &path).await?.0, status, "{path}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_functions_signature_takes_run_and_its_body_manage() -> TestResult {
+    let w = world().await?;
+    w.enter().await?;
+    let function = w.object(w.schema, "function", "function", "f").await?;
+    w.run(
+        r#"INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by)
+           VALUES ($1, $2, $3, 'sql', '{"returns": "int"}', 'SELECT 1', $3)"#,
+        function,
+    )
+    .await?;
+    let path = format!("objects/{function}");
+    assert_eq!(w.get(w.reader, &path).await?.0, 404);
+    w.grant(w.reader, "RUN", "function", function).await?;
+    let seen = w.ok(w.reader, &path).await?;
+    assert_eq!(seen["details"]["language"], "sql");
+    assert_eq!(seen["details"]["signature"], json!({"returns": "int"}));
+    assert!(seen["details"].get("body").is_none(), "{seen}");
+    let full = w.ok(w.boss, &path).await?;
+    assert_eq!(full["details"]["signature"], json!({"returns": "int"}));
+    assert_eq!(full["details"]["body"], "SELECT 1");
+    let listed = w
+        .ok(w.boss, &format!("schemas/{}/objects", w.schema))
+        .await?;
+    assert!(listed["items"][0]["details"].get("signature").is_none());
     Ok(())
 }
 

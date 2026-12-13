@@ -855,16 +855,17 @@ async fn a_dropped_catalog_is_the_root_of_both_levels_and_a_reused_name_is_taken
 #[tokio::test]
 async fn the_list_pages_without_a_gap_also_past_rows_the_caller_lost() -> TestResult {
     let w = world().await?;
-    // 1,100 views `other` dropped in two drops' times, and may no longer drop; then two older ones of their own.
+    // 1,100 views `other` dropped in two drops' times, and may no longer drop; then two older ones of their own, and
+    // one more they may no longer drop.
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     sqlx::query(
         "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
                               created_by, deleted_at, purge_after, deleted_by) \
          SELECT $1, $2, gen_random_uuid(), $3, 'view', 'relation', 'v' || n, 'v' || n, \
-                CASE WHEN n > 1100 THEN $5 ELSE $4 END, $4, \
-                now() - CASE WHEN n > 1100 THEN interval '2 hours' ELSE (n % 2) * interval '1 hour' END, \
+                CASE WHEN n IN (1101, 1102) THEN $5 ELSE $4 END, $4, \
+                now() - CASE WHEN n = 1103 THEN interval '3 hours' WHEN n > 1100 THEN interval '2 hours' ELSE (n % 2) * interval '1 hour' END, \
                 now() + interval '1 day', $5 \
-         FROM generate_series(1, 1102) n",
+         FROM generate_series(1, 1103) n",
     )
     .bind(w.org)
     .bind(w.ws)
@@ -891,18 +892,18 @@ async fn the_list_pages_without_a_gap_also_past_rows_the_caller_lost() -> TestRe
     let all = pages(w.admin, 200).await?;
     assert_eq!(
         all.iter().map(Vec::len).collect::<Vec<_>>(),
-        [200, 200, 200, 200, 200, 102]
+        [200, 200, 200, 200, 200, 103]
     );
     let mut every: Vec<String> = all.into_iter().flatten().collect();
     every.sort();
     every.dedup();
-    assert_eq!(every.len(), 1102);
+    assert_eq!(every.len(), 1103);
 
     // The first page reads its 1,000 rows and shows none; the token goes on to the caller's own.
     let mut own = pages(w.other, 200).await?;
     own.iter_mut().for_each(|page| page.sort());
     assert_eq!(own, [vec![], vec!["main.sales.v1101", "main.sales.v1102"]]);
-    // The last page is full: no token to an empty one.
+    // The last page is full: no token to an empty one, nor for the hidden row behind it.
     assert_eq!(
         pages(w.other, 1)
             .await?

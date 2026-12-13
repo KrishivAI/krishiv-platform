@@ -7,10 +7,11 @@
 //! caller's grants in its transaction. A schema or object whose key starts with `__` is the platform's own and absent
 //! to everyone.
 //!
-//! **A list** reads its rows in rounds of [`ROUND_ROWS`] and keeps the visible ones until the page is full. After
-//! [`ROUNDS`] rounds it ends short, perhaps empty, with a token that goes on after the last row read, so nothing a
-//! caller may see is cut off. A token is readable by its holder: it names the last row only when the page holds it,
-//! and has the bare id of a hidden one.
+//! **A list** reads its rows in rounds of [`ROUND_ROWS`], keeps the visible ones until the page is full, and reads on to
+//! the next visible one: only that gives a full page a token, so hidden rows behind it do not show. After [`ROUNDS`]
+//! rounds the page ends as it is, perhaps empty, with a token that goes on, so nothing a caller may see is cut off. A
+//! token is readable by its holder: it names the last row only when the page holds it, and has the bare id of a hidden
+//! one, which is looked up in the same list only.
 //!
 //! **A table's metadata file** holds its columns and its snapshots' operations, so they take `READ` on the table, as
 //! `loadTable` does. It is read after the transaction ends, for [`METADATA_WITHIN`] at most. When it cannot be read the
@@ -129,7 +130,16 @@ macro_rules! schemas {
 
 /// A live object's row, in a live schema. `details` are for who sees the object, `secured` for who may read it.
 macro_rules! objects {
+    (list $tail:literal) => {
+        objects!(@ "NULL::text", $tail)
+    };
     ($tail:literal) => {
+        objects!(@ "(CASE o.kind \
+                WHEN 'view' THEN jsonb_build_object('dialects', w.dialects, 'schema', w.schema_json) \
+                WHEN 'function' THEN jsonb_build_object('signature', f.signature, 'body', f.body) \
+                END)::text", $tail)
+    };
+    (@ $secured:literal, $tail:literal) => {
         concat!(
             "SELECT o.kind, o.id, o.name_key, o.comment, o.version, ",
             micros!("o.created_at"),
@@ -142,11 +152,9 @@ macro_rules! objects {
                 WHEN 'volume' THEN jsonb_build_object('kind', v.kind, 'versions', v.versions) \
                 WHEN 'view' THEN jsonb_build_object('security', w.security) \
                 WHEN 'function' THEN jsonb_build_object('language', f.language, 'security', f.security) \
-                ELSE '{}' END)::text AS details, \
-             (CASE o.kind \
-                WHEN 'view' THEN jsonb_build_object('dialects', w.dialects, 'schema', w.schema_json) \
-                WHEN 'function' THEN jsonb_build_object('signature', f.signature, 'body', f.body) \
-                END)::text AS secured, \
+                ELSE '{}' END)::text AS details, ",
+            $secured,
+            " AS secured, \
              c.id AS c_id, c.owner_id AS c_owner, c.name AS c_name, c.kind AS c_kind, \
              s.id AS s_id, s.owner_id AS s_owner, s.name AS s_name, o.owner_id AS o_owner, o.name AS o_name \
              FROM objects o \
@@ -445,33 +453,35 @@ impl BrowseRoutes {
             None => None,
         };
         let mut kept: Vec<Row> = Vec::new();
-        let mut ended = false;
-        // The last row read is the last one kept.
-        let mut shown = true;
+        // Where the next page goes on, when there is one: after the last row of a full page, whatever hidden rows
+        // were read behind it, else after the last row read.
+        let mut next: Option<After> = None;
+        let mut more = true;
         'page: for _ in 0..ROUNDS {
             let mut round = round(&mut tx, &request, after.as_ref()).await?;
             // One row past the round says whether the list goes on.
-            ended = round.len() <= ROUND_ROWS;
+            let ended = round.len() <= ROUND_ROWS;
             round.truncate(ROUND_ROWS);
             for row in round {
-                if kept.len() == request.size {
-                    ended = false;
+                let shown = row.may(rights.as_ref(), Need::See)?;
+                after = Some((row.name_key.clone(), row.id));
+                if kept.len() < request.size {
+                    next = Some((shown.then(|| row.name_key.clone()), row.id));
+                    if shown {
+                        kept.push(row);
+                    }
+                } else if shown {
                     break 'page;
                 }
-                after = Some((row.name_key.clone(), row.id));
-                shown = row.may(rights.as_ref(), Need::See)?;
-                if shown {
-                    kept.push(row);
-                }
             }
-            if ended || kept.len() == request.size {
+            if ended {
+                more = false;
                 break;
             }
         }
         tx.commit().await?;
-        let next = after.filter(|_| !ended).map(|(key, id)| {
-            let key = if shown { key.into() } else { Value::Null };
-            let key = vec![key, id.to_string().into()];
+        let next = next.filter(|_| more).map(|(key, id)| {
+            let key = vec![key.into(), id.to_string().into()];
             page::encode(key, &request.filters, self.clock.now())
         });
         Ok((kept, next))
@@ -494,19 +504,22 @@ impl BrowseRoutes {
     async fn object(&self, caller: &Caller, workspace: Uuid, id: Uuid) -> Result<ObjectItem, Stop> {
         let (mut tx, rights) = self.open(caller, workspace).await?;
         let row = seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
-        let reads = row.may(rights.as_ref(), Need::Read)?;
-        self.item(tx, caller, row, reads).await
+        self.item(tx, caller, row, rights.as_ref()).await
     }
 
-    /// The whole answer for an object, ending `tx`: `reads` says whether the caller has `READ` on it.
+    /// The whole answer for an object, ending `tx`. What it says takes `READ` on it. A function has no `READ`: its
+    /// signature is for who may `RUN` it, its body for who has `MANAGE`.
     async fn item(
         &self,
         mut tx: TenantTx,
         caller: &Caller,
         row: Row,
-        reads: bool,
+        rights: &dyn TrashRights,
     ) -> Result<ObjectItem, Stop> {
-        let table = if reads {
+        let function = row.kind()? == SecurableKind::Function;
+        let reads = row.may(rights, if function { Need::Run } else { Need::Read })?;
+        let body = function && row.may(rights, Need::Manage)?;
+        let table = if reads && !function {
             table_by_id(&mut tx, row.id).await?
         } else {
             None
@@ -525,7 +538,7 @@ impl BrowseRoutes {
             for (key, value) in secured {
                 if key == "schema" {
                     item.columns = columns::of_schema(&value);
-                } else {
+                } else if key != "body" || body {
                     details.insert(key, value);
                 }
             }
@@ -707,15 +720,24 @@ impl BrowseRoutes {
             .rights(&mut tx, caller, workspace)
             .await?
             .ok_or_else(ApiError::not_found)?;
-        // Locked first, so the row read next is the one that is changed.
+        // A hidden object is absent also while another request holds its lock.
+        seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
+        // Locked, so the row read next is the one that is changed.
         sqlx::query("SELECT 1 FROM objects WHERE id = $1 FOR UPDATE")
             .bind(id)
             .execute(&mut *tx)
             .await?;
         let mut row = seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
         let kind = row.kind()?;
-        // Nobody changes what lies in the `system` catalog (§4.1).
-        if row.c_kind == "system" || !row.may(rights.as_ref(), Need::Manage)? {
+        // Nobody changes what lies in the `system` catalog (§4.1), so no grant is missing and no owner can help.
+        if row.c_kind == "system" {
+            return Err(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "Nobody changes what lies in the `system` catalog.",
+            )
+            .into());
+        }
+        if !row.may(rights.as_ref(), Need::Manage)? {
             return Err(Stop::denied(
                 rights.as_ref(),
                 kind,
@@ -750,8 +772,7 @@ impl BrowseRoutes {
             )
             .await?;
         }
-        let reads = row.may(rights.as_ref(), Need::Read)?;
-        self.item(tx, caller, row, reads).await
+        self.item(tx, caller, row, rights.as_ref()).await
     }
 
     /// The answer of a request on `id`, its refusal recorded.
@@ -894,7 +915,7 @@ async fn round(
         ),
         Of::Objects(id) => (
             objects!(
-                "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
+                list "AND o.schema_id = $1 AND ($2::text IS NULL OR o.kind = $2) \
                  AND ($3::text IS NULL OR (o.name_key, o.id) > ($3, $4::uuid)) \
                  ORDER BY o.name_key, o.id LIMIT $5"
             ),
@@ -911,16 +932,28 @@ async fn round(
         .await?)
 }
 
-/// The key of the hidden row a token ended at, dropped since or not; a row that is gone for good ends the token.
+/// The key of the hidden row a token ended at, dropped since or not; a row that is gone for good ends the token. Only a
+/// row of the same list: a token is not signed, so its id may be any.
 async fn key_of(tx: &mut TenantTx, of: Of, id: Uuid) -> Result<String, Stop> {
-    let key: Option<String> = sqlx::query_scalar(match of {
-        Of::Catalogs => "SELECT name_key FROM catalogs WHERE id = $1",
-        Of::Schemas(_) => "SELECT name_key FROM schemas WHERE id = $1",
-        Of::Objects(_) => "SELECT name_key FROM objects WHERE id = $1",
-    })
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
+    let (sql, parent) = match of {
+        Of::Catalogs => (
+            "SELECT name_key FROM catalogs WHERE id = $1 AND $2::uuid IS NULL",
+            None,
+        ),
+        Of::Schemas(catalog) => (
+            "SELECT name_key FROM schemas WHERE id = $1 AND catalog_id = $2",
+            Some(catalog),
+        ),
+        Of::Objects(schema) => (
+            "SELECT name_key FROM objects WHERE id = $1 AND schema_id = $2",
+            Some(schema),
+        ),
+    };
+    let key: Option<String> = sqlx::query_scalar(sql)
+        .bind(id)
+        .bind(parent)
+        .fetch_optional(&mut **tx)
+        .await?;
     Ok(key.ok_or_else(|| bad_token().with_hint("Start the list again without a page token."))?)
 }
 
@@ -971,7 +1004,7 @@ async fn named(tx: &mut TenantTx, caller: &Caller, parts: &[String]) -> Result<V
         return Ok(Vec::new());
     };
     Ok(
-        sqlx::query_as(objects!("AND o.schema_id = $1 AND o.name_key = $2"))
+        sqlx::query_as(objects!(list "AND o.schema_id = $1 AND o.name_key = $2"))
             .bind(schema.id)
             .bind(object.key)
             .fetch_all(&mut **tx)

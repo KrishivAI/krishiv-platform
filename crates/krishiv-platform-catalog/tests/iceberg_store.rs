@@ -433,6 +433,9 @@ async fn namespace_pages_count_after_the_filter_and_skip_hidden_names() -> TestR
     }
     assert_eq!(seen, ["a", "b", "c", "d", "e"]);
     assert_eq!(pages, 3, "the last page holds one and ends without a token");
+    // A full page with only the hidden `secret` behind it is the last one.
+    let page = store::list_schemas(&mut tx, w.catalog, None, 5, &visible).await?;
+    assert_eq!((page.items.len(), page.next), (5, None));
     Ok(())
 }
 

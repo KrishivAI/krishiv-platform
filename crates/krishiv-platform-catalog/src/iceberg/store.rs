@@ -313,7 +313,8 @@ pub struct Page<T> {
 }
 
 /// Fills a page from rounds of candidates in key order (`api.md` item 3): at most [`LIST_ROUNDS`] rounds of
-/// [`LIST_ROUND`]; a token only after a returned row, and only when more candidates may follow.
+/// [`LIST_ROUND`]; a token only after a returned row, and only when another visible row follows or the bound ended the
+/// search for one, so hidden rows behind a full page do not show.
 async fn paged<T, F>(
     conn: &mut PgConnection,
     scope: Uuid,
@@ -331,32 +332,31 @@ where
         Box<dyn std::future::Future<Output = Result<Vec<T>, sqlx::Error>> + Send + 'c>,
     >,
 {
-    let mut items = Vec::new();
+    let token = |last: &T| {
+        PageToken {
+            scope,
+            after: key(last).to_owned(),
+        }
+        .encode()
+    };
+    let mut items: Vec<T> = Vec::new();
     let mut position = after;
     for _ in 0..LIST_ROUNDS {
         let candidates = round(conn, position.clone()).await?;
         let full_round = candidates.len() == usize::try_from(LIST_ROUND).unwrap_or(usize::MAX);
-        let count = candidates.len();
-        for (i, candidate) in candidates.into_iter().enumerate() {
+        for candidate in candidates {
             position = Some(key(&candidate).to_owned());
-            if visible(&candidate) {
-                items.push(candidate);
-                if items.len() == size {
-                    let more = i + 1 < count || full_round;
-                    let next = more.then(|| {
-                        PageToken {
-                            scope,
-                            after: position.clone().unwrap_or_default(),
-                        }
-                        .encode()
-                    });
-                    return Ok(Page {
-                        items,
-                        next,
-                        truncated: false,
-                    });
-                }
+            if !visible(&candidate) {
+                continue;
             }
+            if items.len() == size {
+                return Ok(Page {
+                    next: items.last().map(token),
+                    items,
+                    truncated: false,
+                });
+            }
+            items.push(candidate);
         }
         if !full_round {
             return Ok(Page {
@@ -366,15 +366,9 @@ where
             });
         }
     }
-    // The bound: a page not full after the last round ends short, with a token only after a returned row (a token
-    // never holds a hidden row's key); with none returned it is final and marked truncated.
-    let next = items.last().map(|last| {
-        PageToken {
-            scope,
-            after: key(last).to_owned(),
-        }
-        .encode()
-    });
+    // The bound: the page ends as it is, with a token only after a returned row (a token never holds a hidden row's
+    // key); with none returned it is final and marked truncated.
+    let next = items.last().map(token);
     let truncated = next.is_none();
     Ok(Page {
         items,

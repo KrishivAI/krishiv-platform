@@ -281,8 +281,10 @@ impl TrashRoutes {
             .ok_or_else(ApiError::not_found)?;
         let mut kept: Vec<(Row, Dropped)> = Vec::new();
         let mut ended = matches!(filters.name, Some(None));
-        for _ in 0..ROUNDS {
-            if ended || kept.len() == size {
+        // The last row of a full page: its token holds that one, and needs another visible row behind it.
+        let mut last = None;
+        'page: for _ in 0..ROUNDS {
+            if ended {
                 break;
             }
             let mut round = rows(
@@ -299,14 +301,18 @@ impl TrashRoutes {
             ended = round.len() <= ROUND_ROWS;
             round.truncate(ROUND_ROWS);
             for row in round {
-                if kept.len() == size {
-                    ended = false;
-                    break;
-                }
                 after = Some((row.deleted_at, row.id));
                 let dropped = row.dropped()?;
-                if dropped.shown_to(&caller, rights.as_ref()) {
-                    kept.push((row, dropped));
+                if !dropped.shown_to(&caller, rights.as_ref()) {
+                    continue;
+                }
+                if kept.len() == size {
+                    ended = false;
+                    break 'page;
+                }
+                kept.push((row, dropped));
+                if kept.len() == size {
+                    last = after;
                 }
             }
         }
@@ -346,7 +352,7 @@ impl TrashRoutes {
                 name_taken: f.name_taken,
             });
         }
-        let next = after.filter(|_| !ended).map(|(at, id)| {
+        let next = last.or(after).filter(|_| !ended).map(|(at, id)| {
             let key = vec![Value::from(at), Value::String(id.to_string())];
             page::encode(key, &text, now).as_str().to_owned()
         });

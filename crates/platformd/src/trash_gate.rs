@@ -188,6 +188,7 @@ impl TrashRights for Rights {
                 );
             }
             Need::Read => Verb::Read,
+            Need::Run => Verb::Run,
             Need::Manage => Verb::Manage,
         };
         self.decide(&nodes, verb) == Outcome::Allowed

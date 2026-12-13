@@ -32,6 +32,8 @@ pub enum Need {
     See,
     /// `READ` on it, with `USE` above.
     Read,
+    /// `RUN` on it, with `USE` above.
+    Run,
     /// `MANAGE` on it (its owner has it), with `USE` above.
     Manage,
 }

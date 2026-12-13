@@ -163,7 +163,7 @@ pub struct SchemaItem {
 /// `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
 /// `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
 /// `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
-/// `dialects`, a function's `signature` and `body`. A snapshot id in `details` is a string.
+/// `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct ObjectItem {
     /// The object's id.
