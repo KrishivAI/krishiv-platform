@@ -2573,7 +2573,7 @@ export interface components {
      */
     WorkspaceState: "creating" | "active" | "deleted";
     /**
-     * @description The page state of computes (one function, first matching row); `failed_restarting` is row 7. A `registered` compute (CS3) is only `running` (health check answered within 90 s) or `unreachable`.
+     * @description The state the computes pages show (one function, the first match wins). A `registered` compute is only `running` (health check answered within 90 s) or `unreachable`.
      * @enum {string}
      */
     ComputeState:
@@ -2609,7 +2609,7 @@ export interface components {
       kind: string;
       state: components["schemas"]["ComputeState"];
       /**
-       * @description computes: a `registered` compute's last health check, null while `running` and for every other backend. `not_checked`: no answer yet, or the last one older than 90 s.
+       * @description A `registered` compute's last health check, null while `running` and for every other backend. `not_checked`: no answer yet, or the last one older than 90 s.
        * @enum {string|null}
        */
       health_reason?: "not_checked" | "dns" | "connection_refused" | "timeout" | "tls_refused" | "bad_answer" | null;
@@ -2640,23 +2640,23 @@ export interface components {
       privileges: string[];
       /**
        * Format: int64
-       * @description TA4.5's version under computes's name, also the ETag (`"7"`): PATCH and DELETE send it quoted in If-Match (stale: 412). Raised by every change of the row, start and stop included.
+       * @description The compute's version, also the ETag (`"7"`): PATCH and DELETE send it quoted in If-Match (stale: 412). Raised by every change of the row, start and stop included.
        */
       generation: number;
-      /** @description computes section 10: router on, the host names of router.md section 1 (Flight SQL's with the -f suffix) and port 443 (TLS); router off, each is the host:port of the member that takes new sessions and port is null (they change with every new member); a protocol the backend gives no client-reachable address for is null, and `endpoints_note` says why. A registered compute has no router name: its endpoints are always what was registered (`spark_connect` from `url`, `flight_sql` from `flight_sql_url` or null with `endpoints_note` `not_registered`), `port` null, router on or off, in both health states. Null while no member takes sessions and always for a job compute. `mcp` the workspace's MCP URL or absent. */
+      /** @description Router on: the router's host names (Flight SQL's with the -f suffix) and port 443 (TLS); router off, each is the host:port of the member that takes new sessions and port is null (they change with every new member); a protocol the backend gives no client-reachable address for is null, and `endpoints_note` says why. A registered compute has no router name: its endpoints are always what was registered (`spark_connect` from `url`, `flight_sql` from `flight_sql_url` or null with `endpoints_note` `not_registered`), `port` null, router on or off, in both health states. Null while no member takes sessions and always for a job compute. `mcp` the workspace's MCP URL or absent. */
       endpoints?: {
         spark_connect: string | null;
         flight_sql: string | null;
         port: number | null;
         mcp?: string | null;
         /**
-         * @description computes "TLS in both forms": which roots verify the chain the client meets. `public`: the public set; `platform`: the install's roots (`GET /api/v1/w/{ws}/trust-roots.pem`), which the snippets trust for the one connection only; `admin`: a registered compute's own certificate, its admin's. Null only for a backend not yet defined (setu).
+         * @description Which roots verify the chain the client meets. `public`: the public set; `platform`: the install's roots (`GET /api/v1/w/{ws}/trust-roots.pem`), which the snippets trust for the one connection only; `admin`: a registered compute's own certificate, its admin's. Null only for a backend not yet defined (setu).
          * @enum {string|null}
          */
         tls_root: "public" | "platform" | "admin" | null;
       } | null;
       /**
-       * @description computes: router off only. `not_published` when a protocol's endpoint is null because the backend publishes no client-reachable address for it; `loopback_only` when the endpoints are reachable on the compute's machine only; `no_client_address` when the member binds a wildcard address and the install sets no `compute.client_address`, so both protocols are null. Null otherwise, and always with the router on. `not_registered`: a registered compute with no `flight_sql_url`, so `flight_sql` is null.
+       * @description Router off only. `not_published` when a protocol's endpoint is null because the backend publishes no client-reachable address for it; `loopback_only` when the endpoints are reachable on the compute's machine only; `no_client_address` when the member binds a wildcard address and the install sets no `compute.client_address`, so both protocols are null. Null otherwise, and always with the router on. `not_registered`: a registered compute with no `flight_sql_url`, so `flight_sql` is null.
        * @enum {string|null}
        */
       endpoints_note?: "not_published" | "loopback_only" | "no_client_address" | "not_registered" | null;
@@ -2665,7 +2665,7 @@ export interface components {
       /** @description The workload class. */
       workload?: string | null;
       /**
-       * @description's word with the router on; null with the router off and for a job compute.
+       * @description What wakes a stopped compute, with the router on; null with the router off and for a job compute.
        * @enum {string|null}
        */
       wake?: "on_connect" | "api_only" | null;
