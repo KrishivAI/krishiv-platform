@@ -322,6 +322,7 @@ impl Specs for FixedSpecs {
             engine: EngineArtifact::Binary("/bin/true".into()),
             spark_version: compute.spark_version.clone(),
             engine_config: Vec::new(),
+            resource_groups: None,
             environment_ref: None,
             run_as: None,
             trust: self.material(""),

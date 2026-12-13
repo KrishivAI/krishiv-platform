@@ -725,6 +725,12 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
                 "run_as {uid}: compute.local_users is the local backend's (computes.md 6.8)"
             )));
         }
+        // Refused, not left out: a member without its group file would take no limits, and nothing would say so.
+        if spec.resource_groups.is_some() {
+            return Err(invalid(
+                "resource groups: this backend does not give a member a group file yet",
+            ));
+        }
         if spec.size.memory_bytes < MIN_MEMORY_BYTES
             || i64::try_from(spec.size.memory_bytes).is_err()
         {

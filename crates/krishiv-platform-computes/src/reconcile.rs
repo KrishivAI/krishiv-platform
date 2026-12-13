@@ -545,6 +545,7 @@ mod tests {
     use super::*;
     use crate::backend::ClientEndpoints;
     use crate::claims::ComputeRow;
+    use crate::settings::Profile;
 
     fn at(s: i64) -> Timestamp {
         Timestamp::from_second(1_800_000_000 + s).unwrap_or(Timestamp::UNIX_EPOCH)
@@ -554,6 +555,7 @@ mod tests {
         ComputeRow {
             name: "etl".to_owned(),
             kind: "shared".to_owned(),
+            profile: Profile::Sql,
             size: "small".to_owned(),
             backend: "local".to_owned(),
             spark_version: "4.1".to_owned(),

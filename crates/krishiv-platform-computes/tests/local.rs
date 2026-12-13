@@ -132,6 +132,7 @@ fn spec(binary: &Path) -> MemberSpec {
         engine: EngineArtifact::Binary(binary.to_path_buf()),
         spark_version: "4.2".into(),
         engine_config: vec![("krishiv.sql.shuffle.partitions".into(), "8".into())],
+        resource_groups: None,
         environment_ref: None,
         run_as: None,
         trust: trust("one"),
@@ -803,6 +804,50 @@ async fn a_create_with_another_user_than_the_objects_is_refused_and_leaves_it() 
         "{refused:?}"
     );
     assert_eq!(fs::read(&file)?, before);
+    Ok(())
+}
+
+/// A group document, as the backend sees it: text it writes whole.
+const GROUPS: &str = r#"{"rootGroups":[]}"#;
+
+#[tokio::test]
+async fn a_member_gets_a_group_file_of_its_own_that_its_spec_cannot_move() -> TestResult {
+    let scratch = Scratch::new()?;
+    let bin = engine(&scratch.0, ENGINE)?;
+    let b = LocalBackend::new(config(&scratch.0, 4), InstallId(fresh()), Probe::default())?;
+    let setting = "krishiv.workload.resourceGroups.file";
+    let mut s = spec(&bin);
+    s.resource_groups = Some(GROUPS.into());
+    s.engine_config.push((setting.into(), "/elsewhere".into()));
+    let r = b.create(&s).await?;
+
+    let dir = b.config().root.join(s.member_id.to_string());
+    let file = dir.join("resource-groups.json");
+    assert_eq!(fs::read_to_string(&file)?, GROUPS);
+    assert_eq!(
+        fs::metadata(&file)?.permissions().mode() & 0o7777,
+        0o600,
+        "the engine replaces it, and nobody else reads it"
+    );
+    let member: Value = serde_json::from_slice(&fs::read(dir.join("member.json"))?)?;
+    let text = member.to_string();
+    assert_eq!(text.matches(setting).count(), 1, "{text}");
+    assert!(
+        text.contains(&format!("{setting}={}", file.display())),
+        "{text}"
+    );
+    b.delete(&r).await?;
+    assert!(!dir.exists());
+
+    // Without a document the engine has no group file, and the spec's own setting stays.
+    let mut s = spec(&bin);
+    s.engine_config.push((setting.into(), "/elsewhere".into()));
+    let r = b.create(&s).await?;
+    let dir = b.config().root.join(s.member_id.to_string());
+    assert!(!dir.join("resource-groups.json").exists());
+    let text = fs::read_to_string(dir.join("member.json"))?;
+    assert!(text.contains(&format!("{setting}=/elsewhere")), "{text}");
+    b.delete(&r).await?;
     Ok(())
 }
 
@@ -1605,9 +1650,11 @@ async fn a_second_install_on_the_same_subtree_leaves_the_first_ones_members() ->
 /// The launch helper built with this crate (`krishiv-launch`).
 const LAUNCH: &str = env!("CARGO_BIN_EXE_krishiv-launch");
 
-/// The lines a test helper starts with: `key --uid <uid> --dir <dir>` writes stdin as `<dir>/key.pem`, `0600`,
-/// as the real helper does as the member's user (`local/member_key.rs`; here as the test's own user).
-const KEY_LINES: &str = "if [ \"$1\" = key ] && [ \"$4\" = --dir ]; then umask 077; exec /bin/cat > \"$5/key.pem\"; fi\n";
+/// The lines a test helper starts with: `key --uid <uid> --dir <dir>` writes stdin as `<dir>/key.pem`, `0600`, and
+/// `groups` as `<dir>/resource-groups.json`, as the real helper does as the member's user (`local/own_file.rs`;
+/// here as the test's own user).
+const KEY_LINES: &str = "if [ \"$1\" = key ] && [ \"$4\" = --dir ]; then umask 077; exec /bin/cat > \"$5/key.pem\"; fi\n\
+if [ \"$1\" = groups ] && [ \"$4\" = --dir ]; then umask 077; exec /bin/cat > \"$5/resource-groups.json\"; fi\n";
 
 /// `script` with [`KEY_LINES`] after its first line, so `create` and `update_trust` write the key.
 fn with_key(script: &str) -> String {
@@ -1701,6 +1748,7 @@ async fn a_member_with_a_user_has_its_own_directory_and_an_identity_directory_it
     )?;
     let mut s = spec(&bin);
     s.run_as = Some(61_000);
+    s.resource_groups = Some(GROUPS.into());
     let r = b.create(&s).await?;
 
     // Others may pass through the members' root to their own directory, and no further.
@@ -1710,8 +1758,8 @@ async fn a_member_with_a_user_has_its_own_directory_and_an_identity_directory_it
     let dir = member_dir(&b, &s);
     assert_eq!(mode(&dir)?, 0o770);
     assert_eq!(read_acl(&dir)?, acl(61_000, 0o7));
-    // Until the member runs it holds its key alone, `0600`, written by the helper's `key` as its user (HQ1-2
-    // 4b: the engine refuses a key group or others may read).
+    // Until the member runs it holds its key and its group file alone, `0600`, written by the helper as its user
+    // (HQ1-2 4b: the engine refuses a key group or others may read; K2.1: and a group file of another user's).
     let names = |d: &Path| -> Result<Vec<String>, std::io::Error> {
         let mut out = fs::read_dir(d)?
             .map(|e| e.map(|e| e.file_name().to_string_lossy().into_owned()))
@@ -1719,7 +1767,12 @@ async fn a_member_with_a_user_has_its_own_directory_and_an_identity_directory_it
         out.sort();
         Ok(out)
     };
-    assert_eq!(names(&dir)?, ["key.pem"]);
+    assert_eq!(names(&dir)?, ["key.pem", "resource-groups.json"]);
+    assert_eq!(mode(&dir.join("resource-groups.json"))?, 0o600);
+    assert_eq!(
+        fs::read_to_string(dir.join("resource-groups.json"))?,
+        GROUPS
+    );
     assert_eq!(mode(&dir.join("key.pem"))?, 0o600);
     assert_eq!(fs::read_to_string(dir.join("key.pem"))?, "KEY one");
     // The identity directory: the member named `r-x`, its files `0644` (readable through that entry alone), and
@@ -1750,6 +1803,10 @@ async fn a_member_with_a_user_has_its_own_directory_and_an_identity_directory_it
         format!(
             "krishiv.server.tls.keyFile={}",
             dir.join("key.pem").display()
+        ),
+        format!(
+            "krishiv.workload.resourceGroups.file={}",
+            dir.join("resource-groups.json").display()
         ),
     ] {
         assert!(
@@ -2147,8 +2204,12 @@ async fn a_half_object_sweep_removes_the_empty_directories_of_a_member_with_a_us
     let b = LocalBackend::new(users_config(&scratch.0, 4)?, install, probe.clone())?;
     let mut s = spec(&bin);
     s.run_as = Some(61_000);
+    s.resource_groups = Some(GROUPS.into());
     b.create(&s).await?;
-    // A `create` cut short before `member.json`: the member never ran, so its directory is empty.
+    // A `create` cut short before `member.json`: the member never ran, so its directory holds only what the helper
+    // wrote, or the temporary file of a helper ended in between.
+    assert!(member_dir(&b, &s).join("resource-groups.json").exists());
+    fs::write(member_dir(&b, &s).join(".resource-groups.json.new"), "{")?;
     let data = b.config().root.join(s.member_id.to_string());
     fs::remove_file(data.join("member.json"))?;
     let sweep = b.sweep_half_objects(Duration::ZERO)?;
@@ -2564,12 +2625,14 @@ fn privileged_the_helper_runs_signals_and_cleans_as_a_real_user() -> TestResult 
     helper_outlasts_a_member_that_stops_its_whole_user(&uid)?;
     one_clean_ends_more_forking_processes_than_it_holds_pidfds_for(&uid)?;
     helper_reads_events_as_the_user(&uid)?;
-    helper_writes_the_key_as_the_user(&uid)
+    helper_writes_an_own_file_as_the_user(&uid, "key", "key.pem")?;
+    helper_writes_an_own_file_as_the_user(&uid, "groups", "resource-groups.json")
 }
 
-/// `key` as the user (HQ1-2 4b): the key read on stdin is the user's own file, `0600`, which the engine accepts;
+/// `key` (HQ1-2 4b) and `groups` (K2.1) as the user: what stdin holds is the user's own file, `0600`, as the engine
+/// needs both;
 /// a link the member planted at the name is replaced, never followed, so `platformd`'s file stays as it was.
-fn helper_writes_the_key_as_the_user(uid: &str) -> TestResult {
+fn helper_writes_an_own_file_as_the_user(uid: &str, call: &str, name: &str) -> TestResult {
     use std::io::Write as _;
     use std::os::unix::fs::MetadataExt as _;
     let scratch = Scratch::new()?;
@@ -2586,7 +2649,7 @@ fn helper_writes_the_key_as_the_user(uid: &str) -> TestResult {
     let secret = scratch.0.join("platformd-secret");
     fs::write(&secret, "platformd's key")?;
     fs::set_permissions(&secret, fs::Permissions::from_mode(0o600))?;
-    let plant = format!("ln -s {} {}/key.pem", secret.display(), dir.display());
+    let plant = format!("ln -s {} {}/{name}", secret.display(), dir.display());
     let out = std::process::Command::new(LAUNCH)
         .args(["run", "--uid", uid, "--", "/bin/sh", "-c", &plant])
         .env_clear()
@@ -2596,27 +2659,28 @@ fn helper_writes_the_key_as_the_user(uid: &str) -> TestResult {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let mut key = std::process::Command::new(LAUNCH)
-        .args(["key", "--uid", uid, "--dir", &dir.display().to_string()])
+    let mut helper = std::process::Command::new(LAUNCH)
+        .args([call, "--uid", uid, "--dir", &dir.display().to_string()])
         .env_clear()
         .stdin(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()?;
-    key.stdin
+    helper
+        .stdin
         .take()
         .ok_or("no stdin")?
         .write_all(b"KEY of the member")?;
-    let out = key.wait_with_output()?;
+    let out = helper.wait_with_output()?;
     assert!(
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let meta = fs::symlink_metadata(dir.join("key.pem"))?;
+    let meta = fs::symlink_metadata(dir.join(name))?;
     assert!(meta.is_file());
     assert_eq!((meta.uid(), meta.mode() & 0o7777), (n, 0o600));
     assert_eq!(fs::read_to_string(&secret)?, "platformd's key");
-    assert!(!dir.join(".key.pem.new").exists());
+    assert!(!dir.join(format!(".{name}.new")).exists());
     Ok(())
 }
 

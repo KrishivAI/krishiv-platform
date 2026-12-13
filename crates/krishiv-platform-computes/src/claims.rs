@@ -39,6 +39,7 @@ use crate::member::MemberState;
 use crate::operations::{OperationKind, PendingOperation};
 use crate::refusal::StartRefusal;
 use crate::router_table;
+use crate::settings::Profile;
 
 /// The install-wide advisory lock of the `local_uid` allocation ([`Fenced::take_local_uid`]): the bytes of
 /// `krlouid`.
@@ -178,6 +179,8 @@ pub struct ComputeRow {
     pub name: String,
     /// `kind`.
     pub kind: String,
+    /// `profile`.
+    pub profile: Profile,
     /// `size`.
     pub size: String,
     /// `backend`.
@@ -643,7 +646,7 @@ impl Fenced {
     pub async fn snapshot(&mut self, now: Timestamp) -> Result<Option<Snapshot>, StoreError> {
         let k = self.claim.key;
         let Some(c) = sqlx::query!(
-            "SELECT name, kind, size, backend, spark_version, engine_setting, idle_timeout, desired_state, \
+            "SELECT name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, desired_state, \
                     stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", \
                     generation \
              FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
@@ -659,6 +662,8 @@ impl Fenced {
         let compute = ComputeRow {
             name: c.name,
             kind: c.kind,
+            profile: Profile::parse(&c.profile)
+                .map_err(|e| StoreError::Refused(format!("computes: {e}")))?,
             size: c.size,
             backend: c.backend,
             spark_version: c.spark_version,

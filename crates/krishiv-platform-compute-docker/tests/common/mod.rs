@@ -56,6 +56,7 @@ pub(crate) fn spec(image: &str) -> MemberSpec {
         engine: EngineArtifact::Image(image.to_owned()),
         spark_version: "4.2".into(),
         engine_config: vec![("krishiv.sql.shuffle.partitions".into(), "8".into())],
+        resource_groups: None,
         environment_ref: None,
         run_as: None,
         trust: trust("one"),

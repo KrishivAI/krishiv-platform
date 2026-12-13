@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT name, kind, size, backend, spark_version, engine_setting, idle_timeout, desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", generation FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "query": "SELECT name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", generation FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "profile",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "profile"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "size",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "backend",
         "type_info": "Text",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "spark_version",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "engine_setting",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "idle_timeout",
         "type_info": "Int4",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "desired_state",
         "type_info": "Text",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "stop_reason",
         "type_info": "Text",
         "origin": {
@@ -103,19 +114,19 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "deleted!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "has_workload!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "generation",
         "type_info": "Int8",
         "origin": {
@@ -140,6 +151,7 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       true,
@@ -148,5 +160,5 @@
       false
     ]
   },
-  "hash": "e502b76005b1de93f73c60b48c1c6569bff51862f99c6c893275c6bb6cb0b514"
+  "hash": "ad638b2b67c14bec09745be51a77b215208c43344964b25754e33d66eae1e827"
 }

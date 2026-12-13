@@ -35,6 +35,8 @@ use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
 use krishiv_platform_computes::local::{self, server_name};
 use krishiv_platform_computes::pass::{Activity, Specs};
 use krishiv_platform_computes::refusal::RefusalCauses;
+use krishiv_platform_computes::resource_groups;
+use krishiv_platform_computes::settings::Limits;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::{AdminClient, TlsMaterial};
 use krishiv_platform_ext::storage::Prefix;
@@ -379,6 +381,10 @@ impl Specs for PlatformSpecs {
             engine: EngineArtifact::Binary(self.engine.binary.clone()),
             spark_version: compute.spark_version.clone(),
             engine_config,
+            // The compute's limits stay out of it: each one answers `pending` until the pass sets it on a member.
+            resource_groups: Some(
+                resource_groups::document(compute.profile, &Limits::default()).to_string(),
+            ),
             environment_ref: None,
             trust: self.trust(key, id)?,
             // The pass sets it from the member row.

@@ -100,7 +100,7 @@ pub mod events;
 mod files;
 mod last_output;
 pub mod launch;
-pub mod member_key;
+pub mod own_file;
 mod procfs;
 mod records;
 mod tree;
@@ -112,6 +112,7 @@ pub use admin_probe::{AdminProbe, ProbeTls, server_name};
 use errors::{also, foreign, invalid, spawn_error, still_populated, unavailable};
 
 use files::{make_dir, read_object, uuid_field, write_replace};
+use own_file::OwnFile;
 use procfs::{alive, boot_id, proc_stat, same_boot, still_running};
 
 /// The backend's kind (`computes.backend`).
@@ -138,6 +139,8 @@ const MEMBER_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const TLS_CERT_KEY: &str = "krishiv.server.tls.certFile";
 /// See [`TLS_CERT_KEY`].
 const TLS_KEY_KEY: &str = "krishiv.server.tls.keyFile";
+/// The engine setting that names the member's resource-group file (§8.2).
+const GROUPS_FILE_KEY: &str = "krishiv.workload.resourceGroups.file";
 
 /// The trust files of the identity directory.
 const CERT_FILE: &str = "cert.pem";
@@ -1074,7 +1077,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
     /// Writes the trust files: `0600` in `platformd`'s own identity directory, or `0644` in a member's identity
     /// directory under `compute.local_users` (made by `create` with its access list: readable by the member
     /// only through its named entry), whose key is the member's own `0600` file in its directory instead,
-    /// written by the helper ([`Self::write_key`]), since the engine refuses a key others may read.
+    /// written by the helper ([`Self::write_own`]), since the engine refuses a key others may read.
     async fn write_trust(
         &self,
         m: MemberId,
@@ -1110,7 +1113,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(unavailable(KEY_FILE, &e)),
             }
-            self.write_key(m, uid, users, t.private_key_pem.as_bytes())
+            self.write_own(m, uid, users, OwnFile::Key, t.private_key_pem.as_bytes())
                 .await?;
         }
         Ok(())
@@ -1169,6 +1172,12 @@ impl<P: ReadyProbe> LocalBackend<P> {
                 args.push(setting);
             }
         }
+        // The engine replaces this file when the compute's limits change; the spec cannot name another one.
+        if spec.resource_groups.is_some() {
+            let file = self.groups_path(spec.member_id, spec.run_as);
+            args.push("--conf".to_owned());
+            args.push(format!("{GROUPS_FILE_KEY}={}", file.display()));
+        }
         // Without a cgroup nothing tells the engine its size, and its own default is 80% of the machine for every
         // member. With one, the engine reads the cgroup's limit.
         if self.cgroups.is_none()
@@ -1186,6 +1195,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
         let ours = |key: &str| {
             key == TLS_CERT_KEY
                 || key == TLS_KEY_KEY
+                || (spec.resource_groups.is_some() && key == GROUPS_FILE_KEY)
                 || (own_events.is_some()
                     && [
                         events::PATH_KEY,
@@ -1479,6 +1489,10 @@ impl<P: ReadyProbe> ComputeBackend for LocalBackend<P> {
         }
         self.write_trust(spec.member_id, spec.run_as, &spec.trust)
             .await?;
+        if let Some(document) = &spec.resource_groups {
+            self.write_groups(spec.member_id, spec.run_as, document)
+                .await?;
+        }
         // From the pick to `member.json`, which `used_ports` reads, so two creates never pick one port; taken
         // after the trust files, whose key write awaits the helper. Weighed: a create that then finds no free
         // port leaves a half object (directories, user marker, trust files, key), which the half-object sweep

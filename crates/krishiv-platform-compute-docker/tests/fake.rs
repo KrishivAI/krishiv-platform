@@ -765,6 +765,9 @@ async fn validate_refuses_what_cannot_run() -> TestResult {
     s = spec(IMAGE);
     s.size.cpu_millis = 0;
     assert!(invalid(b.validate(&s).await));
+    s = spec(IMAGE);
+    s.resource_groups = Some("{}".into());
+    assert!(invalid(b.validate(&s).await));
     for key in ["", "a=b", "a b"] {
         s = spec(IMAGE);
         s.engine_config = vec![(key.to_owned(), "v".into())];

@@ -60,11 +60,12 @@
 //! streams a window of one on stdout, never through a link and never anything but a regular file
 //! (`local/events.rs`, until engine need CM-E3).
 //!
-//! **`key`**: `krishiv-launch key --uid <uid> --dir <member directory>`, after steps 1, 2 and 4: as the member's
-//! user, reads the member's private key on stdin (at most [`super::member_key::MAX_BYTES`]) and writes it as
-//! `<dir>/key.pem`, mode `0600`, the member's own file, which is what the engine accepts for a key
-//! (`local/member_key.rs`, HQ1-2 4b). The name is fixed, so the call writes nothing but that one file, and only
-//! where the member's user may write.
+//! **`key`** and **`groups`**: `krishiv-launch key --uid <uid> --dir <member directory>`, after steps 1, 2 and 4: as
+//! the member's user, reads the member's private key on stdin (at most [`super::own_file::MAX_BYTES`]) and writes it
+//! as `<dir>/key.pem`, mode `0600`, the member's own file, which is what the engine accepts for a key
+//! (`local/own_file.rs`, HQ1-2 4b). `groups` does the same with the resource-group file, `resource-groups.json`,
+//! which the engine replaces only when it is its own. The names are fixed, so a call writes nothing but its one file,
+//! and only where the member's user may write.
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -79,6 +80,8 @@ use rustix::process::{
     Gid, Pid, PidfdFlags, Signal, Uid, getegid, geteuid, getgid, getuid, kill_process_group,
     pidfd_open, pidfd_send_signal,
 };
+
+use super::own_file::OwnFile;
 use rustix::thread::{
     CapabilitySet, CapabilitySets, capabilities, clear_ambient_capability_set, no_new_privs,
     set_capabilities, set_no_new_privs, set_thread_groups, set_thread_res_gid, set_thread_res_uid,
@@ -224,12 +227,14 @@ pub struct SegmentRead {
     pub max: u64,
 }
 
-/// A parsed `key` (`local/member_key.rs`): the key itself comes on stdin, never in an argument.
+/// A parsed `key` or `groups` (`local/own_file.rs`): the content comes on stdin, never in an argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyCall {
+pub struct WriteCall {
+    /// The file: the subcommand names it.
+    pub file: OwnFile,
     /// The member's user.
     pub uid: u32,
-    /// The member's directory, where `key.pem` is written.
+    /// The member's directory, where the file is written.
     pub dir: PathBuf,
 }
 
@@ -244,8 +249,8 @@ pub enum Call {
     Clean(CleanCall),
     /// `read`.
     Read(ReadCall),
-    /// `key`.
-    Key(KeyCall),
+    /// `key` or `groups`.
+    Write(WriteCall),
 }
 
 /// The flags of `signal` and `clean`, a flag and its value as given (a value keeps its OS bytes).
@@ -406,7 +411,12 @@ impl Call {
                     segment,
                 }))
             }
-            Some("key") => {
+            Some(name @ ("key" | "groups")) => {
+                let file = if name == OwnFile::Key.call() {
+                    OwnFile::Key
+                } else {
+                    OwnFile::Groups
+                };
                 let got = flags(args.skip(1), &["--uid", "--dir"], &[])?;
                 let dir = raw(&got, "--dir")
                     .map(PathBuf::from)
@@ -416,13 +426,14 @@ impl Call {
                         "the directory is not absolute".to_owned(),
                     ));
                 }
-                Ok(Self::Key(KeyCall {
+                Ok(Self::Write(WriteCall {
+                    file,
                     uid: required(&got, "--uid")?,
                     dir,
                 }))
             }
             _ => Err(LaunchError::Usage(
-                "the subcommand is `run`, `signal`, `clean`, `read` or `key`".to_owned(),
+                "the subcommand is `run`, `signal`, `clean`, `read`, `key` or `groups`".to_owned(),
             )),
         }
     }
@@ -435,7 +446,7 @@ impl Call {
             Self::Signal(s) => s.uid,
             Self::Clean(c) => c.uid,
             Self::Read(r) => r.uid,
-            Self::Key(k) => k.uid,
+            Self::Write(w) => w.uid,
         }
     }
 
@@ -477,12 +488,12 @@ impl Call {
                 }
                 c
             }
-            Self::Key(k) => {
+            Self::Write(w) => {
                 let mut c = Command::new(helper);
-                c.arg("key")
-                    .args(["--uid", &k.uid.to_string()])
+                c.arg(w.file.call())
+                    .args(["--uid", &w.uid.to_string()])
                     .arg("--dir")
-                    .arg(&k.dir);
+                    .arg(&w.dir);
                 c
             }
         }
@@ -732,7 +743,7 @@ fn load(path: &str, passwd: &str) -> Result<UserRange, LaunchError> {
 }
 
 /// Steps 1 to 4 of `run` (all but the cgroup move and the exec); `engine` is `None` for `signal`, `clean`,
-/// `read` and `key`.
+/// `read`, `key` and `groups`.
 fn prepare(uid: u32, engine: Option<&Path>) -> Result<(), LaunchError> {
     check_process()?;
     let passwd = fs::read_to_string(PASSWD_FILE).map_err(|e| RangeError::File {
@@ -997,14 +1008,14 @@ fn read(call: &ReadCall) -> Result<(), LaunchError> {
     done.map_err(|e| LaunchError::Work(format!("read {}: {e}", call.dir.display())))
 }
 
-/// `key`, as the member's user: the key on stdin written as `<dir>/key.pem`, `0600` (`local/member_key.rs`).
-fn key(call: &KeyCall) -> Result<(), LaunchError> {
-    let pem = super::member_key::read_key(io::stdin().lock())
-        .map_err(|e| LaunchError::Work(format!("read the key: {e}")))?;
-    super::member_key::write(&call.dir, &pem).map_err(|e| {
+/// `key` and `groups`, as the member's user: stdin written as the member's own file, `0600` (`local/own_file.rs`).
+fn write_own(call: &WriteCall) -> Result<(), LaunchError> {
+    let content = super::own_file::read(io::stdin().lock())
+        .map_err(|e| LaunchError::Work(format!("read {}: {e}", call.file.name())))?;
+    super::own_file::write(&call.dir, call.file, &content).map_err(|e| {
         LaunchError::Work(format!(
             "write {}: {e}",
-            call.dir.join(super::member_key::NAME).display()
+            call.dir.join(call.file.name()).display()
         ))
     })
 }
@@ -1020,12 +1031,12 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> i32 {
     };
     let run = match Call::parse(args) {
         Ok(Call::Run(run)) => run,
-        Ok(call @ (Call::Signal(_) | Call::Clean(_) | Call::Read(_) | Call::Key(_))) => {
+        Ok(call @ (Call::Signal(_) | Call::Clean(_) | Call::Read(_) | Call::Write(_))) => {
             let done = prepare(call.uid(), None).and_then(|()| match &call {
                 Call::Signal(s) => send(s),
                 Call::Clean(c) => clean(c),
                 Call::Read(r) => read(r),
-                Call::Key(k) => key(k),
+                Call::Write(w) => write_own(w),
                 Call::Run(_) => Ok(()),
             });
             return match done {
@@ -1218,7 +1229,13 @@ mod tests {
                     max: 1 << 20,
                 }),
             }),
-            Call::Key(KeyCall {
+            Call::Write(WriteCall {
+                file: OwnFile::Key,
+                uid: 2004,
+                dir: PathBuf::from("/var/lib/krishiv-computes/m"),
+            }),
+            Call::Write(WriteCall {
+                file: OwnFile::Groups,
                 uid: 2004,
                 dir: PathBuf::from("/var/lib/krishiv-computes/m"),
             }),
@@ -1278,6 +1295,8 @@ mod tests {
         assert!(bad(&["key", "--uid", "1", "--dir", "member"]));
         assert!(bad(&["key", "--dir", "/m"]));
         assert!(bad(&["key", "--uid", "1", "--dir", "/m", "--segment", "1"]));
+        assert!(bad(&["groups", "--uid", "1"]));
+        assert!(bad(&["groups", "--uid", "1", "--dir", "member"]));
         assert!(bad(&["read", "--uid", "1", "--dir", "events"]));
         assert!(bad(&["read", "--uid", "1", "--dir", "/e", "--from", "3"]));
         assert!(bad(&["read", "--uid", "1", "--dir", "/e", "--max", "3"]));
