@@ -369,6 +369,30 @@ impl Ws {
     }
 }
 
+impl Ws {
+    /// The audit records, oldest first, as `action outcome kind name [privilege]` with their details, and the events
+    /// as `type seq data`.
+    async fn traces(&self) -> Result<(Vec<String>, Vec<(String, i64, Value)>), Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let records = sqlx::query_scalar(
+            "SELECT concat_ws(' ', action, outcome, object_kind, object_name, privilege, \
+                    nullif(details::text, '{}')) FROM audit_records ORDER BY at, id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let events: Vec<(String, i64, String)> =
+            sqlx::query_as("SELECT type, seq, data::text FROM outbox ORDER BY insert_order")
+                .fetch_all(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        let events = events
+            .into_iter()
+            .map(|(kind, seq, data)| Ok((kind, seq, serde_json::from_str(&data)?)))
+            .collect::<Result<_, serde_json::Error>>()?;
+        Ok((records, events))
+    }
+}
+
 /// The router with a bearer token's cap beside the caller, as the authentication layer inserts it for a token.
 fn capped(app: Router, cap: Option<TokenCap>) -> Router {
     match cap {
@@ -865,6 +889,111 @@ async fn each_write_needs_its_verb() -> TestResult {
         (status, kind(&body)),
         (StatusCode::FORBIDDEN, "ForbiddenException")
     );
+    Ok(())
+}
+
+/// Journey J17 step 5 (`catalog.md` §12): each write of a namespace or a table leaves one record and one event, a
+/// refused one a record only, and one that fails nothing.
+#[tokio::test]
+async fn each_write_is_audited_and_evented_and_a_refusal_is_audited() -> TestResult {
+    let w = Ws::new().await?;
+    let owner = w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let rename_uri = format!("/iceberg/v1/{}/tables/rename", w.prefix());
+    for ns in ["a", "b c"] {
+        let body = json!({"namespace": [ns], "properties": {"secret-key": "secret-value"}});
+        call(&owner, Method::POST, &base, Some(body)).await?;
+    }
+    w.table("a", "t").await?;
+    w.table("a", "ext").await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "UPDATE tables SET managed = false FROM objects o WHERE o.id = object_id AND o.name = 'ext'",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    // Refused, each without the verb it needs; and one that fails after the check (the namespace is not empty).
+    let manage = w.app(Fixed {
+        verbs: all_but(Verb::Manage),
+        ..Fixed::default()
+    });
+    let create = w.app(Fixed {
+        verbs: all_but(Verb::Create(Kind::Table)),
+        ..Fixed::default()
+    });
+    let rename = json!({"source": {"namespace": ["a"], "name": "t"},
+                        "destination": {"namespace": ["b c"], "name": "T 2"}});
+    let table_uri = format!("{base}/a/tables/t");
+    for (app, method, uri, body) in [
+        (&manage, Method::DELETE, &table_uri, None),
+        (&manage, Method::DELETE, &format!("{base}/a"), None),
+        (&create, Method::POST, &rename_uri, Some(rename.clone())),
+    ] {
+        let (status, _) = call(app, method, uri, body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let (status, _) = call(&owner, Method::DELETE, &format!("{base}/a"), None).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    for (method, uri, body) in [
+        (
+            Method::POST,
+            format!("{base}/a/properties"),
+            Some(json!({"updates": {"k": "v"}, "removals": ["secret-key", "none"]})),
+        ),
+        (Method::POST, rename_uri, Some(rename)),
+        (Method::DELETE, format!("{base}/b%20c/tables/T%202"), None),
+        (Method::DELETE, format!("{base}/a/tables/ext"), None),
+        (Method::DELETE, format!("{base}/a"), None),
+    ] {
+        let (status, body) = call(&owner, method, &uri, body).await?;
+        assert!(status.is_success(), "{uri}: {status} {body}");
+    }
+
+    let (records, events) = w.traces().await?;
+    assert_eq!(
+        records,
+        [
+            "schema.create allowed schema Acme.a",
+            "schema.create allowed schema Acme.`b c`",
+            "object.drop denied table Acme.a.t MANAGE",
+            "schema.drop denied schema Acme.a MANAGE",
+            "object.rename denied schema Acme.`b c` CREATE TABLE",
+            r#"schema.update allowed schema Acme.a {"properties_set": "1", "properties_removed": "1"}"#,
+            r#"object.rename allowed table Acme.a.t {"new_name": "Acme.`b c`.`T 2`"}"#,
+            r#"object.drop allowed table Acme.`b c`.`T 2` {"in_trash": "true"}"#,
+            r#"object.drop allowed table Acme.a.ext {"in_trash": "false"}"#,
+            r#"schema.drop allowed schema Acme.a {"in_trash": "true"}"#,
+        ]
+    );
+    let short: Vec<String> = events
+        .iter()
+        .map(|(kind, seq, data)| format!("{kind} {seq} {}", data["full_name"]))
+        .collect();
+    assert_eq!(
+        short,
+        [
+            r#"schema.created 1 "Acme.a""#,
+            r#"schema.created 1 "Acme.`b c`""#,
+            r#"object.altered 2 "Acme.a""#,
+            r#"object.renamed 2 "Acme.a.t""#,
+            r#"object.dropped 3 "Acme.`b c`.`T 2`""#,
+            r#"object.dropped 2 "Acme.a.ext""#,
+            r#"object.dropped 3 "Acme.a""#,
+        ]
+    );
+    let dropped = events.last().map(|(_, _, data)| data);
+    assert_eq!(
+        dropped.map(|d| (&d["kind"], &d["in_trash"])),
+        Some((&json!("schema"), &json!(true)))
+    );
+    // Neither a property's key nor its value is in any of them.
+    assert!(!format!("{records:?}{events:?}").contains("secret"));
     Ok(())
 }
 

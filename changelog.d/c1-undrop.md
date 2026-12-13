@@ -4,8 +4,10 @@
 - Added: `GET /api/v1/w/{ws}/dropped`, "Recently deleted": the dropped catalogs, schemas and objects the caller owns or
   dropped (all of them for a workspace admin), newest first, with who dropped each, what an undrop brings back, what a
   purge deletes and whether the name is taken. It filters by `kind`, `within`, `parent` and `name`.
-- Internal: catalog API (0.2, draft): the shapes of the catalog browse routes (not mounted yet), and the journey J17
-  recover tests (ignored until built).
+- Added: creating, changing or dropping a namespace and dropping or renaming a table over Iceberg REST each write an
+  audit record (`schema.create`, `schema.update`, `schema.drop`, `object.drop`, `object.rename`) and an event; a call
+  refused for a missing privilege writes a `denied` record.
+- Internal: catalog API (0.2, draft): the shapes of the catalog browse routes (not mounted yet).
 - Upgrade: the migrations `20261212110000_catalog_dropped_by` to `20261212110400` add the nullable columns `deleted_by`
   to `catalogs`, `schemas` and `objects` and `purge_requested_at` to `objects`, with an index of dropped rows on each
   table, built while the previous version reads and writes; `20261212110500_catalog_trash_parent_locks` lets the purge

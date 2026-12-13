@@ -2,6 +2,17 @@
 // Copyright 2026 Krishiv authors
 //! `GET /dropped`, `:undrop` and `:purge` as `platformd` serves them (`catalog.md` section 10): the rights of the
 //! caller's real grants, the answers, and what each change leaves in the audit log and the outbox.
+//!
+//! Journey J17 "Recover and copy", its recover half (the copy half is branches'). Where each step is tested:
+//! 1. the soft drops: the catalog crate's `tests/trash.rs`, and over Iceberg REST its `tests/iceberg_store.rs` (who
+//!    dropped it, the period);
+//! 2. "Recently deleted", 3. `:undrop` with its grants, rights, name rules and limits and the grants routes over a
+//!    securable in the trash, 4. `:purge` with its rights, its safety stop and the one lock order: here; a purge of the
+//!    subtree and a half-done one: the catalog crate's `tests/trash.rs`;
+//! 5. the records and events of `:undrop` and `:purge`: here; those of the drops and the other writes over Iceberg
+//!    REST: the catalog crate's `tests/iceberg_routes.rs`;
+//! 6. the sweeper's period and margin: the catalog crate's `tests/trash.rs`, and with the grants `trash.rs` beside this
+//!    file.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -997,6 +1008,47 @@ async fn a_revoke_in_the_trash_is_for_who_sees_it_there_and_stays_after_the_undr
         404
     );
     assert_eq!(w.grants_on(own).await?, 1);
+    Ok(())
+}
+
+/// An agent manages nothing, what it owns included (rule 8), so the trash is as absent to
+/// it as to a stranger.
+#[tokio::test]
+async fn an_agent_neither_sees_nor_changes_what_it_owns_in_the_trash() -> TestResult {
+    let w = world().await?;
+    w.enter(w.owner).await?;
+    // Rows alone, which an owner who is a person may purge.
+    let view = w.object("view", "v", w.owner).await?;
+    w.grant(w.other, "READ", "", "view", view).await?;
+    w.grant(w.owner, "CREATE", "view", "schema", w.schema)
+        .await?;
+    w.drop_object(view, w.admin).await?;
+    assert_eq!(w.listed(w.owner, "").await?, ["main.sales.v"]);
+
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query(
+        "UPDATE principals SET kind = 'agent', email = NULL, email_key = NULL WHERE id = $1",
+    )
+    .bind(w.owner)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    assert_eq!(w.listed(w.owner, "").await?, Vec::<String>::new());
+    let object = format!("view/{view}");
+    assert_eq!(
+        w.change_grant("DELETE", w.owner, &object, w.other).await?,
+        404
+    );
+    let what = format!("objects/{view}");
+    for answer in [
+        w.undrop(w.owner, &what).await?,
+        w.purge(w.owner, &what).await?,
+    ] {
+        assert_eq!(code(&answer), (404, "not_found"));
+    }
+    assert_eq!(w.grants_on(view).await?, 1);
+    assert_eq!(w.traces().await?, (vec![], vec![]));
     Ok(())
 }
 

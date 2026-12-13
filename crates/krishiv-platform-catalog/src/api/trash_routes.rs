@@ -127,13 +127,15 @@ impl Dropped {
     }
 
     /// `GET /dropped` shows the row to this caller: its owner, a workspace admin, or the one who dropped it and
-    /// still may.
+    /// still may. An agent manages nothing, what it owns included (rule 8), so its
+    /// ownership shows it nothing here: it could purge for good what it may not even drop.
     fn shown_to(&self, caller: &Caller, rights: &dyn TrashRights) -> bool {
         rights.admin()
-            || self
-                .path
-                .last()
-                .is_some_and(|s| s.owner == caller.principal_id)
+            || (rights.party().1 != PrincipalKind::Agent
+                && self
+                    .path
+                    .last()
+                    .is_some_and(|s| s.owner == caller.principal_id))
             || (self.deleted_by == Some(caller.principal_id) && rights.may_drop(&self.path))
     }
 }

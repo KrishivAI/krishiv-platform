@@ -616,7 +616,16 @@ pub async fn update_schema_properties(
     })
 }
 
-/// Drops an empty schema to the trash (`purge_after` fixed at the drop from `trash_micros`).
+/// The version of a live schema's row, for the event of a write the transaction holds its row for.
+pub(crate) async fn schema_version(conn: &mut PgConnection, id: Uuid) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT version FROM schemas WHERE id = $1")
+        .bind(id)
+        .fetch_one(conn)
+        .await
+}
+
+/// Drops an empty schema to the trash (soft, `purge_after` fixed at the drop from `trash_micros`); answers the
+/// row's version after it.
 ///
 /// # Errors
 /// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::NamespaceNotEmpty`] while a live object is in
@@ -628,7 +637,7 @@ pub async fn drop_schema(
     catalog: &CatalogRow,
     schema: &SchemaRow,
     trash_micros: i64,
-) -> Result<(), IcebergError> {
+) -> Result<i64, IcebergError> {
     if catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
@@ -652,16 +661,15 @@ pub async fn drop_schema(
     if occupied {
         return Err(IcebergError::NamespaceNotEmpty(schema.name.clone()));
     }
-    sqlx::query(
+    Ok(sqlx::query_scalar(
         "UPDATE schemas SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
-         updated_at = now(), version = version + 1 WHERE id = $1",
+         updated_at = now(), version = version + 1 WHERE id = $1 RETURNING version",
     )
     .bind(schema.id)
     .bind(trash_micros)
     .bind(writer.principal)
-    .execute(&mut *conn)
-    .await?;
-    Ok(())
+    .fetch_one(&mut *conn)
+    .await?)
 }
 
 /// A live Iceberg table.
@@ -971,7 +979,7 @@ pub async fn unstage(conn: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Er
 /// Drops a table (Iceberg `dropTable`): a managed one to the trash with `purge_after` fixed now; an external
 /// one's rows only, with `trash`'s hooks (its grants go too), its files never touched. `purgeRequested` changes neither: the trash purges a managed table's
 /// files after its period, and an external table's files are not ours (the SK3 finding 2: a plain drop never
-/// purges).
+/// purges). Answers the row's version after it, for an external table's deleted row the next one.
 ///
 /// # Errors
 /// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::NoSuchTable`] when it went meanwhile; the store
@@ -983,29 +991,32 @@ pub async fn drop_table(
     catalog: &CatalogRow,
     table: &TableRow,
     trash_micros: i64,
-) -> Result<(), IcebergError> {
+) -> Result<i64, IcebergError> {
     if catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
-    let done = if table.managed {
-        sqlx::query(
+    let version: Option<i64> = if table.managed {
+        sqlx::query_scalar(
             "UPDATE objects SET deleted_at = now(), deleted_by = $3, purge_after = now() + $2 * interval '1 microsecond', \
-             updated_at = now(), version = version + 1 WHERE id = $1 AND deleted_at IS NULL",
+             updated_at = now(), version = version + 1 WHERE id = $1 AND deleted_at IS NULL \
+             RETURNING version",
         )
         .bind(table.id)
         .bind(trash_micros)
         .bind(writer.principal)
-        .execute(&mut *conn)
+        .fetch_optional(&mut *conn)
         .await?
     } else {
-        sqlx::query("DELETE FROM objects WHERE id = $1 AND deleted_at IS NULL")
-            .bind(table.id)
-            .execute(&mut *conn)
-            .await?
+        sqlx::query_scalar(
+            "DELETE FROM objects WHERE id = $1 AND deleted_at IS NULL RETURNING version + 1",
+        )
+        .bind(table.id)
+        .fetch_optional(&mut *conn)
+        .await?
     };
-    if done.rows_affected() == 0 {
+    let Some(version) = version else {
         return Err(IcebergError::NoSuchTable(table.name.clone()));
-    }
+    };
     if !table.managed {
         trash
             .run_hooks(
@@ -1017,12 +1028,12 @@ pub async fn drop_table(
             )
             .await?;
     }
-    Ok(())
+    Ok(version)
 }
 
 /// Renames a table, into another schema of the same catalog too (Iceberg `renameTable`), under a lock of the live
-/// target schema. The new name passes's create check; the id, and so every grant and edge, stays. A `TableExists`
-/// refusal leaves the transaction aborted (module doc).
+/// target schema. The new name passes the create check; the id, and so every grant and edge, stays. Answers
+/// the row's version after it. A `TableExists` refusal leaves the transaction aborted (module doc).
 ///
 /// # Errors
 /// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::BadName`]; [`IcebergError::NoSuchNamespace`]
@@ -1035,7 +1046,7 @@ pub async fn rename_table(
     table: &TableRow,
     to_schema: &SchemaRow,
     to_name: &str,
-) -> Result<(), IcebergError> {
+) -> Result<i64, IcebergError> {
     if catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
@@ -1044,19 +1055,19 @@ pub async fn rename_table(
     }
     let name = Name::new(NameLevel::Object, to_name)?;
     lock_live_schema(conn, to_schema).await?;
-    let done = sqlx::query(
+    let done: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(
         "UPDATE objects SET schema_id = $2, name = $3, name_key = $4, updated_at = now(), version = version + 1 \
-         WHERE id = $1 AND deleted_at IS NULL",
+         WHERE id = $1 AND deleted_at IS NULL RETURNING version",
     )
     .bind(table.id)
     .bind(to_schema.id)
     .bind(&name.name)
     .bind(&name.key)
-    .execute(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await;
     match done {
-        Ok(done) if done.rows_affected() == 0 => Err(IcebergError::NoSuchTable(table.name.clone())),
-        Ok(_) => Ok(()),
+        Ok(Some(version)) => Ok(version),
+        Ok(None) => Err(IcebergError::NoSuchTable(table.name.clone())),
         Err(e) if is_unique_violation(&e) => Err(IcebergError::TableExists(format!(
             "{}.{}",
             to_schema.name, name.name

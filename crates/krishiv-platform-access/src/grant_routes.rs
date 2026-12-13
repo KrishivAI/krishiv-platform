@@ -354,8 +354,9 @@ impl GrantRoutes {
     ///
     /// The locks are taken *before* the decision, so any workspace member, manager or not, holds the workspace's
     /// permission row lock for the length of its request. That is on purpose: a caller refused `MANAGE` does the
-    /// same work as one allowed, and a hidden object the same as an absent one (hidden means absent). Do not move
-    /// the locks after the decision.
+    /// same work as one allowed, and a hidden object the same as an absent one (hidden means absent). Only a
+    /// `DELETE` on a securable in the trash reads the grants once more ([`Self::manage_dropped_in`]). Do not move the
+    /// locks after the decision.
     pub(crate) async fn manage_in(
         tx: &mut TenantTx,
         caller: Caller,
@@ -376,7 +377,7 @@ impl GrantRoutes {
 
     /// Whether the caller may remove a grant from the object in the trash at the end of `nodes`, after the locks of
     /// [`Self::manage_in`] in `tx`: [`Outcome::Allowed`] for a caller who sees it there (`catalog.md` section 10:
-    /// an admin of the workspace, its owner, or the one who dropped it and still manages it), else
+    /// an admin of the workspace, its owner unless that is an agent, which manages nothing (rule 8), or the one who dropped it and still manages it), else
     /// [`Outcome::Hidden`], never a refusal that would tell the object is in the trash. The organization admin role
     /// alone is no workspace admin here, as at the trash's own routes.
     async fn manage_dropped_in(
@@ -397,7 +398,8 @@ impl GrantRoutes {
         }
         let admin = read.subject.roles.iter().any(|(r, _)| *r == Role::Admin)
             && on(&root, Verb::Manage) == Outcome::Allowed;
-        let owner = nodes.last().and_then(|n| n.owner) == Some(caller.principal_id);
+        let owner =
+            !read.subject.agent && nodes.last().and_then(|n| n.owner) == Some(caller.principal_id);
         let dropper =
             dropped.by == Some(caller.principal_id) && on(nodes, Verb::Manage) == Outcome::Allowed;
         Ok(if admin || owner || dropper {
