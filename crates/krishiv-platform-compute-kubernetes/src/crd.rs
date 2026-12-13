@@ -264,6 +264,8 @@ pub mod reason {
     pub const POD_CREATE_LOST: &str = "PodCreateLost";
     /// A Pod with a queue label came back without Kueue's admission gate (delta D6).
     pub const QUEUE_NOT_MANAGED: &str = "QueueNotManaged";
+    /// `spec.suspend` was set and the Pod is gone: the stop `platformd` asked for (F12).
+    pub const SUSPENDED: &str = "Suspended";
     /// The fetched environment archive did not match `archiveSha256` (delta D4).
     pub const ENVIRONMENT_MISMATCH: &str = "EnvironmentMismatch";
 }
