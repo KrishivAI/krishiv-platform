@@ -22,7 +22,9 @@
 //! clock is more than [`CLOCK_BOUND`] from the database's. The housekeeping's `now` is this machine's clock too and
 //! says nothing about it. When both run on one machine the two agree and the guard does not help: certificates
 //! signed by a clock that was ahead are not valid once it is corrected, and [`InstallAuthority::keep`] signs them again
-//! at its next read. It does not wait for the housekeeping work for that, whose next hour was set by the wrong clock.
+//! at its next read. It does not wait for the housekeeping work for that, whose next hour was set by the wrong clock
+//! and may be as far away as that clock was ahead; so each read also renews issuing certificates that are near their
+//! end.
 //!
 //! **A failure** is counted and logged at its first run, with the date until which everything still works. An
 //! authority whose issuing certificates ended while `platformd` was down is renewed too; one whose root ended is not
@@ -139,13 +141,23 @@ impl InstallAuthority {
         }
     }
 
-    /// [`InstallAuthority::refresh`], a failure logged. It renews when the issuing certificates read have ended or
-    /// are not valid yet, and when no authority is held (the start may have found such ones).
+    /// [`InstallAuthority::refresh`], a failure logged. It renews when the issuing certificates read are due for it,
+    /// have ended or are not valid yet, and when no authority is held (the start may have found such ones).
     pub async fn refresh_reported(&self, wait: Duration) {
-        let held = self.certificate.lock().await.is_some();
         match self.refresh().await {
-            Ok(()) if held => {}
-            Ok(()) => self.renew_reported(wait).await,
+            Ok(()) => {
+                // What the read left in use. The hourly work asks for a due renewal too; the directory's lock makes
+                // the second of them find nothing to do.
+                let due = self
+                    .certificate
+                    .lock()
+                    .await
+                    .as_ref()
+                    .is_none_or(|held| held.authority().renewal_due(SystemTime::now()));
+                if due {
+                    self.renew_reported(wait).await;
+                }
+            }
             Err(ServeError::Authority(e)) if e.is_renewable_issuer() => {
                 log("install_authority", &format!("{e}; it is renewed now"));
                 self.renew_reported(wait).await;
@@ -164,7 +176,7 @@ impl InstallAuthority {
         if matches!(e, ServeError::AuthorityRecord(_)) {
             log(
                 "install_authority_record_failed",
-                &format!("{e}; tried again within the hour"),
+                &format!("{e}; written at the next renewal run"),
             );
             return;
         }

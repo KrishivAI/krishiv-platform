@@ -358,6 +358,27 @@ async fn certificates_signed_by_a_clock_that_was_ahead_are_signed_again_without_
 }
 
 #[tokio::test]
+async fn a_read_renews_certificates_near_their_end_without_the_hourly_work() -> TestResult {
+    let install = Install::new(ISSUER_LIFE - 10 * DAY).await?;
+    let (process, _) = install.process();
+    let held = process.program_certificate().await?.ok_or("none")?;
+    process.refresh_reported(LOCK_WAIT).await;
+    let renewed = install.in_file()?;
+    assert!(renewed.is_renewed());
+    assert_eq!(held.authority().program_ca_pem(), renewed.program_ca_pem());
+    assert_eq!(install.records().await?.len(), 1);
+
+    // Not due any more: the next read signs and records nothing.
+    process.refresh_reported(LOCK_WAIT).await;
+    assert_eq!(
+        install.in_file()?.program_ca_pem(),
+        renewed.program_ca_pem()
+    );
+    assert_eq!(install.records().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_process_that_holds_no_authority_renews_at_its_next_read() -> TestResult {
     let install = Install::new(ISSUER_LIFE + 5 * DAY).await?;
     let (process, _) = install.process();
