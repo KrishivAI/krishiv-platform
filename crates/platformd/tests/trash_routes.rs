@@ -30,13 +30,13 @@ use krishiv_platform_access::grants;
 use krishiv_platform_access::read::lock_permissions;
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::idempotency::Idempotency;
-use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
+use krishiv_platform_api::{ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteTable};
 use krishiv_platform_catalog::api::trash_routes::{entries, mount_trash};
 use krishiv_platform_catalog::{Limits, TrashError};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{PersonId, PlatformId, TokenId, WorkspaceId};
 use platformd::catalog_objects::with_catalog_objects;
 use platformd::trash::{trash, trash_routes};
 use serde_json::{Value, json};
@@ -59,6 +59,8 @@ struct World {
     other: Uuid,
     catalog: Uuid,
     schema: Uuid,
+    /// The bearer token every request is sent with; `None` for a session.
+    token: Option<CallerToken>,
 }
 
 async fn world() -> Result<World, Box<dyn Error>> {
@@ -148,6 +150,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
         other,
         catalog,
         schema,
+        token: None,
     })
 }
 
@@ -178,7 +181,11 @@ impl World {
             mount_explain(mount_grants(router, &objects)?, &objects)?,
             &objects,
         )?;
-        Ok(mount_trash(router, &trash_routes(store))?.finish((), FrameConfig::default())?)
+        let app = mount_trash(router, &trash_routes(store))?.finish((), FrameConfig::default())?;
+        Ok(match self.token {
+            Some(token) => app.layer(Extension(token)),
+            None => app,
+        })
     }
 
     /// `POST /{what}` with `body`, under an idempotency key when there is one.
@@ -582,6 +589,43 @@ async fn files_are_an_admins_to_purge_and_a_purged_row_is_gone_at_once() -> Test
     assert_eq!(
         (&data["kind"], &data["full_name"], &data["purged_rows"]),
         (&json!("schema"), &json!("main.sales"), &json!(3))
+    );
+    Ok(())
+}
+
+/// Rule 9: a `write` token may undrop and purge, and the record says which token did.
+#[tokio::test]
+async fn a_record_names_the_token_the_change_was_sent_with() -> TestResult {
+    let mut w = world().await?;
+    let view = w.object("view", "v", w.owner).await?;
+    let table = w.object("table", "t", w.owner).await?;
+    for id in [view, table] {
+        w.drop_object(id, w.owner).await?;
+    }
+    let (view, table) = (format!("objects/{view}"), format!("objects/{table}"));
+    let token = TokenId::from_uuid(Uuid::new_v4());
+    w.token = Some(CallerToken(token));
+    assert_eq!(code(&w.undrop(w.owner, &view).await?).0, 403);
+    assert_eq!(code(&w.undrop(w.admin, &view).await?).0, 200);
+    assert_eq!(code(&w.purge(w.owner, &table).await?).0, 403);
+    w.token = None;
+    assert_eq!(code(&w.purge(w.admin, &table).await?).0, 202);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT action || ' ' || outcome, token_id, support_id IS NOT NULL FROM audit_records \
+         ORDER BY 1",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    let named = Some(token.to_string());
+    assert_eq!(
+        records,
+        [
+            ("object.purge allowed".to_owned(), None, true),
+            ("object.purge denied".to_owned(), named.clone(), true),
+            ("object.undrop allowed".to_owned(), named.clone(), true),
+            ("object.undrop denied".to_owned(), named, true),
+        ]
     );
     Ok(())
 }
@@ -1249,13 +1293,20 @@ async fn drops_undrops_purges_and_the_sweeper_never_deadlock() -> TestResult {
     }
     // A session may hold its counts back for seconds; one that ends reports them.
     let mut admin = w.db.connect_admin().await?;
-    let ended: Vec<bool> = sqlx::query_scalar(
+    // The answer is `false` for one that ended by itself meanwhile, so what counts is that none is left.
+    sqlx::query(
         "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity \
          WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'",
     )
-    .fetch_all(&mut admin)
+    .execute(&mut admin)
     .await?;
-    assert!(!ended.is_empty() && ended.iter().all(|e| *e), "{ended:?}");
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'",
+    )
+    .fetch_one(&mut admin)
+    .await?;
+    assert_eq!(left, 0);
     let deadlocks: i64 = sqlx::query_scalar(
         "SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()",
     )

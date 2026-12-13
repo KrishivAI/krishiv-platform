@@ -33,7 +33,9 @@ use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
-use krishiv_platform_api::{ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, page};
+use krishiv_platform_api::{
+    ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, Sent, page,
+};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind as RecordKind, RecordTable,
@@ -41,9 +43,7 @@ use krishiv_platform_store::records::audit::{
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, SupportId,
-};
+use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -215,7 +215,7 @@ impl RoleRoutes {
     async fn put(
         &self,
         caller: Caller,
-        support: Option<String>,
+        sent: Sent,
         scope: Scope,
         principal: &str,
         body: Roles,
@@ -279,7 +279,7 @@ impl RoleRoutes {
                         caller: &party,
                         target: &target_wire,
                         roles: &wanted,
-                        support: support.as_deref(),
+                        sent: &sent,
                         table: RecordTable::Workspace,
                         action,
                         minute: denial_minute(self.clock.as_ref()),
@@ -346,7 +346,7 @@ impl RoleRoutes {
                 caller: &party,
                 target: &target_wire,
                 roles: &wanted,
-                support: support.as_deref(),
+                sent: &sent,
                 table: match scope {
                     Scope::Workspace(_) => RecordTable::Workspace,
                     Scope::Organization => RecordTable::Organization,
@@ -539,7 +539,7 @@ struct Record<'a> {
     caller: &'a (String, RecordKind),
     target: &'a str,
     roles: &'a BTreeSet<Role>,
-    support: Option<&'a str>,
+    sent: &'a Sent,
     table: RecordTable,
     action: &'static str,
     minute: Timestamp,
@@ -569,7 +569,7 @@ impl Record<'_> {
             name: None,
         });
         record.details = &details;
-        record.support_id = self.support;
+        self.sent.stamp(&mut record);
         if denied.is_some() {
             return write_denied(tx, &record, self.minute).await;
         }
@@ -611,13 +611,12 @@ where
         .mount(
             &roles::BINDING_PUT,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  sent: Sent,
                   Path((ws, principal)): Path<(String, String)>,
                   ApiJson(body): ApiJson<Roles>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
                 let scope = Scope::Workspace(workspace_of(&ws).map_err(HttpError)?);
-                b.put(caller, support, scope, &principal, body)
+                b.put(caller, sent, scope, &principal, body)
                     .await
                     .map_err(HttpError)
             },
@@ -636,12 +635,11 @@ where
         .mount(
             &roles::ORG_BINDING_PUT,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  sent: Sent,
                   Path(principal): Path<String>,
                   ApiJson(body): ApiJson<Roles>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
-                d.put(caller, support, Scope::Organization, &principal, body)
+                d.put(caller, sent, Scope::Organization, &principal, body)
                     .await
                     .map_err(HttpError)
             },

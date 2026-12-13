@@ -20,6 +20,7 @@ pub mod operation;
 pub mod operation_routes;
 pub mod page;
 mod router;
+mod sent;
 pub mod serve;
 pub mod usage;
 
@@ -41,3 +42,4 @@ pub use router::{
     MountError, Protocol, REFUSED_PATH, STABILITY, VERSION, VersionInfo, frame_entries,
     split_action,
 };
+pub use sent::Sent;

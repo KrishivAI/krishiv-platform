@@ -31,15 +31,13 @@ use std::sync::Arc;
 use axum::Extension;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_api::{ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError};
+use krishiv_platform_api::{ApiJson, ApiQuery, ApiRouter, Caller, HttpError, MountError, Sent};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, RecordTable, write_record,
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use krishiv_platform_types::{
-    ApiError, ErrorCode, PlatformId, ServicePrincipalId, SupportId, TeamId,
-};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, ServicePrincipalId, TeamId};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -381,7 +379,7 @@ impl OrgGrantRoutes {
     async fn change(
         &self,
         caller: Caller,
-        support: Option<String>,
+        sent: Sent,
         body: GrantChange,
         add: bool,
     ) -> Result<Response, ApiError> {
@@ -403,7 +401,7 @@ impl OrgGrantRoutes {
             name: None,
             kind: principal.1,
         });
-        record.support_id = support.as_deref();
+        sent.stamp(&mut record);
         let written = org_grant_write(
             &mut tx,
             &OrgGrantWrite {
@@ -419,7 +417,7 @@ impl OrgGrantRoutes {
             Ok(_) => {}
             Err(OrgWriteError::Agent) => {
                 drop(tx);
-                self.refused(caller, support.as_deref(), object).await?;
+                self.refused(caller, &sent, object).await?;
                 return Err(ApiError::new(
                     ErrorCode::InvalidRequest,
                     "An agent is never granted MANAGE.",
@@ -449,7 +447,7 @@ impl OrgGrantRoutes {
     async fn refused(
         &self,
         caller: Caller,
-        support: Option<&str>,
+        sent: &Sent,
         object: OrgObject,
     ) -> Result<(), ApiError> {
         let mut tx = self.begin(caller.org_id).await?;
@@ -475,7 +473,7 @@ impl OrgGrantRoutes {
             name: None,
         });
         record.privilege = Some(MANAGE);
-        record.support_id = support;
+        sent.stamp(&mut record);
         write_denied(&mut tx, &record, denial_minute(self.clock.as_ref())).await?;
         tx.commit().await.map_err(|e| failure(&e))
     }
@@ -506,11 +504,10 @@ where
         .mount(
             &grants::ORG_GRANT_ADD,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  sent: Sent,
                   ApiJson(body): ApiJson<GrantChange>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
-                add.change(caller, support, body, true)
+                add.change(caller, sent, body, true)
                     .await
                     .map_err(HttpError)
             },
@@ -518,12 +515,11 @@ where
         .mount(
             &grants::ORG_GRANT_REMOVE,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  sent: Sent,
                   ApiJson(body): ApiJson<GrantChange>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
                 remove
-                    .change(caller, support, body, false)
+                    .change(caller, sent, body, false)
                     .await
                     .map_err(HttpError)
             },

@@ -30,12 +30,12 @@ use axum::Extension;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_api::{ApiJson, ApiRouter, Caller, HttpError, MountError};
+use krishiv_platform_api::{ApiJson, ApiRouter, Caller, HttpError, MountError, Sent};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, RecordTable, write_record,
 };
-use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, SupportId, TeamId};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, TeamId};
 use uuid::Uuid;
 
 use crate::decide::failure;
@@ -53,7 +53,7 @@ impl GrantRoutes {
     async fn explain(
         &self,
         caller: Caller,
-        support: Option<String>,
+        sent: Sent,
         ws: &str,
         body: ExplainRequest,
     ) -> Result<Response, ApiError> {
@@ -77,7 +77,7 @@ impl GrantRoutes {
 
         let refusal = Refusal {
             caller,
-            support: support.as_deref(),
+            sent: &sent,
             workspace,
             entry: &grants::EXPLAIN,
             kind,
@@ -152,7 +152,7 @@ impl GrantRoutes {
         });
         record.privilege = Some(verb.columns().0);
         record.details = &details;
-        record.support_id = support.as_deref();
+        sent.stamp(&mut record);
         write_record(&mut tx, &record)
             .await
             .map_err(|e| failure(&e))?;
@@ -260,13 +260,12 @@ where
     router.mount(
         &grants::EXPLAIN,
         move |caller: Option<Extension<Caller>>,
-              support: Option<Extension<SupportId>>,
+              sent: Sent,
               Path(ws): Path<String>,
               ApiJson(body): ApiJson<ExplainRequest>| async move {
             let caller = signed_in(caller)?;
-            let support = support.map(|Extension(s)| s.to_string());
             routes
-                .explain(caller, support, &ws, body)
+                .explain(caller, sent, &ws, body)
                 .await
                 .map_err(HttpError)
         },

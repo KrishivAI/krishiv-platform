@@ -42,7 +42,7 @@ use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, Audit, Caller, HttpError, MountError, RouteEntry,
+    ApiJson, ApiQuery, ApiRouter, Audit, Caller, HttpError, MountError, RouteEntry, Sent,
 };
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind as RecordKind, RecordTable,
@@ -51,7 +51,7 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, PersonId, PlatformId, ServicePrincipalId, SupportId, TeamId,
+    ApiError, ErrorCode, FieldProblem, PersonId, PlatformId, ServicePrincipalId, TeamId,
     WorkspaceId,
 };
 use serde::Deserialize;
@@ -472,7 +472,7 @@ impl GrantRoutes {
     async fn change(
         &self,
         caller: Caller,
-        support: Option<String>,
+        sent: Sent,
         ws: &str,
         body: GrantChange,
         entry: &'static RouteEntry,
@@ -504,7 +504,7 @@ impl GrantRoutes {
         }
         let refusal = Refusal {
             caller,
-            support: support.as_deref(),
+            sent: &sent,
             workspace,
             entry,
             kind,
@@ -543,7 +543,7 @@ impl GrantRoutes {
             name: None,
             kind: principal.1,
         });
-        record.support_id = support.as_deref();
+        sent.stamp(&mut record);
         let actor =
             serde_json::json!({ "principal_id": caller.principal_id.to_string() }).to_string();
         let written = write::grant_write(
@@ -643,7 +643,7 @@ impl GrantRoutes {
             name: None,
         });
         record.privilege = Some("MANAGE");
-        record.support_id = refusal.support;
+        refusal.sent.stamp(&mut record);
         write_denied(&mut tx, &record, denial_minute(self.clock.as_ref())).await?;
         tx.commit().await.map_err(|e| failure(&e))
     }
@@ -713,7 +713,7 @@ fn unkeyed(cause: &'static str) -> ApiError {
 /// What a refused write's record names.
 pub(crate) struct Refusal<'a> {
     pub(crate) caller: Caller,
-    pub(crate) support: Option<&'a str>,
+    pub(crate) sent: &'a Sent,
     pub(crate) workspace: Uuid,
     pub(crate) entry: &'static RouteEntry,
     pub(crate) kind: Kind,
@@ -929,12 +929,11 @@ where
         .mount(
             &grants::GRANT_ADD,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  sent: Sent,
                   Path(ws): Path<String>,
                   ApiJson(body): ApiJson<GrantChange>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
-                add.change(caller, support, &ws, body, &grants::GRANT_ADD)
+                add.change(caller, sent, &ws, body, &grants::GRANT_ADD)
                     .await
                     .map_err(HttpError)
             },
@@ -942,13 +941,12 @@ where
         .mount(
             &grants::GRANT_REMOVE,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  sent: Sent,
                   Path(ws): Path<String>,
                   ApiJson(body): ApiJson<GrantChange>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
                 remove
-                    .change(caller, support, &ws, body, &grants::GRANT_REMOVE)
+                    .change(caller, sent, &ws, body, &grants::GRANT_REMOVE)
                     .await
                     .map_err(HttpError)
             },

@@ -25,7 +25,7 @@ use jiff::Timestamp;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation_routes::{no_fields, signed_in, workspace_of};
 use krishiv_platform_api::{
-    ApiJson, ApiRouter, Audit, Caller, HttpError, MountError, RouteEntry, store_cause,
+    ApiJson, ApiRouter, Audit, Caller, HttpError, MountError, RouteEntry, Sent, store_cause,
 };
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{
@@ -35,7 +35,7 @@ use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, SupportId};
+use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem};
 use uuid::Uuid;
 
 use super::routes;
@@ -178,7 +178,7 @@ enum Change {
 /// One request, read.
 struct Request {
     caller: Caller,
-    support: Option<String>,
+    sent: Sent,
     workspace: Uuid,
     level: Level,
     id: Uuid,
@@ -380,7 +380,7 @@ impl TrashRoutes {
             name: None,
         });
         record.privilege = Some(privilege);
-        record.support_id = request.support.as_deref();
+        request.sent.stamp(&mut record);
         let denial = Denial::Data {
             principal_id: &party.0,
             action: record.action,
@@ -612,7 +612,7 @@ async fn record(
         name: Some(&name),
     });
     record.details = &details;
-    record.support_id = request.support.as_deref();
+    request.sent.stamp(&mut record);
     write_record(tx, &record).await?;
     Ok(())
 }
@@ -761,13 +761,13 @@ where
         router = router.mount(
             entry,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  sent: Sent,
                   Path((ws, id)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   ApiJson(body): ApiJson<UndropRequest>| async move {
                 let request = Request {
                     caller: signed_in(caller).map_err(HttpError)?,
-                    support: support.map(|Extension(s)| s.to_string()),
+                    sent,
                     workspace: workspace_of(&ws).map_err(HttpError)?,
                     level,
                     id: id_of(&id).map_err(HttpError)?,
@@ -783,14 +783,14 @@ where
         router = router.mount(
             entry,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  sent: Sent,
                   Path((ws, id)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
                 no_fields(&body).map_err(HttpError)?;
                 let request = Request {
                     caller: signed_in(caller).map_err(HttpError)?,
-                    support: support.map(|Extension(s)| s.to_string()),
+                    sent,
                     workspace: workspace_of(&ws).map_err(HttpError)?,
                     level,
                     id: id_of(&id).map_err(HttpError)?,
