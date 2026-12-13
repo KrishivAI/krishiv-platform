@@ -34,6 +34,7 @@ use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
     ApiRouter, FrameConfig, Listener, Method, RouteEntry, RouteTable, frame_entries,
 };
+use krishiv_platform_catalog::api::trash_routes;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
@@ -208,6 +209,7 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
+    ("/api/v1/w/{ws}/dropped", Class::Workspace),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
 ];
 
@@ -219,6 +221,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(krishiv_platform_access::entries());
+    entries.extend(trash_routes::entries());
     entries
 }
 
@@ -391,6 +394,17 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, ws, admin, team],
     )
     .await?;
+    // A catalog in the trash, so `GET .../dropped` has a row of its own to show.
+    exec(
+        db,
+        org,
+        Some(ws),
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by, deleted_at, \
+                               purge_after, deleted_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'gone', 'gone', 'managed', $3, $3, now(), now() + interval '1 day', $3)",
+        &[org, ws, admin],
+    )
+    .await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
         db,
@@ -490,6 +504,8 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         Arc::new(RoleCheck::new(db.store.clone())),
     );
     let router = mount_usage(router, &usage)?;
+    let router =
+        trash_routes::mount_trash(router, &platformd::trash::trash_routes(db.store.clone()))?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -741,7 +757,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 5, "the workspace GETs served");
+    assert_eq!(tested, 6, "the workspace GETs served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
