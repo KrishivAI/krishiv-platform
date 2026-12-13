@@ -230,7 +230,7 @@ impl TrashRoutes {
             return Err(busy().into());
         }
         record(&mut tx, request, rights.as_ref(), kind, &row, &body).await?;
-        event(&mut tx, request, kind, version, &body).await?;
+        event(&mut tx, request, &row, version, &body).await?;
         let answer = StoredAnswer::new(status, body);
         idempotency::commit(tx, reservation, &answer).await?;
         Ok(answer.into_response())
@@ -582,35 +582,31 @@ async fn record(
     Ok(())
 }
 
-/// The change's event (`catalog.md` §12), `<level>.undropped` or `<level>.purged`: one for the securable the request
-/// names, none for what came or went with it.
+/// The change's event (`catalog.md` §12), `object.undropped` or `object.purged` for a root of any kind: one for the
+/// securable the request names, with its name and the counts of what came or went with it.
 async fn event(
     tx: &mut TenantTx,
     request: &Request,
-    kind: SecurableKind,
+    row: &Dropped,
     version: i64,
     answer: &serde_json::Value,
 ) -> Result<(), Stop> {
-    let level = match request.level {
-        Level::Catalog => "catalog",
-        Level::Schema => "schema",
-        Level::Object => "object",
-    };
     let what = match request.change {
-        Change::Undrop(_) => "undropped",
-        Change::Purge => "purged",
+        Change::Undrop(_) => "object.undropped",
+        Change::Purge => "object.purged",
     };
-    let mut data = serde_json::json!({ "id": request.id.to_string(), "kind": kind });
-    if let Some(name) = answer.get("full_name") {
-        data["name"] = name.clone();
+    // The answer's fields; a purge's holds no name.
+    let mut data = answer.clone();
+    if data.get("full_name").is_none() {
+        data["full_name"] = dotted(&row.names).into();
     }
     outbox::append(
         tx,
         &NewEvent {
             id: Uuid::new_v4(),
-            kind: format!("{level}.{what}"),
+            kind: what.to_owned(),
             workspace_id: Some(request.workspace),
-            subject_type: level.to_owned(),
+            subject_type: "object".to_owned(),
             subject_id: request.id,
             seq: version,
             actor: serde_json::json!({ "principal_id": request.caller.principal_id.to_string() })

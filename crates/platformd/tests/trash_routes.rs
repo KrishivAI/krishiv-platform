@@ -452,6 +452,18 @@ async fn files_are_an_admins_to_purge_and_a_purged_row_is_gone_at_once() -> Test
         ]
     );
     assert_eq!(events.len(), 2, "{events:?}");
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let data: String = sqlx::query_scalar(
+        "SELECT data::text FROM outbox WHERE type = 'object.purged' AND subject_id = $1",
+    )
+    .bind(w.schema)
+    .fetch_one(&mut *tx)
+    .await?;
+    let data: Value = serde_json::from_str(&data)?;
+    assert_eq!(
+        (&data["kind"], &data["full_name"], &data["purged_rows"]),
+        (&json!("schema"), &json!("main.sales"), &json!(3))
+    );
     Ok(())
 }
 
