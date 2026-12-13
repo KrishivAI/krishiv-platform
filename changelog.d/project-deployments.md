@@ -5,3 +5,5 @@
 - Internal: `POST /api/v1/w/{ws}/projects:suffix`, the caller's own suffix for per-person targets (not served yet).
 - Internal: the route that takes a project's bundle, `PUT /api/v1/w/{ws}/projects/{project}/bundles/{version}` (not
   served yet).
+- Internal: the reads of project deployments: `GET /api/v1/w/{ws}/projects`, a target, its deployments and one
+  deployment with its resources (not served yet).

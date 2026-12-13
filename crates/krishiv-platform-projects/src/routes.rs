@@ -10,21 +10,27 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::body::Bytes;
-use axum::extract::{FromRequest, Path, Request};
+use axum::extract::{FromRequest, Path, RawQuery, Request};
 use axum::http::StatusCode;
 use krishiv_platform_api::access::HoldsCheck;
-use krishiv_platform_api::openapi::{Answer, Doc, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::{
-    ApiJson, ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
-    not_a_workspace_id, store_error,
+    ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError,
+    RouteEntry, not_a_workspace_id, store_error,
 };
 use krishiv_platform_store::{Store, TenantTx};
-use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, PlatformId, WorkspaceId};
-use serde::Serialize;
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, Page, PageToken, PlatformId, WorkspaceId,
+};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::bundles::{self, BUNDLE_BYTES, Bundle, NotStored};
+use crate::reads::{
+    self, Found, Paging, ProjectDeployment, ProjectDeploymentDetail, ProjectTarget,
+    ProjectTargetItem, Sees,
+};
 use crate::room::{Full, Hash, Limits};
 use crate::suffix;
 
@@ -44,7 +50,8 @@ pub static PUT_BUNDLE: RouteEntry = RouteEntry::new(
 .bytes_body("application/x-tar")
 .doc(Doc {
     operation_id: "put_project_bundle",
-    summary: "Uploads the files of a project for a plan: a tar of at most 1 MiB, under the SHA-256 of its bytes.",
+    summary: "Uploads the files of a project for a plan: a tar of at most 1 MiB, under its version: \
+              `sha256:` and the SHA-256 of its bytes.",
     request: None,
     answers: &[Answer::empty(204, "The bundle is stored.")],
 });
@@ -76,10 +83,113 @@ pub struct SuffixBody {
     pub suffix: String,
 }
 
+/// `GET /api/v1/w/{ws}/projects`.
+pub static LIST_PROJECTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/projects",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["project", "target", "id"])
+.doc(Doc {
+    operation_id: "list_project_targets",
+    summary: "The projects and targets the caller may use, one item for each target; for an admin all of them.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The targets.",
+        page_of::<ProjectTargetItem>,
+    )],
+});
+
+/// The parameter of every route of a target that may have a row for each person.
+const PERSON: &[QueryParam] = &[QueryParam::optional(
+    "person",
+    "On a target with a row for each person: whose row (`usr_...` or `sp_...`). Absent, the caller's own. Only an \
+     admin of the workspace may name another.",
+)];
+
+/// `GET /api/v1/w/{ws}/projects/{project}/targets/{target}`.
+pub static GET_TARGET: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.query(PERSON)
+.doc(Doc {
+    operation_id: "get_project_target",
+    summary: "One target with its current deployment; for an admin also who has a row of it.",
+    request: None,
+    answers: &[Answer::json(200, "The target.", schema::<ProjectTarget>)],
+});
+
+/// `GET /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments`.
+pub static LIST_DEPLOYMENTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["created_at", "id"])
+.query(PERSON)
+.doc(Doc {
+    operation_id: "list_project_deployments",
+    summary: "The deployments of a target without their resources, newest first.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The deployments.",
+        page_of::<ProjectDeployment>,
+    )],
+});
+
+/// `GET /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}`.
+pub static GET_DEPLOYMENT: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.query(PERSON)
+.doc(Doc {
+    operation_id: "get_project_deployment",
+    summary: "One deployment of a target, with how far each of its resources is.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The deployment.",
+        schema::<ProjectDeploymentDetail>,
+    )],
+});
+
 /// The entries of this module.
 #[must_use]
 pub fn project_entries() -> Vec<&'static RouteEntry> {
-    vec![&PUT_BUNDLE, &MAKE_SUFFIX]
+    vec![
+        &PUT_BUNDLE,
+        &MAKE_SUFFIX,
+        &LIST_PROJECTS,
+        &GET_TARGET,
+        &LIST_DEPLOYMENTS,
+        &GET_DEPLOYMENT,
+    ]
 }
 
 /// The project routes: the store, the limits, and the question whether the caller may make a project.
@@ -164,7 +274,7 @@ impl Projects {
             invalid(
                 "The bundle's version is not valid.",
                 "version",
-                "is the SHA-256 of the bundle in 64 lower case hexadecimal digits",
+                "is `sha256:` and the bundle's SHA-256 in 64 lower case hexadecimal digits",
             )
         })?;
         let tar = Bytes::from_request(request, &()).await.map_err(|e| {
@@ -219,6 +329,89 @@ impl Projects {
         })
     }
 
+    /// Whether the caller administers the workspace, and whether they may make projects in it.
+    async fn sees(&self, caller: &Caller, ws: &str) -> Result<Sees, ApiError> {
+        let params = [("ws".to_owned(), ws.to_owned())];
+        let admin = self
+            .holds
+            .holds(caller, "manage", "workspace", &params)
+            .await?;
+        let maker = self
+            .holds
+            .holds(caller, "create", "project", &params)
+            .await?;
+        Ok(Sees {
+            caller: caller.principal_id,
+            admin,
+            maker,
+        })
+    }
+
+    async fn list(
+        &self,
+        caller: &Caller,
+        ws: &str,
+        paging: &Paging,
+    ) -> Result<Page<ProjectTargetItem>, ApiError> {
+        let sees = self.sees(caller, ws).await?;
+        let mut tx = self.workspace(caller, ws).await?;
+        let page = reads::projects(&mut tx, sees, paging).await?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(page)
+    }
+
+    /// The target that `at` and `person` name, if the caller may see it, and the transaction it was read in.
+    async fn find(
+        &self,
+        caller: &Caller,
+        at: &TargetPath,
+        person: Option<&str>,
+    ) -> Result<(TenantTx, Sees, Found), ApiError> {
+        let person = person.map(reads::person_of).transpose()?;
+        let sees = self.sees(caller, &at.ws).await?;
+        let mut tx = self.workspace(caller, &at.ws).await?;
+        let found = reads::find(&mut tx, sees, (&at.project, &at.target), person).await?;
+        Ok((tx, sees, found))
+    }
+
+    async fn target(
+        &self,
+        caller: &Caller,
+        at: &TargetPath,
+        person: Option<&str>,
+    ) -> Result<ProjectTarget, ApiError> {
+        let (mut tx, sees, found) = self.find(caller, at, person).await?;
+        let target = reads::target(&mut tx, sees, (&at.project, &at.target), found).await?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(target)
+    }
+
+    async fn deployments(
+        &self,
+        caller: &Caller,
+        at: &TargetPath,
+        person: Option<&str>,
+        paging: &Paging,
+    ) -> Result<Page<ProjectDeployment>, ApiError> {
+        let (mut tx, _, found) = self.find(caller, at, person).await?;
+        let page = reads::deployments(&mut tx, &found, paging).await?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(page)
+    }
+
+    async fn deployment(
+        &self,
+        caller: &Caller,
+        at: &TargetPath,
+        id: &str,
+        person: Option<&str>,
+    ) -> Result<ProjectDeploymentDetail, ApiError> {
+        let (mut tx, _, found) = self.find(caller, at, person).await?;
+        let detail = reads::one_deployment(&mut tx, &found, id).await?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(detail)
+    }
+
     /// The refusal at a limit. It says whose limit it is, and nothing of what others store.
     fn full(&self, full: Full) -> ApiError {
         let (quota, limit, message, hint) = match full {
@@ -243,6 +436,35 @@ impl Projects {
             .with_facts(facts)
             .with_hint(hint)
     }
+}
+
+/// The path of a target.
+#[derive(Debug, Deserialize)]
+struct TargetPath {
+    ws: String,
+    project: String,
+    target: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListQuery {
+    page_size: Option<u32>,
+    page_token: Option<PageToken>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TargetQuery {
+    person: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeploymentsQuery {
+    person: Option<String>,
+    page_size: Option<u32>,
+    page_token: Option<PageToken>,
 }
 
 fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
@@ -273,14 +495,15 @@ fn is_name(text: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// The hash that `text` writes in lower case hexadecimal digits: one spelling for each version.
+/// The hash that `text` writes as `sha256:` and lower case hexadecimal digits: one spelling for each version, the
+/// one [`reads::version_text`] writes.
 fn version_of(text: &str) -> Option<Hash> {
     let digit = |b: u8| match b {
         b'0'..=b'9' => Some(b - b'0'),
         b'a'..=b'f' => Some(b - b'a' + 10),
         _ => None,
     };
-    let (pairs, rest) = text.as_bytes().as_chunks::<2>();
+    let (pairs, rest) = text.strip_prefix("sha256:")?.as_bytes().as_chunks::<2>();
     if !rest.is_empty() {
         return None;
     }
@@ -315,6 +538,7 @@ where
                 .map_err(HttpError)
         },
     )?;
+    let router = mount_reads(router, projects)?;
     let projects = projects.clone();
     router.mount(
         &MAKE_SUFFIX,
@@ -330,6 +554,76 @@ where
     )
 }
 
+fn mount_reads<S>(router: ApiRouter<S>, projects: &Projects) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let list = projects.clone();
+    let router = router.mount(
+        &LIST_PROJECTS,
+        move |caller: Option<Extension<Caller>>,
+              Path(ws): Path<String>,
+              RawQuery(raw): RawQuery,
+              ApiQuery(query): ApiQuery<ListQuery>| async move {
+            let caller = signed_in(caller)?;
+            let paging = Paging::new(raw.as_deref(), query.page_size, query.page_token.as_ref())
+                .map_err(HttpError)?;
+            list.list(&caller, &ws, &paging)
+                .await
+                .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )?;
+    let target = projects.clone();
+    let router = router.mount(
+        &GET_TARGET,
+        move |caller: Option<Extension<Caller>>,
+              Path(at): Path<TargetPath>,
+              ApiQuery(query): ApiQuery<TargetQuery>| async move {
+            target
+                .target(&signed_in(caller)?, &at, query.person.as_deref())
+                .await
+                .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )?;
+    let deployments = projects.clone();
+    let router = router.mount(
+        &LIST_DEPLOYMENTS,
+        move |caller: Option<Extension<Caller>>,
+              Path(at): Path<TargetPath>,
+              RawQuery(raw): RawQuery,
+              ApiQuery(query): ApiQuery<DeploymentsQuery>| async move {
+            let caller = signed_in(caller)?;
+            let paging = Paging::new(raw.as_deref(), query.page_size, query.page_token.as_ref())
+                .map_err(HttpError)?;
+            deployments
+                .deployments(&caller, &at, query.person.as_deref(), &paging)
+                .await
+                .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )?;
+    let deployment = projects.clone();
+    router.mount(
+        &GET_DEPLOYMENT,
+        move |caller: Option<Extension<Caller>>,
+              Path((ws, project, target, id)): Path<(String, String, String, String)>,
+              ApiQuery(query): ApiQuery<TargetQuery>| async move {
+            let at = TargetPath {
+                ws,
+                project,
+                target,
+            };
+            deployment
+                .deployment(&signed_in(caller)?, &at, &id, query.person.as_deref())
+                .await
+                .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,13 +631,14 @@ mod tests {
     #[test]
     fn a_version_has_one_spelling() {
         let hash = bundles::hash(b"tar");
-        let text: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+        let text = reads::version_text(&hash);
         assert_eq!(version_of(&text), Some(hash));
+        assert_eq!(version_of(&text[7..]), None);
         assert_eq!(version_of(&text.to_uppercase()), None);
-        assert_eq!(version_of(&text[..62]), None);
-        assert_eq!(version_of(&text[..63]), None);
+        assert_eq!(version_of(&text[..69]), None);
+        assert_eq!(version_of(&text[..70]), None);
         assert_eq!(version_of(&format!("{text}00")), None);
-        assert_eq!(version_of(&format!("{}zz", &text[..62])), None);
+        assert_eq!(version_of(&format!("{}zz", &text[..69])), None);
     }
 
     #[test]

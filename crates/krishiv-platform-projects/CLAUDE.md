@@ -8,6 +8,8 @@ that owns a kind of object implements the kind trait of `krishiv-platform-api`, 
 - `src/stored.rs` that snapshot from the database, the workspace's lock, writing what went, and the default rollback.
 - `src/bundles.rs` storing an upload; its answer's `lost` deployments each need an audit record from the caller.
 - `src/suffix.rs` what a person's names end in on a per-person target: made once, never changed.
+- `src/reads.rs` what the reads answer and who sees a target. A version is written `sha256:<hex>` everywhere, in a path
+  with the `:` as `%3A`.
 - `src/routes.rs` the routes. The gate asks only `use` on the workspace; the handler then says who may, and answers `404`
   to the others before it reads a body.
 - Tables: migration `project_deployments`. **Lock order: the project's row, the name's, the target's, then

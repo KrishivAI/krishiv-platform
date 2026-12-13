@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 axum = { workspace = true }
+jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }

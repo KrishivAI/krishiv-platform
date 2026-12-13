@@ -11,6 +11,7 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFu
 use krishiv_platform_api::openapi::{Surface, document};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_projects::bundles::BUNDLE_BYTES;
+use krishiv_platform_projects::reads::version_text;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_types::{ApiError, PlatformId, WorkspaceId};
 use serde_json::Value;
@@ -18,10 +19,13 @@ use tower::ServiceExt;
 
 use super::*;
 
-/// Every caller may use the workspace; `maker` may also make projects in it.
+mod reads;
+
+/// Every caller may use the workspace; `maker` may also make projects in it, and `admin` administers it.
 #[derive(Clone, Copy)]
 struct Access {
     maker: Option<Uuid>,
+    admin: Option<Uuid>,
 }
 
 impl AccessCheck for Access {
@@ -46,16 +50,24 @@ impl HoldsCheck for Access {
         resource_kind: &'static str,
         params: &'a [(String, String)],
     ) -> HoldsFuture<'a> {
-        let held = (verb, resource_kind) == ("create", "project")
-            && params.iter().any(|(name, _)| name == "ws")
-            && self.maker == Some(caller.principal_id);
+        let who = Some(caller.principal_id);
+        let held = params.iter().any(|(name, _)| name == "ws")
+            && match (verb, resource_kind) {
+                ("create", "project") => [self.maker, self.admin].contains(&who),
+                ("manage", "workspace") => self.admin == who,
+                _ => false,
+            };
         Box::pin(async move { Ok(held) })
     }
 }
 
 /// The routes as `who` calls them.
 fn app(w: &World, who: Uuid, maker: Option<Uuid>, limits: Limits) -> TestResult<Router> {
-    let access = Arc::new(Access { maker });
+    app_as(w, who, Access { maker, admin: None }, limits)
+}
+
+fn app_as(w: &World, who: Uuid, access: Access, limits: Limits) -> TestResult<Router> {
+    let access = Arc::new(access);
     let table = RouteTable::new(project_entries()).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
         .access(access.clone())
@@ -68,7 +80,7 @@ fn app(w: &World, who: Uuid, maker: Option<Uuid>, limits: Limits) -> TestResult<
 }
 
 fn version(tar: &[u8]) -> String {
-    hash(tar).iter().map(|b| format!("{b:02x}")).collect()
+    version_text(&hash(tar))
 }
 
 /// Sends `tar` as `version` of `project`: the status and the error's body, if it is one.
@@ -80,6 +92,8 @@ async fn put(
     tar: &[u8],
 ) -> TestResult<(StatusCode, Value)> {
     let ws = WorkspaceId::from_uuid(w.ws);
+    // `:` in a path's last segment starts an action, so the name has it encoded.
+    let version = version.replace(':', "%3A");
     let request = Request::put(format!(
         "/api/v1/w/{ws}/projects/{project}/bundles/{version}"
     ))
