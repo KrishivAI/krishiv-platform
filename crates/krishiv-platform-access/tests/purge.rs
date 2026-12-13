@@ -109,5 +109,29 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
         }
         tx.rollback().await?;
     }
+
+    // Both deletes find their rows by index: with other plans ruled out, the planner can use it for the range.
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query("SELECT set_config('enable_seqscan', 'off', true)")
+        .execute(&mut *tx)
+        .await?;
+    for table in ["grants", "grant_versions"] {
+        let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "EXPLAIN SELECT 1 FROM {table} WHERE org_id = $1 AND workspace_id = $2 \
+               AND object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0'"
+        )))
+        .bind(org)
+        .bind(ws)
+        .bind(volume.to_string())
+        .fetch_all(&mut *tx)
+        .await?;
+        let plan = plan.join("\n");
+        let index = format!("{table}_by_object");
+        assert!(
+            plan.contains(&index) && plan.contains("object_id >= "),
+            "{plan}"
+        );
+    }
+    tx.rollback().await?;
     Ok(())
 }

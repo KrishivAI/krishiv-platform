@@ -8,6 +8,7 @@ use std::error::Error;
 use std::time::Duration;
 
 use krishiv_platform_access::decision::{Kind, Verb, never_an_agents};
+use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_access::write::{Entry, GrantWrite, WriteError, Written, grant_write};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{AuditRecord, Outcome, RecordTable};
@@ -480,6 +481,80 @@ async fn a_drop_waits_for_a_write_under_way() -> TestResult {
         dropping.rollback().await?;
         writing.commit().await?;
     }
+    Ok(())
+}
+
+/// A secret's drop deletes its row and its grants at once: it waits for a grant under way, and one that comes after it
+/// is refused, so no `grants` row is left on a secret that is gone.
+#[tokio::test]
+async fn a_secrets_drop_waits_for_a_grant_and_then_refuses_it() -> TestResult {
+    let w = world().await?;
+    let [_, (_, schema, _), _] = securables(&w).await?;
+    let secret = Uuid::new_v4();
+    let mut making = tx(&w).await?;
+    sqlx::query(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         VALUES ($1, $2, $3, $4, 'secret', 'secret', 'k', 'k', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(secret)
+    .bind(schema)
+    .bind(w.admin)
+    .execute(&mut *making)
+    .await?;
+    making.commit().await?;
+    let id_text = secret.to_string();
+    let read = [Entry {
+        verb: Verb::Read,
+        grantee: w.person,
+    }];
+
+    let mut writing = tx(&w).await?;
+    grant_write(&mut writing, &call(&w, Kind::Secret, &id_text, &read, &[])).await?;
+    let mut dropping = tx(&w).await?;
+    sqlx::query("SELECT set_config('lock_timeout', '200ms', true)")
+        .execute(&mut *dropping)
+        .await?;
+    let blocked = sqlx::query("SELECT id FROM objects WHERE id = $1 FOR UPDATE")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await;
+    let code = match &blocked {
+        Err(sqlx::Error::Database(e)) => e.code().map(std::borrow::Cow::into_owned),
+        _ => None,
+    };
+    assert_eq!(code.as_deref(), Some("55P03"), "{blocked:?}");
+    dropping.rollback().await?;
+    writing.commit().await?;
+
+    let mut dropping = tx(&w).await?;
+    sqlx::query("SELECT id FROM objects WHERE id = $1 FOR UPDATE")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await?;
+    purge_grants(&mut dropping, w.org, w.ws, secret).await?;
+    sqlx::query("DELETE FROM objects WHERE id = $1")
+        .bind(secret)
+        .execute(&mut *dropping)
+        .await?;
+    dropping.commit().await?;
+    let mut late = tx(&w).await?;
+    let refused = grant_write(&mut late, &call(&w, Kind::Secret, &id_text, &read, &[])).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(WriteError::Gone {
+                kind: Kind::Secret,
+                ..
+            })
+        ),
+        "{refused:?}"
+    );
+    late.commit().await?;
+    let after = left(&w, &id_text).await?;
+    assert_eq!((after.rows, after.version), (0, None));
     Ok(())
 }
 

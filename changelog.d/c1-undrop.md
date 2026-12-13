@@ -3,12 +3,14 @@
 - Upgrade: the migrations `20261212110000_catalog_dropped_by` to `20261212110400` add the nullable columns `deleted_by`
   to `catalogs`, `schemas` and `objects` and `purge_requested_at` to `objects`, with an index of dropped rows on each
   table, built while the previous version reads and writes; `20261212110500_catalog_trash_parent_locks` lets the purge
-  lock the rows of `schemas` and `catalogs`. Nothing to do.
+  lock the rows of `schemas` and `catalogs`; `20261212110600` and `20261212110700` add an index by object to `grants`
+  and `grant_versions`, built the same way. Nothing to do.
 - Drops, undrops, grants and the purge of the trash take their locks in one order, so none of them deadlocks with
   another; an undrop can no longer restore an object under a schema, or a schema under a catalog, that is being
   dropped at the same time.
 - A grant can no longer be added on a catalog, schema or object that is in the trash (`404`); one can still be revoked
-  there, and stays revoked after an `UNDROP`.
+  there, and stays revoked after an `UNDROP`. A grant on a secret that is being dropped waits for the drop and is then
+  refused, so none is left behind.
 - `platformd` runs the purge of the trash (`catalog.trash_purge`), and the grants on a purged or hard-deleted catalog,
   schema or object, and on the paths of a volume, are deleted with it. Dropping an external table over Iceberg REST
   now deletes its grants too.

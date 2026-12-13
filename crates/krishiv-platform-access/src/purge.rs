@@ -14,6 +14,9 @@ use uuid::Uuid;
 /// catalog's `foreign_schema` and `foreign_table` rows). Ids are unique over all kinds, so no kind is asked for and
 /// a new one needs no change here.
 ///
+/// "Starts with" is a range in byte order (`0` is the character after `/`), which the indexes `grants_by_object` and
+/// `grant_versions_by_object` answer; a purge of many objects would otherwise read the workspace's grants for each.
+///
 /// Runs under the settings of `org` and `workspace`, in the transaction that deletes the securable's own row.
 ///
 /// # Errors
@@ -26,9 +29,11 @@ pub async fn purge_grants(
 ) -> Result<(), StoreError> {
     for sql in [
         "DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 \
-           AND (object_id = $3 OR starts_with(object_id, $3 || '/'))",
+           AND (object_id COLLATE \"C\" = $3 \
+                OR (object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0'))",
         "DELETE FROM grant_versions WHERE org_id = $1 AND workspace_id = $2 \
-           AND (object_id = $3 OR starts_with(object_id, $3 || '/'))",
+           AND (object_id COLLATE \"C\" = $3 \
+                OR (object_id COLLATE \"C\" >= $3 || '/' AND object_id COLLATE \"C\" < $3 || '0'))",
     ] {
         sqlx::query(sql)
             .bind(org)

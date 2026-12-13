@@ -1210,6 +1210,47 @@ async fn a_purge_request_takes_the_whole_tree_and_nothing_of_it_is_undropped() -
     Ok(())
 }
 
+/// A schema whose period ended before its catalog's stays in the trash, and an object of it with a longer period of its
+/// own stays with it: an undrop of the catalog leaves no live object under a schema in the trash.
+#[tokio::test]
+async fn an_undropped_catalog_leaves_an_expired_schema_whole_in_the_trash() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let view = object(&mut tx, &w, w.schema, "view", "v").await?;
+    trash
+        .drop_catalog(&mut tx, w.catalog, true, w.owner, now, DAY)
+        .await?;
+    for (table, id) in [("catalogs", w.catalog), ("objects", view)] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET purge_after = deleted_at + interval '7 days' WHERE id = $1"
+        )))
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    let later = now.checked_add(DAY)?.checked_add(DAY)?;
+    trash
+        .undrop_catalog(&mut tx, w.catalog, None, later)
+        .await?;
+    let deleted = |s: Option<(Option<i64>, Option<i64>, i64)>| s.map(|(at, _, _)| at.is_some());
+    for (table, id, expected) in [
+        ("catalogs", w.catalog, false),
+        ("schemas", w.schema, true),
+        ("objects", view, true),
+    ] {
+        assert_eq!(
+            deleted(state(&mut tx, table, id).await?),
+            Some(expected),
+            "{table}"
+        );
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_purge_request_of_a_catalog_or_one_object_counts_its_own_rows() -> TestResult {
     let db = TestDb::new().await?;

@@ -753,7 +753,8 @@ impl Trash {
     }
 
     /// `UNDROP CATALOG`: the catalog, the schemas dropped with it and their objects dropped with it. A schema of it
-    /// that was purged on its own meanwhile ([`Trash::request_purge`]) stays in the trash.
+    /// that was purged on its own meanwhile ([`Trash::request_purge`]) or whose period ended stays in the trash with its
+    /// objects.
     ///
     /// # Errors
     /// [`TrashError::NotFound`]; [`TrashError::Conflict`] when a live catalog has the name or the role;
@@ -803,6 +804,8 @@ impl Trash {
                 at!(),
                 " AND schema_id IN (SELECT id FROM schemas WHERE catalog_id = $2 AND deleted_at = ",
                 catalog_stamp!(),
+                " AND purge_after > ",
+                at!(),
                 ")"
             ),
             id,
