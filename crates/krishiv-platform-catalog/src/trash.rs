@@ -76,9 +76,22 @@ pub enum TrashError {
     /// `SCHEMA_NOT_EMPTY` on the SQL path).
     #[error("the {0} is not empty; drop it with CASCADE")]
     NotEmpty(&'static str),
-    /// The name is taken by a live row, or the parent is still in the trash: `conflict`.
+    /// The name is taken by a live row: `conflict`.
     #[error("{0}")]
     Conflict(String),
+    /// The parent is still in the trash and must come back first: `not_ready`.
+    #[error("the {0} is in the trash; UNDROP the {0} first")]
+    ParentInTrash(&'static str),
+    /// With what came back the parent would hold more than a limit of [`Limits`]: `quota_exceeded`.
+    #[error("the {parent} would hold more than {limit} {what}")]
+    OverLimit {
+        /// What holds them: `workspace`, `catalog` or `schema`.
+        parent: &'static str,
+        /// What is counted: `catalogs`, `schemas` or `objects`.
+        what: &'static str,
+        /// The limit.
+        limit: i64,
+    },
     /// The store.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -96,6 +109,40 @@ impl From<sqlx::Error> for TrashError {
         }
         Self::Store(StoreError::Database(e))
     }
+}
+
+/// How many live rows a parent may hold after an undrop (`catalog.md` §12). Two undrops into one parent at the same
+/// moment may each be counted without the other, so a parent can pass its limit by the rows undropped at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Live catalogs of a workspace.
+    pub catalogs: i64,
+    /// Live schemas of a catalog.
+    pub schemas: i64,
+    /// Live objects of a schema.
+    pub objects: i64,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            catalogs: 1_000,
+            schemas: 10_000,
+            objects: 100_000,
+        }
+    }
+}
+
+/// What an undrop brought back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Undropped {
+    /// Objects restored with the schema or catalog; 0 for an object.
+    pub restored: i64,
+    /// Objects dropped with it that stay in the trash, because their own `purge_after` had passed or a `:purge`
+    /// ended their period.
+    pub expired: i64,
+    /// The row's version now.
+    pub version: i64,
 }
 
 /// What a [`PurgeHook`] is told was deleted.
@@ -144,6 +191,7 @@ pub struct Trash {
     hooks: Vec<Arc<dyn PurgeHook>>,
     folders: Option<Arc<dyn FolderPurge>>,
     batch: i64,
+    limits: Limits,
 }
 
 impl fmt::Debug for Trash {
@@ -152,6 +200,7 @@ impl fmt::Debug for Trash {
             .field("hooks", &self.hooks.len())
             .field("folders", &self.folders.is_some())
             .field("batch", &self.batch())
+            .field("limits", &self.limits)
             .finish()
     }
 }
@@ -256,6 +305,13 @@ macro_rules! catalog_stamp {
 impl Trash {
     /// The purge's rows per step.
     pub const BATCH: i64 = 100;
+
+    /// With other limits than `catalog.md` §12's.
+    #[must_use]
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
 
     /// With a hook called for every purged or hard-deleted object.
     #[must_use]
@@ -575,15 +631,15 @@ impl Trash {
     /// line come back unchanged but for `deleted_at`, `purge_after` and `version + 1`.
     ///
     /// # Errors
-    /// [`TrashError::NotFound`]; [`TrashError::Conflict`] when its schema is in the trash or a live object has the
-    /// name; the store.
+    /// [`TrashError::NotFound`]; [`TrashError::ParentInTrash`]; [`TrashError::Conflict`] when a live object has the
+    /// name; [`TrashError::OverLimit`]; the store. The caller rolls back.
     pub async fn undrop_object(
         &self,
         conn: &mut PgConnection,
         id: Uuid,
         new_name: Option<&Name>,
         now: Timestamp,
-    ) -> Result<(), TrashError> {
+    ) -> Result<Undropped, TrashError> {
         let parent_dropped = lock_for_undrop(
             conn,
             undrop_locks!("objects", "schema_id", "schemas"),
@@ -592,9 +648,7 @@ impl Trash {
         )
         .await?;
         if parent_dropped {
-            return Err(TrashError::Conflict(
-                "the object's schema is in the trash; UNDROP the schema first".into(),
-            ));
+            return Err(TrashError::ParentInTrash("schema"));
         }
         if let Some(name) = new_name {
             sqlx::query("UPDATE objects SET name = $1, name_key = $2 WHERE id = $3")
@@ -604,22 +658,41 @@ impl Trash {
                 .execute(&mut *conn)
                 .await?;
         }
-        restore(conn, restore_sql!("objects", "id = $2"), id, now).await
+        let version = restore_root(
+            conn,
+            restore_sql!("objects", "id = $2 RETURNING version"),
+            id,
+            now,
+        )
+        .await?;
+        within(
+            conn,
+            "SELECT count(*) FROM objects WHERE deleted_at IS NULL \
+             AND schema_id = (SELECT schema_id FROM objects WHERE id = $1)",
+            id,
+            ("schema", "objects", self.limits.objects),
+        )
+        .await?;
+        Ok(Undropped {
+            restored: 0,
+            expired: 0,
+            version,
+        })
     }
 
     /// `UNDROP SCHEMA`: the schema and the objects dropped **with** it (its own `deleted_at`); objects dropped
     /// before it stay in the trash.
     ///
     /// # Errors
-    /// [`TrashError::NotFound`]; [`TrashError::Conflict`] when its catalog is in the trash or a live schema has the
-    /// name; the store.
+    /// [`TrashError::NotFound`]; [`TrashError::ParentInTrash`]; [`TrashError::Conflict`] when a live schema has the
+    /// name; [`TrashError::OverLimit`]; the store. The caller rolls back.
     pub async fn undrop_schema(
         &self,
         conn: &mut PgConnection,
         id: Uuid,
         new_name: Option<&Name>,
         now: Timestamp,
-    ) -> Result<(), TrashError> {
+    ) -> Result<Undropped, TrashError> {
         let parent_dropped = lock_for_undrop(
             conn,
             undrop_locks!("schemas", "catalog_id", "catalogs"),
@@ -628,9 +701,7 @@ impl Trash {
         )
         .await?;
         if parent_dropped {
-            return Err(TrashError::Conflict(
-                "the schema's catalog is in the trash; UNDROP the catalog first".into(),
-            ));
+            return Err(TrashError::ParentInTrash("catalog"));
         }
         if let Some(name) = new_name {
             sqlx::query("UPDATE schemas SET name = $1, name_key = $2 WHERE id = $3")
@@ -641,7 +712,7 @@ impl Trash {
                 .await?;
         }
         lock_trashed_objects(conn, &[id]).await?;
-        restore(
+        let restored = restore(
             conn,
             restore_sql!(
                 "objects",
@@ -652,21 +723,48 @@ impl Trash {
             now,
         )
         .await?;
-        restore(conn, restore_sql!("schemas", "id = $2"), id, now).await
+        let expired = sqlx::query_scalar(
+            "SELECT count(*) FROM objects WHERE schema_id = $1 \
+             AND deleted_at = (SELECT deleted_at FROM schemas WHERE id = $1)",
+        )
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+        let version = restore_root(
+            conn,
+            restore_sql!("schemas", "id = $2 RETURNING version"),
+            id,
+            now,
+        )
+        .await?;
+        within(
+            conn,
+            "SELECT count(*) FROM schemas WHERE deleted_at IS NULL \
+             AND catalog_id = (SELECT catalog_id FROM schemas WHERE id = $1)",
+            id,
+            ("catalog", "schemas", self.limits.schemas),
+        )
+        .await?;
+        Ok(Undropped {
+            restored,
+            expired,
+            version,
+        })
     }
 
     /// `UNDROP CATALOG`: the catalog, the schemas dropped with it and their objects dropped with it. A schema of it
     /// that was purged on its own meanwhile ([`Trash::request_purge`]) stays in the trash.
     ///
     /// # Errors
-    /// [`TrashError::NotFound`]; [`TrashError::Conflict`] when a live catalog has the name or the role; the store.
+    /// [`TrashError::NotFound`]; [`TrashError::Conflict`] when a live catalog has the name or the role;
+    /// [`TrashError::OverLimit`]; the store. The caller rolls back.
     pub async fn undrop_catalog(
         &self,
         conn: &mut PgConnection,
         id: Uuid,
         new_name: Option<&Name>,
         now: Timestamp,
-    ) -> Result<(), TrashError> {
+    ) -> Result<Undropped, TrashError> {
         let found: Option<Uuid> = sqlx::query_scalar(concat!(
             "SELECT id FROM catalogs WHERE id = $2 AND deleted_at IS NOT NULL AND purge_after > ",
             at!(),
@@ -694,7 +792,7 @@ impl Trash {
         .fetch_all(&mut *conn)
         .await?;
         lock_trashed_objects(conn, &schemas).await?;
-        restore(
+        let restored = restore(
             conn,
             concat!(
                 "UPDATE objects SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL, updated_at = ",
@@ -725,7 +823,34 @@ impl Trash {
             now,
         )
         .await?;
-        restore(conn, restore_sql!("catalogs", "id = $2"), id, now).await
+        let expired = sqlx::query_scalar(
+            "SELECT count(*) FROM objects WHERE schema_id = ANY($2) \
+             AND deleted_at = (SELECT deleted_at FROM catalogs WHERE id = $1)",
+        )
+        .bind(id)
+        .bind(&schemas)
+        .fetch_one(&mut *conn)
+        .await?;
+        let version = restore_root(
+            conn,
+            restore_sql!("catalogs", "id = $2 RETURNING version"),
+            id,
+            now,
+        )
+        .await?;
+        within(
+            conn,
+            "SELECT count(*) FROM catalogs WHERE deleted_at IS NULL \
+             AND workspace_id = (SELECT workspace_id FROM catalogs WHERE id = $1)",
+            id,
+            ("workspace", "catalogs", self.limits.catalogs),
+        )
+        .await?;
+        Ok(Undropped {
+            restored,
+            expired,
+            version,
+        })
     }
 
     /// The housekeeping work of this trash.
@@ -802,19 +927,53 @@ async fn stamp(
     Ok(())
 }
 
-/// Runs a [`restore_sql!`] statement (`$2` = `id`), taking its rows out of the trash. A live row with the name
+/// Runs a [`restore_sql!`] statement (`$2` = `id`), taking its rows out of the trash, and answers how many. A live row with the name
 /// answers `23505`, a [`TrashError::Conflict`]: the caller's transaction is then aborted and rolls back.
 async fn restore(
     conn: &mut PgConnection,
     sql: &'static str,
     id: Uuid,
     now: Timestamp,
-) -> Result<(), TrashError> {
-    sqlx::query(sql)
+) -> Result<i64, TrashError> {
+    let done = sqlx::query(sql)
         .bind(now.as_microsecond())
         .bind(id)
         .execute(&mut *conn)
         .await?;
+    Ok(i64::try_from(done.rows_affected()).unwrap_or(i64::MAX))
+}
+
+/// As [`restore`], for the one row the undrop names, which the caller has locked; answers its version. `sql` ends with
+/// `RETURNING version`.
+async fn restore_root(
+    conn: &mut PgConnection,
+    sql: &'static str,
+    id: Uuid,
+    now: Timestamp,
+) -> Result<i64, TrashError> {
+    sqlx::query_scalar(sql)
+        .bind(now.as_microsecond())
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or(TrashError::NotFound)
+}
+
+/// Refuses an undrop after which `count` (of `$1` = `id`) is over the limit of `(parent, what, limit)`.
+async fn within(
+    conn: &mut PgConnection,
+    count: &'static str,
+    id: Uuid,
+    (parent, what, limit): (&'static str, &'static str, i64),
+) -> Result<(), TrashError> {
+    let live: i64 = sqlx::query_scalar(count).bind(id).fetch_one(conn).await?;
+    if live > limit {
+        return Err(TrashError::OverLimit {
+            parent,
+            what,
+            limit,
+        });
+    }
     Ok(())
 }
 

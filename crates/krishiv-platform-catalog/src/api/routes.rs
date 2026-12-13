@@ -132,8 +132,8 @@ const UNDROP_400: Answer = Answer::empty(
 const UNDROP_403: Answer = Answer::empty(
     403,
     "`permission_denied`: the caller sees it in the trash but may not create this kind in its parent. \
-     `quota_exceeded`: it and what comes back with it would pass a limit of section 12 (schemas per catalog, objects \
-     per schema).",
+     `quota_exceeded`: it and what comes back with it would pass a limit of section 12 (catalogs per workspace, \
+     schemas per catalog, objects per schema).",
 );
 const UNDROP_409: Answer = Answer::empty(
     409,

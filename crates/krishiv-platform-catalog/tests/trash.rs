@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_catalog::trash::{BoxFuture, OPEN_EDITION_PERIOD};
 use krishiv_platform_catalog::{
-    FolderPurge, Level, Name, NameLevel, PURGE_MARGIN, PurgeHook, PurgeRefused, Purger, Trash,
-    TrashError, held_for_files, held_purges,
+    FolderPurge, Level, Limits, Name, NameLevel, PURGE_MARGIN, PurgeHook, PurgeRefused, Purger,
+    Trash, TrashError, held_for_files, held_purges,
 };
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
@@ -338,9 +338,10 @@ async fn undrop_restores_within_the_period_and_refuses_a_reused_name() -> TestRe
 
     let mut tx = db.store.workspace(w.org, w.ws).await?;
     let new_name = Name::new(NameLevel::Object, "T_Old")?;
-    trash
+    let back = trash
         .undrop_object(&mut tx, table, Some(&new_name), now)
         .await?;
+    assert_eq!((back.restored, back.expired, back.version), (0, 0, 3));
     assert_eq!(
         state(&mut tx, "objects", table).await?,
         Some((None, None, 3))
@@ -432,9 +433,15 @@ async fn a_cascade_drop_stamps_one_time_and_undrop_restores_only_what_went_with_
     // An object cannot come back while its schema is in the trash.
     assert!(matches!(
         trash.undrop_object(&mut tx, table, None, now).await,
-        Err(TrashError::Conflict(_))
+        Err(TrashError::ParentInTrash("schema"))
     ));
-    trash.undrop_schema(&mut tx, w.schema, None, now).await?;
+    // The object dropped before the schema is neither restored nor counted as expired.
+    let back = trash.undrop_schema(&mut tx, w.schema, None, now).await?;
+    assert_eq!((back.restored, back.expired), (3, 0));
+    assert_eq!(
+        state(&mut tx, "schemas", w.schema).await?.map(|s| s.2),
+        Some(back.version)
+    );
     assert_eq!(dropped_by(&mut tx, &tree).await?, vec![None; 4]);
     for id in [table, view, function] {
         assert_eq!(
@@ -477,11 +484,16 @@ async fn a_catalog_cascade_drop_and_undrop_and_a_foreign_catalog_is_hard() -> Te
     );
     assert!(matches!(
         trash.undrop_schema(&mut tx, w.schema, None, now).await,
-        Err(TrashError::Conflict(_))
+        Err(TrashError::ParentInTrash("catalog"))
     ));
     let tree = [w.catalog, w.schema, table];
     assert_eq!(dropped_by(&mut tx, &tree).await?, vec![Some(w.owner); 3]);
-    trash.undrop_catalog(&mut tx, w.catalog, None, now).await?;
+    let back = trash.undrop_catalog(&mut tx, w.catalog, None, now).await?;
+    assert_eq!((back.restored, back.expired), (1, 0));
+    assert_eq!(
+        state(&mut tx, "catalogs", w.catalog).await?.map(|s| s.2),
+        Some(back.version)
+    );
     assert_eq!(dropped_by(&mut tx, &tree).await?, vec![None; 3]);
     for (table_name, id) in [
         ("catalogs", w.catalog),
@@ -839,9 +851,10 @@ async fn a_cascade_drop_keeps_seven_days_for_the_fixed_period_kinds() -> TestRes
     }
     // Past the view's and function's week, the schema comes back with its table only.
     let day_ten = now.checked_add(DAY * 10)?;
-    trash
+    let back = trash
         .undrop_schema(&mut tx, w.schema, None, day_ten)
         .await?;
+    assert_eq!((back.restored, back.expired), (1, 2));
     assert_eq!(
         state(&mut tx, "objects", table).await?.map(|s| s.0),
         Some(None)
@@ -928,8 +941,77 @@ async fn the_purge_passes_over_a_row_another_transaction_holds() -> TestResult {
     Ok(())
 }
 
+/// An undrop that fills its parent to the limit is taken, one that passes it is refused at each level.
+#[tokio::test]
+async fn an_undrop_keeps_the_limits_of_its_parent() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    // Live after the undrops below: two catalogs, two schemas in the first, two views in its schema.
+    let other_catalog = catalog(&mut tx, w.org, w.ws, w.owner, "c2", "managed").await?;
+    let other_schema = schema(&mut tx, w.org, w.ws, w.catalog, w.owner, "s2").await?;
+    object(&mut tx, &w, w.schema, "view", "v1").await?;
+    let view = object(&mut tx, &w, w.schema, "view", "v2").await?;
+    let trash = Trash::default();
+    trash.drop_object(&mut tx, view, w.owner, now, DAY).await?;
+    trash
+        .drop_schema(&mut tx, other_schema, false, w.owner, now, DAY)
+        .await?;
+    trash
+        .drop_catalog(&mut tx, other_catalog, false, w.owner, now, DAY)
+        .await?;
+    let catalogs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM catalogs WHERE deleted_at IS NULL")
+            .fetch_one(&mut *tx)
+            .await?;
+    let schemas: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM schemas WHERE deleted_at IS NULL AND catalog_id = $1",
+    )
+    .bind(w.catalog)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let full = Limits {
+        catalogs,
+        schemas,
+        objects: 1,
+    };
+    let room = Limits {
+        catalogs: catalogs + 1,
+        schemas: schemas + 1,
+        objects: 2,
+    };
+    for (limits, fits) in [(full, false), (room, true)] {
+        let trash = Trash::default().with_limits(limits);
+        for what in ["objects", "schemas", "catalogs"] {
+            let mut tx = db.store.workspace(w.org, w.ws).await?;
+            let undropped = match what {
+                "objects" => trash.undrop_object(&mut tx, view, None, now).await,
+                "schemas" => trash.undrop_schema(&mut tx, other_schema, None, now).await,
+                _ => {
+                    trash
+                        .undrop_catalog(&mut tx, other_catalog, None, now)
+                        .await
+                }
+            };
+            match undropped {
+                Ok(_) => assert!(fits, "{what}"),
+                Err(TrashError::OverLimit { what: counted, .. }) => {
+                    assert!(!fits, "{what}");
+                    assert_eq!(counted, what);
+                }
+                Err(e) => return Err(e.into()),
+            }
+            tx.rollback().await?;
+        }
+    }
+    Ok(())
+}
+
 /// The database's error code of a refused undrop.
-fn code(refused: &Result<(), TrashError>) -> Option<String> {
+fn code<T>(refused: &Result<T, TrashError>) -> Option<String> {
     match refused {
         Err(TrashError::Store(StoreError::Database(sqlx::Error::Database(e)))) => {
             e.code().map(std::borrow::Cow::into_owned)
@@ -978,7 +1060,7 @@ async fn an_undrop_waits_for_a_drop_of_its_parent() -> TestResult {
         trash.undrop_schema(&mut tx, gone, None, now).await,
     ] {
         assert!(
-            matches!(refused, Err(TrashError::Conflict(_))),
+            matches!(refused, Err(TrashError::ParentInTrash(_))),
             "{refused:?}"
         );
     }
