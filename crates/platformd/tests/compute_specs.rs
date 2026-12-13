@@ -282,6 +282,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 4,
         member_id: String::new(),
         not_ready: false,
+        ..Admin::default()
     };
     let probe = probe_of(&certificate);
     assert_eq!(
@@ -326,6 +327,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 5,
         member_id: String::new(),
         not_ready: false,
+        ..Admin::default()
     };
     assert_eq!(
         probe.probe(admin, MemberId(id)).await,
@@ -337,6 +339,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         revision: 5,
         member_id: other.to_string(),
         not_ready: false,
+        ..Admin::default()
     };
     assert_eq!(
         probe.probe(admin, MemberId(id)).await,
