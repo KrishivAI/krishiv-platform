@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
 //! The route entries of the catalog's platform API (`catalog.md` §11; 0.2 bundle C1, draft): their paths, verbs,
-//! audit actions and documents. No handler is mounted yet, so `platformd` does not list them (its `finish` refuses
-//! an unmounted entry); [`super::entries`] does, and the module's test builds a route table from them.
+//! audit actions and documents. [`super::trash_routes`] mounts `:undrop` and `:purge`. The others have no handler yet,
+//! so `platformd` does not list them (its `finish` refuses an unmounted entry); [`super::entries`] does, and the
+//! module's test builds a route table from them.
 //!
 //! **Access.** The frame checks only workspace membership (`use` on the workspace); the handlers decide on the
 //! securable, as the Iceberg routes do through the gate: a list answers what `visible()` lets the caller see (hidden
@@ -91,7 +92,7 @@ const LOOKUP_QUERY: &[QueryParam] = &[
     QueryParam::required(
         "name",
         "The dotted name as SQL writes it, one to three parts: `catalog.schema.object` or a prefix of it, a part that \
-         is not a plain identifier in backquotes (a backquote in it doubled). The alias rules of section 3.2 apply.",
+         is not a plain identifier in backquotes (a backquote in it doubled). The alias rules of names apply.",
     ),
     QueryParam::one_of(
         "kind",
@@ -114,13 +115,12 @@ const DROPPED_QUERY: &[QueryParam] = &[
     ),
     QueryParam::optional(
         "name",
-        "Only rows whose own (last) name part is this, compared as names are (section 3.2), not quoted. Several drops \
+        "Only rows whose own (last) name part is this, compared as names are, not quoted. Several drops \
          of one name come newest first; `UNDROP` by name takes the first.",
     ),
 ];
 
-const NOT_VISIBLE: Answer =
-    Answer::empty(404, "No such securable, or the caller cannot see it (X8).");
+const NOT_VISIBLE: Answer = Answer::empty(404, "No such securable, or the caller cannot see it.");
 const UNDROP_404: Answer = Answer::empty(
     404,
     "Not in the trash, past its `purge_after` (also after a `:purge`), or not in the caller's `GET /dropped`.",
@@ -132,8 +132,8 @@ const UNDROP_400: Answer = Answer::empty(
 const UNDROP_403: Answer = Answer::empty(
     403,
     "`permission_denied`: the caller sees it in the trash but may not create this kind in its parent. \
-     `quota_exceeded`: it and what comes back with it would pass a limit of section 12 (catalogs per workspace, \
-     schemas per catalog, objects per schema).",
+     `quota_exceeded`: it and what comes back with it would pass a limit (catalogs per workspace, schemas \
+     per catalog, objects per schema).",
 );
 const UNDROP_409: Answer = Answer::empty(
     409,

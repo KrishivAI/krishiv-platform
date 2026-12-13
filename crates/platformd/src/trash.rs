@@ -7,11 +7,14 @@
 use std::sync::Arc;
 
 use krishiv_platform_access::purge::purge_grants;
+use krishiv_platform_catalog::api::trash_routes::TrashRoutes;
 use krishiv_platform_catalog::{Level, PurgeHook, Trash};
-use krishiv_platform_store::StoreError;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::{Store, StoreError};
 use sqlx::PgConnection;
 use uuid::Uuid;
+
+use crate::trash_gate::TrashGrants;
 
 /// Deletes a purged securable's grants ([`purge_grants`]).
 struct GrantsPurge;
@@ -34,4 +37,10 @@ impl PurgeHook for GrantsPurge {
 #[must_use]
 pub fn trash() -> Trash {
     Trash::default().with_hook(Arc::new(GrantsPurge))
+}
+
+/// The `:undrop` and `:purge` routes over [`trash`], decided by the caller's grants.
+#[must_use]
+pub fn trash_routes(store: Store) -> TrashRoutes {
+    TrashRoutes::new(store, trash(), Arc::new(TrashGrants))
 }

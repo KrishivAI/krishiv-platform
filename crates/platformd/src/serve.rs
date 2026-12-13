@@ -102,6 +102,7 @@ use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
+use krishiv_platform_catalog::api::trash_routes::mount_trash;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
@@ -563,6 +564,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::api::trash_routes::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries
@@ -815,6 +817,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let router = mount_samples(router, &samples)?;
+    let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
     let iceberg = Protocol::new(
         ICEBERG_ROOT,
         mounts::iceberg(iceberg_state.clone()),

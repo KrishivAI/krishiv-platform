@@ -4,6 +4,8 @@
 //! DROP a table and a schema, find them in Recently deleted, UNDROP with their grants, PURGE one, each step in the
 //! audit log, and the sweeper keeps the 7-day period. Draft: each test names one step and is ignored until the
 //! routes of `krishiv_platform_catalog::api` are mounted; an ignored test that is run fails with what is missing.
+//! `:undrop`'s create right, its name rules and its refusals, and `:purge`'s rights and safety stop, are tested over
+//! the composed routes in `crates/platformd/tests/trash_routes.rs`.
 
 use krishiv_platform_catalog::api::wire::{DroppedList, UndropRequest};
 
@@ -86,19 +88,6 @@ step!(
     /// and 100 times: none ends in a deadlock, and a lock wait past its limit answers the retryable `503`.
     j17_4_the_trash_takes_its_locks_in_one_order,
     "C1 draft: the lock order of :undrop, :purge and the sweeper"
-);
-
-step!(
-    /// An owner whose create right on the schema was revoked gets `403` on `:undrop`, with and without `as_name`;
-    /// an admin does it.
-    j17_3_undrop_needs_the_create_right,
-    "C1 draft: the create right of :undrop"
-);
-
-step!(
-    /// `as_name` follows a rename's rules: reserved, `__`, id-shaped, empty and over-long names answer `400`.
-    j17_3_undrop_as_name_follows_the_name_rules,
-    "C1 draft: as_name through Name::new"
 );
 
 step!(

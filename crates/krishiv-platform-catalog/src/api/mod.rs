@@ -4,11 +4,13 @@
 //! CR-1, **draft**): the browse routes the console's catalog pages read and the trash's "Recently deleted",
 //! `UNDROP` and purge (journey J17 "Recover and copy").
 //!
-//! This draft holds the shapes only: [`wire`] (the bodies) and [`routes`] (paths, verbs, audit actions,
-//! documents). The handlers, the grants purge hook, `deleted_by` on the drops and the sweeper's wiring in
-//! `platformd` follow on this branch; `tests/j17_recover.rs` names each journey step and is ignored until then.
+//! [`wire`] holds the bodies and [`routes`] the paths, verbs, audit actions and documents. [`trash_routes`] answers
+//! `:undrop` and `:purge`, asking [`trash_gate`] about the caller. The reads and `PATCH` have no handler yet;
+//! `tests/j17_recover.rs` names each journey step and ignores those that wait for them.
 
 pub mod routes;
+pub mod trash_gate;
+pub mod trash_routes;
 pub mod wire;
 
 use krishiv_platform_api::RouteEntry;
@@ -85,6 +87,8 @@ mod tests {
             assert_eq!(*listed, word);
             let read: SecurableKind = serde_json::from_value(word.as_str().into())?;
             assert_eq!(serde_json::to_value(read)?, word);
+            assert_eq!(read.word(), word);
+            assert_eq!(SecurableKind::from_word(&word), Some(read));
         }
         assert_eq!(LOOKUP_KINDS.len(), words().count());
         let objects: Vec<&str> = LOOKUP_KINDS[2..].to_vec();

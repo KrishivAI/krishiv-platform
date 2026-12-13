@@ -52,6 +52,73 @@ pub enum SecurableKind {
     Secret,
 }
 
+impl SecurableKind {
+    /// The kind as the wire, the `objects` table and an audit record write it.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Catalog => "catalog",
+            Self::Schema => "schema",
+            Self::Table => "table",
+            Self::View => "view",
+            Self::MetricView => "metric_view",
+            Self::MaterializedView => "materialized_view",
+            Self::StreamingTable => "streaming_table",
+            Self::Function => "function",
+            Self::Volume => "volume",
+            Self::RegisteredModel => "registered_model",
+            Self::Index => "index",
+            Self::Model => "model",
+            Self::McpService => "mcp_service",
+            Self::Space => "space",
+            Self::Secret => "secret",
+        }
+    }
+
+    /// The kind that [`word`](Self::word) writes as `word`.
+    #[must_use]
+    pub fn from_word(word: &str) -> Option<Self> {
+        [
+            Self::Catalog,
+            Self::Schema,
+            Self::Table,
+            Self::View,
+            Self::MetricView,
+            Self::MaterializedView,
+            Self::StreamingTable,
+            Self::Function,
+            Self::Volume,
+            Self::RegisteredModel,
+            Self::Index,
+            Self::Model,
+            Self::McpService,
+            Self::Space,
+            Self::Secret,
+        ]
+        .into_iter()
+        .find(|k| k.word() == word)
+    }
+}
+
+/// `parts` as one dotted name (module doc).
+#[must_use]
+pub fn dotted(parts: &[String]) -> String {
+    let quoted: Vec<String> = parts
+        .iter()
+        .map(|part| {
+            let plain = !part.is_empty()
+                && !part.starts_with(|c: char| c.is_ascii_digit())
+                && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if plain {
+                part.clone()
+            } else {
+                format!("`{}`", part.replace('`', "``"))
+            }
+        })
+        .collect();
+    quoted.join(".")
+}
+
 /// `GET /catalogs` item (§11): a catalog the caller may `USE`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CatalogItem {
@@ -230,7 +297,7 @@ pub struct DroppedObject {
     pub dropped_by: Option<String>,
     /// Their display name, when still a principal of the organization.
     pub dropped_by_name: Option<String>,
-    /// Fixed at the drop (§10); `UNDROP` answers `404` from then on.
+    /// Fixed at the drop; `UNDROP` answers `404` from then on.
     pub purge_after: String,
     /// The id of the root of the `CASCADE` this went with (the schema or catalog the drop named, so the catalog for
     /// an object two levels down); `null` for a root and for a row dropped alone, also when its parent was dropped
@@ -257,7 +324,7 @@ pub struct DroppedList {
     pub items: Vec<DroppedObject>,
     /// The next page's token, or `null` on the last page.
     pub next_page_token: Option<String>,
-    /// The trash period in days a drop gets now (7 in the open edition, §10), for the page's text only: count down
+    /// The trash period in days a drop gets now (7 in the open edition), for the page's text only: count down
     /// from each row's `purge_after`, which was fixed at its drop and differs by kind.
     pub retention_days: i64,
 }
@@ -282,7 +349,7 @@ pub struct UndropAnswer {
     pub full_name: String,
     /// Objects restored with it.
     pub restored_children: i64,
-    /// Children left in the trash because their own `purge_after` had passed (§10 `CASCADE`).
+    /// Children left in the trash because their own `purge_after` had passed.
     pub expired_children: i64,
     /// Direct grants restored.
     pub grants: i64,
@@ -306,7 +373,15 @@ pub struct PurgeAnswer {
 
 #[cfg(test)]
 mod tests {
-    use super::ObjectPatch;
+    use super::{ObjectPatch, dotted};
+
+    #[test]
+    fn a_dotted_name_quotes_every_part_that_is_not_a_plain_identifier() {
+        let name =
+            |parts: &[&str]| dotted(&parts.iter().map(|p| (*p).to_owned()).collect::<Vec<_>>());
+        assert_eq!(name(&["main", "s_1", "T2"]), "main.s_1.T2");
+        assert_eq!(name(&["a.b", "1st", "x`y", "é"]), "`a.b`.`1st`.`x``y`.`é`");
+    }
 
     #[test]
     fn a_patch_keeps_absent_and_null_apart() -> Result<(), serde_json::Error> {

@@ -44,3 +44,24 @@ pub async fn purge_grants(
     }
     Ok(())
 }
+
+/// How many grants are on the securable `id` itself: not those it inherits, nor those of the paths under it. Read in
+/// the caller's transaction of its organization and workspace, for the answer of an `UNDROP`, which brings them back.
+///
+/// # Errors
+/// The store failed.
+pub async fn direct_grants(
+    conn: &mut PgConnection,
+    org: Uuid,
+    workspace: Uuid,
+    id: Uuid,
+) -> Result<i64, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT count(*) FROM grants WHERE org_id = $1 AND workspace_id = $2 AND object_id COLLATE \"C\" = $3",
+    )
+    .bind(org)
+    .bind(workspace)
+    .bind(id.to_string())
+    .fetch_one(conn)
+    .await?)
+}

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! What the trash's routes ask about the caller (`catalog.md` §10): the port `platformd` implements over the access
+//! module's decision, as it does the Iceberg gate. The catalog builds the path from its own rows, also the dropped
+//! ones; the port answers on that path as if every row were live, since a grant outlives its object's drop (§5.1a).
+
+use krishiv_platform_api::Caller;
+use krishiv_platform_store::records::audit::PrincipalKind;
+use krishiv_platform_store::{StoreError, TenantTx};
+use uuid::Uuid;
+
+use super::wire::SecurableKind;
+use crate::trash::BoxFuture;
+
+/// One securable on a path, the catalog first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// What it is.
+    pub kind: SecurableKind,
+    /// Its row's id.
+    pub id: Uuid,
+    /// Its owner.
+    pub owner: Uuid,
+}
+
+/// The caller's rights in one workspace, as read once in the route's transaction.
+pub trait TrashRights: Send + Sync {
+    /// The caller is an admin of the workspace. The organization admin role alone is not (it gives no data right).
+    fn admin(&self) -> bool;
+
+    /// The caller may drop the last step of `path` (`MANAGE` on it, with `USE` above).
+    fn may_drop(&self, path: &[Step]) -> bool;
+
+    /// The caller may create a `kind` in the last step of `parent` (in the workspace when it is empty), with `USE`
+    /// above.
+    fn may_create(&self, parent: &[Step], kind: SecurableKind) -> bool;
+
+    /// The caller's wire id and kind, for the audit record.
+    fn party(&self) -> (&str, PrincipalKind);
+}
+
+/// Reads [`TrashRights`].
+pub trait TrashGate: Send + Sync {
+    /// Takes the locks that hold off every change of a right in `workspace` and of `caller` until `tx` ends, then
+    /// reads the caller's rights in `tx`, so a decision on them and the write after it are one step. `None` when the
+    /// caller does not see the workspace.
+    fn rights<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+    ) -> BoxFuture<'a, Result<Option<Box<dyn TrashRights>>, StoreError>>;
+
+    /// How many grants are on the securable `id` itself, the inherited ones not counted.
+    fn direct_grants<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+        id: Uuid,
+    ) -> BoxFuture<'a, Result<i64, StoreError>>;
+}

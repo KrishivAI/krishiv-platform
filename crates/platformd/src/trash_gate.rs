@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The caller's rights on the trash (`catalog.md` §10), as `krishiv_platform_access::decision::decide` answers over
+//! one read of the caller's grants in the route's own transaction, after the locks that hold off a change of them
+//! ([`lock_permissions`], [`lock_principal`]: decide and write in one transaction).
+//!
+//! **The organization admin role gives nothing here**, as at [`crate::grant_gate`]: it gives no data right, and an
+//! undrop or a purge is about data.
+//!
+//! **Kinds the access model has no word for** (a registered model, an index): no grant can name one, so the right to
+//! create or drop one is `MANAGE` on the schema or catalog it lies in.
+
+use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Role, Verb};
+use krishiv_platform_access::grant_routes::principal_party;
+use krishiv_platform_access::purge::direct_grants;
+use krishiv_platform_access::read::{Read, lock_permissions, lock_principal, read_workspace_in};
+use krishiv_platform_api::Caller;
+use krishiv_platform_catalog::api::trash_gate::{Step, TrashGate, TrashRights};
+use krishiv_platform_catalog::api::wire::SecurableKind;
+use krishiv_platform_catalog::trash::BoxFuture;
+use krishiv_platform_store::records::audit::PrincipalKind;
+use krishiv_platform_store::{StoreError, TenantTx};
+use uuid::Uuid;
+
+/// The trash's gate over the caller's grants.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TrashGrants;
+
+impl TrashGate for TrashGrants {
+    fn rights<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+    ) -> BoxFuture<'a, Result<Option<Box<dyn TrashRights>>, StoreError>> {
+        Box::pin(async move {
+            lock_permissions(tx, workspace).await?;
+            lock_principal(tx, caller.principal_id).await?;
+            let mut read = read_workspace_in(tx, workspace, caller.principal_id).await?;
+            read.subject.org_admin = false;
+            let party = principal_party(tx, caller.principal_id)
+                .await
+                .map_err(|_| {
+                    StoreError::Refused("the caller's principal was not read".to_owned())
+                })?;
+            let rights = Rights {
+                read,
+                workspace,
+                party,
+            };
+            let sees = matches!(
+                rights.decide(&[rights.root()], Verb::Use),
+                Outcome::Allowed | Outcome::Denied
+            );
+            Ok(sees.then(|| Box::new(rights) as Box<dyn TrashRights>))
+        })
+    }
+
+    fn direct_grants<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        workspace: Uuid,
+        id: Uuid,
+    ) -> BoxFuture<'a, Result<i64, StoreError>> {
+        Box::pin(direct_grants(tx, caller.org_id, workspace, id))
+    }
+}
+
+struct Rights {
+    read: Read,
+    workspace: Uuid,
+    party: (String, PrincipalKind),
+}
+
+/// The access model's kind of a catalog's, or `None` for one it has no word for.
+fn node_kind(kind: SecurableKind) -> Option<NodeKind> {
+    Some(match kind {
+        SecurableKind::Catalog => NodeKind::Catalog,
+        SecurableKind::Schema => NodeKind::Schema,
+        SecurableKind::Table => NodeKind::Table,
+        SecurableKind::View => NodeKind::View,
+        SecurableKind::MetricView => NodeKind::MetricView,
+        SecurableKind::MaterializedView => NodeKind::MaterializedView,
+        SecurableKind::StreamingTable => NodeKind::StreamingTable,
+        SecurableKind::Function => NodeKind::Function,
+        SecurableKind::Volume => NodeKind::Volume,
+        SecurableKind::Secret => NodeKind::Secret,
+        SecurableKind::RegisteredModel
+        | SecurableKind::Index
+        | SecurableKind::Model
+        | SecurableKind::McpService
+        | SecurableKind::Space => return None,
+    })
+}
+
+impl Rights {
+    fn root(&self) -> Node {
+        Node {
+            kind: NodeKind::Workspace,
+            id: self.workspace.to_string(),
+            owner: None,
+        }
+    }
+
+    fn decide(&self, path: &[Node], verb: Verb) -> Outcome {
+        self.read.decide(self.workspace, path, verb).outcome
+    }
+
+    /// The nodes from the workspace down `steps`, without a last step whose kind the access model does not know.
+    fn path(&self, steps: &[Step]) -> Vec<Node> {
+        std::iter::once(self.root())
+            .chain(steps.iter().map_while(|step| {
+                node_kind(step.kind).map(|kind| Node {
+                    kind,
+                    id: step.id.to_string(),
+                    owner: Some(step.owner),
+                })
+            }))
+            .collect()
+    }
+}
+
+impl TrashRights for Rights {
+    fn admin(&self) -> bool {
+        self.read
+            .subject
+            .roles
+            .iter()
+            .any(|(role, _)| *role == Role::Admin)
+            && self.decide(&[self.root()], Verb::Manage) == Outcome::Allowed
+    }
+
+    fn may_drop(&self, path: &[Step]) -> bool {
+        self.decide(&self.path(path), Verb::Manage) == Outcome::Allowed
+    }
+
+    fn may_create(&self, parent: &[Step], kind: SecurableKind) -> bool {
+        let verb = node_kind(kind).map_or(Verb::Manage, Verb::Create);
+        self.decide(&self.path(parent), verb) == Outcome::Allowed
+    }
+
+    fn party(&self) -> (&str, PrincipalKind) {
+        (&self.party.0, self.party.1)
+    }
+}
