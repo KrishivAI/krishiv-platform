@@ -1,0 +1,11 @@
+# krishiv-platform-projects
+
+Layer 3, project deployments (`design/platform-ag1-project-deployments.md`, AG-1): the platform half of `krishiv plan`,
+`deploy` and `rollback`. Not `/apps/{app}/deployments`, which is another module's. Never another module crate: the crate
+that owns a kind of object implements the kind trait of `krishiv-platform-api`, and `platformd` joins them.
+
+- `src/room.rs` who loses stored bytes at a limit: pure, over a snapshot read under the workspace's lock.
+- Tables: migration `project_deployments`. **Lock order: the project's row, the name's, the target's, then
+  `project_storage`'s.** Nothing takes an earlier one while it holds a later one, and the last is held briefly: read,
+  hash and check everything before it.
+- A bundle is bytes: never unpacked, never parsed.

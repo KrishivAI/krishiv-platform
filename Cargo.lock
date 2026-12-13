@@ -2244,6 +2244,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-projects"
+version = "0.1.0-rc.1"
+dependencies = [
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-records"
 version = "0.1.0"
 dependencies = [
