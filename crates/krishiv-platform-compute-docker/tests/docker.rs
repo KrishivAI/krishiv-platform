@@ -61,9 +61,11 @@ async fn engine() -> Result<Option<BollardEngine>, Box<dyn std::error::Error>> {
     // engine refuses one (`AlreadyExists`). One build per nextest run: the first test to take the lock builds and
     // writes the run's id beside the lock; the others find it and go on. Six builds one after another (each test
     // waiting out the ones before it) took a test past its 60 seconds on a loaded runner (vps2, nightly 2026-12-06).
+    // The names carry the user id: two CI users on one machine share `/tmp` but not each other's files.
     let tmp = std::env::temp_dir();
-    let lock_path = tmp.join("krishiv-test-engine-cm-t13.lock");
-    let marker = tmp.join("krishiv-test-engine-cm-t13.built");
+    let uid = std::fs::metadata("/proc/self")?.uid();
+    let lock_path = tmp.join(format!("krishiv-test-engine-cm-t13-{uid}.lock"));
+    let marker = tmp.join(format!("krishiv-test-engine-cm-t13-{uid}.built"));
     let run = std::env::var("NEXTEST_RUN_ID").ok();
     let started = Instant::now();
     // On stderr before each wait, with the time spent, so a test ended at its time limit says where it was.
