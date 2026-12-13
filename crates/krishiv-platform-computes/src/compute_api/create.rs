@@ -430,8 +430,8 @@ async fn insert(
         Row,
         "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
                                backend, engine_setting, spark_version, idle_timeout, limits, owner_principal, \
-                               created_by, url, flight_sql_url, trusts_install_root) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18) \
+                               created_by, url, flight_sql_url, trusts_install_root, limits_confirmed) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $14) \
          RETURNING id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
                    limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
                    trusts_install_root, trust_stale, \

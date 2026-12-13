@@ -401,6 +401,28 @@ impl Limits {
         value
     }
 
+    /// The limits that may be put in force: those `confirmed` (`computes.limits_confirmed`) holds with the same
+    /// value. The others were stored by 0.1, where a limit had no effect, and wait for an admin's `PATCH` that names
+    /// them.
+    #[must_use]
+    pub fn confirmed_by(&self, confirmed: &Self) -> Self {
+        fn same<T: Copy + PartialEq>(stored: Option<T>, confirmed: Option<T>) -> Option<T> {
+            stored.filter(|v| confirmed == Some(*v))
+        }
+        Self {
+            concurrency: same(self.concurrency, confirmed.concurrency),
+            memory_per_query_bytes: same(
+                self.memory_per_query_bytes,
+                confirmed.memory_per_query_bytes,
+            ),
+            time_limit_seconds: same(self.time_limit_seconds, confirmed.time_limit_seconds),
+            max_queued: same(self.max_queued, confirmed.max_queued),
+            max_queued_time_s: same(self.max_queued_time_s, confirmed.max_queued_time_s),
+            scan_bytes: same(self.scan_bytes, confirmed.scan_bytes),
+            result_bytes: same(self.result_bytes, confirmed.result_bytes),
+        }
+    }
+
     /// Zeros are refused (a limit of zero would refuse every query), except `max_queued`'s: queries still run, none
     /// waits. The queue time waits for K2-E2, the byte caps for E6.
     ///
@@ -555,6 +577,22 @@ mod tests {
             "scan_bytes": null, "result_bytes": null
         });
         assert_eq!(Limits::from_json(&stored)?.to_json(), stored);
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_limit_confirmed_with_its_value_may_be_put_in_force() -> TestResult {
+        let stored = Limits::from_json(&json!({ "concurrency": 8, "memory_per_query_bytes": 1024,
+                                                "time_limit_seconds": 60, "max_queued": 0 }))?;
+        assert_eq!(stored.confirmed_by(&Limits::default()), Limits::default());
+        assert_eq!(stored.confirmed_by(&stored), stored);
+        // 0.1 changed `concurrency` after it was confirmed, and removed a confirmed limit that `stored` lacks.
+        let confirmed = Limits::from_json(&json!({ "concurrency": 4, "max_queued": 0 }))?;
+        assert_eq!(
+            stored.confirmed_by(&confirmed),
+            Limits::from_json(&json!({ "max_queued": 0 }))?
+        );
+        assert_eq!(Limits::default().confirmed_by(&stored), Limits::default());
         Ok(())
     }
 

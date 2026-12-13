@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, url, flight_sql_url FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
+  "query": "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, limits_confirmed, url, flight_sql_url FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -71,6 +71,17 @@
       },
       {
         "ordinal": 6,
+        "name": "limits_confirmed",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "limits_confirmed"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "url",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "flight_sql_url",
         "type_info": "Text",
         "origin": {
@@ -106,9 +117,10 @@
       true,
       false,
       false,
+      false,
       true,
       true
     ]
   },
-  "hash": "4cbe6d812795ba6dec6fa41051eb6444191849270b53b50dd091119c3617b390"
+  "hash": "6aa99a69badbb0303094dcc28250d21e75007a4517936ef7a3c99309a910302e"
 }

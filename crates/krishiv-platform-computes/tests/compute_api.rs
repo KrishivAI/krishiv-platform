@@ -26,7 +26,7 @@ use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege, SetupCompute,
 };
 use krishiv_platform_computes::operations::{self, EndAnswer};
-use krishiv_platform_computes::settings::{IdleRange, WorkspaceDefaults};
+use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -257,6 +257,17 @@ impl World {
         .await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// The column of confirmed limits.
+    async fn confirmed(&self, id: Uuid) -> Result<Limits, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let text: String =
+            sqlx::query_scalar("SELECT limits_confirmed::text FROM computes WHERE id = $1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        Ok(Limits::from_json(&serde_json::from_str(&text)?)?)
     }
 
     async fn exec(&self, sql: &str, id: Uuid) -> TestResult {
@@ -1527,6 +1538,67 @@ async fn a_refused_create_names_its_class_and_writes_nothing() -> TestResult {
     assert_eq!(class(&answer), "KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED");
     let (_, _, list) = w.read(&w.base()).await?;
     assert_eq!(list["items"], serde_json::json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_limit_stored_by_0_1_is_confirmed_by_a_patch_that_names_it() -> TestResult {
+    // `World::compute` writes the row as 0.1 does: `concurrency` 4, without the column of confirmed limits.
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    assert_eq!(w.confirmed(id).await?, Limits::default());
+
+    // Another field, and another limit, leave it unconfirmed.
+    let mut want = Limits::default();
+    for change in [
+        serde_json::json!({ "idle_timeout": 1200 }),
+        serde_json::json!({ "limits": { "max_queued": 3 } }),
+    ] {
+        let (status, _, answer) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["limits"]["concurrency"], 4);
+        want.max_queued = answer["limits"]["max_queued"]
+            .as_u64()
+            .map(u32::try_from)
+            .transpose()?;
+        assert_eq!(w.confirmed(id).await?, want);
+    }
+
+    // Its name confirms it, with the value it has; `null` takes a limit out of both.
+    let (status, _, answer) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "limits": { "concurrency": 4, "max_queued": null } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    want = Limits {
+        concurrency: Some(4),
+        ..Limits::default()
+    };
+    assert_eq!(w.confirmed(id).await?, want);
+    let (status, _, answer) = w
+        .json("PATCH", &uri, &serde_json::json!({ "limits": null }), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(w.confirmed(id).await?, Limits::default());
+
+    // A compute created now has its limits confirmed.
+    let (status, _, made) = w
+        .json(
+            "POST",
+            &w.base(),
+            &serde_json::json!({ "name": "new", "size": "S", "limits": { "concurrency": 2 } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let made: ComputeId = made["id"].as_str().ok_or("an id")?.parse()?;
+    want.concurrency = Some(2);
+    assert_eq!(w.confirmed(made.as_uuid()).await?, want);
     Ok(())
 }
 

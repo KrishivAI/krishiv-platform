@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, engine_setting, spark_version, idle_timeout, limits, owner_principal, created_by, url, flight_sql_url, trusts_install_root) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18) RETURNING id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, false AS \"fresh!\", health_reason, desired_state, stop_reason, start_refusal, generation, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\"",
+  "query": "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, engine_setting, spark_version, idle_timeout, limits, owner_principal, created_by, url, flight_sql_url, trusts_install_root, limits_confirmed) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $14) RETURNING id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, false AS \"fresh!\", health_reason, desired_state, stop_reason, start_refusal, generation, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\"",
   "describe": {
     "columns": [
       {
@@ -302,5 +302,5 @@
       null
     ]
   },
-  "hash": "43070a4b3b27e28daa6ded8149a40400f9a95db36c55752e170e1edb7b600341"
+  "hash": "95de23da967620cc48eacc6b6481c85156c9451e7bb503d084a43fd4937a5f65"
 }

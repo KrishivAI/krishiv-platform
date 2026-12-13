@@ -5,8 +5,8 @@
 //! the compute row ([`crate::claims`]' lock order), so a start or a pass in between waits.
 //!
 //! **`PATCH`** is a JSON merge patch (RFC 7396) of the editable fields: `idle_timeout`, `engine_setting`,
-//! `profile`, `limits` (merged by key, `null` removes one; the result is checked whole) and, for a `registered`
-//! compute, `url`, `flight_sql_url` (checked as at register; `flight_sql_url` `null` removes it) and
+//! `profile`, `limits` (merged by key, `null` removes one; the result is checked whole; a named limit is also
+//! confirmed, `limits_confirmed`, which one stored by 0.1 is not) and, for a `registered` compute, `url`, `flight_sql_url` (checked as at register; `flight_sql_url` `null` removes it) and
 //! `trusts_install_root`. A new `url` resets the health check (`not_checked` until the new address answers).
 //! `limits: null` removes every limit; an empty patch `{}` writes nothing. A `null` that cannot remove anything
 //! (`url`, `profile`, `engine_setting`, `trusts_install_root`) is `400` naming the field; `idle_timeout: null` is
@@ -114,6 +114,7 @@ struct Current {
     idle_timeout: Option<i32>,
     engine_setting: String,
     limits: Value,
+    limits_confirmed: Value,
     url: Option<String>,
     flight_sql_url: Option<String>,
 }
@@ -157,7 +158,8 @@ async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError>
     .await
     .map_err(internal)?;
     let row = sqlx::query!(
-        "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, url, flight_sql_url \
+        "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, limits_confirmed, \
+                url, flight_sql_url \
          FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
         key.org_id,
         key.workspace_id,
@@ -174,6 +176,7 @@ async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError>
         idle_timeout: row.idle_timeout,
         engine_setting: row.engine_setting,
         limits: row.limits,
+        limits_confirmed: row.limits_confirmed,
         url: row.url,
         flight_sql_url: row.flight_sql_url,
     })
@@ -181,6 +184,22 @@ async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError>
 
 fn generation(current: &Current) -> Result<u64, HttpError> {
     u64::try_from(current.generation).map_err(internal)
+}
+
+/// `stored` with the merge patch `changes`: `null` removes an entry.
+fn merged(stored: Value, changes: &Map<String, Value>) -> Value {
+    let mut merged = match stored {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    };
+    for (k, v) in changes {
+        if v.is_null() {
+            merged.remove(k);
+        } else {
+            merged.insert(k.clone(), v.clone());
+        }
+    }
+    Value::Object(merged)
 }
 
 /// The new idle column: as given, or kept when it still fits the profile, or the profile's rule.
@@ -276,24 +295,18 @@ async fn write_patch(
         Some(text) => engine_setting(&api.rules, text)?,
         None => current.engine_setting,
     };
-    let limits_after = match patch.limits {
-        None => current.limits,
+    let (limits_after, confirmed_after) = match patch.limits {
+        None => (current.limits, current.limits_confirmed),
         // The merge patch's `null` for the whole object: every limit off.
-        Some(None) => limits(&Value::Object(Map::new()))?,
-        Some(Some(changes)) => {
-            let mut merged = match current.limits {
-                Value::Object(m) => m,
-                _ => Map::new(),
-            };
-            for (k, v) in changes {
-                if v.is_null() {
-                    merged.remove(&k);
-                } else {
-                    merged.insert(k, v);
-                }
-            }
-            limits(&Value::Object(merged))?
+        Some(None) => {
+            let none = limits(&Value::Object(Map::new()))?;
+            (none.clone(), none)
         }
+        // A named limit is confirmed, also with the value it has; the others stay as they are.
+        Some(Some(changes)) => (
+            limits(&merged(current.limits, &changes))?,
+            limits(&merged(current.limits_confirmed, &changes))?,
+        ),
     };
     let only_registered = [
         ("url", patch.url.is_some()),
@@ -328,6 +341,7 @@ async fn write_patch(
     sqlx::query!(
         "UPDATE computes SET profile = $4, idle_timeout = $5, engine_setting = $6, limits = $7, url = $8, \
                 flight_sql_url = $9, trusts_install_root = coalesce($10, trusts_install_root), \
+                limits_confirmed = $12, \
                 health_ok = health_ok AND NOT $11, \
                 health_checked_at = CASE WHEN $11 THEN NULL ELSE health_checked_at END, \
                 health_reason = CASE WHEN $11 THEN NULL ELSE health_reason END, \
@@ -344,6 +358,7 @@ async fn write_patch(
         flight_sql_url,
         patch.trusts_install_root.flatten(),
         new_address,
+        confirmed_after,
     )
     .execute(&mut *tx)
     .await
