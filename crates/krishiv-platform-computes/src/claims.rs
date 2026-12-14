@@ -313,6 +313,16 @@ impl Snapshot {
         self.members.iter().any(|m| m.state.is_starting())
     }
 
+    /// Whether the compute that should run got a start slot no member uses yet ([`Fenced::take_slot`] keeps a cause only
+    /// while it waits): the one its next member starts with, once the member it replaces ended.
+    #[must_use]
+    pub fn holds_slot(&self) -> bool {
+        self.compute.desired == DesiredState::Running
+            && self.start_turn.is_some()
+            && self.queued_cause.is_none()
+            && !self.starts()
+    }
+
     /// Whether the asked start of a stopped compute waits in the queue of starts: the pass that admits it makes
     /// `desired_state` `running`.
     #[must_use]
@@ -1020,9 +1030,10 @@ impl Fenced {
         Ok(done.rows_affected() == 1)
     }
 
-    /// Asks a start slot for the member this transaction is about to insert with `cause`, and keeps the entry's turn
-    /// on the claim row, with the cause while it waits: `false` when the compute waits in the queue, and the member is then not inserted. The slot is held until
-    /// [`Fenced::release_slot`].
+    /// Asks a start slot for the member with `cause` that this transaction is about to insert, or that a later one
+    /// inserts once the member it replaces ended, and keeps the entry's turn on the claim row, with the cause while it
+    /// waits: `false` when the compute waits in the queue, and the member is then not inserted (the one it replaces
+    /// not stopped). The slot is held until [`Fenced::release_slot`].
     ///
     /// Takes the admission row, which is one for the whole install: the caller commits soon after.
     ///

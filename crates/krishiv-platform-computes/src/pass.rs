@@ -332,11 +332,10 @@ where
         }
         // An entry with no start behind it any more (the compute was stopped or deleted while it waited): a restore
         // has no deadline, so nothing else would end it.
-        let inserts = |a: &Action| matches!(a, Action::Insert { .. });
         let freed = snap.start_turn.is_some()
             && !snap.starts()
             && !snap.waits()
-            && !plan.actions.iter().any(inserts)
+            && !plan.keeps_slot
             && f.release_slot().await?;
         f.commit().await?;
         if freed {
@@ -418,6 +417,7 @@ where
             // Run in the snapshot's transaction.
             Action::ClearAsked(_) => Ok(Step::Next),
             Action::Insert { cause } => self.insert(claim, snap, cause).await,
+            Action::TakeSlot { cause } => self.take_slot(claim, cause).await,
             Action::CrashLoop => {
                 let message = format!(
                     "stopped after {} crash restarts within {} minutes",
@@ -545,6 +545,16 @@ where
         let ended = f.end_turn(why, turn, (self.clock)()).await?;
         f.commit().await?;
         Ok(if ended { Step::Next } else { Step::DueNow })
+    }
+
+    /// Asks the slot of the member that replaces a running one. With it the next pass, due at once, stops the old one.
+    async fn take_slot(&self, claim: &ComputeClaim, cause: StartCause) -> Result<Step, StoreError> {
+        let Some(mut f) = self.fence(claim).await? else {
+            return Ok(Step::Lost);
+        };
+        let admitted = f.take_slot(cause, (self.clock)()).await?;
+        f.commit().await?;
+        Ok(if admitted { Step::DueNow } else { Step::Queued })
     }
 
     async fn insert(
@@ -1724,6 +1734,7 @@ mod tests {
             actions: Vec::new(),
             next_due: at(1),
             queued_due: at(10),
+            keeps_slot: false,
         };
         assert_eq!(next_pass(&plan, false, false, at(0)), at(1));
         assert_eq!(next_pass(&plan, true, false, at(0)), at(10));

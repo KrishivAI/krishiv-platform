@@ -2075,8 +2075,10 @@ async fn a_resize_drains_the_old_member_then_starts_one_of_the_new_size() -> Tes
         ask_resize(&db.store, &key, "large", &clear).await?,
         Asked::Changed
     );
-    // The old member drains; nothing is started beside it.
+    // It takes the start slot, then the old member drains; nothing is started beside it.
     pass(&exec, &clock, key, 2).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    pass(&exec, &clock, key, 0).await?;
     let rows = members(&db, key).await?;
     assert_eq!(
         (one(&rows)?.1.as_str(), one(&rows)?.2.as_deref()),
@@ -2980,8 +2982,8 @@ async fn a_restart_drains_the_member_starts_a_new_one_and_ends_its_operation() -
     tx.commit().await?;
     let op = hold_operation(&db, key, "compute.restart").await?;
 
-    // The drain, then its end on the timer, then the new member with the restart's cause.
-    for _ in 0..6 {
+    // Its start slot, the drain, then its end on the timer, then the new member with the restart's cause.
+    for _ in 0..7 {
         pass(&exec, &clock, key, 11).await?;
         if let Some(new) = members(&db, key).await?.iter().find(|m| m.0 != old) {
             fake.set(new.0, ObservedState::Running).await;
@@ -3473,6 +3475,77 @@ async fn a_crash_restart_queued_past_the_recent_window_stays_a_crash_restart() -
     // Its turn comes only after the crash has left the window the causes are read from.
     pass_over(&exec, &clock, key, 11 * 60).await?;
     assert_eq!(member_causes(&db, key).await?, ["start", "crash_restart"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_replacement_waits_for_its_slot_while_the_old_member_serves() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    let mut old = Vec::new();
+    let keys = [
+        compute(&db, "q1", true).await?,
+        compute(&db, "q2", true).await?,
+    ];
+    for key in keys {
+        pass_over(&exec, &clock, key, 1).await?;
+        pass_over(&exec, &clock, key, 1).await?;
+        let id = one(&members(&db, key).await?)?.0;
+        fake.set(id, ObservedState::Running).await;
+        pass_over(&exec, &clock, key, 1).await?;
+        assert_eq!(one(&members(&db, key).await?)?.1, "running");
+        old.push(id);
+    }
+    assert_eq!(slots_in_use(&db).await?, 0);
+
+    // Another compute has the one slot: neither a restart nor a resize stops its member.
+    let holder = compute(&db, "q3", true).await?;
+    pass_over(&exec, &clock, holder, 0).await?;
+    let mut tx = db
+        .store
+        .workspace(keys[0].org_id, keys[0].workspace_id)
+        .await?;
+    start::ask_restart_in(&mut tx, &keys[0], &CLEAR).await?;
+    tx.commit().await?;
+    start::ask_resize(&db.store, &keys[1], "large", &CLEAR).await?;
+    for key in keys {
+        for secs in [11, 11] {
+            pass_over(&exec, &clock, key, secs).await?;
+        }
+        assert_eq!(entry(&db, key).await?.0, Some(("queued".to_owned(), 1)));
+        assert_eq!(one(&members(&db, key).await?)?.1, "running");
+    }
+    assert!(fake.state.lock().await.signals.is_empty());
+
+    // A stop gives the place in the queue back.
+    start::ask_stop(&db.store, &keys[1], &CLEAR).await?;
+    pass_over(&exec, &clock, keys[1], 0).await?;
+    assert_eq!(entry(&db, keys[1]).await?.0, None);
+
+    // The slot is free: the restart takes it, keeps it during the drain, and its new member starts with it.
+    start::ask_stop(&db.store, &holder, &CLEAR).await?;
+    pass_over(&exec, &clock, holder, 0).await?;
+    pass_over(&exec, &clock, keys[0], 0).await?;
+    assert_eq!(slots_in_use(&db).await?, 1);
+    assert_eq!(one(&members(&db, keys[0]).await?)?.1, "running");
+    pass_over(&exec, &clock, keys[0], 0).await?;
+    assert_eq!(one(&members(&db, keys[0]).await?)?.1, "draining");
+    assert_eq!(slots_in_use(&db).await?, 1);
+    for secs in [11, 2] {
+        pass_over(&exec, &clock, keys[0], secs).await?;
+        assert_eq!(slots_in_use(&db).await?, 1);
+    }
+    let rows = members(&db, keys[0]).await?;
+    let causes: Vec<(&str, &str)> = rows.iter().map(|m| (m.1.as_str(), m.3.as_str())).collect();
+    assert_eq!(causes, [("stopped", "start"), ("pending", "restart")]);
+    pass_over(&exec, &clock, keys[0], 1).await?;
+    fake.set(rows[1].0, ObservedState::Running).await;
+    pass_over(&exec, &clock, keys[0], 1).await?;
+    assert_eq!(members(&db, keys[0]).await?[1].1, "running");
+    assert_eq!(entry(&db, keys[0]).await?, (None, None));
     Ok(())
 }
 

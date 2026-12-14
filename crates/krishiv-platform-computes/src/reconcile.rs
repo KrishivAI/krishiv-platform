@@ -109,6 +109,13 @@ pub enum Action {
         /// Its `start_cause`.
         cause: StartCause,
     },
+    /// Take the start slot of the member that will replace a running one (a resize, a `:restart`), before the old
+    /// one's drain: a compute that serves is never stopped to wait in the queue of starts (§6.2). The old member's
+    /// `Stop` comes with the pass after the one that got the slot ([`Snapshot::holds_slot`]); until then it serves.
+    TakeSlot {
+        /// The cause the waiting entry is kept with.
+        cause: StartCause,
+    },
     /// Create and start the pending member's object.
     Launch(Uuid),
     /// Observe a live member: ready, crashed, ended.
@@ -186,9 +193,13 @@ pub struct Plan {
     pub actions: Vec<Action>,
     /// When the next pass runs (the loop's timer at most).
     pub next_due: Timestamp,
-    /// When it runs instead if the plan's [`Action::Insert`] waits for a start slot: what the other actions ask for.
+    /// When it runs instead if the plan's [`Action::Insert`] or [`Action::TakeSlot`] waits for a start slot: what the
+    /// other actions ask for.
     /// The pass that frees the slot makes the compute due.
     pub queued_due: Timestamp,
+    /// Whether a start is planned or comes after the drain of the member it replaces: the compute keeps its entry in
+    /// the queue of starts, its slot with it.
+    pub keeps_slot: bool,
 }
 
 /// Whether the member failed waiting for a user of `compute.local_users`: a timed-out wait, or a start that
@@ -322,6 +333,11 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
         .filter(|m| idle_due(m).is_some_and(|at| at <= now))
         .count();
     let all_idle = serving_count > 0 && idle_count == serving_count;
+    // A running member whose replacement has no start slot yet serves on. Beside a member that takes new sessions it
+    // needs no other, so it drains at once.
+    let no_slot = run && serving_count == 0 && !s.holds_slot();
+    let keeps_serving =
+        |m: &MemberRow| no_slot && m.state == MemberState::Running && resized_out(m);
 
     for m in &live {
         let due = idle_due(m);
@@ -336,6 +352,7 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
         // old), and its interval closes as `stopped` with no event naming idleness. P5 decides both before using it
         // (Fable 7f9a3e3 nit).
         let action = match (run, m.state) {
+            (true, MemberState::Running) if keeps_serving(m) => Action::Observe(m.id),
             (true, MemberState::Running) if resized_out(m) => Action::Stop {
                 member: m.id,
                 drain: true,
@@ -423,7 +440,7 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
         actions.push(Action::FreeUser(m.id));
     }
 
-    let serving = live.iter().any(|m| takes_new(m));
+    let serving = serving_count > 0;
     let mut ended = None;
     // A resize (and a restart) starts its member only once the old one ended (stop, then start).
     let resizing = !live.is_empty()
@@ -463,6 +480,11 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
         && !resizing
     {
         actions.push(Action::Insert { cause });
+    }
+    if live.iter().any(|m| keeps_serving(m)) {
+        actions.push(Action::TakeSlot {
+            cause: s.asked.unwrap_or(StartCause::Start),
+        });
     }
     let queued = s.start_turn.and(s.queued_cause);
     if run
@@ -534,10 +556,13 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     {
         queued_due = queued_due.min(in_motion);
     }
+    let keeps_slot =
+        (run && resizing && !serving) || actions.iter().any(|a| matches!(a, Action::Insert { .. }));
     Plan {
         actions,
         next_due,
         queued_due,
+        keeps_slot,
     }
 }
 
@@ -1386,12 +1411,64 @@ mod tests {
         s
     }
 
+    /// `s` with the start slot its next member uses.
+    fn with_slot(mut s: Snapshot) -> Snapshot {
+        s.start_turn = Some(1);
+        s
+    }
+
+    #[test]
+    fn a_replaced_member_serves_until_its_replacement_has_a_slot() {
+        let running = member(1, MemberState::Running, StartCause::Start, 0);
+        let id = running.id;
+        for s in [
+            resized(vec![running.clone()], Some(StartCause::Resize)),
+            snap(RUN, vec![running.clone()], Some(StartCause::Restart)),
+        ] {
+            let cause = s.asked.unwrap_or(StartCause::Start);
+            let serves = [Action::Observe(id), Action::TakeSlot { cause }];
+            let p = plan(&s, at(1), &Policy::default());
+            assert_eq!(p.actions, serves);
+            assert!(p.keeps_slot);
+            assert_eq!(p.queued_due, at(11), "a wait is the timer's");
+            // It waits in the queue: the entry keeps its cause.
+            let mut waits = with_slot(s.clone());
+            waits.queued_cause = Some(cause);
+            assert_eq!(plan(&waits, at(1), &Policy::default()).actions, serves);
+            // It has the slot, and keeps it while the old member drains.
+            let mut held = with_slot(s);
+            let p = plan(&held, at(1), &Policy::default());
+            let stop = Action::Stop {
+                member: id,
+                drain: true,
+            };
+            assert_eq!((p.actions, p.keeps_slot), (vec![stop], true));
+            held.members[0].state = MemberState::Draining;
+            held.members[0].accepts_new = false;
+            let p = plan(&held, at(1), &Policy::default());
+            assert_eq!((p.actions, p.keeps_slot), (vec![Action::Observe(id)], true));
+            // Stopped by a person meanwhile: nothing starts, so the slot goes back.
+            held.compute.desired = STOP;
+            held.asked = None;
+            assert!(!plan(&held, at(1), &Policy::default()).keeps_slot);
+        }
+        // Resized back while it waited: the member stays, and the next pass gives the entry back.
+        let mut back = with_slot(snap(RUN, vec![running], Some(StartCause::Resize)));
+        back.queued_cause = Some(StartCause::Resize);
+        let p = plan(&back, at(1), &Policy::default());
+        assert_eq!(
+            p.actions,
+            [Action::Observe(id), Action::ClearAsked(StartCause::Resize)]
+        );
+        assert!(!p.keeps_slot);
+    }
+
     #[test]
     fn a_resize_drains_the_running_member_then_starts_one_of_the_new_size() {
         let id = Uuid::from_u128(1);
         let old = member(1, MemberState::Running, StartCause::Start, 0);
         let p = plan(
-            &resized(vec![old.clone()], Some(StartCause::Resize)),
+            &with_slot(resized(vec![old.clone()], Some(StartCause::Resize))),
             at(1),
             &Policy::default(),
         );
@@ -1466,7 +1543,11 @@ mod tests {
         // The cause was cleared (or never written): the old member is still drained, and the member after it is a
         // plain start.
         let old = member(1, MemberState::Running, StartCause::Start, 0);
-        let p = plan(&resized(vec![old.clone()], None), at(1), &Policy::default());
+        let p = plan(
+            &with_slot(resized(vec![old.clone()], None)),
+            at(1),
+            &Policy::default(),
+        );
         assert_eq!(
             p.actions,
             [Action::Stop {
@@ -1518,7 +1599,7 @@ mod tests {
 
     #[test]
     fn a_member_of_another_size_never_idle_stops_the_compute() {
-        let mut s = idle_snap(&[(1, Some(0))], None);
+        let mut s = with_slot(idle_snap(&[(1, Some(0))], None));
         s.compute.size = "large".to_owned();
         let p = plan(&s, at(600), &Policy::default());
         assert_eq!(
@@ -1560,7 +1641,7 @@ mod tests {
     fn a_restart_drains_every_live_member_then_starts_one_with_its_cause() {
         let running = member(1, MemberState::Running, StartCause::Start, 0);
         let p = plan(
-            &snap(RUN, vec![running], Some(StartCause::Restart)),
+            &with_slot(snap(RUN, vec![running], Some(StartCause::Restart))),
             at(1),
             &Policy::default(),
         );

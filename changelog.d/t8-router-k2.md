@@ -28,6 +28,7 @@
   at once for the install, turns shared equally by organization and then by workspace.
 - Changed: at most 4 computes of an install start at once. The start of a further one, a restart after a crash among
   them, waits for its turn, and begins when an earlier start has ended. A compute that runs takes no turn.
+  A restart or a resize of a running compute waits for its turn first: the compute serves until then.
   A compute whose start waits shows as starting. A start that got no turn within 5 minutes ends with
   `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT`. At most 32 starts of a workspace and 256 of the install wait: a further one
   answers `429 KRISHIV_COMPUTE_START_QUEUE_FULL` with `Retry-After` and a `reason` (`over_share` or `degraded`), or
