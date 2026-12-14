@@ -9,7 +9,8 @@
 //!
 //! **Lock order** ([`crate::claims`]): the claim row, the `computes` row, the admission row, then entries. Every
 //! function here but [`next`] takes the admission row, so a caller that holds the compute's claim row calls it after
-//! the locks of its own rows, and takes no claim row after it. Both roles' transactions are `READ COMMITTED`.
+//! the locks of its own rows, and takes no claim row after it. Both roles' transactions are `READ COMMITTED`;
+//! the functions refuse another level.
 //!
 //! The caller of [`enqueue`], [`restore`], [`admit`] and [`release`] is in a transaction set to the compute's
 //! workspace; [`next`] is the cross-organization role's with no holder set.
@@ -70,7 +71,8 @@ pub enum EndedAs {
 pub enum Full {
     /// The workspace or the organization is at its bound, or over its part of a full queue.
     OverShare,
-    /// The whole install is the cause: the queue is full and no share is over its part.
+    /// The whole install is the cause: the queue is full, and neither the workspace nor the organization is over its
+    /// part.
     Degraded,
 }
 

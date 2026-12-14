@@ -3,7 +3,7 @@
 //! The queue of compute starts (T8 RT-2, K2.2) against a migrated Postgres: one entry per compute, the slots hold
 //! under concurrent passes, the fair order, the bounds and displacement, parked entries, and the turns.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
 use jiff::{SignedDuration, Timestamp};
@@ -13,6 +13,7 @@ use krishiv_platform_computes::start_queue::{
 };
 use krishiv_platform_store::{CrossOrgTx, Store};
 use krishiv_platform_testkit::TestDb;
+use sqlx::Connection as _;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -140,6 +141,20 @@ async fn next(db: &TestDb, now: i64) -> Res<Vec<ComputeKey>> {
     let keys = start_queue::next(&mut tx, at(now)?).await?;
     tx.commit().await?;
     Ok(keys)
+}
+
+/// The computes whose entries were displaced.
+async fn displaced(db: &TestDb) -> Res<BTreeSet<Uuid>> {
+    let mut admin = db.connect_admin().await?;
+    let ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT compute_id FROM compute_start_queue WHERE state = 'displaced'")
+            .fetch_all(&mut admin)
+            .await?;
+    Ok(ids.into_iter().collect())
+}
+
+fn ids(keys: &[ComputeKey]) -> BTreeSet<Uuid> {
+    keys.iter().map(|key| key.compute_id).collect()
 }
 
 /// One slot: admits whoever is next and ends that start, `n` times. The computes in the order they started.
@@ -304,7 +319,7 @@ async fn classes_go_first_and_a_restore_is_never_refused() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_full_queue_displaces_the_newest_entry_of_the_largest_share() -> TestResult {
+async fn each_arrival_displaces_another_entry_and_never_an_admitted_one() -> TestResult {
     let db = TestDb::new().await?;
     slots(&db, 1).await?;
     let big = organization(&db, 2, 4).await?;
@@ -345,13 +360,171 @@ async fn a_full_queue_displaces_the_newest_entry_of_the_largest_share() -> TestR
         }
     }
     assert_eq!(dead, 3);
-    // Both organizations have their part now.
-    assert!(ask_at(&small[3], 2).await?.is_err());
+    // Both organizations have their part now. How the other one's entries are spread over its workspaces does not
+    // change the answer.
+    assert_eq!(ask_at(&small[3], 2).await?, Err(Full::Degraded));
     Ok(())
 }
 
 #[tokio::test]
-async fn degraded_is_the_answer_only_when_no_share_is_over_its_part() -> TestResult {
+async fn with_one_organization_a_workspace_under_its_part_displaces_in_the_largest() -> TestResult {
+    let db = TestDb::new().await?;
+    let org = organization(&db, 3, 6).await?;
+    let bounds = Bounds {
+        install: 6,
+        organization: None,
+        workspace: 6,
+    };
+    let ask_at = |key| ask(&db, key, Class::Interactive, (0, 300, None), &bounds);
+    for key in org[0][..5].iter().chain(&org[1][..1]) {
+        assert!(ask_at(key).await?.is_ok());
+    }
+    // Workspaces of 5, 1 and 0 entries, a part of 2 each.
+    assert_eq!(ask_at(&org[2][0]).await?.map(|q| q.displaced), Ok(true));
+    assert_eq!(displaced(&db).await?, ids(&org[0][4..5]));
+    assert_eq!(ask_at(&org[1][1]).await?.map(|q| q.displaced), Ok(true));
+    assert_eq!(displaced(&db).await?, ids(&org[0][3..5]));
+    // Now 3, 2 and 1: the first is over its part, the second has just its part.
+    assert_eq!(ask_at(&org[0][5]).await?, Err(Full::OverShare));
+    assert_eq!(ask_at(&org[1][2]).await?, Err(Full::Degraded));
+    assert_eq!(displaced(&db).await?, ids(&org[0][3..5]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_displaced_entry_is_the_newest_of_the_lowest_class_in_the_largest_workspace()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let big = organization(&db, 2, 4).await?;
+    let small = organization(&db, 1, 3).await?[0].clone();
+    let bounds = Bounds {
+        install: 5,
+        organization: None,
+        workspace: 5,
+    };
+    let ask_as = |key, class| ask(&db, key, class, (0, 300, None), &bounds);
+    for (key, class) in big[0].iter().zip([
+        Class::Interactive,
+        Class::Job,
+        Class::Job,
+        Class::Interactive,
+    ]) {
+        assert!(ask_as(key, class).await?.is_ok());
+    }
+    // The newest and lowest of the organization, but in its smaller workspace.
+    assert!(ask_as(&big[1][0], Class::Warm).await?.is_ok());
+
+    // The newer job, the older job, then the newer of the two people's starts.
+    let mut dead = BTreeSet::new();
+    for (arrival, victim) in small.iter().zip([2, 1, 3]) {
+        let queued = ask_as(arrival, Class::Interactive).await?;
+        assert_eq!(queued.map(|q| q.displaced), Ok(true));
+        dead.insert(big[0][victim].compute_id);
+        assert_eq!(displaced(&db).await?, dead);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_parked_entry_may_be_displaced_and_a_restore_may_not() -> TestResult {
+    let db = TestDb::new().await?;
+    let org = organization(&db, 2, 2).await?;
+    let other = organization(&db, 1, 1).await?[0][0];
+    let bounds = |install| Bounds {
+        install,
+        organization: None,
+        workspace: 5,
+    };
+    // Restores are in no bound: a queue that takes no one else has nothing to displace.
+    for key in &org[1] {
+        let mut tx = pass(&db.store, key).await?;
+        start_queue::restore(&mut tx, key.compute_id, at(0)?).await?;
+        tx.commit().await?;
+    }
+    let late = (100, 400, None);
+    assert_eq!(
+        ask(&db, &other, Class::Interactive, late, &bounds(0)).await?,
+        Err(Full::Degraded)
+    );
+    // A start, then a wake that is parked at 100: the wake is the newest.
+    start(&db, &org[0][0], 0).await?;
+    let wake = (0, 70, Some(160));
+    assert!(
+        ask(&db, &org[0][1], Class::Interactive, wake, &WIDE)
+            .await?
+            .is_ok()
+    );
+    let queued = ask(&db, &other, Class::Interactive, late, &bounds(2)).await?;
+    assert_eq!(queued.map(|q| q.displaced), Ok(true));
+    assert_eq!(displaced(&db).await?, ids(&org[0][1..]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_better_class_raises_an_entry_which_keeps_its_place() -> TestResult {
+    let db = TestDb::new().await?;
+    slots(&db, 1).await?;
+    let keys = organization(&db, 1, 3).await?[0].clone();
+    let ask_as = |key, class| ask(&db, key, class, (0, 300, None), &WIDE);
+    for (key, class) in keys
+        .iter()
+        .zip([Class::Job, Class::Job, Class::Interactive])
+    {
+        assert!(ask_as(key, class).await?.is_ok());
+    }
+    // A person starts the second job's compute; a job asks for the compute a person started.
+    assert_eq!(
+        ask_as(&keys[1], Class::Interactive).await?.map(|q| q.turn),
+        Ok(1)
+    );
+    assert!(ask_as(&keys[2], Class::Job).await?.is_ok());
+    assert_eq!(
+        one_by_one(&db, 1, 3).await?,
+        [keys[1], keys[2], keys[0]],
+        "ahead of the start that came after it"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_snapshot_and_a_missing_time_are_refused() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = organization(&db, 1, 1).await?[0][0];
+    start(&db, &key, 0).await?;
+    let mut admin = db.connect_admin().await?;
+    for (level, call, state) in [
+        ("REPEATABLE READ", "admit($1, now())", "25000"),
+        ("SERIALIZABLE", "restore($1, now())", "25000"),
+        ("REPEATABLE READ", "release($1, 1)", "25000"),
+        ("READ COMMITTED", "admit($1, NULL)", "22023"),
+        ("READ COMMITTED", "restore($1, NULL)", "22023"),
+    ] {
+        let mut tx = admin.begin().await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SET TRANSACTION ISOLATION LEVEL {level}"
+        )))
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query("SELECT set_config('krishiv.org_id', $1, true), set_config('krishiv.workspace_id', $2, true)")
+            .bind(key.org_id.to_string())
+            .bind(key.workspace_id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        let done = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT compute_start_{call}")))
+            .bind(key.compute_id)
+            .execute(&mut *tx)
+            .await;
+        let code = done
+            .err()
+            .and_then(|e| Some(e.as_database_error()?.code()?.into_owned()));
+        assert_eq!(code.as_deref(), Some(state), "{level}: {call}");
+        tx.rollback().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn degraded_is_the_answer_when_the_callers_shares_are_not_over_their_parts() -> TestResult {
     let db = TestDb::new().await?;
     let org = organization(&db, 2, 3).await?;
     let bounds = Bounds {

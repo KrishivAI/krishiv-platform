@@ -13,7 +13,12 @@
 --
 -- Lock order (the computes crate's `claims`): the claim row, the `computes` row, the admission row, then entries.
 -- Each function that writes takes the admission row `FOR UPDATE` as its first statement, so no transaction ever
--- waits for an entry while it holds none. Callers run in `READ COMMITTED`.
+-- waits for an entry while it holds none. One write is outside this rule: the delete of a `computes` row (the purge of
+-- a workspace) removes its entry through the foreign key. It never asks for the admission row, so it makes no
+-- deadlock, but a function here may wait for that transaction to end.
+--
+-- Callers run in `READ COMMITTED`, and `compute_start_scope` refuses any other level: an older snapshot would miss an
+-- entry that changed before the admission row was locked, without an error.
 --
 -- Times come from the caller's clock (`p_at`), as all times of decisions do.
 SET lock_timeout = '5s';
@@ -99,13 +104,17 @@ AS $fn$
 $fn$;
 REVOKE EXECUTE ON FUNCTION compute_start_order(timestamptz) FROM PUBLIC;
 
--- The workspace the transaction is set to; none is refused.
+-- The workspace the transaction is set to; none is refused, and so is a snapshot older than the admission lock.
 CREATE FUNCTION compute_start_scope(OUT org uuid, OUT ws uuid)
 LANGUAGE plpgsql
 STABLE
 SET search_path = pg_catalog, public, pg_temp
 AS $fn$
 BEGIN
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'the start queue is used in a READ COMMITTED transaction'
+            USING ERRCODE = 'invalid_transaction_state';
+    END IF;
     org := nullif(current_setting('krishiv.org_id', true), '')::uuid;
     ws := nullif(current_setting('krishiv.workspace_id', true), '')::uuid;
     IF org IS NULL OR ws IS NULL THEN
@@ -123,7 +132,9 @@ REVOKE EXECUTE ON FUNCTION compute_start_scope() FROM PUBLIC;
 -- full install displaces the newest entry of the lowest class in the share furthest over its part when the arrival's
 -- own share is under its part. The parts are equal, so the share furthest over is the one with the most entries.
 --
--- `answer`: `queued`, `admitted` (it has a slot already), `over_share` or `degraded` (no share is over its part).
+-- `answer`: `queued`, `admitted` (it has a slot already), `over_share` (the arrival's own workspace or organization is
+-- at its bound, or over its part of a full queue) or `degraded` (full, and neither is over its part). It depends on the
+-- caller's own shares alone: how another organization's entries are spread is not told.
 -- `turn`: the turn to wait on, null when refused. `ended_as`: why the turn before ended (`timeout`, `over_share`)
 -- when this request revived the entry. `displaced`: another compute's entry was marked, so a loop has one to end.
 CREATE FUNCTION compute_start_put(p_compute uuid, p_class smallint, p_deadline timestamptz,
@@ -151,6 +162,9 @@ BEGIN
     SELECT a.served INTO STRICT last_served FROM public.compute_admission a FOR UPDATE;
     SELECT * INTO s FROM public.compute_start_scope();
     displaced := false;
+    IF p_at IS NULL THEN
+        RAISE EXCEPTION 'a start is queued at a time' USING ERRCODE = 'invalid_parameter_value';
+    END IF;
     IF p_deadline <= p_at THEN
         RAISE EXCEPTION 'the deadline of a start is not after its arrival' USING ERRCODE = 'invalid_parameter_value';
     END IF;
@@ -223,18 +237,8 @@ BEGIN
                 ORDER BY v.class DESC, v.place DESC LIMIT 1;
             END IF;
             IF victim.compute_id IS NULL THEN
-                -- Full, and the arrival may displace no one: `degraded` only when no share is over its part.
-                SELECT CASE WHEN EXISTS (
-                    SELECT 1 FROM (
-                        SELECT count(*) AS n, sum(count(*)) OVER (PARTITION BY c.org_id) AS org_n,
-                               count(*) OVER (PARTITION BY c.org_id) AS org_workspaces
-                        FROM public.compute_start_queue c
-                        WHERE c.class <> 1
-                          AND public.compute_start_standing(c.state, c.deadline, c.parked_until, p_at)
-                              IN ('waiting', 'parked')
-                        GROUP BY c.org_id, c.workspace_id) x
-                    WHERE x.org_n > org_part OR x.n > org_part / x.org_workspaces)
-                    THEN 'over_share' ELSE 'degraded' END INTO answer;
+                -- Full, and the arrival may displace no one.
+                answer := CASE WHEN org_count > org_part OR ws_count > ws_part THEN 'over_share' ELSE 'degraded' END;
                 RETURN;
             END IF;
             UPDATE public.compute_start_queue q SET state = 'displaced'
@@ -317,6 +321,10 @@ DECLARE
     free bigint;
     number bigint;
 BEGIN
+    -- Without a time every deadline would read as past.
+    IF p_at IS NULL THEN
+        RAISE EXCEPTION 'a start is admitted at a time' USING ERRCODE = 'invalid_parameter_value';
+    END IF;
     SELECT a.slots, a.served + 1 INTO STRICT free, number FROM public.compute_admission a FOR UPDATE;
     SELECT * INTO s FROM public.compute_start_scope();
     SELECT public.compute_start_standing(q.state, q.deadline, q.parked_until, p_at), q.turn INTO standing, turn
@@ -335,6 +343,8 @@ BEGIN
                      AND o.rank <= free) THEN
         RETURN;
     END IF;
+    -- Every admission is a turn of its share, a restore's too: it takes the same slot, so an organization whose
+    -- computes are restored waits behind the others with its next start.
     UPDATE public.compute_admission SET served = number;
     UPDATE public.compute_start_queue q
     SET org_served = number,
