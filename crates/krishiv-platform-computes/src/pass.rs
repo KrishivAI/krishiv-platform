@@ -517,7 +517,8 @@ where
 
     /// The asked start's `turn` of the queue is over with no slot (K2.2): its `:start` ends, then the start is void.
     /// In this order, so a pass that dies in between is repeated; a request that revived the entry meanwhile ended the
-    /// operation itself and keeps its own turn ([`crate::start::start_in`]).
+    /// operation itself and keeps its own turn ([`crate::start::start_in`]), and one that attached keeps the entry
+    /// ([`Fenced::end_turn`]).
     async fn turn_over(
         &self,
         claim: &ComputeClaim,
@@ -541,9 +542,9 @@ where
         let Some(mut f) = self.fence(claim).await? else {
             return Ok(Step::Lost);
         };
-        f.end_asked(Some((why, turn))).await?;
+        let ended = f.end_turn(why, turn, (self.clock)()).await?;
         f.commit().await?;
-        Ok(Step::Next)
+        Ok(if ended { Step::Next } else { Step::DueNow })
     }
 
     async fn insert(

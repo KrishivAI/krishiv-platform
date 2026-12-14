@@ -782,3 +782,42 @@ async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> Te
     assert_eq!(wakes(&db, key).await?, 1);
     Ok(())
 }
+
+/// The memory of a wake's answer holds only while its start does: one that lost its place is queued again.
+#[tokio::test]
+async fn a_wake_right_after_its_start_was_displaced_is_queued_again() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsd").await?;
+    let causes = Arc::new(Causes::default());
+    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wsd.local.krishiv.test"));
+    let mut admin = db.connect_admin().await?;
+    for (state, turn) in [("queued", 1_i64), ("displaced", 2)] {
+        sqlx::query("UPDATE compute_start_queue SET state = $2 WHERE compute_id = $1")
+            .bind(key.compute_id)
+            .bind(state)
+            .execute(&mut admin)
+            .await?;
+        let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+        assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+        let entry: (String, i64) =
+            sqlx::query_as("SELECT state, turn FROM compute_start_queue WHERE compute_id = $1")
+                .bind(key.compute_id)
+                .fetch_one(&mut admin)
+                .await?;
+        assert_eq!(entry, ("queued".to_owned(), turn));
+    }
+    assert_eq!(wakes(&db, key).await?, 1, "the same wake");
+    assert_eq!(causes.asked.load(Ordering::SeqCst), 2);
+
+    // A compute that runs answers from the memory.
+    sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
+        .bind(key.compute_id)
+        .execute(&mut admin)
+        .await?;
+    let (status, _) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(causes.asked.load(Ordering::SeqCst), 2);
+    Ok(())
+}

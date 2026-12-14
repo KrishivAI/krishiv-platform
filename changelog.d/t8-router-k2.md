@@ -29,8 +29,9 @@
 - Changed: at most 4 computes of an install start at once. The start of a further one, a restart after a crash among
   them, waits for its turn, and begins when an earlier start has ended. A compute that runs takes no turn.
   A compute whose start waits shows as starting. A start that got no turn within 5 minutes ends with
-  `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT`. At most 32 starts of a workspace, 128 of an organization and 256 of the install
-  wait: a further one answers `429 KRISHIV_COMPUTE_START_QUEUE_FULL`, or takes the place of a start of the workspace or
-  organization that has more than its part of a full queue.
+  `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT`. At most 32 starts of a workspace and 256 of the install wait: a further one
+  answers `429 KRISHIV_COMPUTE_START_QUEUE_FULL` with `Retry-After` and a `reason` (`over_share` or `degraded`), or
+  takes the place of a start of the workspace or organization that has more than its part of a full queue.
 - Upgrade: migrations add `compute_admission`, `compute_start_queue`, `compute_claims.start_turn`,
-  `compute_claims.queued_cause` and `compute_claims.operation_deadline`; nothing to do before or after them.
+  `compute_claims.queued_cause`, `compute_claims.operation_deadline` and `compute_claims.start_ended_as`; nothing to do
+  before or after them.

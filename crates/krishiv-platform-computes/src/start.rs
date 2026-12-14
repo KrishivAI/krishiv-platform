@@ -385,15 +385,23 @@ pub async fn ask_start(
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
     let done = start_in(&mut tx, key, asked, outside).await?;
     tx.commit().await?;
-    if done == (Asked::Queued { displaced: true }) {
-        wake_next(store, Timestamp::now(), Some(key)).await?;
-    }
+    wake_displaced(store, key, done).await;
     Ok(done)
+}
+
+/// After the commit of a start that displaced another: that compute is told now. The start stands whatever comes of it,
+/// so a failure is logged and left to the timer.
+pub(crate) async fn wake_displaced(store: &Store, key: &ComputeKey, asked: Asked) {
+    if asked == (Asked::Queued { displaced: true })
+        && let Err(e) = wake_next(store, Timestamp::now(), Some(key)).await
+    {
+        tracing::warn!(cause = %krishiv_platform_api::store_cause(&e), "waking a displaced start");
+    }
 }
 
 /// [`ask_start`] inside the caller's transaction of the compute's workspace, so the caller can write more in it
 /// (the router's `:wake` writes its audit record there; the compute routes their idempotency answer and the
-/// start's operation). The caller commits, then calls [`wake_next`] when the answer says it displaced a start; after an error it drops the transaction, which rolls it back: a
+/// start's operation). The caller commits, then calls `wake_displaced`, which acts when the answer says it displaced a start; after an error it drops the transaction, which rolls it back: a
 /// refusal has written nothing.
 ///
 /// # Errors

@@ -8,11 +8,13 @@ use std::error::Error;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_computes::claims::ComputeKey;
+use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
 use krishiv_platform_computes::start_queue::{
     self, Bounds, Class, EndedAs, Full, Queued, Standing,
 };
 use krishiv_platform_store::{CrossOrgTx, Store};
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::SupportId;
 use sqlx::Connection as _;
 use uuid::Uuid;
 
@@ -734,5 +736,66 @@ async fn an_organization_over_its_part_is_refused_in_a_workspace_that_is_not() -
     // Parts of 2 for the organization, which has 3, and of 1 for the workspace, which has 1.
     assert_eq!(ask_at(&org[1][1]).await?, Err(Full::OverShare));
     assert!(displaced(&db).await?.is_empty());
+    Ok(())
+}
+
+/// The default bounds give the one organization of the open edition none of its own, so the install's is reached and
+/// a start of a workspace under its part displaces. That start stands also when the displaced one cannot be told.
+#[tokio::test]
+async fn the_default_bounds_reach_the_installs_and_a_lost_wake_fails_no_start() -> TestResult {
+    let db = TestDb::new().await?;
+    let workspaces = organization(&db, 9, 32).await?;
+    let key = *workspaces
+        .last()
+        .and_then(|w| w.first())
+        .ok_or("no compute")?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, deadline, org_served, \
+                                          workspace_served, queued_at) \
+         SELECT org_id, workspace_id, id, 2, now() + interval '1 hour', 0, 0, now() FROM computes \
+         WHERE workspace_id <> $1",
+    )
+    .bind(key.workspace_id)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query(
+        "INSERT INTO compute_claims (org_id, workspace_id, compute_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    )
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .bind(key.compute_id)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query(
+        "REVOKE EXECUTE ON FUNCTION compute_start_next(timestamptz) FROM krishiv_platform_xorg",
+    )
+    .execute(&mut admin)
+    .await?;
+    let outside = Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: false,
+    };
+    let asked = start::ask_start(&db.store, &key, AskedStart::Statement, &outside).await?;
+    assert_eq!(asked, Asked::Queued { displaced: true });
+    assert_eq!(displaced(&db).await?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_full_queue_answers_its_reason_and_when_to_retry() -> TestResult {
+    for (full, reason) in [
+        (Full::OverShare, "over_share"),
+        (Full::Degraded, "degraded"),
+    ] {
+        let error = full.error();
+        assert_eq!(error.status(), 429);
+        assert_eq!(error.retry_after(), Some(start_queue::RETRY_AFTER_SECONDS));
+        let wire = serde_json::to_value(error.into_envelope(SupportId::from_bytes([1; 16])?))?;
+        assert_eq!(wire["error"]["details"]["reason"], reason, "{wire}");
+    }
     Ok(())
 }

@@ -62,10 +62,11 @@ pub struct Bounds {
 }
 
 impl Bounds {
-    /// The bounds until `[admission]` of `platformd.toml` sets them.
+    /// The bounds until `[admission]` of `platformd.toml` sets them: the open edition's, whose one organization has no
+    /// bound of its own (it would keep the install's from ever being reached).
     pub const DEFAULT: Self = Self {
         install: 256,
-        organization: Some(128),
+        organization: None,
         workspace: 32,
     };
 }
@@ -109,6 +110,10 @@ impl EndedAs {
     }
 }
 
+/// `Retry-After` of a start the queue did not take: about the time in which starts end and places come free. Which
+/// place comes free when is not known.
+pub const RETRY_AFTER_SECONDS: u32 = 10;
+
 /// Why the queue did not take a start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Full {
@@ -138,8 +143,12 @@ impl Full {
             }
             Self::Degraded => "Too many computes wait to start; try again later.",
         };
+        let mut facts = serde_json::Map::new();
+        facts.insert("reason".to_owned(), self.as_str().into());
         ApiError::new(ErrorCode::RateLimited, message)
             .with_class(KRISHIV_COMPUTE_START_QUEUE_FULL, None)
+            .with_facts(facts)
+            .with_retry_after(RETRY_AFTER_SECONDS)
     }
 }
 
@@ -299,6 +308,20 @@ pub async fn admit(
         .parse()
         .map_err(|e: ParseError| StoreError::Refused(format!("compute_start_queue: {e}")))?;
     Ok(Some((standing, turn)))
+}
+
+/// Whether the entry of `compute`, a compute of the workspace `tx` is set to, waits for a slot or holds one. A displaced,
+/// ended or parked entry needs a new request. Takes no lock.
+///
+/// # Errors
+/// The database.
+pub async fn waits(tx: &mut PgConnection, compute: Uuid) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT compute_start_waits($1, now()) AS \"waits!\"",
+        compute
+    )
+    .fetch_one(&mut *tx)
+    .await?)
 }
 
 /// Removes the compute's entry and gives its slot back, in the fenced write that records how the start ended. False

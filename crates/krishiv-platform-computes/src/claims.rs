@@ -1103,13 +1103,38 @@ impl Fenced {
         Ok(Turn::Admitted)
     }
 
+    /// [`Fenced::end_asked`] for a turn an earlier transaction found dead, decided again here: a request may have
+    /// attached to it since. `false` when the entry lives again (it may have got its slot here) or began another turn;
+    /// the next pass plans it.
+    ///
+    /// Takes the admission row, as [`Fenced::take_slot`] does.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn end_turn(
+        &mut self,
+        why: EndedAs,
+        turn: i64,
+        at: Timestamp,
+    ) -> Result<bool, StoreError> {
+        let compute = self.claim.key.compute_id;
+        let dead = matches!(
+            start_queue::admit(&mut self.tx, compute, at).await?,
+            Some((Standing::Dead(_), now)) if now == turn
+        );
+        if dead {
+            self.end_asked(Some((why, turn))).await?;
+        }
+        Ok(dead)
+    }
+
     /// Voids the asked start whose turn of the queue is `over`, keeps why for the statements that waited on it, and
     /// removes its entry (`None`: there is no entry).
     /// Nothing when a new request began another turn since.
     ///
     /// # Errors
     /// The database.
-    pub async fn end_asked(&mut self, over: Option<(EndedAs, i64)>) -> Result<(), StoreError> {
+    async fn end_asked(&mut self, over: Option<(EndedAs, i64)>) -> Result<(), StoreError> {
         let k = self.claim.key;
         let turn = over.map(|(_, turn)| turn);
         let done = sqlx::query!(

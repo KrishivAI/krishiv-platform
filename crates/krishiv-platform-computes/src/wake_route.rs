@@ -55,8 +55,8 @@ use uuid::Uuid;
 
 use crate::claims::{self, ComputeKey};
 use crate::refusal::GateRefusal;
-use crate::start::{AskError, Asked, AskedStart, Outside, start_in, wake_next};
-use crate::start_queue::Full;
+use crate::start::{AskError, AskedStart, Outside, start_in, wake_displaced};
+use crate::start_queue::{self, Full};
 
 /// The suffix Flight SQL adds to the compute's label (reading RO1).
 pub const FLIGHT_SQL_SUFFIX: &str = "-f";
@@ -321,9 +321,16 @@ async fn wake(
     let now = Instant::now();
     let slot = api.slot(compute_id, now);
     let mut last = slot.lock().await;
-    let answer = match *last {
-        Some((at, answer)) if now.duration_since(at) < api.window => answer,
-        _ => {
+    let mut remembered = last
+        .filter(|(at, _)| now.duration_since(*at) < api.window)
+        .map(|(_, answer)| answer);
+    // A start is repeated only while it stands: one that lost its place in the queue meanwhile is asked again.
+    if remembered == Some(Answer::Starting) && !stands(&api.store, &key).await? {
+        remembered = None;
+    }
+    let answer = match remembered {
+        Some(answer) => answer,
+        None => {
             // Read before anything is counted: a failure here spends no wake.
             let outside = api.access.outside(&key).await.map_err(HttpError)?;
             let answer = wake_once(&api, &key, &found.name, &request, source, &outside).await?;
@@ -345,6 +352,31 @@ async fn wake(
             "The compute was woken too often; start it through the API.",
         ))),
     }
+}
+
+/// Whether a start asked before still stands: the compute should run, or its place in the queue of starts is alive.
+async fn stands(store: &Store, key: &ComputeKey) -> Result<bool, HttpError> {
+    let mut tx = store
+        .workspace(key.org_id, key.workspace_id)
+        .await
+        .map_err(internal)?;
+    let running = sqlx::query_scalar!(
+        "SELECT desired_state = 'running' AND deleted_at IS NULL AS \"running!\" FROM computes \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(internal)?
+    .unwrap_or(false);
+    let stands = running
+        || start_queue::waits(&mut tx, key.compute_id)
+            .await
+            .map_err(internal)?;
+    tx.commit().await.map_err(internal)?;
+    Ok(stands)
 }
 
 /// A window in seconds, as Postgres's `make_interval` takes them.
@@ -411,7 +443,7 @@ async fn wake_once(
         match start_in(&mut tx, key, AskedStart::Wake, outside).await {
             Ok(asked) => {
                 tx.commit().await.map_err(internal)?;
-                wake_displaced(api, key, asked).await;
+                wake_displaced(&api.store, key, asked).await;
                 return Ok(Answer::Starting);
             }
             Err(AskError::Full(full)) => return Ok(Answer::Full(full)),
@@ -495,18 +527,9 @@ async fn wake_once(
     .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
     if let Some(asked) = made {
-        wake_displaced(api, key, asked).await;
+        wake_displaced(&api.store, key, asked).await;
     }
     Ok(answer)
-}
-
-/// After the commit of a start that displaced another: that compute is told now. A failure leaves it to the timer.
-async fn wake_displaced(api: &WakeApi, key: &ComputeKey, asked: Asked) {
-    if asked == (Asked::Queued { displaced: true })
-        && let Err(e) = wake_next(&api.store, Timestamp::now(), Some(key)).await
-    {
-        tracing::warn!(cause = %krishiv_platform_api::store_cause(&e), "waking a displaced start");
-    }
 }
 
 async fn savepoint(tx: &mut TenantTx, statement: &'static str) -> Result<(), HttpError> {

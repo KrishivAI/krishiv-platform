@@ -159,7 +159,7 @@ another layer-3 crate. Tasks: CM-T1 (data model), CM-T2 (state machine, reconcil
   ends with no slot ends its `:start` (`Executor::turn_over`, or `queue_start` when a new request came first) with
   `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT` or `..._FULL`, and a statement that waited on it ends with the same class
   (`statements::NotRun`; `compute_claims.start_ended_as` keeps why until the next start is asked). A caller of `start_in` that gets `Asked::Queued { displaced: true }`
-  calls `start::wake_next` after its commit.
+  calls `start::wake_displaced` after its commit (a failure there is logged: the start stands).
 - `src/router_table.rs`: the router's rows (`router.md` §3.1, §4.2; migration `20261203030000`): `publish(tx, key)`
   derives a compute's two names from its row and live members and writes only changed rows, one version each, with
   a `router_changes` row. Called last in every `Fenced::commit` that moved state, every `finish`, `ask_start` and
@@ -194,5 +194,6 @@ another layer-3 crate. Tasks: CM-T1 (data model), CM-T2 (state machine, reconcil
   first, then one transaction under the claim row lock: guard 2's counts over `compute_wakes` (20 per compute per
   hour, 3 per source per 10 min), a `started` row younger than 30 s is the same wake, the start in a savepoint and
   its `compute.start` record. `WakeApi` keeps each compute's last `202` or per-compute `429` in memory (never a
-  `409`: a refusal runs the gate again, §5.1; never a per-source `429`);
+  `409`: a refusal runs the gate again, §5.1; never a per-source `429`), and repeats a `202` only while its start stands
+  (`start_queue::waits`, or the compute should run);
   `WakeHousekeeping` (`computes.wakes`) removes rows past the hour. `tests/wake_route.rs` needs the test Postgres.

@@ -31,7 +31,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
@@ -43,12 +43,12 @@ use krishiv_platform_types::{
 use uuid::Uuid;
 
 use super::wire::Privilege;
-use super::{ComputeApi, Failure, caller, during, internal, invalid, store_cause};
+use super::{ComputeApi, Failure, caller, during, internal, invalid};
 use crate::claims::ComputeKey;
 use crate::operations::{self, OperationKind};
 use crate::refusal::GateRefusal;
 use crate::registered;
-use crate::start::{self, AskError, Asked, AskedStart};
+use crate::start::{self, AskError, AskedStart};
 
 /// `KRISHIV_COMPUTE_STATE_CONFLICT`: a `:restart` of a stopped compute.
 pub(super) const KRISHIV_COMPUTE_STATE_CONFLICT: &str = "KRISHIV_COMPUTE_STATE_CONFLICT";
@@ -273,11 +273,7 @@ async fn ask(
     };
     let answer = answer(tx, reservation, key, &operation).await?;
     // Committed: a start that lost its place to this one is told at once, else its pass's timer does it.
-    if asked == (Asked::Queued { displaced: true })
-        && let Err(e) = start::wake_next(&api.store, Timestamp::now(), Some(key)).await
-    {
-        tracing::warn!(cause = %store_cause(&e), "waking a displaced start");
-    }
+    start::wake_displaced(&api.store, key, asked).await;
     Ok(answer)
 }
 

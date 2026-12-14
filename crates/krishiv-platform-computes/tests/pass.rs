@@ -25,6 +25,7 @@ use krishiv_platform_computes::pass::{Activity, Executor, Outcome, Specs};
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::refusal::RefusalCauses;
 use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
+use krishiv_platform_computes::start_queue::EndedAs;
 use krishiv_platform_computes::statements::{self, NotRun, Waiting};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
@@ -3598,4 +3599,39 @@ async fn three_replicas_never_start_more_computes_at_once_than_the_slots() -> Te
         clock.advance(1);
     }
     Err("the 40 computes did not all start".into())
+}
+
+/// A request attaches to the entry after a pass found it dead: the write that would remove it decides again.
+#[tokio::test]
+async fn a_request_that_attaches_after_a_turn_was_found_dead_keeps_the_entry() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "q1", false).await?;
+    start::ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?;
+    let late = Timestamp::now().checked_add(SignedDuration::from_secs(400))?;
+    let lease = SignedDuration::from_secs(60);
+    let claim = claims::claim(&db.store, Uuid::now_v7(), late, lease)
+        .await?
+        .ok_or("nothing due")?;
+    assert_eq!(claim.key, key);
+
+    let mut admin = db.connect_admin().await?;
+    for (wait, ended) in [("1 hour", false), ("1 minute", true)] {
+        sqlx::query(
+            "UPDATE compute_start_queue SET state = 'queued', admitted_at = NULL, deadline = now() + $2::interval \
+             WHERE compute_id = $1",
+        )
+        .bind(key.compute_id)
+        .bind(wait)
+        .execute(&mut admin)
+        .await?;
+        let mut f = claims::fence(&db.store, &claim, late, lease)
+            .await?
+            .ok_or("the claim is lost")?;
+        assert_eq!(f.end_turn(EndedAs::Timeout, 1, late).await?, ended);
+        f.commit().await?;
+        let (queued, turn) = entry(&db, key).await?;
+        assert_eq!((queued.is_none(), turn.is_none()), (ended, ended));
+        assert_eq!(asked_intent(&db, key).await?.2.is_none(), ended);
+    }
+    Ok(())
 }

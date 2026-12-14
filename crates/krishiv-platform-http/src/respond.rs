@@ -56,6 +56,11 @@ impl IntoResponse for HttpError {
         let status =
             StatusCode::from_u16(self.0.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let mut response = status.into_response();
+        if let Some(seconds) = self.0.retry_after() {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
         response.extensions_mut().insert(Pending(self.0));
         response
     }
@@ -641,6 +646,18 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.clone(), HeaderValue::from_static(v)))
             .collect()
+    }
+
+    #[test]
+    fn an_error_with_a_wait_answers_retry_after() {
+        let error = ApiError::new(ErrorCode::RateLimited, "Try again later.");
+        let plain = HttpError(error.clone()).into_response();
+        assert_eq!(plain.headers().get(header::RETRY_AFTER), None);
+        let waits = HttpError(error.with_retry_after(10)).into_response();
+        assert_eq!(
+            waits.headers().get(header::RETRY_AFTER),
+            Some(&HeaderValue::from_static("10"))
+        );
     }
 
     #[test]
