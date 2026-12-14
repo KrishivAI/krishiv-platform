@@ -909,6 +909,7 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
         APP,
     ),
     ("compute_start_waits(uuid,timestamp with time zone)", APP),
+    ("compute_start_woken(uuid,timestamp with time zone)", APP),
     ("compute_start_restore(uuid,timestamp with time zone)", XORG),
     ("compute_start_admit(uuid,timestamp with time zone)", XORG),
     ("compute_start_release(uuid,bigint)", XORG),

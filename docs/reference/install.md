@@ -30,8 +30,8 @@ downloaded and the install needs no access to the Docker socket. Up to ten compu
 the listener they read the catalogs over are on the container's loopback and are not published.
 
 At first at most four computes start at once; the start of a further one waits for its turn. The limit moves with how long
-starts take: it grows by one while they are fast, up to 32, and is halved when two computes in ten minutes took longer than
-30 seconds. Ten minutes after the last slow start, a limit under four is four again. These values, how many starts may
+starts take: it grows by one while they are fast, up to 32, and is halved when, within ten minutes, two computes that started beside others took
+longer than 30 seconds. Ten minutes after the last slow start, a limit under four is four again. These values, how many starts may
 wait, and for how long, are set in a settings file, `platformd.toml`. The install has none, so it uses the defaults. To change one, mount
 a file into the `platformd` container, set `KRISHIV_PLATFORMD_CONFIG` to its path there and restart the container:
 
@@ -42,10 +42,14 @@ start_slots_initial = 4       # the limit of a new install, and after a slow spe
 start_slots_max = 32          # the limit never goes above it (at most 1000)
 start_latency_target_s = { single = 30 }  # a start that takes longer is slow, in seconds (1 to 3600)
 queue_max = 256               # starts that wait, in the whole install
+queue_max_per_org = 128       # the same, in one organization; not set by default
 queue_max_per_workspace = 32  # the same, in one workspace
 queue_max_wait_s = 300        # how long a start waits for its turn, in seconds (1 to 3600)
 queue_park_s = 60             # how long a client that connected keeps its place after its call timed out (0 to 3600)
 ```
+
+A restart or a resize holds its turn until the old server has finished its queries and the new one runs, so a few long
+drains can keep other starts waiting.
 
 Every key is optional. `platformd` does not start with a file it cannot read, a key it does not know or a value out of
 range, and its log says which.

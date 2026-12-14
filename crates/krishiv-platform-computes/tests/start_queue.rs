@@ -878,13 +878,20 @@ async fn ran(db: &TestDb, key: &ComputeKey, (from, to): (i64, i64), slow: bool) 
     limit(db).await
 }
 
+/// Four computes of one workspace; the last holds a slot for the whole test, so every start is beside another.
+async fn beside_one(db: &TestDb) -> Res<Vec<ComputeKey>> {
+    let all = organization(db, 1, 4).await?.concat();
+    start(db, &all[3], 0).await?;
+    let read = admit(db, &all[3], 0).await?;
+    assert!(matches!(read, Some((Standing::Admitted, _))));
+    Ok(all)
+}
+
 #[tokio::test]
 async fn two_computes_slow_within_ten_minutes_halve_the_limit_and_one_does_not() -> TestResult {
     let db = TestDb::new().await?;
-    let all = organization(&db, 1, 3).await?;
-    let [a, b, c] = all[0].as_slice() else {
-        return Err("three computes".into());
-    };
+    let all = beside_one(&db).await?;
+    let (a, b, c) = (&all[0], &all[1], &all[2]);
     // One compute, slow again and again.
     for from in [0, 100, 200] {
         assert_eq!(ran(&db, a, (from, from + 60), true).await?, (4, 0));
@@ -895,12 +902,52 @@ async fn two_computes_slow_within_ten_minutes_halve_the_limit_and_one_does_not()
     // Accepted before the decrease: the same spell.
     assert_eq!(ran(&db, b, (1_450, 1_500), true).await?, (2, 0));
     assert_eq!(ran(&db, c, (1_451, 1_501), true).await?, (2, 0));
-    // After it, again two.
-    assert_eq!(ran(&db, b, (1_460, 1_510), true).await?, (2, 0));
-    assert_eq!(ran(&db, c, (1_460, 1_511), true).await?, (1, 0));
-    // Not under the smallest.
-    assert_eq!(ran(&db, b, (1_520, 1_560), true).await?, (1, 0));
-    assert_eq!(ran(&db, c, (1_520, 1_561), true).await?, (1, 0));
+    // After it the slow starts before it are forgotten: one compute alone does not cut again, two do.
+    for from in [1_460, 1_520] {
+        assert_eq!(ran(&db, b, (from, from + 50), true).await?, (2, 0));
+    }
+    assert_eq!(ran(&db, c, (1_530, 1_580), true).await?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_limit_is_not_cut_under_the_smallest() -> TestResult {
+    let db = TestDb::new().await?;
+    set_limits(&db, (3, 4, 8)).await?;
+    let all = beside_one(&db).await?;
+    ran(&db, &all[0], (0, 60), true).await?;
+    assert_eq!(ran(&db, &all[1], (0, 60), true).await?, (3, 0));
+    ran(&db, &all[0], (70, 130), true).await?;
+    assert_eq!(ran(&db, &all[1], (70, 130), true).await?, (3, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slow_start_counts_only_when_another_held_a_slot_during_it() -> TestResult {
+    let db = TestDb::new().await?;
+    let all = organization(&db, 1, 3).await?.concat();
+    // One at a time on a slow host: no sign of too many at once.
+    for (n, key) in all.iter().cycle().take(6).enumerate() {
+        let from = i64::try_from(n)? * 40;
+        assert_eq!(ran(&db, key, (from, from + 35), true).await?, (4, 0));
+    }
+    // Two beside each other, each slow: the first is still there when the second ends, and has left when the last
+    // one does.
+    let mut turns = Vec::new();
+    for key in &all[..2] {
+        start(&db, key, 300).await?;
+        let Some((Standing::Admitted, turn)) = admit(&db, key, 300).await? else {
+            return Err("not admitted".into());
+        };
+        turns.push(turn);
+    }
+    for ((key, turn), slots) in all.iter().zip(turns).zip([4, 2]) {
+        let mut tx = pass(&db.store, key).await?;
+        start_queue::sample(&mut tx, key.compute_id, true, at(300)?, at(340)?).await?;
+        assert!(start_queue::release(&mut tx, key.compute_id, turn).await?);
+        tx.commit().await?;
+        assert_eq!(limit(&db).await?, (slots, 0));
+    }
     Ok(())
 }
 
@@ -908,12 +955,10 @@ async fn two_computes_slow_within_ten_minutes_halve_the_limit_and_one_does_not()
 async fn the_limit_returns_to_its_initial_value_ten_minutes_after_the_last_slow_start() -> TestResult
 {
     let db = TestDb::new().await?;
-    let all = organization(&db, 1, 3).await?;
-    let [a, b, c] = all[0].as_slice() else {
-        return Err("three computes".into());
-    };
-    ran(&db, a, (0, 60), true).await?;
-    assert_eq!(ran(&db, b, (0, 60), true).await?, (2, 0));
+    let all = beside_one(&db).await?;
+    let c = &all[2];
+    ran(&db, &all[0], (0, 60), true).await?;
+    assert_eq!(ran(&db, &all[1], (0, 60), true).await?, (2, 0));
     start(&db, c, 400).await?;
     admit(&db, c, 659).await?;
     assert_eq!(limit(&db).await?, (2, 0));
@@ -925,10 +970,8 @@ async fn the_limit_returns_to_its_initial_value_ten_minutes_after_the_last_slow_
 #[tokio::test]
 async fn a_slow_start_of_a_clock_ahead_does_not_hold_the_limit_down() -> TestResult {
     let db = TestDb::new().await?;
-    let all = organization(&db, 1, 3).await?;
-    let [a, b, c] = all[0].as_slice() else {
-        return Err("three computes".into());
-    };
+    let all = beside_one(&db).await?;
+    let (a, b, c) = (&all[0], &all[1], &all[2]);
     let year = 31_536_000;
     ran(&db, a, (year, year + 60), true).await?;
     assert_eq!(ran(&db, b, (year, year + 60), true).await?, (2, 0));
@@ -985,9 +1028,9 @@ async fn new_bounds_keep_a_limit_that_has_moved() -> TestResult {
     // Still the initial value: it follows.
     set_limits(&db, (1, 6, 32)).await?;
     assert_eq!(limit(&db).await?.0, 6);
-    let all = organization(&db, 1, 2).await?;
-    ran(&db, &all[0][0], (0, 60), true).await?;
-    assert_eq!(ran(&db, &all[0][1], (0, 60), true).await?.0, 3);
+    let all = beside_one(&db).await?;
+    ran(&db, &all[0], (0, 60), true).await?;
+    assert_eq!(ran(&db, &all[1], (0, 60), true).await?.0, 3);
     // Moved: a restart with the same or another file keeps it, inside the bounds.
     set_limits(&db, (1, 6, 32)).await?;
     set_limits(&db, (1, 8, 32)).await?;
@@ -996,7 +1039,7 @@ async fn new_bounds_keep_a_limit_that_has_moved() -> TestResult {
     assert_eq!(limit(&db).await?.0, 4);
     // An initial value outside the bounds, and a tenant's transaction.
     assert!(set_limits(&db, (4, 3, 32)).await.is_err());
-    let mut tx = pass(&db.store, &all[0][0]).await?;
+    let mut tx = pass(&db.store, &all[0]).await?;
     let slots = StartSlots {
         min: 1,
         initial: 1,

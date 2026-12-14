@@ -38,13 +38,16 @@
   `compute_claims.queued_cause`, `compute_claims.operation_deadline` and `compute_claims.start_ended_as`; nothing to do
   before or after them.
 - Added: the limit on computes that start at once follows how long starts take. It grows by one after as many fast starts as it
-  allows at once, and is halved when the starts of two computes within 10 minutes took longer than their target; 10 minutes
+  allows at once, and is halved when two computes, each started beside another one, took longer than their target or ran into the start
+  timeout within 10 minutes; 10 minutes
   after the last slow start it is back at its initial value. `[admission]` of `platformd.toml` sets `start_slots_min` (1),
   `start_slots_initial` (4), `start_slots_max` (32) and `start_latency_target_s` (`{ single = 30 }`). A client that connects to
   a stopped compute waits for a turn for 100 seconds less that target, and at least 30 seconds. With several
   `platformd` processes, the bounds of the one started last apply.
-- Upgrade: a migration adds the columns of the limit to `compute_admission`; nothing to do before or after it.
+- Upgrade: migrations add the columns of the limit to `compute_admission` and `compute_start_queue.shared`; nothing to do before or after it.
 - Added: `platformd serve` reads a settings file, `platformd.toml`, from the path in `KRISHIV_PLATFORMD_CONFIG` (optional;
   without it every setting has its default). Its section `[admission]` sets how many starts wait and for how long: `queue_max`
   (256), `queue_max_per_workspace` (32), `queue_max_per_org` (none), `queue_max_wait_s` (300) and `queue_park_s` (60).
   A file that cannot be read, a key it does not know or a value out of range stops the start.
+- Fixed: a client that comes back to its place in the queue of starts is not counted as a new wake, so it is not refused
+  while it waits; two `:start` calls on one operation wait as long as the later one.

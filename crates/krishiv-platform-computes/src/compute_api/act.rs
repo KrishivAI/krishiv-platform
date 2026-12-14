@@ -31,7 +31,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
@@ -44,7 +44,7 @@ use uuid::Uuid;
 
 use super::wire::Privilege;
 use super::{ComputeApi, Failure, caller, during, internal, invalid};
-use crate::claims::ComputeKey;
+use crate::claims::{self, ComputeKey};
 use crate::operations::{self, OperationKind};
 use crate::refusal::GateRefusal;
 use crate::registered;
@@ -249,6 +249,9 @@ async fn ask(
                 || (matches!(act, Act::Start)
                     && OperationKind::of(&op.kind) == Some(OperationKind::Restart)) =>
         {
+            if matches!(act, Act::Start) {
+                wait_longer(&mut tx, key, api.rules.admission.queue_wait()).await?;
+            }
             op
         }
         prior => {
@@ -302,7 +305,14 @@ async fn says_queued(
     if operation.progress.is_some() || operation.state.is_finished() {
         return Ok(operation);
     }
-    let progress = operations::queued(Timestamp::now(), Class::Interactive);
+    // The database's clock, as the deadline beside it.
+    let since =
+        sqlx::query_scalar!("SELECT (extract(epoch FROM now()) * 1000000)::bigint AS \"now_us!\"")
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(server)?;
+    let since = claims::time(since, "now()").map_err(server)?;
+    let progress = operations::queued(since, Class::Interactive);
     operation::report(tx, scope, operation.id, Some(&progress)).await?;
     operation::get(tx, scope, operation.id).await
 }
@@ -398,6 +408,28 @@ async fn hold(
         key.compute_id,
         id.as_uuid(),
         wait.map(|w| w.as_secs()),
+    )
+    .execute(&mut **tx)
+    .await
+    .map_err(server)?;
+    Ok(())
+}
+
+/// A `:start` joined the one whose operation waits: the operation waits until the later of their deadlines, as the
+/// compute's entry in the queue does. An operation with no deadline (a restart's) keeps none.
+async fn wait_longer(
+    tx: &mut TenantTx,
+    key: &ComputeKey,
+    wait: SignedDuration,
+) -> Result<(), ApiError> {
+    sqlx::query!(
+        "UPDATE compute_claims \
+         SET operation_deadline = greatest(operation_deadline, now() + make_interval(secs => $4::bigint)) \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND operation_deadline IS NOT NULL",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+        wait.as_secs(),
     )
     .execute(&mut **tx)
     .await

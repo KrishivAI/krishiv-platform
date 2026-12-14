@@ -343,7 +343,7 @@ where
         }
         // A pass that died between the admission and this write left it.
         if snap.compute.desired == DesiredState::Running {
-            self.admitted(&key, &snap).await?;
+            self.admitted(&key, &snap).await;
         }
         let (mut queued, mut due_now) = (false, false);
         // A draining member's step goes last, so a start asked during the drain is inserted first.
@@ -607,15 +607,18 @@ where
         )
         .await?;
         f.commit().await?;
-        self.admitted(&claim.key, snap).await?;
+        self.admitted(&claim.key, snap).await;
         Ok(Step::Next)
     }
 
-    /// The operation of a start that waited says so no longer ([`operations::admitted`]).
-    async fn admitted(&self, key: &ComputeKey, snap: &Snapshot) -> Result<(), StoreError> {
-        match snap.operation {
-            Some(op) if op.queued => operations::admitted(self.store, key, op.id).await,
-            _ => Ok(()),
+    /// The operation of a start that waited says so no longer ([`operations::admitted`]). It is a text only, so a failure
+    /// is logged and does not hold up the start; the next pass writes it again.
+    async fn admitted(&self, key: &ComputeKey, snap: &Snapshot) {
+        if let Some(op) = snap.operation
+            && op.queued
+            && let Err(e) = operations::admitted(self.store, key, op.id).await
+        {
+            tracing::warn!(cause = %krishiv_platform_api::store_cause(&e), "the progress of an admitted start");
         }
     }
 
@@ -1479,12 +1482,16 @@ where
             && transition(m.state, event).is_ok_and(|t| t.changed && !t.to.is_starting());
         if over
             && let Some(started) = m.started_at
-            && transition(m.state, event).is_ok_and(|t| t.to == MemberState::Running)
+            && let Ok(t) = transition(m.state, event)
         {
             let now = (self.clock)();
             let ready = observed.and_then(|o| o.ready_at).unwrap_or(now);
-            let slow = ready.duration_since(started) > self.policy.start_target;
-            f.sample_start(slow, started, now).await?;
+            // A start the backend accepted and did not finish in time is as slow as they come.
+            let timed_out = t.reason == Some(StateReason::StartTimeout);
+            if timed_out || t.to == MemberState::Running {
+                let slow = timed_out || ready.duration_since(started) > self.policy.start_target;
+                f.sample_start(slow, started, now).await?;
+            }
         }
         let freed = over && f.release_slot().await?;
         f.commit().await?;

@@ -3127,37 +3127,73 @@ async fn one_slot(db: &TestDb) -> TestResult {
     Ok(())
 }
 
-/// Starts `name` with a target of 30 s, its member running `secs` after the backend accepted it; the limit after it.
-async fn limit_after(db: &TestDb, name: &str, secs: i64) -> Result<(i32, i32), Box<dyn Error>> {
+/// Starts `name` with a target of 30 s: its member runs `secs` after the backend accepted it, or with `None` ends by the
+/// start timeout. The limit after it.
+async fn limit_after(
+    db: &TestDb,
+    name: &str,
+    secs: Option<i64>,
+) -> Result<(i32, i32), Box<dyn Error>> {
     let key = compute(db, name, true).await?;
     let fake = Fake::default();
     let clock = Clock::default();
     let exec = executor(db, &fake, &clock, Policy::default());
-    pass(&exec, &clock, key, 1).await?;
-    pass(&exec, &clock, key, 2).await?;
+    pass_over(&exec, &clock, key, 1).await?;
+    pass_over(&exec, &clock, key, 2).await?;
     let id = one(&members(db, key).await?)?.0;
-    fake.set(id, ObservedState::Running).await;
-    pass(&exec, &clock, key, secs).await?;
-    assert_eq!(one(&members(db, key).await?)?.1, "running");
+    if secs.is_some() {
+        fake.set(id, ObservedState::Running).await;
+    }
+    pass_over(&exec, &clock, key, secs.unwrap_or(121)).await?;
+    let state = if secs.is_some() { "running" } else { "failed" };
+    assert_eq!(one(&members(db, key).await?)?.1, state);
     let mut admin = db.connect_admin().await?;
     Ok(sqlx::query_as("SELECT slots, fast FROM compute_admission")
         .fetch_one(&mut admin)
         .await?)
 }
 
+/// Sets the limit and puts a compute beside the test's that holds a slot all the time.
+async fn slots_with_one_taken(db: &TestDb, slots: i32) -> TestResult {
+    let beside = compute(db, "beside", false).await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("UPDATE compute_admission SET slots = $1, slots_initial = $1")
+        .bind(slots)
+        .execute(&mut admin)
+        .await?;
+    sqlx::query(
+        "INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, state, deadline, org_served, \
+                                          workspace_served, queued_at, admitted_at) \
+         VALUES ($1, $2, $3, 2, 'admitted', now(), 0, 0, now(), now())",
+    )
+    .bind(beside.org_id)
+    .bind(beside.workspace_id)
+    .bind(beside.compute_id)
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_start_that_reaches_running_moves_the_limit_by_how_long_the_backend_took() -> TestResult {
     let db = TestDb::new().await?;
-    let mut admin = db.connect_admin().await?;
-    sqlx::query("UPDATE compute_admission SET slots = 2, slots_initial = 2")
-        .execute(&mut admin)
-        .await?;
-    // One of two slots is in use at each: the second fast start adds one.
-    assert_eq!(limit_after(&db, "f1", 5).await?, (2, 1));
-    assert_eq!(limit_after(&db, "f2", 5).await?, (3, 0));
+    slots_with_one_taken(&db, 3).await?;
+    // Two of three slots are in use at each: the third fast start adds one.
+    assert_eq!(limit_after(&db, "f1", Some(5)).await?, (3, 1));
+    assert_eq!(limit_after(&db, "f2", Some(5)).await?, (3, 2));
+    assert_eq!(limit_after(&db, "f3", Some(5)).await?, (4, 0));
     // Slow ones: the first says nothing, another compute's halves the limit.
-    assert_eq!(limit_after(&db, "s1", 45).await?, (3, 0));
-    assert_eq!(limit_after(&db, "s2", 45).await?, (1, 0));
+    assert_eq!(limit_after(&db, "s1", Some(45)).await?, (4, 0));
+    assert_eq!(limit_after(&db, "s2", Some(45)).await?, (2, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn starts_that_run_into_the_start_timeout_are_slow_ones() -> TestResult {
+    let db = TestDb::new().await?;
+    slots_with_one_taken(&db, 4).await?;
+    assert_eq!(limit_after(&db, "t1", None).await?, (4, 0));
+    assert_eq!(limit_after(&db, "t2", None).await?, (2, 0));
     Ok(())
 }
 

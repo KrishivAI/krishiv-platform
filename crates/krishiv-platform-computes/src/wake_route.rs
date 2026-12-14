@@ -12,13 +12,16 @@
 //! path's cause `Wake` ([`crate::start::start_in`]) and writes the `compute.start` record (actor `router`, the
 //! source address, the router id): `202 starting`. A refused start rolls back to a savepoint and writes its failed
 //! record beside the wake's row: `409 starts_refused` with the gate's error class. A call that fails anywhere
-//! commits nothing, so the router's retry is not a second wake.
+//! commits nothing, so the router's retry is not a second wake. The answer is `202 queued` instead while the start waits
+//! in the queue of starts ([`crate::start_queue`]).
 //!
-//! Answers are **idempotent per compute for 30 s** ([`IDEMPOTENT_FOR`], [`WakeApi::window`]) over all copies of
-//! `platformd`: a `started` `compute_wakes` row of the compute younger than the window means this call is that wake
-//! when `start_in` again makes the start (it leaves the cause): no new row, no second record. A refused call is
+//! Answers are **idempotent per compute for 30 s** ([`IDEMPOTENT_FOR`], [`WakeApi::window`]) **and as long as an earlier
+//! wake's place in the queue of starts lives** ([`start_queue::woken`]: it waits, is parked or holds a slot) over all
+//! copies of `platformd`: a `started` `compute_wakes` row of the compute younger than the window, or such a place, means
+//! this call is that wake when `start_in` again makes the start (it leaves the cause): no new row, no second record. A refused call is
 //! never that wake: it is counted with its own row and failed record. Each copy also keeps the compute's last `202`
-//! or per-compute `429` in memory as the fast path, so ten connections held for one name ask Postgres once.
+//! or per-compute `429` in memory as the fast path, so ten connections held for one name take the claim row's lock once;
+//! a remembered start only reads where it stands.
 //!
 //! Guard 2 at the manager: a call that would start counts as a wake in `compute_wakes`, over all copies; past
 //! [`WAKES_PER_COMPUTE`] in [`COMPUTE_WAKE_WINDOW`] or [`WAKES_PER_SOURCE`] from one source address in
@@ -368,24 +371,29 @@ async fn wake(
 }
 
 /// The answer of a start asked before, as it stands now: the compute should run, or its place in the queue of starts is
-/// alive. `None` when neither holds.
+/// alive and its cause still asked (a person's stop takes the cause at once, the entry goes with the next pass). `None`
+/// when neither holds.
 async fn stands(store: &Store, key: &ComputeKey) -> Result<Option<Answer>, HttpError> {
     let mut tx = store
         .workspace(key.org_id, key.workspace_id)
         .await
         .map_err(internal)?;
-    let running = sqlx::query_scalar!(
-        "SELECT desired_state = 'running' AND deleted_at IS NULL AS \"running!\" FROM computes \
-         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    let row = sqlx::query!(
+        "SELECT desired_state = 'running' AND deleted_at IS NULL AS \"running!\", \
+             EXISTS (SELECT 1 FROM compute_claims c \
+                     WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 \
+                       AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) AS \"asked!\" \
+         FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
         key.org_id,
         key.workspace_id,
         key.compute_id,
     )
     .fetch_optional(&mut *tx)
     .await
-    .map_err(internal)?
-    .unwrap_or(false);
+    .map_err(internal)?;
+    let (running, asked) = row.map_or((false, false), |r| (r.running, r.asked));
     let queued = !running
+        && asked
         && start_queue::waits(&mut tx, key.compute_id)
             .await
             .map_err(internal)?;
@@ -399,7 +407,7 @@ fn secs(window: Duration) -> f64 {
 }
 
 /// One wake in one transaction: the claim row lock, then (in order) the repeat of a started wake inside the
-/// window (a start only: a refused repeat goes on to be counted), guard 2's counts, the start in a savepoint, its record and the wake's row (`started` says which). A
+/// window or with a place in the queue (a start only: a refused repeat goes on to be counted), guard 2's counts, the start in a savepoint, its record and the wake's row (`started` says which). A
 /// refused start still counts its row and writes its failed record; anything that fails commits nothing.
 async fn wake_once(
     api: &WakeApi,
@@ -449,10 +457,14 @@ async fn wake_once(
     .fetch_one(&mut *tx)
     .await
     .map_err(internal)?;
-    if counts.recent > 0 {
-        // The same started wake, asked again through another copy: a start answers it with no row and no record.
-        // A refusal is not that wake: it takes guard 2's counters and its own failed record below, as every
-        // other refused call does.
+    let same = counts.recent > 0
+        || start_queue::woken(&mut tx, key.compute_id)
+            .await
+            .map_err(internal)?;
+    if same {
+        // The same started wake, asked again through another copy or after the router's hold: a start answers it
+        // with no row and no record. A refusal is not that wake: it takes guard 2's counters and its own failed
+        // record below, as every other refused call does.
         savepoint(&mut tx, "SAVEPOINT wake_repeat").await?;
         match start_in(&mut tx, key, AskedStart::Wake, outside, &api.admission).await {
             Ok(asked) => {

@@ -397,6 +397,15 @@ async fn add_wakes(
     Ok(())
 }
 
+/// Takes the compute's place in the queue of starts away, so that the next call is a new wake.
+async fn lose_place(db: &TestDb) -> TestResult {
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("DELETE FROM compute_start_queue")
+        .execute(&mut admin)
+        .await?;
+    Ok(())
+}
+
 fn from(name: &str, source: &str) -> Value {
     json!({"name": name, "source_addr": source, "router_id": "router-a"})
 }
@@ -421,6 +430,7 @@ async fn guard_2_counts_wakes_over_both_copies_per_source_and_per_compute() -> T
 
     // One source: three wakes over the two copies, then 429 from either; nothing started, recorded or counted.
     for router in [&a, &b, &a] {
+        lose_place(&db).await?;
         let (status, answer) = call(
             router,
             Some("krishiv-router"),
@@ -431,6 +441,7 @@ async fn guard_2_counts_wakes_over_both_copies_per_source_and_per_compute() -> T
         assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     }
     assert_eq!(wakes(&db, key).await?, 3);
+    lose_place(&db).await?;
     let (status, answer) = call(&b, Some("krishiv-router"), &id, &from(&name, "192.0.2.1")).await?;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
     assert_eq!(answer["error"]["code"], "rate_limited");
@@ -440,14 +451,17 @@ async fn guard_2_counts_wakes_over_both_copies_per_source_and_per_compute() -> T
     assert_eq!(wakes(&db, key).await?, 3);
 
     // Another source still wakes.
+    lose_place(&db).await?;
     let (status, _) = call(&a, Some("krishiv-router"), &id, &from(&name, "192.0.2.2")).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
 
     // 20 per compute from all sources within the hour: 4 so far, 15 more from elsewhere (older than 10 minutes,
     // newer than the hour), one more source's first wake makes 20, the next source's first is refused.
     add_wakes(&db, key, 15, "198.51.100.1", "30 minutes").await?;
+    lose_place(&db).await?;
     let (status, _) = call(&b, Some("krishiv-router"), &id, &from(&name, "192.0.2.3")).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
+    lose_place(&db).await?;
     let (status, _) = call(&a, Some("krishiv-router"), &id, &from(&name, "192.0.2.4")).await?;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(wakes(&db, key).await?, 20);
@@ -466,6 +480,7 @@ async fn guard_2_forgets_a_source_after_10_minutes() -> TestResult {
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wsg.local.krishiv.test");
     add_wakes(&db, key, 3, "2001:db8::1", "11 minutes").await?;
+    lose_place(&db).await?;
     let (status, answer) = call(
         &router,
         Some("krishiv-router"),
@@ -475,6 +490,7 @@ async fn guard_2_forgets_a_source_after_10_minutes() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     add_wakes(&db, key, 2, "2001:db8::1", "1 minute").await?;
+    lose_place(&db).await?;
     let (status, _) = call(
         &router,
         Some("krishiv-router"),
@@ -824,5 +840,83 @@ async fn a_wake_right_after_its_start_was_displaced_is_queued_again() -> TestRes
         (StatusCode::ACCEPTED, json!({"state": "starting"}))
     );
     assert_eq!(causes.asked.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+/// The router's hold (100 s) is longer than the window, so a client in a long queue comes back after it: to its own
+/// place, waiting or parked, which guard 2 does not count and which has its record already.
+#[tokio::test]
+async fn a_wake_that_comes_back_to_its_place_in_the_queue_is_the_same_wake() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsp").await?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wsp.local.krishiv.test"));
+    let mut admin = db.connect_admin().await?;
+    // Another copy each time: nothing is remembered.
+    let copy = || {
+        router(WakeApi::new(
+            db.store.clone(),
+            Arc::new(Causes::default()) as _,
+        ))
+    };
+    let (status, _) = call(&copy()?, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    add_wakes(&db, key, 2, "192.0.2.7", "2 minutes").await?;
+    sqlx::query("UPDATE compute_wakes SET at = now() - interval '2 minutes'")
+        .execute(&mut admin)
+        .await?;
+    for place in [
+        "UPDATE compute_start_queue SET deadline = now() + interval '10 seconds'",
+        "UPDATE compute_start_queue SET deadline = now() - interval '1 second', \
+             parked_until = now() + interval '20 seconds'",
+    ] {
+        sqlx::query(place).execute(&mut admin).await?;
+        let (status, answer) = call(&copy()?, Some("krishiv-router"), &id, &name).await?;
+        assert_eq!(
+            (status, answer),
+            (StatusCode::ACCEPTED, json!({"state": "queued"}))
+        );
+        assert_eq!(wakes(&db, key).await?, 3);
+        assert_eq!(state(&db, key).await?.1.len(), 1);
+        let (turn, waits): (i64, bool) = sqlx::query_as(
+            "SELECT turn, deadline > now() + interval '30 seconds' FROM compute_start_queue",
+        )
+        .fetch_one(&mut admin)
+        .await?;
+        assert_eq!((turn, waits), (1, true), "its place, with a new deadline");
+    }
+    // Its grace over, the place is gone: a new wake, which is one too many.
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = now() - interval '2 seconds', \
+             parked_until = now() - interval '1 second'",
+    )
+    .execute(&mut admin)
+    .await?;
+    let (status, answer) = call(&copy()?, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+    Ok(())
+}
+
+/// A person's stop takes the start at once, its entry goes with the compute's next pass: a remembered wake does not
+/// call it queued meanwhile.
+#[tokio::test]
+async fn a_remembered_wake_of_a_compute_stopped_since_is_refused() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wss").await?;
+    let router = router(WakeApi::new(
+        db.store.clone(),
+        Arc::new(Causes::default()) as _,
+    ))?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wss.local.krishiv.test"));
+    let (status, _) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let outside = Causes::default()
+        .outside(&key)
+        .await
+        .map_err(|e| e.to_string())?;
+    krishiv_platform_computes::start::ask_stop(&db.store, &key, &outside).await?;
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     Ok(())
 }

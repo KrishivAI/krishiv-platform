@@ -3,7 +3,8 @@
 //! The queue of compute starts (T8 RT-2, K2.2): one entry per compute that waits for a start slot or holds one,
 //! admitted under the install's one admission row.
 //!
-//! The rules are in the database (migrations `20261213225000` and, for the limit, `20261214170000`), since the bounds and the fair share read every
+//! The rules are in the database (migrations `20261213225000` and, for the limit, `20261214170000` and
+//! `20261214180000`), since the bounds and the fair share read every
 //! tenant's entries and no role may: this module is the typed call of each function. The order is by class, then
 //! round robin over the organizations, then over an organization's workspaces, then by arrival.
 //!
@@ -341,6 +342,20 @@ pub async fn waits(tx: &mut PgConnection, compute: Uuid) -> Result<bool, StoreEr
     .await?)
 }
 
+/// Whether an earlier wake has a place in the queue for `compute`, a compute of the workspace `tx` is set to: it waits,
+/// is parked or holds a slot, so a wake now is that one come back. Takes no lock.
+///
+/// # Errors
+/// The database.
+pub async fn woken(tx: &mut PgConnection, compute: Uuid) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT compute_start_woken($1, now()) AS \"woken!\"",
+        compute
+    )
+    .fetch_one(&mut *tx)
+    .await?)
+}
+
 /// Removes the compute's entry and gives its slot back, in the fenced write that records how the start ended. False
 /// when the entry is of a later turn (a new request revived it) or gone.
 ///
@@ -373,9 +388,10 @@ pub async fn set_limits(tx: &mut PgConnection, slots: StartSlots) -> Result<(), 
     Ok(())
 }
 
-/// Tells the limit how the start of `compute` went, which the backend accepted at `started` and which is running now:
-/// `slow`, it took longer than its target. In the fenced write that records it, before [`release`]. A start that
-/// failed is not told: its cause is mostly the compute's own.
+/// Tells the limit how the start of `compute` went, which the backend accepted at `started` and which ended now: `slow`,
+/// it took longer than its target or ran into the start timeout. In the fenced write that records it, before
+/// [`release`]. A slow start with no other beside it is not counted. A start that failed otherwise is not told: its
+/// cause is the compute's own.
 ///
 /// # Errors
 /// The database.

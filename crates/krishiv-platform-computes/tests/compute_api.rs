@@ -2023,3 +2023,40 @@ async fn the_installs_admission_settings_bound_a_start() -> TestResult {
     assert_eq!(body["error"]["details"]["reason"], "over_share", "{body}");
     Ok(())
 }
+
+/// Two callers of `:start` wait on one operation: it lasts as long as the later one's wait, as the entry does.
+#[tokio::test]
+async fn a_start_that_joins_a_waiting_one_gives_the_operation_its_deadline() -> TestResult {
+    let w = World::new().await?;
+    let key = w.compute("one", "shared", 'e').await?;
+    let uri = format!("{}/one:start", w.base());
+    let (status, _, first) = w.post(&uri).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{first}");
+    // 290 of the first one's 300 seconds have passed.
+    let mut admin = w.db.connect_admin().await?;
+    for past in [
+        "UPDATE compute_claims SET operation_deadline = operation_deadline - interval '290 seconds' \
+         WHERE compute_id = $1",
+        "UPDATE compute_start_queue SET deadline = deadline - interval '290 seconds' WHERE compute_id = $1",
+    ] {
+        sqlx::query(past).bind(key).execute(&mut admin).await?;
+    }
+    let (status, _, second) = w.post(&uri).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{second}");
+    assert_eq!(second["id"], first["id"]);
+    let (left, apart): (f64, f64) = sqlx::query_as(
+        "SELECT extract(epoch FROM c.operation_deadline - now())::float8, \
+                extract(epoch FROM c.operation_deadline - q.deadline)::float8 \
+         FROM compute_start_queue q JOIN compute_claims c USING (org_id, workspace_id, compute_id) \
+         WHERE q.compute_id = $1",
+    )
+    .bind(key)
+    .fetch_one(&mut admin)
+    .await?;
+    assert!(left > 200.0, "{left} s left");
+    assert!(
+        apart.abs() < 0.01,
+        "the entry and the operation end {apart} s apart"
+    );
+    Ok(())
+}
