@@ -691,7 +691,7 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
     }
 
     /// The container a reference names, `None` when the engine holds none. A reference whose container is gone names
-    /// the member's container by its name: a start may have made it again ([`Self::start_created`]). That costs one
+    /// the member's container by its name: a start may have made it again (`start_created`). That costs one
     /// failed inspect by id a call from then on.
     ///
     /// Every call of the backend on a reference reads the container here, so this is also where the member's spec
