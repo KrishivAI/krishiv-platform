@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! The SQL task on a real Postgres with an engine in memory (
 //! `KRISHIV_PLATFORM_TEST_DATABASE_URL`): the order of ids, calls and commits, take-overs, a lost session, cancels,
-//! the timeout and the lease that cannot be renewed.
+//! the timeout, the lease that cannot be renewed, and the live rows of the statements' queries.
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
@@ -18,8 +18,10 @@ use krishiv_platform_jobs::loops::TaskRunner as _;
 use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::reaper::{Gone, Reaper, Taken};
 use krishiv_platform_jobs::sql_task::{Left, SqlRunner, SqlTask, Timing};
+use krishiv_platform_jobs::sweeper::Sweeper;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -625,5 +627,231 @@ async fn the_runner_counts_the_runs_that_end_and_the_leases_it_loses() -> TestRe
         &["krishiv_platform_jobs_runs_total{state=\"succeeded\",trigger=\"manual\"} 1"],
     );
     assert!(!second.metrics.render().contains(LOST));
+    Ok(())
+}
+
+const LIVE: &str =
+    "SELECT concat_ws(' ', state, seq, state_seq, ended_by) FROM query_live ORDER BY submitted_at";
+const QUERY_EVENTS: &str = "SELECT concat_ws(' ', seq, data->>'state', actor->>'system') FROM outbox \
+                            WHERE type = 'query.state' ORDER BY insert_order";
+const HISTORY: &str = "SELECT concat_ws(' ', h.state, h.error_class, h.ended_by) FROM query_history h \
+                       JOIN query_live l USING (org_id, workspace_id, compute_id, session_id, query_id, ended_at) \
+                       ORDER BY l.submitted_at";
+/// The compute's one member has a reader, whose events were read through now and no further.
+const READER: &str = "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position, read_through) \
+                      SELECT org_id, compute_id::text, 'm1', 'events', '{}', now() FROM task_attempts LIMIT 1";
+
+/// The queries that a pass of the Sweeper ended.
+async fn queries_ended(db: &TestDb) -> Result<usize, Box<dyn Error>> {
+    let pass = Sweeper {
+        store: &db.store,
+        kinds: &[TaskKind::Sql],
+        metrics: uncounted(),
+    }
+    .end_queries()
+    .await;
+    if pass.search_failed.is_some() || !pass.failed.is_empty() {
+        return Err(format!("{pass:?}").into());
+    }
+    Ok(pass.ended)
+}
+
+#[tokio::test]
+async fn a_statements_query_is_live_with_its_job_before_the_submit() -> TestResult {
+    let (db, w) = run(json!([statements("a", &["HANG"])])).await?;
+    exec(
+        &db,
+        w,
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT org_id, run_as_principal, 'service', 'nightly', 'nightly' FROM runs",
+    )
+    .await?;
+    let engine = Fake::default();
+    let a = claim_one(&db).await?;
+    let first = task(&db, &engine);
+    let (_, taken) = beside(first.run(&a), async {
+        called(&engine, "run HANG").await?;
+        assert_eq!(texts(&db, w, LIVE).await?, ["queued -1 1"]);
+        take_over(&db, w).await
+    })
+    .await?;
+    // The copy that takes over follows the same query: no second row and no second event.
+    let second = other(&db, &engine);
+    let (_, ()) = beside(second.run(&taken), async {
+        called(&engine, "follow HANG").await?;
+        assert_eq!(texts(&db, w, LIVE).await?, ["queued -1 1"]);
+        assert_eq!(
+            texts(&db, w, QUERY_EVENTS).await?,
+            ["1 queued jobs.executor"]
+        );
+        assert_eq!(queries_ended(&db).await?, 0, "it still runs");
+        exec(&db, w, "UPDATE runs SET cancel_requested_at = now()").await
+    })
+    .await?;
+
+    // The ids are those of the statement's tags and of the engine's events.
+    let session = engine
+        .lock()
+        .sessions
+        .first()
+        .cloned()
+        .ok_or("no session")?;
+    let row = texts(
+        &db,
+        w,
+        "SELECT concat_ws(' ', l.compute_id, l.session_id, l.job_id, l.job_run_id, l.task_key) FROM query_live l \
+         JOIN task_attempts a ON l.query_id = a.query_ids[1] AND l.member_id IS NULL",
+    )
+    .await?;
+    let tag = |name: &str| session.tags.get(name).cloned().unwrap_or_default();
+    let want = [
+        session.compute_id.to_string(),
+        session.session_id.to_string(),
+        tag("job_id"),
+        tag("job_run_id"),
+        tag("task_key"),
+    ];
+    assert_eq!(row, [want.join(" ")]);
+    let run_as = ServicePrincipalId::from_uuid(session.run_as);
+    assert_eq!(
+        texts(
+            &db,
+            w,
+            "SELECT concat_ws(' ', principal_id, principal_name, principal_kind) FROM query_live"
+        )
+        .await?,
+        [format!("{run_as} nightly service")]
+    );
+    // Without a record of the statement the attempt says how it ended.
+    assert_eq!(queries_ended(&db).await?, 1);
+    assert_eq!(texts(&db, w, HISTORY).await?, ["cancelled platform"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_that_is_not_submitted_is_no_query() -> TestResult {
+    let (db, w) = run(json!([statements("a", &["A"])])).await?;
+    let engine = Fake::default();
+    let a = claim_one(&db).await?;
+    exec(&db, w, "UPDATE runs SET cancel_requested_at = now()").await?;
+    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
+    assert!(texts(&db, w, LIVE).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_no_event_told_of_ends_as_its_statement_did() -> TestResult {
+    let (db, w) = run(json!([statements("a", &["A", "FAIL"])])).await?;
+    let engine = Fake::default();
+    let a = claim_one(&db).await?;
+    task(&db, &engine).run(&a).await;
+    assert_eq!(queries_ended(&db).await?, 2, "no member has a reader");
+    assert_eq!(
+        texts(&db, w, LIVE).await?,
+        ["ended 0 2 platform", "ended 0 2 platform"]
+    );
+    assert_eq!(
+        texts(&db, w, HISTORY).await?,
+        ["finished platform", "failed DIVIDE_BY_ZERO platform"]
+    );
+    assert_eq!(
+        texts(
+            &db,
+            w,
+            "SELECT (e.at = h.ended_at AND h.started_at IS NULL AND h.wall_ns IS NULL AND h.member_id IS NULL \
+                     AND h.seq IS NULL AND h.job_run_id IS NOT NULL AND h.submitted_at IS NOT NULL)::text \
+             FROM query_history h JOIN job_run_events e ON e.detail->>'query_id' = h.query_id"
+        )
+        .await?,
+        ["true", "true"],
+        "the time of the statement's record, and no window"
+    );
+    let mut events = texts(&db, w, QUERY_EVENTS).await?;
+    events.sort();
+    assert_eq!(
+        events,
+        [
+            "1 queued jobs.executor",
+            "1 queued jobs.executor",
+            "2 failed jobs.sweeper",
+            "2 finished jobs.sweeper"
+        ]
+    );
+    assert_eq!(queries_ended(&db).await?, 0, "a repeat");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_end_waits_for_the_compute_to_be_read_past_it_for_an_hour() -> TestResult {
+    let read = [
+        "UPDATE ingest_positions SET read_through = now() + interval '3 minutes'",
+        "UPDATE ingest_positions SET final_at = now()",
+        "UPDATE job_run_events SET at = now() - interval '61 minutes'",
+    ];
+    for then in read {
+        let (db, w) = run(json!([sql("a")])).await?;
+        let engine = Fake::default();
+        let a = claim_one(&db).await?;
+        task(&db, &engine).run(&a).await;
+        exec(&db, w, READER).await?;
+        assert_eq!(queries_ended(&db).await?, 0, "{then}");
+        exec(&db, w, "UPDATE ingest_positions SET read_through = NULL").await?;
+        assert_eq!(queries_ended(&db).await?, 0, "{then}");
+        exec(&db, w, then).await?;
+        assert_eq!(queries_ended(&db).await?, 1, "{then}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_the_engine_told_of_is_not_the_sweepers() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    let engine = Fake::default();
+    let a = claim_one(&db).await?;
+    task(&db, &engine).run(&a).await;
+    exec(&db, w, "UPDATE query_live SET seq = 1").await?;
+    assert_eq!(queries_ended(&db).await?, 0);
+    assert_eq!(texts(&db, w, LIVE).await?, ["queued 1 1"]);
+    Ok(())
+}
+
+/// A retry has the run and the task of the attempt before it, and another session.
+#[tokio::test]
+async fn the_end_of_one_attempt_leaves_the_query_of_its_retry() -> TestResult {
+    let mut again = statements("a", &["HANG"]);
+    again["retries"] = json!(1);
+    let (db, w) = run(json!([again])).await?;
+    let engine = Fake::default();
+    let a = claim_one(&db).await?;
+    let first = task(&db, &engine);
+    let (_, taken) = beside(first.run(&a), async {
+        called(&engine, "run HANG").await?;
+        take_over(&db, w).await
+    })
+    .await?;
+    // The engine closed the session: the second copy cannot open it again, and the attempt is over.
+    {
+        let mut engine = engine.lock();
+        let open = std::mem::take(&mut engine.open);
+        engine.closed.extend(open);
+    }
+    assert_eq!(other(&db, &engine).run(&taken).await, Left::Ended);
+    let b = claim_one(&db).await?;
+    let second = task(&db, &engine);
+    let (_, ()) = beside(second.run(&b), async {
+        for _ in 0..1000 {
+            if texts(&db, w, LIVE).await?.len() == 2 {
+                assert_eq!(queries_ended(&db).await?, 1);
+                assert_eq!(
+                    texts(&db, w, LIVE).await?,
+                    ["ended 0 2 platform", "queued -1 1"]
+                );
+                return exec(&db, w, "UPDATE runs SET cancel_requested_at = now()").await;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Err("the retry started no query".into())
+    })
+    .await?;
     Ok(())
 }

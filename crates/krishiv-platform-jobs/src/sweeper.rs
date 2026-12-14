@@ -9,6 +9,10 @@
 //!   answer, between the attempt's end and the close. [`Sweeper::owed`] finds those; the loops close each with its kind's
 //!   [`crate::loops::TaskRunner::stop`] and record it with [`Sweeper::closed`]. Until then the attempt's retry is not
 //!   claimed.
+//! - **The queries no engine event told of.** [`Sweeper::end_queries`] ends the live row that the executor wrote for a
+//!   statement ([`job_query`]), once the statement or its attempt is over and the compute's event files are read past
+//!   that end, or [`READ_WAIT`] later. The executor does not: it cannot tell a statement that the engine refused from
+//!   one whose events are on their way.
 //!
 //! Every copy sweeps. Two that sweep at once end a run once, and a close can be repeated.
 //!
@@ -16,6 +20,7 @@
 
 use std::time::Duration;
 
+use krishiv_platform_store::records::job_query::{self, End, QueryKey};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use sqlx::Row as _;
@@ -24,7 +29,7 @@ use uuid::Uuid;
 use crate::model::TaskKind;
 use crate::outcome;
 use crate::reaper::{Work, work_of};
-use crate::scheduler::{Actor, Holder, attempt_key};
+use crate::scheduler::{Actor, Holder, STATEMENT_ENDED, attempt_key};
 
 /// The error class of an attempt that ran when its run's timeout passed.
 pub const RUN_TIMEOUT: &str = "KRISHIV_JOB_RUN_TIMEOUT";
@@ -32,12 +37,20 @@ pub const RUN_TIMEOUT: &str = "KRISHIV_JOB_RUN_TIMEOUT";
 pub const CLOSE: Duration = Duration::from_secs(30);
 /// Most computes one copy closes sessions on at a time.
 pub const CLOSING: usize = 16;
+/// The longest wait for the events of a query that is over.
+pub const READ_WAIT: Duration = Duration::from_secs(3600);
+/// How much later than its events a member's event file can be read through: the margin of the usage split
+/// (`MARGIN` of `krishiv-platform-records`, which this crate may not depend on).
+const READ_MARGIN: Duration = Duration::from_secs(120);
+/// Most queries ended in one pass.
+const QUERIES: i64 = 1000;
 /// Runs past their timeout read at a time; a pass reads on until none is left.
 const PAGE: i64 = 200;
 /// Most owed closes of one pass.
 const OWED: i64 = 1000;
 /// The timeline's actor.
-const ACTOR: Actor = Actor::Loop("jobs.sweeper");
+const ACTOR: Actor = Actor::Loop(SWEEPER);
+const SWEEPER: &str = "jobs.sweeper";
 
 /// One copy's Sweeper.
 #[derive(Debug, Clone, Copy)]
@@ -70,6 +83,17 @@ pub struct Owed {
     pub kind: TaskKind,
     /// The attempt and its session.
     pub work: Work,
+}
+
+/// What [`Sweeper::end_queries`] did.
+#[derive(Debug, Default)]
+pub struct Queries {
+    /// How many it ended.
+    pub ended: usize,
+    /// What failed, by query; a later pass tries those again.
+    pub failed: Vec<(QueryKey, StoreError)>,
+    /// The search itself failed and ended the pass.
+    pub search_failed: Option<StoreError>,
 }
 
 impl Sweeper<'_> {
@@ -197,5 +221,97 @@ impl Sweeper<'_> {
         )
         .await?;
         tx.commit().await
+    }
+
+    /// Ends the live rows of statements that are over and that no engine event reached, at most 1,000 and in random
+    /// order. Each end is committed on its own.
+    pub async fn end_queries(&self) -> Queries {
+        let mut done = Queries::default();
+        let found = match self.unseen().await {
+            Ok(found) => found,
+            Err(error) => {
+                done.search_failed = Some(error);
+                return done;
+            }
+        };
+        for (query, end) in found {
+            match self.end_query(&query, &end).await {
+                Ok(ended) => done.ended += usize::from(ended),
+                Err(error) => done.failed.push((query, error)),
+            }
+        }
+        done
+    }
+
+    /// The queries to end, each with its end: the statement's record, else its attempt's end. By the attempt's own
+    /// session, as a retry has the same run and task. A member whose file is final, or that has no reader, is not
+    /// waited for.
+    async fn unseen(&self) -> Result<Vec<(QueryKey, End)>, StoreError> {
+        let mut tx = self.store.cross_organization().await?;
+        let rows = sqlx::query(
+            "SELECT l.org_id, l.workspace_id, l.compute_id, l.session_id, l.query_id, o.ended_at::text AS ended_at, \
+                    o.state, o.error_class, c.name AS compute_name \
+             FROM query_live l \
+             JOIN task_attempts a ON a.org_id = l.org_id AND a.workspace_id = l.workspace_id \
+                                 AND a.engine_session_id::text = l.session_id AND l.query_id = ANY(a.query_ids) \
+             LEFT JOIN computes c ON c.org_id = a.org_id AND c.workspace_id = a.workspace_id AND c.id = a.compute_id \
+             CROSS JOIN LATERAL ( \
+                 (SELECT 1 AS choice, e.at AS ended_at, e.detail->>'error_class' AS error_class, \
+                         CASE WHEN e.detail->>'error_class' IS NULL THEN 'finished' ELSE 'failed' END AS state \
+                  FROM job_run_events e \
+                  WHERE e.org_id = a.org_id AND e.workspace_id = a.workspace_id AND e.run_id = a.run_id \
+                    AND e.kind = $1 AND e.detail->>'query_id' = l.query_id) \
+                 UNION ALL \
+                 (SELECT 2, a.ended_at, a.error_class, CASE a.state WHEN 'cancelled' THEN 'cancelled' ELSE 'failed' END \
+                  WHERE a.state NOT IN ('pending', 'waiting', 'running')) \
+                 ORDER BY choice LIMIT 1) o \
+             WHERE l.seq = -1 AND l.state = 'queued' \
+               AND (o.ended_at < clock_timestamp() - make_interval(secs => $2) \
+                    OR NOT EXISTS (SELECT 1 FROM ingest_positions p \
+                                   WHERE p.org_id = l.org_id AND p.compute_id = l.compute_id AND p.stream = 'events' \
+                                     AND p.final_at IS NULL \
+                                     AND (p.read_through - make_interval(secs => $3) >= o.ended_at) IS NOT TRUE)) \
+             ORDER BY random() LIMIT $4",
+        )
+        .bind(STATEMENT_ENDED)
+        .bind(READ_WAIT.as_secs_f64())
+        .bind(READ_MARGIN.as_secs_f64())
+        .bind(QUERIES)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        rows.into_iter()
+            .map(|row| {
+                let query = QueryKey {
+                    org_id: row.try_get("org_id")?,
+                    workspace_id: row.try_get("workspace_id")?,
+                    compute_id: row.try_get("compute_id")?,
+                    session_id: row.try_get("session_id")?,
+                    query_id: row.try_get("query_id")?,
+                };
+                let end = End {
+                    state: match row.try_get("state")? {
+                        "finished" => "finished",
+                        "cancelled" => "cancelled",
+                        _ => "failed",
+                    },
+                    error_class: row.try_get("error_class")?,
+                    ended_at: row.try_get("ended_at")?,
+                    compute_name: row.try_get("compute_name")?,
+                };
+                Ok((query, end))
+            })
+            .collect()
+    }
+
+    async fn end_query(&self, query: &QueryKey, end: &End) -> Result<bool, StoreError> {
+        let holder = Holder {
+            org_id: query.org_id,
+            workspace_id: query.workspace_id,
+        };
+        let mut tx = holder.begin(self.store).await?;
+        let ended = job_query::ended(&mut tx, query, end, SWEEPER).await?;
+        tx.commit().await?;
+        Ok(ended)
     }
 }
