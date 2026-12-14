@@ -4,7 +4,7 @@
 
 use std::error::Error;
 
-use krishiv_platform_projects::bundles::{Bundle, NotStored, UPLOADS, hash, store};
+use krishiv_platform_projects::bundles::{Bundle, NotStored, UPLOADS, UPLOADS_IN_ALL, hash, store};
 use krishiv_platform_projects::room::{Full, Limits, Removed};
 use krishiv_platform_projects::stored;
 use krishiv_platform_testkit::TestDb;
@@ -154,9 +154,9 @@ fn refusal(answer: TestResult<Removed>) -> Option<Full> {
 #[tokio::test]
 async fn two_people_upload_the_same_files_and_each_has_a_row() -> TestResult {
     let w = world().await?;
-    w.upload(w.ann, b"same", ROOMY).await?;
-    w.upload(w.bob, b"same", ROOMY).await?;
-    w.upload(w.ann, b"same", ROOMY).await?;
+    drop(w.upload(w.ann, b"same", ROOMY).await?);
+    drop(w.upload(w.bob, b"same", ROOMY).await?);
+    drop(w.upload(w.ann, b"same", ROOMY).await?);
     assert_eq!(w.stored().await?, (vec![b"same".to_vec()], 2));
     // Each is charged for all of it, so Bob's limit does not show that the bytes were there.
     let small = Limits {
@@ -172,12 +172,12 @@ async fn two_people_upload_the_same_files_and_each_has_a_row() -> TestResult {
 async fn the_next_upload_at_the_limit_takes_the_place_of_the_oldest() -> TestResult {
     let w = world().await?;
     let limit = usize::try_from(UPLOADS)?;
-    w.upload(w.bob, b"of bob", ROOMY).await?;
+    drop(w.upload(w.bob, b"of bob", ROOMY).await?);
     for n in 0..limit {
-        w.upload(w.ann, format!("{n:03}").as_bytes(), ROOMY).await?;
+        drop(w.upload(w.ann, format!("{n:03}").as_bytes(), ROOMY).await?);
     }
     // Uploading the oldest again makes it the newest.
-    w.upload(w.ann, b"000", ROOMY).await?;
+    drop(w.upload(w.ann, b"000", ROOMY).await?);
     let removed = w.upload(w.ann, b"new", ROOMY).await?;
     assert_eq!(
         removed.blobs.into_iter().collect::<Vec<_>>(),
@@ -192,9 +192,82 @@ async fn the_next_upload_at_the_limit_takes_the_place_of_the_oldest() -> TestRes
 }
 
 #[tokio::test]
+async fn uploads_to_many_names_stop_growing() -> TestResult {
+    let w = world().await?;
+    // Each name is of a project that does not exist, and one byte is all it costs.
+    w.exec(
+        "INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size) VALUES ($1, $2, $3, 'x', 1)",
+        &[],
+        &[b"x"],
+    )
+    .await?;
+    w.exec(
+        "INSERT INTO project_bundles (org_id, workspace_id, id, project_name, uploaded_by, hash, uploaded_at) \
+         SELECT $1, $2, gen_random_uuid(), 'p' || n, $3, $4, now() - interval '1 hour' + n * interval '1 second' \
+         FROM generate_series(1, 500) n",
+        &[w.ann],
+        &[b"x"],
+    )
+    .await?;
+    assert_eq!(w.stored().await?.1, UPLOADS_IN_ALL);
+    for name in ["q1", "q2"] {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let bundle = Bundle {
+            project: name,
+            ..w.bundle(w.ann, b"x")
+        };
+        let removed = store(&mut tx, bundle, ROOMY).await?;
+        tx.commit().await?;
+        assert_eq!(removed.uploads.len(), 1, "{name}");
+    }
+    // Bob's count is his own.
+    drop(w.upload(w.bob, b"x", ROOMY).await?);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let names: Vec<String> = sqlx::query_scalar(
+        "SELECT project_name FROM project_bundles WHERE project_name IN ('p1', 'p2', 'p3', 'q1', 'q2') \
+         ORDER BY project_name",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    assert_eq!(names, ["p3", "q1", "q2"]);
+    assert_eq!(w.stored().await?.1, UPLOADS_IN_ALL + 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_same_upload_again_removes_what_an_expired_plan_left() -> TestResult {
+    let w = world().await?;
+    for tar in [&b"tar"[..], b"set"] {
+        drop(w.upload(w.ann, tar, ROOMY).await?);
+    }
+    let target = w.target().await?;
+    w.exec(
+        "INSERT INTO project_plans (org_id, workspace_id, id, target_id, made_by, bundle_hash, resolved_hash, \
+                                    changes, drift, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, '[]', '[]', now() - interval '1 minute')",
+        &[Uuid::new_v4(), target, w.ann],
+        &[b"tar", b"set"],
+    )
+    .await?;
+    w.exec(
+        "DELETE FROM project_bundles WHERE org_id = $1 AND workspace_id = $2 AND hash = $3",
+        &[],
+        &[b"set"],
+    )
+    .await?;
+    let removed = w.upload(w.ann, b"tar", ROOMY).await?;
+    assert_eq!(
+        removed.blobs.into_iter().collect::<Vec<_>>(),
+        [hash(b"set")]
+    );
+    assert_eq!(w.stored().await?, (vec![b"tar".to_vec()], 1));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_refused_upload_changes_nothing() -> TestResult {
     let w = world().await?;
-    w.upload(w.ann, b"0123456789", ROOMY).await?;
+    drop(w.upload(w.ann, b"0123456789", ROOMY).await?);
     let before = w.stored().await?;
     let limits = Limits {
         workspace: 12,
@@ -218,8 +291,8 @@ async fn two_uploads_at_once_do_not_both_take_the_last_room() -> TestResult {
         w.upload(w.bob, b"bbbbbbbb", limits)
     );
     // The second waits for the first, sees its bytes and takes them: nothing else is left to take.
-    a?;
-    b?;
+    drop(a?);
+    drop(b?);
     let (tars, uploads) = w.stored().await?;
     assert_eq!((tars.len(), uploads), (1, 1));
     Ok(())
@@ -235,7 +308,7 @@ async fn expired_plans_go_and_what_a_target_needs_stays() -> TestResult {
         b"now set",
         b"plan set",
     ] {
-        w.upload(w.ann, tar, ROOMY).await?;
+        drop(w.upload(w.ann, tar, ROOMY).await?);
     }
     let target = w.target().await?;
     let [old, now, plan] = [(); 3].map(|()| Uuid::new_v4());

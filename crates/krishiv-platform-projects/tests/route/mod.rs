@@ -136,7 +136,7 @@ async fn others_upload_only_where_they_have_or_may_have_a_target() -> TestResult
     );
     // To Bob a project that is there, one that is not and a name that cannot be look the same.
     let mut answers = Vec::new();
-    for project in ["sales", "nothing", "Not-A-Name"] {
+    for project in ["sales", "nothing", "Not-A-Name", "a%00b"] {
         let (status, mut body) = put(&w, &bob, project, &v, b"tar").await?;
         assert_eq!(status, StatusCode::NOT_FOUND, "{project}");
         if let Some(error) = body["error"].as_object_mut() {
@@ -176,11 +176,14 @@ async fn a_bundle_is_stored_only_under_its_own_hash_and_up_to_one_mebibyte() -> 
         ("sales", other.as_str()),
         ("sales", "latest"),
         ("Sales", &version(b"tar")),
+        ("a%00b", &version(b"tar")),
     ] {
         let (status, body) = put(&w, &app, project, version, b"tar").await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{project} {version}");
         assert_eq!(body["error"]["code"], "invalid_request");
     }
+    let (status, body) = put(&w, &app, "sales", &version(b""), b"").await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let most = vec![7; BUNDLE_BYTES];
     let more = vec![7; BUNDLE_BYTES + 1];
     let (status, _) = put(&w, &app, "sales", &version(&more), &more).await?;

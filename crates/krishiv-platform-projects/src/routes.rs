@@ -249,6 +249,9 @@ impl Projects {
         {
             return Ok(());
         }
+        if !is_name(project) {
+            return Err(ApiError::not_found());
+        }
         let mut tx = self.workspace(caller, ws).await?;
         let may: bool = sqlx::query_scalar(
             "SELECT EXISTS ( \
@@ -305,6 +308,12 @@ impl Projects {
                 ApiError::new(ErrorCode::InvalidRequest, "The body could not be read.")
             }
         })?;
+        if tar.is_empty() {
+            return Err(
+                ApiError::new(ErrorCode::InvalidRequest, "The bundle is empty.")
+                    .with_hint("Send the tar of the project's files as the body."),
+            );
+        }
         let hash = bundles::hash(&tar);
         if hash != named {
             return Err(ApiError::new(
@@ -324,14 +333,18 @@ impl Projects {
             tar: &tar,
             hash,
         };
-        // What went may hold `lost` deployments, each of which needs an audit record in this transaction. No route
-        // makes a deployment yet; the one that does brings the records.
-        bundles::store(&mut tx, bundle, self.limits)
+        let removed = bundles::store(&mut tx, bundle, self.limits)
             .await
             .map_err(|e| match e {
                 NotStored::Full(full) => self.full(full),
                 NotStored::Store(e) => store_error(e),
             })?;
+        // Each deployment that lost its files needs an audit record in this transaction. No route makes a deployment
+        // yet; the one that does brings the records.
+        debug_assert!(
+            removed.lost.is_empty(),
+            "an upload took a deployment's files and wrote no record"
+        );
         tx.commit().await.map_err(store_error)
     }
 
@@ -444,7 +457,7 @@ impl Projects {
     ) -> Result<Files, ApiError> {
         let (mut tx, _, found) = self.find(&by.caller, at, person).await?;
         let files = download::files(&mut tx, &found, id).await?;
-        download::record(&mut tx, by, (&at.project, &at.target), &files).await?;
+        download::record(&mut tx, by, (&at.project, &at.target), &found, &files).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(files)
     }
@@ -524,7 +537,7 @@ fn invalid(message: &str, field: &str, problem: &str) -> ApiError {
 }
 
 /// Whether `text` can name a project or a target, as the tables check it.
-fn is_name(text: &str) -> bool {
+pub(crate) fn is_name(text: &str) -> bool {
     text.len() <= 63
         && text.starts_with(|c: char| c.is_ascii_lowercase())
         && text

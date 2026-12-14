@@ -16,6 +16,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::routes::is_name;
+
 /// The most rows of other people that a per-person target's answer lists.
 pub const PEOPLE: usize = 1_000;
 
@@ -308,7 +310,10 @@ pub async fn projects(
 ) -> Result<Page<ProjectTargetItem>, ApiError> {
     let (project, target) = match paging.after.as_deref() {
         None => (None, None),
-        Some([Value::String(project), Value::String(target)]) => {
+        // The token is not signed, so what it holds is input.
+        Some([Value::String(project), Value::String(target)])
+            if is_name(project) && is_name(target) =>
+        {
             (Some(project.clone()), Some(target.clone()))
         }
         Some(_) => return Err(bad_token()),
@@ -371,6 +376,14 @@ pub struct Found {
     current: Option<Uuid>,
 }
 
+impl Found {
+    /// Whose row it is, on a target with a row for each person.
+    pub(crate) fn person(&self) -> Option<&str> {
+        let owner = self.owner.as_ref().filter(|_| self.per_person);
+        owner.map(|owner| owner.id.as_str())
+    }
+}
+
 #[derive(sqlx::FromRow)]
 struct FoundRow {
     name_id: Uuid,
@@ -391,6 +404,9 @@ pub async fn find(
     (project, target): (&str, &str),
     person: Option<Uuid>,
 ) -> Result<Found, ApiError> {
+    if !(is_name(project) && is_name(target)) {
+        return Err(ApiError::not_found());
+    }
     let row: Option<FoundRow> = sqlx::query_as(
         "SELECT n.id AS name_id, n.per_person, t.id, t.current_deployment_id, \
                 o.id AS principal, o.kind, o.name, o.state = 'active' AS active \
@@ -591,7 +607,11 @@ pub async fn deployments(
         None => None,
         Some([at, Value::String(id)]) => {
             let id = id.parse::<ProjectDeploymentId>().ok();
-            Some(at.as_i64().zip(id).ok_or_else(bad_token)?)
+            // Only a time that the database can have written: it takes no others either.
+            let at = at
+                .as_i64()
+                .filter(|at| *at >= 0 && Timestamp::from_microsecond(*at).is_ok());
+            Some(at.zip(id).ok_or_else(bad_token)?)
         }
         Some(_) => return Err(bad_token()),
     };

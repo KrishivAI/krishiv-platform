@@ -78,7 +78,7 @@ pub async fn files(tx: &mut TenantTx, found: &Found, id: &str) -> Result<Files, 
     })
 }
 
-/// Records in `tx` that `by` downloaded `files` of `target` in `project`. Commit it before the first byte is sent.
+/// Records in `tx` that `by` downloaded `files` of `target` in `project`, and whose row `found` is on a per-person one. Commit it before the first byte is sent.
 ///
 /// # Errors
 /// The store refused: then nothing may be sent.
@@ -86,6 +86,7 @@ pub async fn record(
     tx: &mut TenantTx,
     by: By,
     (project, target): (&str, &str),
+    found: &Found,
     files: &Files,
 ) -> Result<(), ApiError> {
     let principal = by.caller.principal_id;
@@ -111,11 +112,12 @@ pub async fn record(
     let id = files.id.to_string();
     let token = by.token.map(|token| token.0.to_string());
     let support = by.support.map(|support| support.to_string());
-    let details = [
+    let mut details = vec![
         ("project", project),
         ("target", target),
         ("version", files.version.as_str()),
     ];
+    details.extend(found.person().map(|person| ("person", person)));
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
         RecordTable::Workspace,

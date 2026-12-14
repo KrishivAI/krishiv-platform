@@ -95,6 +95,7 @@ pub fn protected(history: &[Past], current: Uuid) -> BTreeSet<Uuid> {
 struct UploadRow {
     id: Uuid,
     uploaded_by: Uuid,
+    project_name: String,
     hash: Vec<u8>,
     at: i64,
     fresh: bool,
@@ -104,6 +105,7 @@ struct UploadRow {
 struct PlanRow {
     id: Uuid,
     made_by: Uuid,
+    project: String,
     bundle_hash: Vec<u8>,
     resolved_hash: Vec<u8>,
     at: i64,
@@ -137,16 +139,20 @@ pub async fn read(tx: &mut TenantTx) -> Result<Storage, StoreError> {
         .fetch_all(&mut **tx)
         .await?;
     let uploads: Vec<UploadRow> = sqlx::query_as(
-        "SELECT id, uploaded_by, hash, (extract(epoch FROM uploaded_at) * 1000000)::bigint AS at, \
+        "SELECT id, uploaded_by, project_name, hash, (extract(epoch FROM uploaded_at) * 1000000)::bigint AS at, \
                 uploaded_at > clock_timestamp() - interval '10 minutes' AS fresh \
          FROM project_bundles",
     )
     .fetch_all(&mut **tx)
     .await?;
     let plans: Vec<PlanRow> = sqlx::query_as(
-        "SELECT id, made_by, bundle_hash, resolved_hash, rollback_to_id, \
-                (extract(epoch FROM made_at) * 1000000)::bigint AS at \
-         FROM project_plans",
+        "SELECT l.id, l.made_by, p.name AS project, l.bundle_hash, l.resolved_hash, l.rollback_to_id, \
+                (extract(epoch FROM l.made_at) * 1000000)::bigint AS at \
+         FROM project_plans l \
+         JOIN project_targets t ON (t.org_id, t.workspace_id, t.id) = (l.org_id, l.workspace_id, l.target_id) \
+         JOIN project_target_names n \
+           ON (n.org_id, n.workspace_id, n.id) = (t.org_id, t.workspace_id, t.target_name_id) \
+         JOIN projects p ON (p.org_id, p.workspace_id, p.id) = (n.org_id, n.workspace_id, n.project_id)",
     )
     .fetch_all(&mut **tx)
     .await?;
@@ -169,6 +175,7 @@ pub async fn read(tx: &mut TenantTx) -> Result<Storage, StoreError> {
     for u in uploads {
         let upload = Upload {
             principal: u.uploaded_by,
+            project: u.project_name,
             hash: hash_of(&u.hash)?,
             at: u.at,
             fresh: u.fresh,
@@ -178,6 +185,7 @@ pub async fn read(tx: &mut TenantTx) -> Result<Storage, StoreError> {
     for p in plans {
         let plan = Plan {
             principal: p.made_by,
+            project: p.project,
             bundle: hash_of(&p.bundle_hash)?,
             resolved: hash_of(&p.resolved_hash)?,
             at: p.at,

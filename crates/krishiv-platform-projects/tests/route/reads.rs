@@ -2,7 +2,9 @@
 // Copyright 2026 Krishiv authors
 //! The reads: who sees which target, and what a target and its deployments answer.
 
-use krishiv_platform_types::{JobId, PersonId, ProjectDeploymentId};
+use krishiv_platform_api::page;
+use krishiv_platform_types::{JobId, PersonId, ProjectDeploymentId, ServicePrincipalId};
+use serde_json::json;
 
 use super::*;
 
@@ -176,6 +178,8 @@ async fn another_persons_target_looks_like_none() -> TestResult {
             format!("/sales/targets/dev/deployments/{anns}"),
             "/sales/targets/nothing".to_owned(),
             "/nothing/targets/prod".to_owned(),
+            "/a%00b/targets/prod".to_owned(),
+            "/sales/targets/p%00".to_owned(),
         ] {
             let (status, body) = get(&w, w.bob, access, &path).await?;
             assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
@@ -354,7 +358,7 @@ async fn a_download_is_the_tar_and_leaves_one_record() -> TestResult {
     let (old, now) = two_deployments(&w, target).await?;
     // The files of the old one are stored again. It stays without them.
     for tar in [b"old", b"now"] {
-        w.upload(w.bob, tar, ROOMY).await?;
+        drop(w.upload(w.bob, tar, ROOMY).await?);
     }
     let path = |id: &str| format!("/sales/targets/prod/deployments/{id}/bundle");
 
@@ -401,5 +405,70 @@ async fn a_download_is_the_tar_and_leaves_one_record() -> TestResult {
             details,
         )]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_page_token_with_changed_keys_is_refused() -> TestResult {
+    let w = world().await?;
+    let target = w.target().await?;
+    let (_, now) = two_deployments(&w, target).await?;
+    let token = |keys: Vec<Value>| {
+        page::encode(keys, &page::filters_of(None), jiff::Timestamp::now())
+            .as_str()
+            .to_owned()
+    };
+    let deployments = "/sales/targets/prod/deployments";
+    for (path, keys) in [
+        ("", vec![json!("a\0"), json!("b")]),
+        ("", vec![json!("a"), json!("b\0")]),
+        (deployments, vec![json!(i64::MAX), json!(dep(now))]),
+        (deployments, vec![json!(i64::MIN), json!(dep(now))]),
+        // A time long before any that the database can hold.
+        (
+            deployments,
+            vec![json!(-300_000_000_000_000_000_i64), json!(dep(now))],
+        ),
+    ] {
+        let path = format!("{path}?page_token={}", token(keys.clone()));
+        let (status, body) = get(&w, w.ann, NOBODY, &path).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{keys:?}: {body}");
+    }
+    let path = format!("?page_token={}", token(vec![json!("a"), json!("b")]));
+    let (status, body) = get(&w, w.ann, NOBODY, &path).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_download_by_a_service_or_an_agent_says_so_and_whose_row_it_was() -> TestResult {
+    let w = world().await?;
+    w.target().await?;
+    let rows = per_person(&w, &[w.bob]).await?;
+    let (_, now) = two_deployments(&w, rows[0]).await?;
+    drop(w.upload(w.bob, b"now", ROOMY).await?);
+    let ws = WorkspaceId::from_uuid(w.ws);
+    let path = format!("dev/deployments/{}/bundle?person={}", dep(now), usr(w.bob));
+    let mut expected = Vec::new();
+    for (kind, name) in [("service", "Nightly"), ("agent", "Robot")] {
+        let who = principal(&w, kind, name, None).await?;
+        let admin = Access {
+            maker: None,
+            admin: Some(who),
+        };
+        let request = Request::get(format!("/api/v1/w/{ws}/projects/sales/targets/{path}"));
+        let response = app_as(&w, who, admin, ROOMY)?
+            .oneshot(request.body(Body::empty())?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK, "{kind}");
+        let id = ServicePrincipalId::from_uuid(who).to_string();
+        expected.push((Some(id), Some(kind.to_owned()), json!(usr(w.bob))));
+    }
+    let recorded: Vec<_> = records(&w)
+        .await?
+        .into_iter()
+        .map(|r| (r.1, r.2, r.5["person"].clone()))
+        .collect();
+    assert_eq!(recorded, expected);
     Ok(())
 }

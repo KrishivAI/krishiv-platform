@@ -5,6 +5,7 @@ Layer 3, project deployments (`design/platform-ag1-project-deployments.md`, AG-1
 that owns a kind of object implements the kind trait of `krishiv-platform-api`, and `platformd` joins them.
 
 - `src/room.rs` who loses stored bytes at a limit: pure, over a snapshot read under the workspace's lock.
+  It keeps indexes, so that its work grows with the things stored and not with their square; a test counts it.
 - `src/stored.rs` that snapshot from the database, the workspace's lock, writing what went, and the default rollback.
 - `src/bundles.rs` storing an upload; its answer's `lost` deployments each need an audit record from the caller.
 - `src/suffix.rs` what a person's names end in on a per-person target: made once, never changed.

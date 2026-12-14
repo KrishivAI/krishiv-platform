@@ -11,7 +11,7 @@ use krishiv_platform_store::{StoreError, TenantTx};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::room::{Full, Hash, Limits, Removed, Want, make_room};
+use crate::room::{Full, Hash, Limits, Removed, Want, make_room, sweep};
 use crate::stored;
 
 /// The largest bundle.
@@ -19,6 +19,10 @@ pub const BUNDLE_BYTES: usize = 1024 * 1024;
 
 /// The uploads of one person in one project. The next one takes the place of the oldest.
 pub const UPLOADS: i64 = 50;
+
+/// The uploads of one person in the workspace, over all project names: a name costs nothing, since the project need
+/// not exist. The next one takes the place of the oldest here too.
+pub const UPLOADS_IN_ALL: i64 = 500;
 
 /// A bundle to store.
 #[derive(Debug, Clone, Copy)]
@@ -88,18 +92,15 @@ pub async fn store(
     .await
     .map_err(StoreError::from)?;
     if again.rows_affected() > 0 {
-        return Ok(Removed::default());
+        // Who takes the lock removes loose bytes, also without pressure: plans that expired may have left some.
+        let removed = sweep(&mut storage, BTreeSet::from([hash]));
+        stored::write(tx, &removed).await?;
+        return Ok(removed);
     }
-    let instead_of: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM project_bundles WHERE project_name = $1 AND uploaded_by = $2 \
-         ORDER BY uploaded_at DESC, id DESC OFFSET $3 LIMIT 1",
-    )
-    .bind(project)
-    .bind(uploader)
-    .bind(UPLOADS - 1)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(StoreError::from)?;
+    let instead_of = match at_limit(tx, uploader, Some(project), UPLOADS).await? {
+        Some(oldest) => Some(oldest),
+        None => at_limit(tx, uploader, None, UPLOADS_IN_ALL).await?,
+    };
     let size = u64::try_from(tar.len()).unwrap_or(u64::MAX);
     let want = Want {
         principal: uploader,
@@ -137,4 +138,23 @@ pub async fn store(
     .await
     .map_err(StoreError::from)?;
     Ok(removed)
+}
+
+/// The oldest upload of `uploader`, in `project` or in all, if there are `limit` of them.
+async fn at_limit(
+    tx: &mut TenantTx,
+    uploader: Uuid,
+    project: Option<&str>,
+    limit: i64,
+) -> Result<Option<Uuid>, StoreError> {
+    sqlx::query_scalar(
+        "SELECT id FROM project_bundles WHERE uploaded_by = $1 AND ($2::text IS NULL OR project_name = $2) \
+         ORDER BY uploaded_at DESC, id DESC OFFSET $3 LIMIT 1",
+    )
+    .bind(uploader)
+    .bind(project)
+    .bind(limit - 1)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(StoreError::from)
 }
