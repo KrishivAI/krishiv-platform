@@ -3,7 +3,7 @@
 //! The queue of compute starts (T8 RT-2, K2.2): one entry per compute that waits for a start slot or holds one,
 //! admitted under the install's one admission row.
 //!
-//! The rules are in the database (migration `20261213225000`), since the bounds and the fair share read every
+//! The rules are in the database (migrations `20261213225000` and, for the limit, `20261214170000`), since the bounds and the fair share read every
 //! tenant's entries and no role may: this module is the typed call of each function. The order is by class, then
 //! round robin over the organizations, then over an organization's workspaces, then by arrival.
 //!
@@ -28,6 +28,17 @@ use crate::ParseError;
 use crate::claims::ComputeKey;
 use crate::operations;
 use crate::refusal::{KRISHIV_COMPUTE_START_QUEUE_FULL, KRISHIV_COMPUTE_START_QUEUE_TIMEOUT};
+
+/// The bounds of the limit on starts at once ([`set_limits`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StartSlots {
+    /// The limit never goes below it.
+    pub min: i32,
+    /// The limit of a new install, and the one it returns to after a slow spell.
+    pub initial: i32,
+    /// The limit never goes above it.
+    pub max: i32,
+}
 
 /// The class of a start that can be refused; a restore ([`restore`]) is ahead of all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -292,6 +303,12 @@ pub async fn admit(
     compute: Uuid,
     at: Timestamp,
 ) -> Result<Option<(Standing, i64)>, StoreError> {
+    sqlx::query!(
+        "SELECT compute_start_recover(to_timestamp($1::bigint / 1000000.0))",
+        at.as_microsecond(),
+    )
+    .execute(&mut *tx)
+    .await?;
     let row = sqlx::query!(
         "SELECT standing AS \"standing!\", turn \
          FROM compute_start_admit($1, to_timestamp($2::bigint / 1000000.0))",
@@ -337,6 +354,49 @@ pub async fn release(tx: &mut PgConnection, compute: Uuid, turn: i64) -> Result<
     )
     .fetch_one(&mut *tx)
     .await?)
+}
+
+/// Sets the bounds of the limit on starts at once, from the settings file. With several processes, the last one
+/// started wins. `tx` is the cross-organization role's with no holder set.
+///
+/// # Errors
+/// The database, also for an initial value outside the bounds.
+pub async fn set_limits(tx: &mut PgConnection, slots: StartSlots) -> Result<(), StoreError> {
+    sqlx::query!(
+        "SELECT compute_start_limits($1, $2, $3)",
+        slots.min,
+        slots.initial,
+        slots.max,
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// Tells the limit how the start of `compute` went, which the backend accepted at `started` and which is running now:
+/// `slow`, it took longer than its target. In the fenced write that records it, before [`release`]. A start that
+/// failed is not told: its cause is mostly the compute's own.
+///
+/// # Errors
+/// The database.
+pub async fn sample(
+    tx: &mut PgConnection,
+    compute: Uuid,
+    slow: bool,
+    started: Timestamp,
+    at: Timestamp,
+) -> Result<(), StoreError> {
+    sqlx::query!(
+        "SELECT compute_start_sample($1, $2, to_timestamp($3::bigint / 1000000.0), \
+                                     to_timestamp($4::bigint / 1000000.0))",
+        compute,
+        slow,
+        started.as_microsecond(),
+        at.as_microsecond(),
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }
 
 /// The computes whose next pass has something to do in the queue: a free slot is theirs, or their entry is dead. A

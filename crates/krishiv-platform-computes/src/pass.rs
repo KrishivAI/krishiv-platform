@@ -1477,6 +1477,15 @@ where
         // The start is over, whichever way: last, since the admission row is one for the whole install.
         let over = m.state.is_starting()
             && transition(m.state, event).is_ok_and(|t| t.changed && !t.to.is_starting());
+        if over
+            && let Some(started) = m.started_at
+            && transition(m.state, event).is_ok_and(|t| t.to == MemberState::Running)
+        {
+            let now = (self.clock)();
+            let ready = observed.and_then(|o| o.ready_at).unwrap_or(now);
+            let slow = ready.duration_since(started) > self.policy.start_target;
+            f.sample_start(slow, started, now).await?;
+        }
         let freed = over && f.release_slot().await?;
         f.commit().await?;
         if let Ok(t) = transition(m.state, event)

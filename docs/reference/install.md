@@ -29,12 +29,18 @@ The setup makes one compute, `default`, and starts it. A compute is a `krishiv s
 downloaded and the install needs no access to the Docker socket. Up to ten computes can run at a time. Their ports and
 the listener they read the catalogs over are on the container's loopback and are not published.
 
-At most four computes start at once; the start of a further one waits for its turn. How many starts may wait, and for how
-long, is set in a settings file, `platformd.toml`. The install has none, so it uses the defaults. To change one, mount
+At first at most four computes start at once; the start of a further one waits for its turn. The limit moves with how long
+starts take: it grows by one while they are fast, up to 32, and is halved when two computes in ten minutes took longer than
+30 seconds. Ten minutes after the last slow start, a limit under four is four again. These values, how many starts may
+wait, and for how long, are set in a settings file, `platformd.toml`. The install has none, so it uses the defaults. To change one, mount
 a file into the `platformd` container, set `KRISHIV_PLATFORMD_CONFIG` to its path there and restart the container:
 
 ```toml
 [admission]
+start_slots_min = 1           # the limit on starts at once never goes below it
+start_slots_initial = 4       # the limit of a new install, and after a slow spell
+start_slots_max = 32          # the limit never goes above it (at most 1000)
+start_latency_target_s = { single = 30 }  # a start that takes longer is slow, in seconds (1 to 3600)
 queue_max = 256               # starts that wait, in the whole install
 queue_max_per_workspace = 32  # the same, in one workspace
 queue_max_wait_s = 300        # how long a start waits for its turn, in seconds (1 to 3600)

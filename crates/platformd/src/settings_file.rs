@@ -80,8 +80,8 @@ mod tests {
     #[test]
     fn a_file_that_is_wrong_stops_the_start_and_says_where() -> TestResult {
         for (text, part) in [
-            ("[admision]\nqueue_max = 8", "admision"),
-            ("[admission]\nstart_slots_max = 8", "start_slots_max"),
+            ("[admissions]\nqueue_max = 8", "admissions"),
+            ("[admission]\nretry_cap = 3", "retry_cap"),
             ("[admission]\nqueue_max = 0", "[admission] queue_max is 0"),
             ("[admission", "TOML parse error"),
         ] {

@@ -913,6 +913,12 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ("compute_start_admit(uuid,timestamp with time zone)", XORG),
     ("compute_start_release(uuid,bigint)", XORG),
     ("compute_start_next(timestamp with time zone)", XORG),
+    ("compute_start_limits(integer,integer,integer)", XORG),
+    ("compute_start_recover(timestamp with time zone)", XORG),
+    (
+        "compute_start_sample(uuid,boolean,timestamp with time zone,timestamp with time zone)",
+        XORG,
+    ),
 ];
 
 /// The materialized views and foreign tables allowed (none: row security applies to neither).

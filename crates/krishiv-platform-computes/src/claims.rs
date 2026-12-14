@@ -1170,6 +1170,20 @@ impl Fenced {
         Ok(())
     }
 
+    /// Tells the limit on starts at once how this compute's start went ([`start_queue::sample`]); before
+    /// [`Fenced::release_slot`]. Takes the admission row, as [`Fenced::take_slot`] does.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn sample_start(
+        &mut self,
+        slow: bool,
+        started: Timestamp,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        start_queue::sample(&mut self.tx, self.claim.key.compute_id, slow, started, at).await
+    }
+
     /// Gives up the compute's entry in the start queue, its slot with it, in the write that records how the start
     /// ended or that none is wanted any more. `true` when there was one: after the commit the caller makes the next
     /// computes due. Takes the admission row, as [`Fenced::take_slot`] does.

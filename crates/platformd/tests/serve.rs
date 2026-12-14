@@ -2178,12 +2178,20 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
         )]
     );
     running.stop().await?;
+    let bounds = "SELECT slots, slots_min, slots_initial, slots_max FROM compute_admission";
+    let mut admin = db.connect_admin().await?;
+    let row: (i32, i32, i32, i32) = sqlx::query_as(bounds).fetch_one(&mut admin).await?;
+    assert_eq!(row, (4, 1, 4, 32));
 
-    // Again on the same directory: the same key, no new row.
+    // Again on the same directory: the same key, no new row; the settings file's other limits reach the install's row.
+    config.admission.start_slots_initial = 2;
+    config.admission.start_slots_max = 3;
     let running = run(start(&config).await?)?;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(wait_published(&db, &read_kid, 1).await?, rows);
     running.stop().await?;
+    let row: (i32, i32, i32, i32) = sqlx::query_as(bounds).fetch_one(&mut admin).await?;
+    assert_eq!(row, (2, 1, 2, 3));
 
     // The signer file removed: a new key, and the old one retired, never `current` beside it.
     std::fs::remove_file(dir.join(SIGNER_FILE))?;

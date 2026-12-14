@@ -40,6 +40,7 @@
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
+use crate::admission::Admission;
 use crate::claims::{KILL_REFUSED, MemberRow, RECENT, STOP_SENT, Snapshot, StartCause, TIMER};
 use crate::compute_state::DesiredState;
 use crate::member::{MemberState, StateReason};
@@ -63,6 +64,9 @@ pub const TOKEN_RENEW_AFTER: SignedDuration = SignedDuration::from_mins(5);
 pub struct Policy {
     /// A member not ready this long after its start fails with `start_timeout`.
     pub start_timeout: SignedDuration,
+    /// A start that took the backend longer than this is slow, which lowers the install's limit on starts at once
+    /// when another compute's was slow too ([`crate::start_queue::sample`]).
+    pub start_target: SignedDuration,
     /// Crash restarts allowed in the window before the compute is stopped with `CrashLoop`.
     pub crash_restarts: usize,
     /// The wait before each crash restart, by how many came before it (10 s, 60 s).
@@ -87,6 +91,7 @@ impl Default for Policy {
     fn default() -> Self {
         Self {
             start_timeout: SignedDuration::from_secs(120),
+            start_target: Admission::default().start_target(),
             crash_restarts: 3,
             crash_backoff: [
                 SignedDuration::from_secs(1),

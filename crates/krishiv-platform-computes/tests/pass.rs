@@ -3120,9 +3120,44 @@ async fn a_restart_whose_member_waits_out_third_ends_failed_though_the_pass_stop
 /// One start at a time for the install.
 async fn one_slot(db: &TestDb) -> TestResult {
     let mut admin = db.connect_admin().await?;
-    sqlx::query("UPDATE compute_admission SET slots = 1")
+    // Pinned: the starts of the test do not move the limit.
+    sqlx::query("UPDATE compute_admission SET slots = 1, slots_initial = 1, slots_max = 1")
         .execute(&mut admin)
         .await?;
+    Ok(())
+}
+
+/// Starts `name` with a target of 30 s, its member running `secs` after the backend accepted it; the limit after it.
+async fn limit_after(db: &TestDb, name: &str, secs: i64) -> Result<(i32, i32), Box<dyn Error>> {
+    let key = compute(db, name, true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let id = one(&members(db, key).await?)?.0;
+    fake.set(id, ObservedState::Running).await;
+    pass(&exec, &clock, key, secs).await?;
+    assert_eq!(one(&members(db, key).await?)?.1, "running");
+    let mut admin = db.connect_admin().await?;
+    Ok(sqlx::query_as("SELECT slots, fast FROM compute_admission")
+        .fetch_one(&mut admin)
+        .await?)
+}
+
+#[tokio::test]
+async fn a_start_that_reaches_running_moves_the_limit_by_how_long_the_backend_took() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("UPDATE compute_admission SET slots = 2, slots_initial = 2")
+        .execute(&mut admin)
+        .await?;
+    // One of two slots is in use at each: the second fast start adds one.
+    assert_eq!(limit_after(&db, "f1", 5).await?, (2, 1));
+    assert_eq!(limit_after(&db, "f2", 5).await?, (3, 0));
+    // Slow ones: the first says nothing, another compute's halves the limit.
+    assert_eq!(limit_after(&db, "s1", 45).await?, (3, 0));
+    assert_eq!(limit_after(&db, "s2", 45).await?, (1, 0));
     Ok(())
 }
 
@@ -3737,6 +3772,11 @@ async fn a_pass_that_dies_after_the_admission_leaks_no_slot() -> TestResult {
 #[tokio::test]
 async fn three_replicas_never_start_more_computes_at_once_than_the_slots() -> TestResult {
     let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    // Pinned: the starts of the test do not raise the limit.
+    sqlx::query("UPDATE compute_admission SET slots_max = 4")
+        .execute(&mut admin)
+        .await?;
     let mut keys = Vec::new();
     for n in 0..40 {
         keys.push(compute(&db, &format!("r{n}"), true).await?);
@@ -3748,7 +3788,6 @@ async fn three_replicas_never_start_more_computes_at_once_than_the_slots() -> Te
         executor(&db, &fake, &clock, Policy::default()),
         executor(&db, &fake, &clock, Policy::default()),
     );
-    let mut admin = db.connect_admin().await?;
     for _ in 0..400 {
         for _ in 0..4 {
             let (x, y, z) = tokio::join!(a.run(), b.run(), c.run());
@@ -3822,5 +3861,75 @@ async fn a_request_that_attaches_after_a_turn_was_found_dead_keeps_the_entry() -
         assert_eq!((queued.is_none(), turn.is_none()), (ended, ended));
         assert_eq!(asked_intent(&db, key).await?.2.is_none(), ended);
     }
+    Ok(())
+}
+
+/// Starts that displace others, wakes, stops and the passes of two replicas on the same computes at once: no
+/// transaction is aborted, so the lock order holds on every path.
+#[tokio::test]
+async fn starts_wakes_stops_and_passes_at_once_abort_no_transaction() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let mut keys = Vec::new();
+    for n in 0..8 {
+        keys.push(compute(&db, &format!("x{n}"), false).await?);
+    }
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let (a, b) = (
+        executor(&db, &fake, &clock, Policy::default()),
+        executor(&db, &fake, &clock, Policy::default()),
+    );
+    let settings = Admission {
+        queue_max: 3,
+        ..Admission::default()
+    };
+    let asks = async |asked: AskedStart, step: usize| -> Result<usize, Box<dyn Error>> {
+        let mut displaced = 0;
+        for round in 0..250 {
+            let key = &keys[(round * step) % keys.len()];
+            match start::ask_start(&db.store, key, asked, &CLEAR, &settings).await {
+                Ok(Asked::Queued { displaced: true }) => displaced += 1,
+                Ok(_) | Err(start::AskError::Refused(_) | start::AskError::Full(_)) => {}
+                Err(e) => return Err(format!("{asked:?}, round {round}: {e:?}").into()),
+            }
+        }
+        Ok(displaced)
+    };
+    let stops = async {
+        for round in 0..250 {
+            start::ask_stop(&db.store, &keys[(round * 7 + 4) % keys.len()], &CLEAR)
+                .await
+                .map_err(|e| format!("stop, round {round}: {e:?}"))?;
+        }
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let passes = async {
+        let mut admin = db.connect_admin().await?;
+        for _ in 0..250 {
+            clock.advance(1);
+            let (x, y) = tokio::join!(a.run(), b.run());
+            x?;
+            y?;
+            let starting: Vec<Uuid> =
+                sqlx::query_scalar("SELECT id FROM compute_members WHERE state = 'starting'")
+                    .fetch_all(&mut admin)
+                    .await?;
+            for id in starting {
+                fake.set(id, ObservedState::Running).await;
+            }
+            assert!(slots_in_use(&db).await? <= 1);
+        }
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (started, woken, stopped, passed) = tokio::join!(
+        asks(AskedStart::Start, 3),
+        asks(AskedStart::Wake, 5),
+        stops,
+        passes
+    );
+    stopped?;
+    passed?;
+    assert!(started? + woken? > 0, "no start displaced another");
     Ok(())
 }

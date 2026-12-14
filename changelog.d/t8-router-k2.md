@@ -26,7 +26,7 @@
   compute: 0.1 does not know the field, and one compute that has it fails the list of its workspace.
 - Internal: the tables and functions of the queue of compute starts: one entry per compute, at most a set number of starts
   at once for the install, turns shared equally by organization and then by workspace.
-- Changed: at most 4 computes of an install start at once. The start of a further one, a restart after a crash among
+- Changed: only a limited number of computes of an install start at once, 4 at first. The start of a further one, a restart after a crash among
   them, waits for its turn, and begins when an earlier start has ended. A compute that runs takes no turn.
   A restart or a resize of a running compute waits for its turn first: the compute serves until then.
   A compute whose start waits shows as starting. The router's wake call answers `queued` while it waits, and
@@ -37,6 +37,13 @@
 - Upgrade: migrations add `compute_admission`, `compute_start_queue`, `compute_claims.start_turn`,
   `compute_claims.queued_cause`, `compute_claims.operation_deadline` and `compute_claims.start_ended_as`; nothing to do
   before or after them.
+- Added: the limit on computes that start at once follows how long starts take. It grows by one after as many fast starts as it
+  allows at once, and is halved when the starts of two computes within 10 minutes took longer than their target; 10 minutes
+  after the last slow start it is back at its initial value. `[admission]` of `platformd.toml` sets `start_slots_min` (1),
+  `start_slots_initial` (4), `start_slots_max` (32) and `start_latency_target_s` (`{ single = 30 }`). A client that connects to
+  a stopped compute waits for a turn for 100 seconds less that target, and at least 30 seconds. With several
+  `platformd` processes, the bounds of the one started last apply.
+- Upgrade: a migration adds the columns of the limit to `compute_admission`; nothing to do before or after it.
 - Added: `platformd serve` reads a settings file, `platformd.toml`, from the path in `KRISHIV_PLATFORMD_CONFIG` (optional;
   without it every setting has its default). Its section `[admission]` sets how many starts wait and for how long: `queue_max`
   (256), `queue_max_per_workspace` (32), `queue_max_per_org` (none), `queue_max_wait_s` (300) and `queue_park_s` (60).

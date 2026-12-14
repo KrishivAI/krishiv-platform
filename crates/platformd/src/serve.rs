@@ -628,6 +628,8 @@ pub struct Started {
     computes: Option<LocalComputes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// The compute loop's part of `[admission]`.
+    admission: Admission,
 }
 
 impl fmt::Debug for Started {
@@ -923,6 +925,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        admission: config.admission,
     })
 }
 
@@ -1170,6 +1173,7 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
+            let admission = self.admission;
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
                 (Some(_), None) => {
@@ -1193,6 +1197,7 @@ impl Started {
                         compute_internal_url,
                         platform_keys,
                         storage_folder,
+                        admission,
                         stop,
                     )
                     .await;

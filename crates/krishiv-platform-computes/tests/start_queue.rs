@@ -11,7 +11,7 @@ use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
 use krishiv_platform_computes::start_queue::{
-    self, Bounds, Class, EndedAs, Full, Queued, Standing,
+    self, Bounds, Class, EndedAs, Full, Queued, Standing, StartSlots,
 };
 use krishiv_platform_store::{CrossOrgTx, Store};
 use krishiv_platform_testkit::TestDb;
@@ -80,7 +80,8 @@ async fn organization(db: &TestDb, workspaces: usize, each: i32) -> Res<Vec<Vec<
 
 async fn slots(db: &TestDb, n: i32) -> TestResult {
     let mut admin = db.connect_admin().await?;
-    sqlx::query("UPDATE compute_admission SET slots = $1")
+    // Pinned: the starts of the test do not move the limit.
+    sqlx::query("UPDATE compute_admission SET slots = $1, slots_min = $1, slots_initial = $1, slots_max = $1")
         .bind(n)
         .execute(&mut admin)
         .await?;
@@ -612,6 +613,47 @@ async fn a_new_request_revives_a_dead_entry_with_a_new_turn() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_request_at_the_moment_its_dead_entry_is_removed_is_always_queued() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = organization(&db, 1, 1).await?[0][0];
+    let mut admin = db.connect_admin().await?;
+    let (mut revived, mut made) = (0, 0);
+    for round in 0..1_000 {
+        start(&db, &key, 0).await?;
+        // The entry's deadline has passed: its pass removes it while a new request comes.
+        let ends = async {
+            let mut tx = pass(&db.store, &key).await?;
+            let read = start_queue::admit(&mut tx, key.compute_id, at(300)?).await?;
+            if let Some((Standing::Dead(_), turn)) = read {
+                start_queue::release(&mut tx, key.compute_id, turn).await?;
+            }
+            tx.commit().await?;
+            Ok::<_, Box<dyn Error>>(())
+        };
+        let (asked, ended) = tokio::join!(start(&db, &key, 300), ends);
+        ended?;
+        if asked?.ended.is_some() {
+            revived += 1;
+        } else {
+            made += 1;
+        }
+        let rows: Vec<String> = sqlx::query_scalar(
+            "DELETE FROM compute_start_queue \
+             RETURNING compute_start_standing(state, deadline, parked_until, to_timestamp($1))",
+        )
+        .bind(at(300)?.as_second())
+        .fetch_all(&mut admin)
+        .await?;
+        assert!(
+            rows == ["waiting"] || rows == ["admitted"],
+            "round {round}: {rows:?}"
+        );
+    }
+    assert_eq!(revived + made, 1_000);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_tenant_queues_only_its_own_compute_and_the_loop_lists_with_no_holder() -> TestResult {
     let db = TestDb::new().await?;
     let mine = organization(&db, 1, 1).await?[0][0];
@@ -805,5 +847,161 @@ fn a_full_queue_answers_its_reason_and_when_to_retry() -> TestResult {
         let wire = serde_json::to_value(error.into_envelope(SupportId::from_bytes([1; 16])?))?;
         assert_eq!(wire["error"]["details"]["reason"], reason, "{wire}");
     }
+    Ok(())
+}
+
+/// The limit: starts at once, and the fast starts counted towards the next one.
+async fn limit(db: &TestDb) -> Res<(i32, i32)> {
+    let mut admin = db.connect_admin().await?;
+    Ok(sqlx::query_as("SELECT slots, fast FROM compute_admission")
+        .fetch_one(&mut admin)
+        .await?)
+}
+
+async fn set_limits(db: &TestDb, (min, initial, max): (i32, i32, i32)) -> TestResult {
+    let mut tx = db.store.cross_organization().await?;
+    start_queue::set_limits(&mut tx, StartSlots { min, initial, max }).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Starts `key` at `from`; it runs at `to`, slow or not. The limit after it.
+async fn ran(db: &TestDb, key: &ComputeKey, (from, to): (i64, i64), slow: bool) -> Res<(i32, i32)> {
+    start(db, key, from).await?;
+    let Some((Standing::Admitted, turn)) = admit(db, key, from).await? else {
+        return Err("not admitted".into());
+    };
+    let mut tx = pass(&db.store, key).await?;
+    start_queue::sample(&mut tx, key.compute_id, slow, at(from)?, at(to)?).await?;
+    assert!(start_queue::release(&mut tx, key.compute_id, turn).await?);
+    tx.commit().await?;
+    limit(db).await
+}
+
+#[tokio::test]
+async fn two_computes_slow_within_ten_minutes_halve_the_limit_and_one_does_not() -> TestResult {
+    let db = TestDb::new().await?;
+    let all = organization(&db, 1, 3).await?;
+    let [a, b, c] = all[0].as_slice() else {
+        return Err("three computes".into());
+    };
+    // One compute, slow again and again.
+    for from in [0, 100, 200] {
+        assert_eq!(ran(&db, a, (from, from + 60), true).await?, (4, 0));
+    }
+    // Another's, but 10 minutes after the last: the first of a new spell.
+    assert_eq!(ran(&db, b, (800, 860), true).await?, (4, 0));
+    assert_eq!(ran(&db, a, (1_399, 1_459), true).await?, (2, 0));
+    // Accepted before the decrease: the same spell.
+    assert_eq!(ran(&db, b, (1_450, 1_500), true).await?, (2, 0));
+    assert_eq!(ran(&db, c, (1_451, 1_501), true).await?, (2, 0));
+    // After it, again two.
+    assert_eq!(ran(&db, b, (1_460, 1_510), true).await?, (2, 0));
+    assert_eq!(ran(&db, c, (1_460, 1_511), true).await?, (1, 0));
+    // Not under the smallest.
+    assert_eq!(ran(&db, b, (1_520, 1_560), true).await?, (1, 0));
+    assert_eq!(ran(&db, c, (1_520, 1_561), true).await?, (1, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_limit_returns_to_its_initial_value_ten_minutes_after_the_last_slow_start() -> TestResult
+{
+    let db = TestDb::new().await?;
+    let all = organization(&db, 1, 3).await?;
+    let [a, b, c] = all[0].as_slice() else {
+        return Err("three computes".into());
+    };
+    ran(&db, a, (0, 60), true).await?;
+    assert_eq!(ran(&db, b, (0, 60), true).await?, (2, 0));
+    start(&db, c, 400).await?;
+    admit(&db, c, 659).await?;
+    assert_eq!(limit(&db).await?, (2, 0));
+    admit(&db, c, 660).await?;
+    assert_eq!(limit(&db).await?, (4, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slow_start_of_a_clock_ahead_does_not_hold_the_limit_down() -> TestResult {
+    let db = TestDb::new().await?;
+    let all = organization(&db, 1, 3).await?;
+    let [a, b, c] = all[0].as_slice() else {
+        return Err("three computes".into());
+    };
+    let year = 31_536_000;
+    ran(&db, a, (year, year + 60), true).await?;
+    assert_eq!(ran(&db, b, (year, year + 60), true).await?, (2, 0));
+    // The right time again: both the recovery and the next samples go on.
+    start(&db, c, 0).await?;
+    admit(&db, c, 0).await?;
+    assert_eq!(limit(&db).await?, (4, 0));
+    assert_eq!(ran(&db, a, (10, 70), true).await?, (4, 0));
+    assert_eq!(ran(&db, b, (10, 70), true).await?, (2, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn fast_starts_raise_a_limit_that_is_in_use() -> TestResult {
+    let db = TestDb::new().await?;
+    set_limits(&db, (1, 2, 3)).await?;
+    let all = organization(&db, 1, 2).await?;
+    let [a, b] = all[0].as_slice() else {
+        return Err("two computes".into());
+    };
+    assert_eq!(ran(&db, a, (0, 5), false).await?, (2, 1));
+    assert_eq!(ran(&db, a, (10, 15), false).await?, (3, 0));
+    // One of three slots in use: nothing tries the limit.
+    assert_eq!(ran(&db, a, (20, 25), false).await?, (3, 0));
+    // Two of three: counted, and never over the largest.
+    start(&db, b, 30).await?;
+    assert!(matches!(
+        admit(&db, b, 30).await?,
+        Some((Standing::Admitted, _))
+    ));
+    for fast in [1, 2, 0] {
+        assert_eq!(ran(&db, a, (30, 35), false).await?, (3, fast));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_with_no_slot_gives_no_sample() -> TestResult {
+    let db = TestDb::new().await?;
+    set_limits(&db, (1, 1, 2)).await?;
+    let all = organization(&db, 1, 1).await?;
+    let key = &all[0][0];
+    let mut tx = pass(&db.store, key).await?;
+    start_queue::sample(&mut tx, key.compute_id, false, at(0)?, at(5)?).await?;
+    tx.commit().await?;
+    assert_eq!(limit(&db).await?, (1, 0));
+    assert_eq!(ran(&db, key, (0, 5), false).await?, (2, 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_bounds_keep_a_limit_that_has_moved() -> TestResult {
+    let db = TestDb::new().await?;
+    // Still the initial value: it follows.
+    set_limits(&db, (1, 6, 32)).await?;
+    assert_eq!(limit(&db).await?.0, 6);
+    let all = organization(&db, 1, 2).await?;
+    ran(&db, &all[0][0], (0, 60), true).await?;
+    assert_eq!(ran(&db, &all[0][1], (0, 60), true).await?.0, 3);
+    // Moved: a restart with the same or another file keeps it, inside the bounds.
+    set_limits(&db, (1, 6, 32)).await?;
+    set_limits(&db, (1, 8, 32)).await?;
+    assert_eq!(limit(&db).await?.0, 3);
+    set_limits(&db, (4, 8, 32)).await?;
+    assert_eq!(limit(&db).await?.0, 4);
+    // An initial value outside the bounds, and a tenant's transaction.
+    assert!(set_limits(&db, (4, 3, 32)).await.is_err());
+    let mut tx = pass(&db.store, &all[0][0]).await?;
+    let slots = StartSlots {
+        min: 1,
+        initial: 1,
+        max: 1,
+    };
+    assert!(start_queue::set_limits(&mut tx, slots).await.is_err());
     Ok(())
 }
