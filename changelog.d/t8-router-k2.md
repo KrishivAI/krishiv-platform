@@ -51,3 +51,6 @@
   A file that cannot be read, a key it does not know or a value out of range stops the start.
 - Fixed: a client that comes back to its place in the queue of starts is not counted as a new wake, so it is not refused
   while it waits; two `:start` calls on one operation wait as long as the later one.
+- Added: `GET /metrics` of `platformd` shows the queue of compute starts: `krishiv_platform_admission_start_slots` and
+  `krishiv_platform_admission_starts_queued` (gauges for the whole install, the same from every process),
+  `krishiv_platform_admission_wait_seconds` by `class`, and `krishiv_platform_admission_refused_total` by `class` and `reason`.

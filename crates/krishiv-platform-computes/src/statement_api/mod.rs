@@ -58,6 +58,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::clock::Clock;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId, WorkspaceId};
 use serde_json::Value;
@@ -165,6 +166,8 @@ pub struct StatementApi {
     refusals: Arc<refusals::Refusals>,
     /// The install's bounds and waits of the queue of starts; the defaults unless the mount sets them.
     pub admission: Admission,
+    /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
+    pub metrics: Arc<Metrics>,
 }
 
 impl std::fmt::Debug for StatementApi {
@@ -196,6 +199,7 @@ impl StatementApi {
             row_poll: ROW_POLL,
             refusals: Arc::default(),
             admission: Admission::default(),
+            metrics: Arc::default(),
         }
     }
 }

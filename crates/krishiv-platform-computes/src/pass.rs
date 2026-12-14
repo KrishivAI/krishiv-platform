@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
 use crate::backend::{
@@ -191,6 +192,8 @@ pub struct Executor<'a, B, S, C> {
     /// Told each member that failed, once its failure is written, and each start that will be tried again: `platformd`
     /// logs it.
     pub on_failure: fn(&MemberFailure<'_>),
+    /// Counts how long starts waited for their slot.
+    pub metrics: &'a Metrics,
 }
 
 /// The `bill_reason` of a member's first interval, from's rules in [`billing`]: the pass's starts are not
@@ -556,8 +559,11 @@ where
         let Some(mut f) = self.fence(claim).await? else {
             return Ok(Step::Lost);
         };
-        let admitted = f.take_slot(cause, (self.clock)()).await?;
+        let now = (self.clock)();
+        let admitted = f.take_slot(cause, now).await?;
+        let waited = f.waited(now).await?;
         f.commit().await?;
+        self.count_wait(waited);
         Ok(if admitted { Step::DueNow } else { Step::Queued })
     }
 
@@ -606,9 +612,18 @@ where
             now,
         )
         .await?;
+        let waited = f.waited(now).await?;
         f.commit().await?;
+        self.count_wait(waited);
         self.admitted(&claim.key, snap).await;
         Ok(Step::Next)
+    }
+
+    /// Counts the wait of a start that got its slot, once the transaction that gave it is committed.
+    fn count_wait(&self, waited: Option<(&'static str, Duration)>) {
+        if let Some((class, waited)) = waited {
+            self.metrics.start_admitted(class, waited);
+        }
     }
 
     /// The operation of a start that waited says so no longer ([`operations::admitted`]). It is a text only, so a failure

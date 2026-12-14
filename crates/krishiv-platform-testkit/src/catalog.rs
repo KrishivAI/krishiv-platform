@@ -913,6 +913,8 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ("compute_start_restore(uuid,timestamp with time zone)", XORG),
     ("compute_start_admit(uuid,timestamp with time zone)", XORG),
     ("compute_start_release(uuid,bigint)", XORG),
+    ("compute_start_counts(timestamp with time zone)", XORG),
+    ("compute_start_waited(uuid,timestamp with time zone)", XORG),
     ("compute_start_next(timestamp with time zone)", XORG),
     ("compute_start_limits(integer,integer,integer)", XORG),
     ("compute_start_recover(timestamp with time zone)", XORG),

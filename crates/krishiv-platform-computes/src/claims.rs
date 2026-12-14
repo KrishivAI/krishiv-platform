@@ -28,6 +28,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+use std::time::Duration;
+
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use serde_json::{Map, Value};
@@ -1182,6 +1184,18 @@ impl Fenced {
         at: Timestamp,
     ) -> Result<(), StoreError> {
         start_queue::sample(&mut self.tx, self.claim.key.compute_id, slow, started, at).await
+    }
+
+    /// The class and the wait of this compute's start, when this transaction gave it its slot at `at`
+    /// ([`start_queue::waited`]).
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn waited(
+        &mut self,
+        at: Timestamp,
+    ) -> Result<Option<(&'static str, Duration)>, StoreError> {
+        start_queue::waited(&mut self.tx, self.claim.key.compute_id, at).await
     }
 
     /// Gives up the compute's entry in the start queue, its slot with it, in the write that records how the start

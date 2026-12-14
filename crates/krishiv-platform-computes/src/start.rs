@@ -65,6 +65,15 @@ impl AskedStart {
         }
     }
 
+    /// The class of its place in the queue of starts.
+    #[must_use]
+    pub const fn class(self) -> Class {
+        match self {
+            Self::Start | Self::Wake | Self::Statement => Class::Interactive,
+            Self::Scheduled => Class::Job,
+        }
+    }
+
     /// The gate's path.
     #[must_use]
     pub const fn path(self) -> StartPath {
@@ -475,23 +484,19 @@ async fn queue_start(
     .await?;
     let now = claims::time(held.now_us, "now()")?;
     let after = |by| now.checked_add(by).unwrap_or(Timestamp::MAX);
-    let (class, times) = match asked {
-        AskedStart::Start => (Class::Interactive, (after(admission.queue_wait()), None)),
+    let times = match asked {
+        AskedStart::Start | AskedStart::Scheduled => (after(admission.queue_wait()), None),
         AskedStart::Wake => (
-            Class::Interactive,
-            (
-                after(admission.wake_wait()),
-                Some(after(admission.wake_park())),
-            ),
+            after(admission.wake_wait()),
+            Some(after(admission.wake_park())),
         ),
         // Past it the statement is not submitted any more.
-        AskedStart::Statement => (Class::Interactive, (after(RESUBMIT_WINDOW), None)),
-        AskedStart::Scheduled => (Class::Job, (after(admission.queue_wait()), None)),
+        AskedStart::Statement => (after(RESUBMIT_WINDOW), None),
     };
     let queued = start_queue::enqueue(
         &mut *tx,
         k.compute_id,
-        class,
+        asked.class(),
         times,
         now,
         &admission.bounds(),

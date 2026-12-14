@@ -53,6 +53,7 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
@@ -153,6 +154,8 @@ pub struct ComputeApi {
     pub access: Arc<dyn ComputeAccess>,
     /// The install's rules for a create and an edit.
     pub rules: Arc<ComputeRules>,
+    /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
+    pub metrics: Arc<Metrics>,
 }
 
 impl std::fmt::Debug for ComputeApi {
@@ -171,6 +174,7 @@ impl ComputeApi {
             store,
             access,
             rules: Arc::new(rules),
+            metrics: Arc::default(),
         }
     }
 }

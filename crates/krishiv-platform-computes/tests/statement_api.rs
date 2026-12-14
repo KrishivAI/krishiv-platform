@@ -30,6 +30,7 @@ use krishiv_platform_computes::statements::{
     MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, RESUBMIT_WINDOW, RESULT_LIFE, ROW_TOO_LARGE, Sqlstate,
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{ApiError, PlatformId, StatementId, WorkspaceId};
 use serde_json::{Value, json};
@@ -222,6 +223,7 @@ struct World {
     access: Arc<Access>,
     gate: Arc<Gate>,
     app: Router,
+    metrics: Arc<Metrics>,
 }
 
 /// The caller from test headers (the authentication layer's stand-in).
@@ -295,6 +297,7 @@ impl World {
             engine.clone(),
             clock.clone(),
         );
+        let metrics = Arc::clone(&api.metrics);
         let app = replica(api, start_poll, gate.clone())?;
         let engine_refs = Arc::strong_count(&engine);
         Ok(Self {
@@ -307,6 +310,7 @@ impl World {
             access,
             gate,
             app,
+            metrics,
         })
     }
 
@@ -933,6 +937,9 @@ async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestRes
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
     assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_START_QUEUE_FULL");
     assert_eq!(body["error"]["details"]["reason"], "over_share", "{body}");
+    assert!(w.metrics.render().contains(
+        "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 1\n"
+    ));
 
     let (status, body) = w.run(select("SELECT 1"), Some("k")).await?;
     assert_eq!(status, StatusCode::OK, "the stored statement: {body}");

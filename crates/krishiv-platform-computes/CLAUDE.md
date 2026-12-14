@@ -156,6 +156,8 @@ another layer-3 crate. Tasks: CM-T1 (data model), CM-T2 (state machine, reconcil
   the start ended (`Fenced::release_slot`); after that commit `Executor::wake_next` makes
   the next computes due. `compute_claims.start_turn` (migration `20261214093000`) says that there may be an entry, so
   only such a pass takes the admission row.
+  Metrics: the pass counts a wait after the commit that gave the slot (`Fenced::waited`), each route a refusal
+  (`Full::count`) in its state's `metrics`, which `serve` sets to its one registry; `/metrics` reads `start_queue::counts`.
   **A start of a stopped compute waits with `desired_state = stopped`** (`start::queue_start`; `Snapshot::waits`: an
   asked cause and a `start_turn`); `Fenced::admit_asked` makes it `running` in the write that gets the slot. A turn that
   ends with no slot ends its `:start` (`Executor::turn_over`, or `queue_start` when a new request came first) with

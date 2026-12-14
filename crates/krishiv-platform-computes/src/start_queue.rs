@@ -17,10 +17,12 @@
 //! workspace; [`next`] is the cross-organization role's with no holder set.
 
 use std::str::FromStr;
+use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_api::operation::Outcome;
 use krishiv_platform_store::StoreError;
+use krishiv_platform_telemetry::metrics::{Metrics, StartQueue};
 use krishiv_platform_types::{ApiError, ErrorCode};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -71,6 +73,9 @@ impl Class {
         }
     }
 }
+
+/// The metrics' word for the class of a [`restore`].
+const RESTORE: &str = "restore";
 
 /// How many waiting and parked entries the queue takes, restores not counted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,6 +149,11 @@ impl Full {
             Self::OverShare => "over_share",
             Self::Degraded => "degraded",
         }
+    }
+
+    /// Counts the refusal of a start of `class`.
+    pub(crate) fn count(self, metrics: &Metrics, class: Class) {
+        metrics.start_refused(class.as_str(), self.as_str());
     }
 
     /// The `429` of a start the queue did not take.
@@ -413,6 +423,58 @@ pub async fn sample(
     .execute(&mut *tx)
     .await?;
     Ok(())
+}
+
+/// The limit on starts at once and how many starts wait, parked ones among them, over the whole install. Takes no
+/// lock. `tx` is the cross-organization role's with no holder set.
+///
+/// # Errors
+/// The database.
+pub async fn counts(tx: &mut PgConnection, at: Timestamp) -> Result<StartQueue, StoreError> {
+    let row = sqlx::query!(
+        "SELECT slots AS \"slots!\", queued AS \"queued!\" \
+         FROM compute_start_counts(to_timestamp($1::bigint / 1000000.0))",
+        at.as_microsecond(),
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(StartQueue {
+        slots: u64::try_from(row.slots).unwrap_or(0),
+        queued: u64::try_from(row.queued).unwrap_or(0),
+    })
+}
+
+/// The class and the wait of `compute`'s start when it got its slot in this transaction, [`admit`]ted at `at`; `None`
+/// when it got none or had one before.
+///
+/// # Errors
+/// The database.
+pub async fn waited(
+    tx: &mut PgConnection,
+    compute: Uuid,
+    at: Timestamp,
+) -> Result<Option<(&'static str, Duration)>, StoreError> {
+    let Some(row) = sqlx::query!(
+        "SELECT class AS \"class!\", (extract(epoch FROM queued_at) * 1000000)::bigint AS \"queued_us!\" \
+         FROM compute_start_waited($1, to_timestamp($2::bigint / 1000000.0))",
+        compute,
+        at.as_microsecond(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let class = match row.class {
+        1 => RESTORE,
+        2 => Class::Interactive.as_str(),
+        3 => Class::Job.as_str(),
+        4 => Class::Warm.as_str(),
+        other => return Err(word("class", &other.to_string())),
+    };
+    // A clock behind the one that queued the start gives a wait of none.
+    let waited = u64::try_from(at.as_microsecond().saturating_sub(row.queued_us)).unwrap_or(0);
+    Ok(Some((class, Duration::from_micros(waited))))
 }
 
 /// The computes whose next pass has something to do in the queue: a free slot is theirs, or their entry is dead. A

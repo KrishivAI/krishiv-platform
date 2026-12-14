@@ -877,6 +877,8 @@ async fn the_application_role_cannot_get_around_the_policies() -> TestResult {
         "SELECT compute_start_limits(1, 100, 100)",
         "SELECT compute_start_sample(gen_random_uuid(), true, now(), now())",
         "SELECT compute_start_restore(gen_random_uuid(), now())",
+        "SELECT * FROM compute_start_counts(now())",
+        "SELECT * FROM compute_start_waited(gen_random_uuid(), now())",
         "SELECT * FROM endpoint_labels",
         "TRUNCATE organizations",
     ] {

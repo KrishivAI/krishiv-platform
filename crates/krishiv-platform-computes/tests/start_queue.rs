@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_computes::admission::Admission;
@@ -173,6 +174,53 @@ async fn one_by_one(db: &TestDb, now: i64, n: usize) -> Res<Vec<ComputeKey>> {
         order.push(key);
     }
     Ok(order)
+}
+
+/// What the metrics read: the limit, the starts that wait, and the wait of a start at the moment it got its slot.
+#[tokio::test]
+async fn the_metrics_count_waiting_and_parked_starts_and_each_wait_once() -> TestResult {
+    let db = TestDb::new().await?;
+    slots(&db, 1).await?;
+    let keys = organization(&db, 1, 3).await?.remove(0);
+    let counts = async |now| -> Res<(u64, u64)> {
+        let mut tx = db.store.cross_organization().await?;
+        let queue = start_queue::counts(&mut tx, at(now)?).await?;
+        Ok((queue.slots, queue.queued))
+    };
+    assert_eq!(counts(0).await?, (1, 0));
+    start(&db, &keys[0], 0).await?;
+    ask(&db, &keys[1], Class::Job, (1, 50, None), &WIDE)
+        .await?
+        .map_err(|full| format!("{full:?}"))?;
+    ask(&db, &keys[2], Class::Interactive, (2, 60, Some(100)), &WIDE)
+        .await?
+        .map_err(|full| format!("{full:?}"))?;
+    assert_eq!(counts(2).await?, (1, 3));
+
+    let mut tx = pass(&db.store, &keys[0]).await?;
+    let id = keys[0].compute_id;
+    assert_eq!(start_queue::waited(&mut tx, id, at(7)?).await?, None);
+    start_queue::admit(&mut tx, id, at(7)?).await?;
+    assert_eq!(
+        start_queue::waited(&mut tx, id, at(7)?).await?,
+        Some(("interactive", Duration::from_secs(7)))
+    );
+    // A later pass finds the slot it has.
+    start_queue::admit(&mut tx, id, at(8)?).await?;
+    assert_eq!(start_queue::waited(&mut tx, id, at(8)?).await?, None);
+    // The counts are the install's: not for a transaction of one workspace.
+    assert!(start_queue::counts(&mut tx, at(8)?).await.is_err());
+    drop(tx);
+    assert_eq!(
+        admit(&db, &keys[0], 7).await?,
+        Some((Standing::Admitted, 1))
+    );
+
+    // The admitted one waits no more; at 70 s the job's start is over and the wake's is parked; at 100 s none is left.
+    assert_eq!(counts(8).await?, (1, 2));
+    assert_eq!(counts(70).await?, (1, 1));
+    assert_eq!(counts(100).await?, (1, 0));
+    Ok(())
 }
 
 #[tokio::test]

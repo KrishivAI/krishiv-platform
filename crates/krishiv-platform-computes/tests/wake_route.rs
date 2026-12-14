@@ -777,6 +777,7 @@ async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> Te
     .await?;
     let mut api = WakeApi::new(db.store.clone(), Arc::new(Causes::default()) as _);
     api.admission.queue_max_per_workspace = 2;
+    let metrics = Arc::clone(&api.metrics);
     let router = router(api)?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsq.local.krishiv.test"));
@@ -791,6 +792,9 @@ async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> Te
     assert_eq!(wakes(&db, key).await?, 0);
     let (desired, records) = state(&db, key).await?;
     assert_eq!((desired.as_str(), records.len()), ("stopped", 0));
+    assert!(metrics.render().contains(
+        "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 1\n"
+    ));
 
     sqlx::query("DELETE FROM compute_start_queue")
         .execute(&mut admin)

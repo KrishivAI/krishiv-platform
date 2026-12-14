@@ -40,6 +40,7 @@ use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_identity::signer::{PLATFORM_ISSUER, Signer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
 use crate::compute_internal::ICEBERG_ROOT;
@@ -239,7 +240,7 @@ async fn start_limits(store: &Store, admission: &Admission) -> Result<(), StoreE
 /// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `keys` is that listener's
 /// verifier's key set: asked to reload once the signer's key is published, so a member's first token is known.
 /// `storage_folder` is the managed storage root's folder; `None` when `serve` has none. `admission` has the bounds of the
-/// limit on starts at once, written before the first pass, and when a start is slow.
+/// limit on starts at once, written before the first pass, and when a start is slow. `metrics` counts how long starts waited.
 #[expect(
     clippy::too_many_arguments,
     reason = "one call site, which hands over what `serve` started"
@@ -252,6 +253,7 @@ pub(crate) async fn run(
     keys: Option<PlatformKeys>,
     storage_folder: Option<PathBuf>,
     admission: Admission,
+    metrics: Arc<Metrics>,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
@@ -336,6 +338,7 @@ pub(crate) async fn run(
                 ),
             );
         },
+        metrics: &metrics,
     };
     log("compute_loop", "serving");
     executor

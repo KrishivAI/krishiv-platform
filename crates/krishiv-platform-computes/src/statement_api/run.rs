@@ -22,7 +22,7 @@ use super::{
 };
 use crate::claims::ComputeKey;
 use crate::refusal::GateRefusal;
-use crate::start::{AskError, Outside};
+use crate::start::{AskError, AskedStart, Outside};
 use crate::statements::{
     self, End, ErrorDetail, Inserted, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError,
@@ -160,6 +160,7 @@ pub(super) async fn run(
                 return Err(HttpError(ApiError::not_found()));
             }
             Err(AskError::Full(full)) => {
+                full.count(&api.metrics, AskedStart::Statement.class());
                 // The row never ran; the caller sends the statement again later.
                 statements::not_run(&api.store, &owner, row.id, NotRun::QueueFull, now)
                     .await

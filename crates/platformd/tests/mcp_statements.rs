@@ -593,6 +593,13 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
 
     // The socket's answers are counted in the one registry the ops listener's `/metrics` serves.
     let metrics = get_metrics(ops).await?;
+    // Beside them, the queue of starts as the database has it.
+    for line in [
+        "\nkrishiv_platform_admission_start_slots 4\n",
+        "\nkrishiv_platform_admission_starts_queued 0\n",
+    ] {
+        assert!(metrics.contains(line), "{line} in {metrics}");
+    }
     for (code, count) in [
         ("not_found", 1),
         ("invalid_request", 1),

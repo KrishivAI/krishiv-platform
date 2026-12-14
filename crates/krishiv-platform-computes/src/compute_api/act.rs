@@ -238,7 +238,12 @@ async fn ask(
         Act::Stop => start::ask_stop_in(&mut tx, key, outside).await,
         Act::Restart => start::ask_restart_in(&mut tx, key, outside).await,
     };
-    let asked = asked.map_err(refused)?;
+    let asked = asked.map_err(|e| {
+        if let AskError::Full(full) = &e {
+            full.count(&api.metrics, AskedStart::Start.class());
+        }
+        refused(e)
+    })?;
     let scope = Scope::Workspace(key.workspace_id);
     let kind = act.kind();
     let operation = match in_flight(&mut tx, key).await? {

@@ -31,6 +31,7 @@ use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
@@ -162,6 +163,7 @@ struct World {
     principal: Uuid,
     access: Arc<Access>,
     app: Router,
+    metrics: Arc<Metrics>,
 }
 
 fn header_id(request: &Request, name: &str) -> Option<Uuid> {
@@ -211,6 +213,7 @@ impl World {
         tx.commit().await?;
         let access = Arc::new(Access::default());
         let api = ComputeApi::new(db.store.clone(), access.clone(), rules);
+        let metrics = Arc::clone(&api.metrics);
         let table = RouteTable::new(compute_api::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
         let app = compute_api::mount(
@@ -227,6 +230,7 @@ impl World {
             principal: Uuid::new_v4(),
             access,
             app,
+            metrics,
         })
     }
 
@@ -2021,6 +2025,9 @@ async fn the_installs_admission_settings_bound_a_start() -> TestResult {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
     assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_START_QUEUE_FULL");
     assert_eq!(body["error"]["details"]["reason"], "over_share", "{body}");
+    assert!(w.metrics.render().contains(
+        "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 1\n"
+    ));
     Ok(())
 }
 

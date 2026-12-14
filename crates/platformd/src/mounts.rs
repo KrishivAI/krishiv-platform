@@ -83,6 +83,7 @@ impl PublicState {
         );
         // One set of bounds for every path into the queue of starts.
         statements.admission = computes.rules.admission;
+        statements.metrics = Arc::clone(&computes.metrics);
         Self {
             store,
             statements,

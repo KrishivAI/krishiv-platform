@@ -29,6 +29,7 @@ use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
 use krishiv_platform_computes::start_queue::EndedAs;
 use krishiv_platform_computes::statements::{self, NotRun, Waiting};
 use krishiv_platform_store::StoreError;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, OperationId, PlatformId};
 use serde_json::{Map, Value};
@@ -73,6 +74,7 @@ struct State {
 struct Fake {
     state: Mutex<State>,
     gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
+    metrics: Metrics,
 }
 
 fn member_of(r: &BackendRef) -> Result<Uuid, BackendError> {
@@ -487,6 +489,7 @@ fn executor_with<'a>(
         policy,
         local_users: None,
         on_failure: |_| {},
+        metrics: &fake.metrics,
     }
 }
 
@@ -3243,10 +3246,26 @@ async fn a_start_waits_for_a_slot_and_the_pass_that_frees_it_makes_it_due() -> T
     assert_eq!(one(&members(&db, first).await?)?.1, "running");
     assert_eq!(entry(&db, first).await?, (None, None));
 
+    // The first got its slot at once, in one of its three passes; the second has none yet.
+    let wait = "krishiv_platform_admission_wait_seconds";
+    let counted = |n: u32| format!("{wait}_count{{class=\"restore\"}} {n}\n");
+    let text = fake.metrics.render();
+    assert!(text.contains(&counted(1)), "{text}");
+    assert!(
+        text.contains(&format!("{wait}_sum{{class=\"restore\"}} 0\n")),
+        "{text}"
+    );
+
     // Due at once: the clock has not moved.
     pass(&exec, &clock, second, 0).await?;
     assert_eq!(one(&members(&db, second).await?)?.1, "pending");
     assert_eq!(entry(&db, second).await?, admitted);
+    let text = fake.metrics.render();
+    assert!(text.contains(&counted(2)), "{text}");
+    assert!(
+        !text.contains(&format!("{wait}_sum{{class=\"restore\"}} 0\n")),
+        "it waited: {text}"
+    );
     Ok(())
 }
 

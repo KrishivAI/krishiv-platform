@@ -51,6 +51,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::records::audit::{self, AuditRecord, Outcome, RecordTable};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
@@ -173,6 +174,8 @@ pub struct WakeApi {
     pub window: Duration,
     /// The install's bounds and waits of the queue of starts; the defaults unless the mount sets them.
     pub admission: Admission,
+    /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
+    pub metrics: Arc<Metrics>,
     /// Per compute, its last `202` or per-compute `429`; the async lock makes concurrent calls for one compute wait for the first.
     recent: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<Last>>>>>,
 }
@@ -195,6 +198,7 @@ impl WakeApi {
             access,
             window: IDEMPOTENT_FOR,
             admission: Admission::default(),
+            metrics: Arc::default(),
             recent: Arc::default(),
         }
     }
@@ -362,7 +366,10 @@ async fn wake(
             Ok((StatusCode::ACCEPTED, ApiJson(Woken { state })))
         }
         Answer::Refused(refusal) => Err(refused(refusal)),
-        Answer::Full(full) => Err(HttpError(full.error())),
+        Answer::Full(full) => {
+            full.count(&api.metrics, AskedStart::Wake.class());
+            Err(HttpError(full.error()))
+        }
         Answer::Limited | Answer::SourceLimited => Err(HttpError(ApiError::new(
             ErrorCode::RateLimited,
             "The compute was woken too often; start it through the API.",
