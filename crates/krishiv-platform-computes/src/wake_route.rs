@@ -55,7 +55,7 @@ use uuid::Uuid;
 
 use crate::claims::{self, ComputeKey};
 use crate::refusal::GateRefusal;
-use crate::start::{AskError, AskedStart, Outside, start_in, wake_displaced};
+use crate::start::{AskError, Asked, AskedStart, Outside, start_in, wake_displaced};
 use crate::start_queue::{self, Full};
 
 /// The suffix Flight SQL adds to the compute's label (reading RO1).
@@ -133,7 +133,8 @@ pub struct WakeRequest {
 /// The `202` body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Woken {
-    /// Always `starting`: the router holds until its table shows the compute running.
+    /// `queued` while the start waits in the queue of starts, else `starting`. The router holds for both until its
+    /// table shows the compute running.
     pub state: &'static str,
 }
 
@@ -143,7 +144,11 @@ type Last = Option<(Instant, Answer)>;
 /// What a call answered; a `202` or a per-compute `429` is repeated from memory inside [`IDEMPOTENT_FOR`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answer {
-    Starting,
+    /// A start was made, or one made before stands.
+    Starting {
+        /// It waits in the queue of starts ([`crate::start_queue`]).
+        queued: bool,
+    },
     Refused(GateRefusal),
     /// The queue of starts is full: the install's state, so no wake is counted and nothing is remembered.
     Full(Full),
@@ -321,13 +326,14 @@ async fn wake(
     let now = Instant::now();
     let slot = api.slot(compute_id, now);
     let mut last = slot.lock().await;
-    let mut remembered = last
+    let remembered = last
         .filter(|(at, _)| now.duration_since(*at) < api.window)
         .map(|(_, answer)| answer);
     // A start is repeated only while it stands: one that lost its place in the queue meanwhile is asked again.
-    if remembered == Some(Answer::Starting) && !stands(&api.store, &key).await? {
-        remembered = None;
-    }
+    let remembered = match remembered {
+        Some(Answer::Starting { .. }) => stands(&api.store, &key).await?,
+        other => other,
+    };
     let answer = match remembered {
         Some(answer) => answer,
         None => {
@@ -336,7 +342,7 @@ async fn wake(
             let answer = wake_once(&api, &key, &found.name, &request, source, &outside).await?;
             // Only a start is remembered: a refusal runs the gate again on the next call, so a cause lifted since
             // is seen at once; a source's own limit is not another source's answer.
-            if matches!(answer, Answer::Starting | Answer::Limited) {
+            if matches!(answer, Answer::Starting { .. } | Answer::Limited) {
                 *last = Some((Instant::now(), answer));
             }
             answer
@@ -344,7 +350,10 @@ async fn wake(
     };
     drop(last);
     match answer {
-        Answer::Starting => Ok((StatusCode::ACCEPTED, ApiJson(Woken { state: "starting" }))),
+        Answer::Starting { queued } => {
+            let state = if queued { "queued" } else { "starting" };
+            Ok((StatusCode::ACCEPTED, ApiJson(Woken { state })))
+        }
         Answer::Refused(refusal) => Err(refused(refusal)),
         Answer::Full(full) => Err(HttpError(full.error())),
         Answer::Limited | Answer::SourceLimited => Err(HttpError(ApiError::new(
@@ -354,8 +363,9 @@ async fn wake(
     }
 }
 
-/// Whether a start asked before still stands: the compute should run, or its place in the queue of starts is alive.
-async fn stands(store: &Store, key: &ComputeKey) -> Result<bool, HttpError> {
+/// The answer of a start asked before, as it stands now: the compute should run, or its place in the queue of starts is
+/// alive. `None` when neither holds.
+async fn stands(store: &Store, key: &ComputeKey) -> Result<Option<Answer>, HttpError> {
     let mut tx = store
         .workspace(key.org_id, key.workspace_id)
         .await
@@ -371,12 +381,12 @@ async fn stands(store: &Store, key: &ComputeKey) -> Result<bool, HttpError> {
     .await
     .map_err(internal)?
     .unwrap_or(false);
-    let stands = running
-        || start_queue::waits(&mut tx, key.compute_id)
+    let queued = !running
+        && start_queue::waits(&mut tx, key.compute_id)
             .await
             .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
-    Ok(stands)
+    Ok((running || queued).then_some(Answer::Starting { queued }))
 }
 
 /// A window in seconds, as Postgres's `make_interval` takes them.
@@ -444,7 +454,7 @@ async fn wake_once(
             Ok(asked) => {
                 tx.commit().await.map_err(internal)?;
                 wake_displaced(&api.store, key, asked).await;
-                return Ok(Answer::Starting);
+                return Ok(started(asked));
             }
             Err(AskError::Full(full)) => return Ok(Answer::Full(full)),
             Err(AskError::Refused(_)) => {
@@ -490,7 +500,7 @@ async fn wake_once(
             audit::write_record(&mut tx, &record(Outcome::Allowed))
                 .await
                 .map_err(internal)?;
-            Answer::Starting
+            started(asked)
         }
         Err(AskError::Refused(refusal)) => {
             // The gate's refusal still counts as a wake: undo the start's writes only.
@@ -520,7 +530,7 @@ async fn wake_once(
         Uuid::now_v7(),
         key.compute_id,
         addr,
-        answer == Answer::Starting,
+        matches!(answer, Answer::Starting { .. }),
     )
     .execute(&mut *tx)
     .await
@@ -530,6 +540,13 @@ async fn wake_once(
         wake_displaced(&api.store, key, asked).await;
     }
     Ok(answer)
+}
+
+/// The answer of a start just asked: a stopped compute's waits in the queue of starts first.
+const fn started(asked: Asked) -> Answer {
+    Answer::Starting {
+        queued: matches!(asked, Asked::Queued { .. }),
+    }
 }
 
 async fn savepoint(tx: &mut TenantTx, statement: &'static str) -> Result<(), HttpError> {

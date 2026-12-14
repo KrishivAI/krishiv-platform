@@ -208,16 +208,19 @@ async fn a_wake_starts_the_compute_once_with_its_record_and_repeats_for_30_s() -
     )
     .await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
-    assert_eq!(answer, json!({"state": "starting"}));
+    assert_eq!(answer, json!({"state": "queued"}));
     // Flight SQL's name, inside the window: the same answer, no second start or record.
-    let (status, _) = call(
+    let (status, answer) = call(
         &router,
         Some("krishiv-router"),
         &id,
         &body(&format!("{COMPUTE_LABEL}-f.WSA.local.krishiv.test.")),
     )
     .await?;
-    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(
+        (status, answer),
+        (StatusCode::ACCEPTED, json!({"state": "queued"}))
+    );
     assert_eq!(causes.asked.load(Ordering::SeqCst), 1);
     assert_eq!(
         WakeApi::new(db.store.clone(), causes as _).window,
@@ -816,8 +819,11 @@ async fn a_wake_right_after_its_start_was_displaced_is_queued_again() -> TestRes
         .bind(key.compute_id)
         .execute(&mut admin)
         .await?;
-    let (status, _) = call(&router, Some("krishiv-router"), &id, &name).await?;
-    assert_eq!(status, StatusCode::ACCEPTED);
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(
+        (status, answer),
+        (StatusCode::ACCEPTED, json!({"state": "starting"}))
+    );
     assert_eq!(causes.asked.load(Ordering::SeqCst), 2);
     Ok(())
 }
