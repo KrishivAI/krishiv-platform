@@ -29,7 +29,7 @@ use krishiv_platform_computes::start_queue::EndedAs;
 use krishiv_platform_computes::statements::{self, NotRun, Waiting};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{ComputeId, PlatformId};
+use krishiv_platform_types::{ComputeId, OperationId, PlatformId};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, Notify};
 use uuid::Uuid;
@@ -2908,6 +2908,56 @@ async fn operation_end(
     Ok(row)
 }
 
+/// Gives the operation the progress of a start that waits.
+async fn say_queued(db: &TestDb, key: ComputeKey, id: Uuid) -> TestResult {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let scope = Scope::Workspace(key.workspace_id);
+    let queued = serde_json::json!({"state": "queued", "class": "interactive"});
+    let id = OperationId::from_uuid(id);
+    assert!(operation::report(&mut tx, scope, id, Some(&queued)).await?);
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn says_queued(db: &TestDb, key: ComputeKey, id: Uuid) -> Result<bool, Box<dyn Error>> {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let scope = Scope::Workspace(key.workspace_id);
+    let op = operation::get(&mut tx, scope, OperationId::from_uuid(id)).await?;
+    Ok(op.progress.is_some_and(|p| p["state"] == "queued"))
+}
+
+#[tokio::test]
+async fn a_start_operation_says_queued_until_its_compute_gets_the_slot() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    let op = start_with_operation(&db, second).await?;
+    say_queued(&db, second, op).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert!(says_queued(&db, second, op).await?, "no slot yet");
+
+    pass(&exec, &clock, first, 2).await?;
+    fake.set(one(&members(&db, first).await?)?.0, ObservedState::Running)
+        .await;
+    pass(&exec, &clock, first, 2).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    assert!(!says_queued(&db, second, op).await?, "it has the slot");
+    assert_eq!(operation_end(&db, second, op).await?.0, "pending");
+
+    // A pass that died before that write: the next one makes it.
+    say_queued(&db, second, op).await?;
+    pass_over(&exec, &clock, second, 2).await?;
+    assert!(!says_queued(&db, second, op).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_start_operation_succeeds_once_its_member_runs() -> TestResult {
     let db = TestDb::new().await?;
@@ -3289,10 +3339,12 @@ async fn a_start_past_its_deadline_ends_with_the_queue_timeout_and_the_compute_s
 
     let second = compute(&db, "q2", false).await?;
     let op = start_with_operation(&db, second).await?;
+    say_queued(&db, second, op).await?;
     pass_over(&exec, &clock, second, 0).await?;
     assert_eq!(operation_end(&db, second, op).await?.0, "pending");
 
     pass_over(&exec, &clock, second, 301).await?;
+    assert!(!says_queued(&db, second, op).await?, "it waits no more");
     let (state, class, _) = operation_end(&db, second, op).await?;
     assert_eq!(
         (state.as_str(), class.as_deref()),

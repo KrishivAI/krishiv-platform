@@ -25,7 +25,7 @@ use crate::claims::{
     self, ComputeClaim, ComputeKey, ComputeRow, Fenced, FirstInterval, IdleMark, KILL_REFUSED,
     LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER, Turn,
 };
-use crate::compute_state::StopReason;
+use crate::compute_state::{DesiredState, StopReason};
 use crate::local::users::UserRange;
 use crate::member::{
     ComputeEffect, IntervalEffect, MemberEvent, MemberState, StateReason, Transition, transition,
@@ -341,6 +341,10 @@ where
         if freed {
             self.wake_next(&key).await?;
         }
+        // A pass that died between the admission and this write left it.
+        if snap.compute.desired == DesiredState::Running {
+            self.admitted(&key, &snap).await?;
+        }
         let (mut queued, mut due_now) = (false, false);
         // A draining member's step goes last, so a start asked during the drain is inserted first.
         let draining = |a: &&Action| match a {
@@ -603,7 +607,16 @@ where
         )
         .await?;
         f.commit().await?;
+        self.admitted(&claim.key, snap).await?;
         Ok(Step::Next)
+    }
+
+    /// The operation of a start that waited says so no longer ([`operations::admitted`]).
+    async fn admitted(&self, key: &ComputeKey, snap: &Snapshot) -> Result<(), StoreError> {
+        match snap.operation {
+            Some(op) if op.queued => operations::admitted(self.store, key, op.id).await,
+            _ => Ok(()),
+        }
     }
 
     /// The `CrashLoop` event's text after [`Policy::user_waits`] timed-out waits: the range and the users of the

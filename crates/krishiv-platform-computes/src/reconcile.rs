@@ -1685,6 +1685,7 @@ mod tests {
             id: Uuid::from_u128(99),
             kind: Some(kind),
             deadline: None,
+            queued: false,
         });
         s
     }
@@ -1754,6 +1755,7 @@ mod tests {
             id: Uuid::from_u128(99),
             kind: None,
             deadline: None,
+            queued: false,
         });
         assert_eq!(op_end(&s), Some(OperationEnd::Cancelled));
     }

@@ -160,6 +160,8 @@ another layer-3 crate. Tasks: CM-T1 (data model), CM-T2 (state machine, reconcil
   `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT` or `..._FULL`, and a statement that waited on it ends with the same class
   (`statements::NotRun`; `compute_claims.start_ended_as` keeps why until the next start is asked). A caller of `start_in` that gets `Asked::Queued { displaced: true }`
   calls `start::wake_displaced` after its commit (a failure there is logged: the start stands).
+  While it waits, the `:start` operation's `progress` is `operations::queued`; the pass clears it once the compute has its
+  slot (`operations::admitted`), in a workspace transaction, since the loop's role does not write `operations`.
 - `src/router_table.rs`: the router's rows (`router.md` §3.1, §4.2; migration `20261203030000`): `publish(tx, key)`
   derives a compute's two names from its row and live members and writes only changed rows, one version each, with
   a `router_changes` row. Called last in every `Fenced::commit` that moved state, every `finish`, `ask_start` and

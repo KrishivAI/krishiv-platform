@@ -31,7 +31,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
@@ -49,6 +49,7 @@ use crate::operations::{self, OperationKind};
 use crate::refusal::GateRefusal;
 use crate::registered;
 use crate::start::{self, AskError, AskedStart};
+use crate::start_queue::Class;
 
 /// `KRISHIV_COMPUTE_STATE_CONFLICT`: a `:restart` of a stopped compute.
 pub(super) const KRISHIV_COMPUTE_STATE_CONFLICT: &str = "KRISHIV_COMPUTE_STATE_CONFLICT";
@@ -271,10 +272,30 @@ async fn ask(
             }
         }
     };
+    let operation = if matches!(asked, start::Asked::Queued { .. }) {
+        says_queued(&mut tx, scope, operation).await?
+    } else {
+        operation
+    };
     let answer = answer(tx, reservation, key, &operation).await?;
     // Committed: a start that lost its place to this one is told at once, else its pass's timer does it.
     start::wake_displaced(&api.store, key, asked).await;
     Ok(answer)
+}
+
+/// `operation`, whose start the queue took, with the progress that says so. One that says it already keeps its
+/// `queued_since`.
+async fn says_queued(
+    tx: &mut TenantTx,
+    scope: Scope,
+    operation: Operation,
+) -> Result<Operation, ApiError> {
+    if operation.progress.is_some() || operation.state.is_finished() {
+        return Ok(operation);
+    }
+    let progress = operations::queued(Timestamp::now(), Class::Interactive);
+    operation::report(tx, scope, operation.id, Some(&progress)).await?;
+    operation::get(tx, scope, operation.id).await
 }
 
 /// The `202` with `operation`, stored for the idempotency key, and the commit.

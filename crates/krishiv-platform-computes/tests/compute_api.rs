@@ -834,6 +834,10 @@ async fn a_start_answers_its_operation_and_a_second_start_the_same_one() -> Test
     assert_eq!(body["kind"], "compute.start");
     assert_eq!(body["state"], "running");
     assert_eq!(body["target"]["type"], "compute");
+    assert_eq!(body["progress"]["state"], "queued");
+    assert_eq!(body["progress"]["class"], "interactive");
+    let since = body["progress"]["queued_since"].as_str().ok_or("since")?;
+    since.parse::<jiff::Timestamp>()?;
     let op = op_id(&body)?;
     assert_eq!(
         headers[header::LOCATION],
@@ -857,6 +861,7 @@ async fn a_start_answers_its_operation_and_a_second_start_the_same_one() -> Test
     let (status, _, again) = w.post(&format!("{}/ETL:start", w.base())).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{again}");
     assert_eq!(op_id(&again)?, op);
+    assert_eq!(again["progress"], body["progress"], "waits since the first");
 
     // The pass ends it (here by hand, after it took the cause) and clears the column; a stale end ends nothing.
     let held = held.ok_or("held")?;

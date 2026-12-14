@@ -801,6 +801,7 @@ impl Fenced {
             .collect::<Result<Vec<_>, StoreError>>()?;
         let claim = sqlx::query!(
             "SELECT c.start_cause, c.operation_id, c.start_turn, c.queued_cause, o.kind AS \"kind?\", \
+                 coalesce(o.progress->>'state' = 'queued', false) AS \"queued!\", \
                  (extract(epoch FROM c.operation_deadline) * 1000000)::bigint AS deadline_us \
              FROM compute_claims c \
              LEFT JOIN operations o \
@@ -820,6 +821,7 @@ impl Fenced {
                         id,
                         kind: c.kind.as_deref().and_then(OperationKind::of),
                         deadline: opt_time(c.deadline_us, "operation_deadline")?,
+                        queued: c.queued,
                     }),
                     None => None,
                 },

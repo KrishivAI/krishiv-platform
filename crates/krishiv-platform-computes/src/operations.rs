@@ -21,12 +21,13 @@
 use jiff::Timestamp;
 use krishiv_platform_api::new_support_id;
 use krishiv_platform_api::operation::{self, Outcome, Scope};
-use krishiv_platform_store::{Store, StoreError};
-use krishiv_platform_types::{ErrorCode, OperationId, PlatformId};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::{ApiError, ErrorCode, OperationId, PlatformId};
 use uuid::Uuid;
 
 use crate::claims::ComputeKey;
 use crate::refusal::KRISHIV_COMPUTE_START_FAILED;
+use crate::start_queue::Class;
 
 /// The kinds of a compute's operations that the pass ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,6 +70,8 @@ pub struct PendingOperation {
     pub kind: Option<OperationKind>,
     /// Until when a `:start` waits for a start slot (`compute_claims.operation_deadline`).
     pub deadline: Option<Timestamp>,
+    /// Its progress says that it waits for a start slot ([`queued`]).
+    pub queued: bool,
 }
 
 /// How the pass ends an operation.
@@ -174,16 +177,81 @@ pub async fn end(
     Ok(EndAnswer::Ended)
 }
 
+/// The progress of a `:start` while it waits for a start slot: since when this operation waits, and the class it waits
+/// in. [`admitted`] and [`finish_open`] clear it.
+pub(crate) fn queued(since: Timestamp, class: Class) -> serde_json::Value {
+    serde_json::json!({
+        "state": "queued",
+        "queued_since": since.to_string(),
+        "class": class.as_str(),
+    })
+}
+
+/// Clears the [`queued`] progress of `id` after the pass gave the compute its slot. In a transaction of its own, since
+/// the loop's role has no write on `operations`; the next pass repeats one that was lost. The claim row is locked
+/// first, so no ask comes between the check and the write.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn admitted(store: &Store, key: &ComputeKey, id: Uuid) -> Result<(), StoreError> {
+    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+    let held = sqlx::query_scalar!(
+        "SELECT operation_id FROM compute_claims \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 FOR UPDATE",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+    let running = sqlx::query_scalar!(
+        "SELECT desired_state = 'running' AS \"running!\" FROM computes \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    if held != Some(id) || running != Some(true) {
+        return tx.rollback().await;
+    }
+    unqueue(&mut tx, key.workspace_id, id).await?;
+    tx.commit().await
+}
+
+/// Clears `id`'s progress when it is [`queued`]'s; any other progress stays.
+async fn unqueue(tx: &mut TenantTx, workspace_id: Uuid, id: Uuid) -> Result<(), StoreError> {
+    let (scope, id) = (Scope::Workspace(workspace_id), OperationId::from_uuid(id));
+    let progress = match operation::get(tx, scope, id).await {
+        Ok(op) => op.progress,
+        Err(e) if e.code() == ErrorCode::NotFound => None,
+        Err(e) => return Err(unwritten(&e)),
+    };
+    if progress.is_some_and(|p| p.get("state").is_some_and(|s| s == "queued")) {
+        operation::report(tx, scope, id, None)
+            .await
+            .map_err(|e| unwritten(&e))?;
+    }
+    Ok(())
+}
+
+fn unwritten(e: &ApiError) -> StoreError {
+    StoreError::Refused(format!("a compute operation's progress: {}", e.message()))
+}
+
 /// Ends `id` when it has not ended (one removed or ended already is left as it is).
 ///
 /// # Errors
 /// The database.
 pub(crate) async fn finish_open(
-    tx: &mut krishiv_platform_store::TenantTx,
+    tx: &mut TenantTx,
     workspace_id: Uuid,
     id: Uuid,
     outcome: &Outcome,
 ) -> Result<(), StoreError> {
+    unqueue(tx, workspace_id, id).await?;
     match operation::finish(
         tx,
         Scope::Workspace(workspace_id),

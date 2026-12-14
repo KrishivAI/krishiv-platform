@@ -48,6 +48,16 @@ impl Class {
             Self::Warm => 4,
         }
     }
+
+    /// The word of the API and the metrics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Interactive => "interactive",
+            Self::Job => "job",
+            Self::Warm => "warm",
+        }
+    }
 }
 
 /// How many waiting and parked entries the queue takes, restores not counted.

@@ -29,7 +29,8 @@
 - Changed: at most 4 computes of an install start at once. The start of a further one, a restart after a crash among
   them, waits for its turn, and begins when an earlier start has ended. A compute that runs takes no turn.
   A restart or a resize of a running compute waits for its turn first: the compute serves until then.
-  A compute whose start waits shows as starting. The router's wake call answers `queued` while it waits. A start that got no turn within 5 minutes ends with
+  A compute whose start waits shows as starting. The router's wake call answers `queued` while it waits, and
+  the operation of a `:start` has `progress` with `state: "queued"`, `queued_since` and `class` until then. A start that got no turn within 5 minutes ends with
   `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT`. At most 32 starts of a workspace and 256 of the install wait: a further one
   answers `429 KRISHIV_COMPUTE_START_QUEUE_FULL` with `Retry-After` and a `reason` (`over_share` or `degraded`), or
   takes the place of a start of the workspace or organization that has more than its part of a full queue.
