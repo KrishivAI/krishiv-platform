@@ -425,6 +425,7 @@ pub async fn start_in(
     } else {
         queue_start(tx, key, asked, &causes).await?
     };
+    forget_ended_turn(&mut *tx, key).await?;
     leave_cause(&mut *tx, key, asked.cause()).await?;
     wake(&mut *tx, key).await?;
     router_table::publish(&mut *tx, key).await?;
@@ -532,6 +533,20 @@ async fn set_running(
         k.compute_id,
         causes.stop_reason.map(StopReason::as_str),
         start_refusal(causes).map(|r| r.as_str()),
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// A new start was asked: why the last one got no start slot says nothing about it.
+async fn forget_ended_turn(tx: &mut sqlx::PgConnection, k: &ComputeKey) -> Result<(), StoreError> {
+    sqlx::query!(
+        "UPDATE compute_claims SET start_ended_as = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND start_ended_as IS NOT NULL",
+        k.org_id,
+        k.workspace_id,
+        k.compute_id,
     )
     .execute(&mut *tx)
     .await?;

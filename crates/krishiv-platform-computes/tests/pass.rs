@@ -25,7 +25,7 @@ use krishiv_platform_computes::pass::{Activity, Executor, Outcome, Specs};
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::refusal::RefusalCauses;
 use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
-use krishiv_platform_computes::statements::{self, Waiting};
+use krishiv_platform_computes::statements::{self, NotRun, Waiting};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, PlatformId};
@@ -3249,7 +3249,7 @@ async fn a_stopped_compute_runs_only_once_its_start_is_admitted() -> TestResult 
     assert_eq!(entry(&db, second).await?.0, Some(("queued".to_owned(), 1)));
     assert_eq!(
         statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
-        Waiting::Starting
+        Waiting::Queued
     );
     // Another request joins the entry.
     assert_eq!(
@@ -3304,7 +3304,19 @@ async fn a_start_past_its_deadline_ends_with_the_queue_timeout_and_the_compute_s
     assert_eq!(members(&db, second).await?, vec![]);
     assert_eq!(
         statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
-        Waiting::Off
+        Waiting::Off(NotRun::QueueTimeout)
+    );
+
+    // The next start says nothing of the last one: a stop of it is a plain end.
+    start::ask_start(&db.store, &second, AskedStart::Start, &CLEAR).await?;
+    assert_eq!(
+        statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
+        Waiting::Queued
+    );
+    start::ask_stop(&db.store, &second, &CLEAR).await?;
+    assert_eq!(
+        statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
+        Waiting::Off(NotRun::NoMember)
     );
     Ok(())
 }
@@ -3373,6 +3385,10 @@ async fn a_displaced_start_ends_as_over_share_also_when_a_new_one_came_before_it
             assert_eq!(
                 asked_intent(&db, key).await?,
                 ("stopped".to_owned(), None, None)
+            );
+            assert_eq!(
+                statements::waiting_for_start(&db.store, &key, &CLEAR).await?,
+                Waiting::Off(NotRun::QueueFull)
             );
         }
         let (state, class, _) = operation_end(&db, key, op).await?;

@@ -541,7 +541,7 @@ where
         let Some(mut f) = self.fence(claim).await? else {
             return Ok(Step::Lost);
         };
-        f.end_asked(Some(turn)).await?;
+        f.end_asked(Some((why, turn))).await?;
         f.commit().await?;
         Ok(Step::Next)
     }

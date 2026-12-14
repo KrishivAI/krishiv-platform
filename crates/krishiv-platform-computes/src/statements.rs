@@ -32,7 +32,9 @@ use uuid::Uuid;
 
 use crate::ParseError;
 use crate::claims::{ComputeKey, opt_time, time};
+use crate::refusal::{KRISHIV_COMPUTE_START_QUEUE_FULL, KRISHIV_COMPUTE_START_QUEUE_TIMEOUT};
 use crate::start::{AskError, Asked, AskedStart, Gate, Outside, ask_start, gate_unlocked};
+use crate::start_queue::{self, EndedAs};
 use crate::statement_history::{Ends, record_ends};
 
 /// How long after the row's commit a repeat may submit again with the same ids (well inside the engine's 30
@@ -757,8 +759,54 @@ pub const MEMBER_LOST_MESSAGE: &str = "the member that ran the statement is gone
 pub const ROW_TOO_LARGE_MESSAGE: &str = "a row of the result is larger than the console reads: read it through a \
                                          notebook or a client of the compute";
 
-/// A `pending` row that names **no member** ends `failed` [`NOT_RUN`] (rather than submitting late). `false` when
-/// the row is not the owner's, not `pending`, or names a member (a repeat on another replica recorded one and
+/// Why a statement was never submitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotRun {
+    /// No member took sessions in time, or the compute is not asked to run any more: [`NOT_RUN`].
+    NoMember,
+    /// The compute's start got no start slot in time: `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT`.
+    QueueTimeout,
+    /// The queue of starts was full, or the start lost its place in it: `KRISHIV_COMPUTE_START_QUEUE_FULL`.
+    QueueFull,
+}
+
+impl NotRun {
+    /// The row's class.
+    #[must_use]
+    pub const fn class(self) -> &'static str {
+        match self {
+            Self::NoMember => NOT_RUN,
+            Self::QueueTimeout => KRISHIV_COMPUTE_START_QUEUE_TIMEOUT,
+            Self::QueueFull => KRISHIV_COMPUTE_START_QUEUE_FULL,
+        }
+    }
+
+    /// The row's fixed message.
+    #[must_use]
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::NoMember => NOT_RUN_MESSAGE,
+            Self::QueueTimeout => {
+                "the compute got no turn to start in time: the statement did not run and is safe to run again"
+            }
+            Self::QueueFull => {
+                "too many computes wait to start: the statement did not run and is safe to run again later"
+            }
+        }
+    }
+}
+
+impl From<EndedAs> for NotRun {
+    fn from(why: EndedAs) -> Self {
+        match why {
+            EndedAs::Timeout => Self::QueueTimeout,
+            EndedAs::OverShare => Self::QueueFull,
+        }
+    }
+}
+
+/// A `pending` row that names **no member** ends `failed` with `why`'s class (rather than submitting late). `false`
+/// when the row is not the owner's, not `pending`, or names a member (a repeat on another replica recorded one and
 /// submits): that row is not this caller's to end.
 ///
 /// # Errors
@@ -767,11 +815,12 @@ pub async fn not_run(
     store: &Store,
     owner: &Owner,
     id: Uuid,
+    why: NotRun,
     at: Timestamp,
 ) -> Result<bool, StoreError> {
     let end = End::Failed {
-        class: NOT_RUN.to_owned(),
-        error: Some(ErrorDetail::Platform(NOT_RUN_MESSAGE)),
+        class: why.class().to_owned(),
+        error: Some(ErrorDetail::Platform(why.message())),
     };
     end_pending(store, owner, id, &end, at, Unsubmitted::Only).await
 }
@@ -1004,12 +1053,13 @@ pub enum Waiting {
         /// Its in-cell address.
         address: String,
     },
-    /// The compute should run, or its start waits for a start slot, and the gate passes, but no member takes
-    /// sessions yet.
+    /// The compute should run and the gate passes, but no member takes sessions yet.
     Starting,
-    /// The compute is no longer asked to run (a person stopped or deleted it, or it is gone), or the gate refuses
-    /// now: the statement will not run on this start.
-    Off,
+    /// The gate passes and the compute's start waits for a start slot.
+    Queued,
+    /// The compute is no longer asked to run (a person stopped or deleted it, it is gone, or its start got no start
+    /// slot), or the gate refuses now: the statement will not run on this start.
+    Off(NotRun),
 }
 
 /// The [`Waiting`] of a compute a statement waits on: the start gate on the unlocked compute row and the
@@ -1035,12 +1085,36 @@ pub async fn waiting_for_start(
     } else {
         None
     };
+    let ended = if gate == Gate::Closed {
+        ended_turn(&mut tx, key).await?
+    } else {
+        None
+    };
     tx.commit().await?;
     Ok(match (gate, serving) {
-        (Gate::Closed, _) => Waiting::Off,
-        (_, None) => Waiting::Starting,
-        (_, Some((member_id, address))) => Waiting::Serving { member_id, address },
+        (Gate::Closed, _) => Waiting::Off(ended.map_or(NotRun::NoMember, NotRun::from)),
+        (Gate::Queued, _) => Waiting::Queued,
+        (Gate::Open, None) => Waiting::Starting,
+        (Gate::Open, Some((member_id, address))) => Waiting::Serving { member_id, address },
     })
+}
+
+/// Why the compute's last asked start got no start slot, until the next start is asked.
+async fn ended_turn(
+    tx: &mut sqlx::PgConnection,
+    key: &ComputeKey,
+) -> Result<Option<EndedAs>, StoreError> {
+    let stored = sqlx::query_scalar!(
+        "SELECT start_ended_as FROM compute_claims \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+    start_queue::ended_as(stored.as_deref())
 }
 
 /// What a [`Reattach`] learned of a `pending` row past the resubmit window.

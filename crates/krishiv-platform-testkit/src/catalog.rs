@@ -437,6 +437,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     },
     XorgGrant {
         table: "compute_claims",
+        privilege: "UPDATE (start_ended_as)",
+        why: "the pass keeps why an asked start got no start slot (computes.md section 6.2, T8 K2.2)",
+    },
+    XorgGrant {
+        table: "compute_claims",
         privilege: "UPDATE (start_turn)",
         why: "the pass keeps the turn of its compute's entry in the start queue (computes.md section 6.1, T8 K2.2)",
     },

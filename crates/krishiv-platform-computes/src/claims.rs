@@ -1103,20 +1103,24 @@ impl Fenced {
         Ok(Turn::Admitted)
     }
 
-    /// Voids the asked start whose `turn` of the queue is over and removes its entry (`None`: there is no entry).
+    /// Voids the asked start whose turn of the queue is `over`, keeps why for the statements that waited on it, and
+    /// removes its entry (`None`: there is no entry).
     /// Nothing when a new request began another turn since.
     ///
     /// # Errors
     /// The database.
-    pub async fn end_asked(&mut self, turn: Option<i64>) -> Result<(), StoreError> {
+    pub async fn end_asked(&mut self, over: Option<(EndedAs, i64)>) -> Result<(), StoreError> {
         let k = self.claim.key;
+        let turn = over.map(|(_, turn)| turn);
         let done = sqlx::query!(
-            "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL, queued_cause = NULL \
+            "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL, queued_cause = NULL, \
+                 start_ended_as = $5 \
              WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND ($4::bigint IS NULL OR start_turn = $4)",
             k.org_id,
             k.workspace_id,
             k.compute_id,
             turn,
+            over.map(|(why, _)| why.as_str()),
         )
         .execute(&mut *self.tx)
         .await?;

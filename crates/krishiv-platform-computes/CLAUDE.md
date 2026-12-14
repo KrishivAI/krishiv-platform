@@ -157,7 +157,8 @@ another layer-3 crate. Tasks: CM-T1 (data model), CM-T2 (state machine, reconcil
   **A start of a stopped compute waits with `desired_state = stopped`** (`start::queue_start`; `Snapshot::waits`: an
   asked cause and a `start_turn`); `Fenced::admit_asked` makes it `running` in the write that gets the slot. A turn that
   ends with no slot ends its `:start` (`Executor::turn_over`, or `queue_start` when a new request came first) with
-  `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT` or `..._FULL`. A caller of `start_in` that gets `Asked::Queued { displaced: true }`
+  `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT` or `..._FULL`, and a statement that waited on it ends with the same class
+  (`statements::NotRun`; `compute_claims.start_ended_as` keeps why until the next start is asked). A caller of `start_in` that gets `Asked::Queued { displaced: true }`
   calls `start::wake_next` after its commit.
 - `src/router_table.rs`: the router's rows (`router.md` §3.1, §4.2; migration `20261203030000`): `publish(tx, key)`
   derives a compute's two names from its row and live members and writes only changed rows, one version each, with

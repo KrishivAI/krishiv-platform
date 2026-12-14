@@ -496,6 +496,12 @@ async fn compute(db: &TestDb, label: &str) -> Result<ComputeKey, Box<dyn Error>>
 
 /// The compute asked to run, with a running member taking sessions.
 async fn serving(w: &World) -> Result<Uuid, Box<dyn Error>> {
+    starting(w).await?;
+    member(w, "running").await
+}
+
+/// The compute should run, with no member yet: its start got its slot.
+async fn starting(w: &World) -> TestResult {
     let mut tx =
         w.db.store
             .workspace(w.key.org_id, w.key.workspace_id)
@@ -505,7 +511,7 @@ async fn serving(w: &World) -> Result<Uuid, Box<dyn Error>> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    member(w, "running").await
+    Ok(())
 }
 
 async fn member(w: &World, state: &str) -> Result<Uuid, Box<dyn Error>> {
@@ -847,6 +853,7 @@ async fn a_start_that_outlasts_the_window_ends_not_run() -> TestResult {
     let w = World::new("stmtapinotrun").await?;
     let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
     let id = id_of(&body)?;
+    starting(&w).await?;
     w.clock.advance(RESUBMIT_WINDOW);
     let body = w.state_until(&id, |b| b["state"] == "failed").await?;
     assert_eq!(class_of(&body), Some(NOT_RUN), "{body}");
@@ -856,6 +863,83 @@ async fn a_start_that_outlasts_the_window_ends_not_run() -> TestResult {
     serving(&w).await?;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_still_queued_at_the_windows_end_names_the_queue() -> TestResult {
+    let w = World::new("stmtapiqtime").await?;
+    let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+    let id = id_of(&body)?;
+    w.clock.advance(RESUBMIT_WINDOW);
+    let body = w.state_until(&id, |b| b["state"] == "failed").await?;
+    assert_eq!(
+        class_of(&body),
+        Some("KRISHIV_COMPUTE_START_QUEUE_TIMEOUT"),
+        "{body}"
+    );
+    assert!(body.to_string().contains("safe to run again"), "{body}");
+    assert!(w.engine.script().submitted.is_empty(), "never submitted");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_lost_its_place_ends_its_statement_with_the_queues_class() -> TestResult {
+    for (word, class) in [
+        ("timeout", "KRISHIV_COMPUTE_START_QUEUE_TIMEOUT"),
+        ("over_share", "KRISHIV_COMPUTE_START_QUEUE_FULL"),
+    ] {
+        let w = World::new("stmtapiqlost").await?;
+        let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+        let id = id_of(&body)?;
+        // As the compute's pass voids it.
+        let mut admin = w.db.connect_admin().await?;
+        sqlx::query(
+            "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL, start_ended_as = $2 \
+             WHERE compute_id = $1",
+        )
+        .bind(w.key.compute_id)
+        .bind(word)
+        .execute(&mut admin)
+        .await?;
+        let body = w.state_until(&id, |b| b["state"] == "failed").await?;
+        assert_eq!(class_of(&body), Some(class), "{body}");
+        assert!(w.engine.script().submitted.is_empty(), "never submitted");
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestResult {
+    let w = World::new("stmtapiqfull").await?;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "WITH others AS ( \
+             INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                                   backend, spark_version, owner_principal, created_by, desired_state) \
+             SELECT c.org_id, c.workspace_id, gen_random_uuid(), 'o' || n, 'o' || n, \
+                    repeat('a', 24) || chr(97 + n % 26) || chr(97 + n / 26), c.kind, c.size, \
+                    c.profile, c.backend, c.spark_version, c.owner_principal, c.created_by, 'stopped' \
+             FROM computes c, generate_series(1, 32) n WHERE c.id = $1 \
+             RETURNING org_id, workspace_id, id) \
+         INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, deadline, org_served, \
+                                          workspace_served, queued_at) \
+         SELECT org_id, workspace_id, id, 2, now() + interval '1 hour', 0, 0, now() FROM others",
+    )
+    .bind(w.key.compute_id)
+    .execute(&mut admin)
+    .await?;
+    let (status, body) = w.run(select("SELECT 1"), Some("k")).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_START_QUEUE_FULL");
+
+    let (status, body) = w.run(select("SELECT 1"), Some("k")).await?;
+    assert_eq!(status, StatusCode::OK, "the stored statement: {body}");
+    assert_eq!(
+        class_of(&body),
+        Some("KRISHIV_COMPUTE_START_QUEUE_FULL"),
+        "{body}"
+    );
     Ok(())
 }
 

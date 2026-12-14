@@ -12,9 +12,10 @@ use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::start::{AskError, Asked, Outside, ask_stop};
 use krishiv_platform_computes::statements::{
     self, End, ErrorDetail, FOLLOW_BATCH, FOLLOW_EVERY, ForStatement, HOUSEKEEPING_PERIOD,
-    HeldOperation, Inserted, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, OUTCOME_UNKNOWN,
-    Origin, Owner, PENDING_BATCH, RESUBMIT_WINDOW, RESULT_LIFE, Reattach, Reattached, Sqlstate,
-    Statement, StatementError, StatementHousekeeping, StatementState, Submitting, statements_work,
+    HeldOperation, Inserted, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, NotRun,
+    OUTCOME_UNKNOWN, Origin, Owner, PENDING_BATCH, RESUBMIT_WINDOW, RESULT_LIFE, Reattach,
+    Reattached, Sqlstate, Statement, StatementError, StatementHousekeeping, StatementState,
+    Submitting, statements_work,
 };
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Housekeeping, Step, Work};
 use krishiv_platform_store::records::counters::RecordsCounters;
@@ -1238,7 +1239,7 @@ async fn each_end_writes_its_state_and_an_unsubmitted_row_writes_none() -> TestR
 
     let never = new_statement(&k, "n", 1, t0);
     statements::insert(&db.store, &o, &never).await?;
-    assert!(statements::not_run(&db.store, &o, never.id, t0).await?);
+    assert!(statements::not_run(&db.store, &o, never.id, NotRun::NoMember, t0).await?);
     assert_eq!(history_of(&db, &k, &never).await?, (Vec::new(), None));
     Ok(())
 }

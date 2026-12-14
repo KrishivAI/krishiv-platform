@@ -4,18 +4,18 @@
 //! Removed with [`crate::statements`] when a branch of the statement API lands.
 //!
 //! **What a call does:** the authentication layer has put the [`Caller`] in the request (none is `401`), and the
-//! router's access check has decided `USE` on the path's workspace (every route, `WORKSPACE_USE`); the run route
-//! resolves the compute by name, asks [`StatementAccess::run`] for `RUN` on it (hidden means absent: `404`; denied
-//! `403`), commits the row `pending` ([`crate::statements::insert`]; a repeat finds it), then runs the start gate,
-//! whose refusal ends a row that names no member with the refusal's class and a fixed text, so a repeat answers it
-//! (a row with a member may have run and is answered as it is; and a repeat past the window's edge, one submit's
-//! bound before its end, asks no gate and submits nothing). Then it hands the submit to a task of its own, which
-//! submits at once to a serving member or waits for the start (polling [`crate::statements::waiting_for_start`], no
-//! write a poll) and ends the row `KRISHIV_STATEMENT_NOT_RUN` before the resubmit window closes
-//! ([`crate::statements::not_run`]). The task outlives the request, so the console's `wait_timeout: 0` answers the
-//! id at once; it keeps the text in memory only, so a replica that dies before the submit leaves a row with no
-//! member, which the housekeeping ends `NOT_RUN`. The other routes read only the caller's own rows (another
-//! person's id is `404`).
+//! router's access check has decided `USE` on the path's workspace (every route, `WORKSPACE_USE`); the run
+//! route resolves the compute by name, asks [`StatementAccess::run`] for `RUN` on it (hidden means absent: `404`;
+//! denied `403`), commits the row `pending` ([`crate::statements::insert`]; a repeat finds it), then runs the start
+//! gate, whose refusal ends a row that names no member with the refusal's class and a fixed text, so a
+//! repeat answers it (a row with a member may have run and is answered as it is; and a repeat past the window's
+//! edge, one submit's bound before its end, asks no gate and submits nothing). Then it hands the submit to a task
+//! of its own, which submits at once to a serving
+//! member or waits for the start (polling [`crate::statements::waiting_for_start`], no write a poll) and ends the
+//! row `KRISHIV_STATEMENT_NOT_RUN`, or with the start queue's class, before the resubmit window closes ([`crate::statements::not_run`]). The task
+//! outlives the request, so the console's `wait_timeout: 0` answers the id at once; it keeps the text in memory
+//! only, so a replica that dies before the submit leaves a row with no member, which the housekeeping ends
+//! `NOT_RUN` (§10 rule (1)). The other routes read only the caller's own rows (another person's id is `404`).
 //!
 //! **`Idempotency-Key`:** the frame's middleware reserves it (a second request while the first runs is `409`); the
 //! route never commits it there, so the middleware frees it after the answer and a repeat reaches the route, where

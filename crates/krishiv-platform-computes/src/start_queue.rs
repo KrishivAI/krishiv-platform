@@ -80,6 +80,15 @@ pub enum EndedAs {
 }
 
 impl EndedAs {
+    /// The word the database keeps.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            Self::OverShare => "over_share",
+        }
+    }
+
     /// The outcome of the `:start` operation that waited on the turn.
     #[must_use]
     pub fn outcome(self) -> Outcome {
@@ -182,7 +191,7 @@ fn word(what: &'static str, word: &str) -> StoreError {
     ))
 }
 
-fn ended_as(stored: Option<&str>) -> Result<Option<EndedAs>, StoreError> {
+pub(crate) fn ended_as(stored: Option<&str>) -> Result<Option<EndedAs>, StoreError> {
     match stored {
         None => Ok(None),
         Some("timeout") => Ok(Some(EndedAs::Timeout)),
