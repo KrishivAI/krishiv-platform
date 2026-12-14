@@ -117,6 +117,50 @@ async fn listed<B: ComputeBackend>(
     Ok(mine.into_iter().next().map(|(_, r)| r))
 }
 
+/// Starts the member of `r`. An error the backend calls retryable is tried again after a pause, as the caller's next
+/// pass does: a host port another process took is one (Docker).
+async fn start<B: ComputeBackend, P: Pause>(
+    step: &'static str,
+    backend: &B,
+    r: &BackendRef,
+    pause: &P,
+    attempts: u32,
+) -> Result<(), ConformanceFailure> {
+    for _ in 1..attempts {
+        match backend.start(r).await {
+            Err(e) if e.is_retryable() => pause.pause().await,
+            answer => return call(step, answer),
+        }
+    }
+    call(step, backend.start(r).await)
+}
+
+/// Checks that `found`, the reference `list` gave, names the object of `r`. A start may make the object again
+/// under another reference while `r` stays good (Docker after a port clash), so two references are the same when
+/// both see the same member in the same state.
+async fn same_object<B: ComputeBackend>(
+    step: &'static str,
+    backend: &B,
+    found: Option<BackendRef>,
+    r: &BackendRef,
+) -> Result<(), ConformanceFailure> {
+    let same = match &found {
+        Some(f) if f == r => true,
+        Some(f) => {
+            let of_found = call(step, backend.observe(f).await)?;
+            let of_r = call(step, backend.observe(r).await)?;
+            of_found.state != ObservedState::Absent
+                && of_found.state == of_r.state
+                && of_found.reported_member == of_r.reported_member
+                && of_found.finished_at == of_r.finished_at
+        }
+        None => false,
+    };
+    check(step, same, || {
+        format!("list gave {found:?}, not the object of {r:?}")
+    })
+}
+
 /// One member's life on `backend` (see the module doc). `attempts` bounds each wait for a start or a stop, with
 /// one `pause` between two observations; `rotated` is the trust material the rotation step hands over, and must
 /// differ from `spec.trust`.
@@ -154,7 +198,7 @@ pub async fn lifecycle<B: ComputeBackend, P: Pause, I: Inspect>(
         || "the token step needs a token other than the spec's".to_owned(),
     )?;
     if caps.start_stop {
-        call("start", backend.start(&r).await)?;
+        start("start", backend, &r, pause, attempts).await?;
     } else {
         let refused = backend.start(&r).await;
         check(
@@ -181,9 +225,7 @@ pub async fn lifecycle<B: ComputeBackend, P: Pause, I: Inspect>(
         "a running member has an end time".to_owned()
     })?;
     let found = listed("list running", backend, install, spec).await?;
-    check("list running", found.as_ref() == Some(&r), || {
-        format!("list gave {found:?}, not {r:?}")
-    })?;
+    same_object("list running", backend, found, &r).await?;
 
     if !caps.start_stop {
         return Ok(caps);
@@ -362,8 +404,8 @@ async fn signal_running<B: ComputeBackend>(
 /// The steps that need more than one backend value (see the module doc), on a backend with start and stop:
 ///
 /// 1. **Orphan**: an object created and never started is listed, so the sweep can find it.
-/// 2. **Lost `platformd`**: after `first` is dropped, a backend from `make` lists the running member under the
-///    same reference and observes it; where the backend declares `survives_platformd_restart` the member is still
+/// 2. **Lost `platformd`**: after `first` is dropped, a backend from `make` lists the running member, under a
+///    reference to the same object, and observes it; where the backend declares `survives_platformd_restart` the member is still
 ///    running with its identity report. The new backend stops it (no longer its child).
 /// 3. **Crash**: a second member crashed from outside is seen ended, with an end time, and stays listed until
 ///    deleted.
@@ -396,7 +438,7 @@ pub async fn survival<B: ComputeBackend, P: Pause, K: Crash>(
     check("orphan list", found.as_ref() == Some(&r), || {
         format!("an object created and not started is listed as {found:?}, not {r:?}")
     })?;
-    call("start", first.start(&r).await)?;
+    start("start", &first, &r, pause, attempts).await?;
     wait_for("ready", &first, &r, pause, attempts, |o| {
         o.state == ObservedState::Running
     })
@@ -405,9 +447,7 @@ pub async fn survival<B: ComputeBackend, P: Pause, K: Crash>(
     drop(first);
     let next = make();
     let found = listed("restart list", &next, install, spec).await?;
-    check("restart list", found.as_ref() == Some(&r), || {
-        format!("after a restart the member is listed as {found:?}, not {r:?}")
-    })?;
+    same_object("restart list", &next, found, &r).await?;
     let seen = call("restart observe", next.observe(&r).await)?;
     check(
         "restart observe",
@@ -434,7 +474,7 @@ pub async fn survival<B: ComputeBackend, P: Pause, K: Crash>(
     call("restart delete", next.delete(&r).await)?;
 
     let c = call("crash create", next.create(second).await)?;
-    call("crash start", next.start(&c).await)?;
+    start("crash start", &next, &c, pause, attempts).await?;
     wait_for("crash ready", &next, &c, pause, attempts, |o| {
         o.state == ObservedState::Running
     })
@@ -448,9 +488,7 @@ pub async fn survival<B: ComputeBackend, P: Pause, K: Crash>(
         "a crashed member has no end time".to_owned()
     })?;
     let still = listed("crashed list", &next, install, second).await?;
-    check("crashed list", still.as_ref() == Some(&c), || {
-        format!("a crashed member is listed as {still:?}, not {c:?}, before its delete")
-    })?;
+    same_object("crashed list", &next, still, &c).await?;
     call("crashed delete", next.delete(&c).await)?;
     let gone = listed("crashed deleted", &next, install, second).await?;
     check("crashed deleted", gone.is_none(), || {

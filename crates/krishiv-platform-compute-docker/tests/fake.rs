@@ -447,10 +447,24 @@ fn container_of(r: &BackendRef) -> String {
 
 #[tokio::test]
 async fn docker_passes_the_lifecycle_on_a_fake_engine() -> TestResult {
+    lifecycle_on(&Fake::new()).await
+}
+
+// Four clashes: the first start gives up after three, the next one makes the container a last time. The reference
+// `create` gave and the one `list` gives then differ, and both name the member.
+#[tokio::test]
+async fn docker_passes_the_lifecycle_after_host_port_clashes() -> TestResult {
+    let fake = Fake::new();
+    fake.with(|s| s.port_taken_starts = 4);
+    lifecycle_on(&fake).await?;
+    assert_eq!(fake.with(|s| s.port_taken_starts), 0);
+    Ok(())
+}
+
+async fn lifecycle_on(fake: &Fake) -> TestResult {
     let scratch = Scratch::new()?;
     let install = InstallId(fresh());
-    let fake = Fake::new();
-    let b = backend(&scratch, install, &fake).await?;
+    let b = backend(&scratch, install, fake).await?;
     let s = spec(IMAGE);
     let caps = lifecycle(
         &b,
@@ -472,11 +486,23 @@ async fn docker_passes_the_lifecycle_on_a_fake_engine() -> TestResult {
 
 #[tokio::test]
 async fn docker_passes_the_survival_steps_on_a_fake_engine() -> TestResult {
+    survival_on(&Fake::new()).await
+}
+
+#[tokio::test]
+async fn docker_passes_the_survival_steps_after_host_port_clashes() -> TestResult {
+    let fake = Fake::new();
+    fake.with(|s| s.port_taken_starts = 4);
+    survival_on(&fake).await?;
+    assert_eq!(fake.with(|s| s.port_taken_starts), 0);
+    Ok(())
+}
+
+async fn survival_on(fake: &Fake) -> TestResult {
     let scratch = Scratch::new()?;
     let install = InstallId(fresh());
-    let fake = Fake::new();
-    let first = backend(&scratch, install, &fake).await?;
-    let next = backend(&scratch, install, &fake).await?;
+    let first = backend(&scratch, install, fake).await?;
+    let next = backend(&scratch, install, fake).await?;
     survival(
         first,
         move || next,
