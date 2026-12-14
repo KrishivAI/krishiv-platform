@@ -1881,6 +1881,7 @@ dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-conformance",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",

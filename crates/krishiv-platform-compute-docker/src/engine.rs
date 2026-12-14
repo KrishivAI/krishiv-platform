@@ -9,12 +9,13 @@ use std::future::Future;
 use std::net::SocketAddr;
 
 use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
 
 /// What `list` gives: each container's id and labels.
 pub type Listed = Vec<(String, BTreeMap<String, String>)>;
 
 /// A bind mount of a host directory.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bind {
     /// The host path.
     pub source: String,
@@ -25,7 +26,7 @@ pub struct Bind {
 }
 
 /// A container port published on the host, at a port the engine picks.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Publish {
     /// The container's TCP port.
     pub port: u16,
@@ -34,7 +35,7 @@ pub struct Publish {
 }
 
 /// One container to create.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ContainerSpec {
     /// Its name, unique on the engine: the backend's idempotency key.
     pub name: String,
@@ -63,11 +64,11 @@ pub struct ContainerSpec {
 /// A container's state as the engine reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContainerStatus {
-    /// Created, never started.
+    /// Created, never started (also while it is removed before any start).
     Created,
     /// Its process runs (also paused, restarting or stopping: the process is not gone).
     Running,
-    /// Its process ended (exited, dead, stopped, or being removed).
+    /// Its process ended (exited or stopped; dead or being removed after it ran).
     Exited,
 }
 

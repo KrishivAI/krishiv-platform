@@ -113,11 +113,18 @@ pub(crate) fn support(i: &SystemInfo) -> EngineSupport {
 }
 
 /// The backend's view of an inspect answer; an answer with no state, or one the backend does not know, says
-/// nothing about the process and is [`EngineError::Unavailable`] (never read as ended).
+/// nothing about the process and is [`EngineError::Unavailable`] (never read as ended). A container being removed, or
+/// whose removal failed (`dead`), without a start time never ran: it reads as created, since only a member that ran
+/// has ended (its kept spec goes then, and a start never makes it again).
 pub(crate) fn info(r: ContainerInspectResponse) -> Result<ContainerInfo, EngineError> {
     let state = r.state.unwrap_or_default();
     let status = match state.status {
         Some(ContainerStateStatusEnum::CREATED) => ContainerStatus::Created,
+        Some(ContainerStateStatusEnum::DEAD | ContainerStateStatusEnum::REMOVING)
+            if time(state.started_at.as_deref()).is_none() =>
+        {
+            ContainerStatus::Created
+        }
         Some(
             ContainerStateStatusEnum::RUNNING
             | ContainerStateStatusEnum::PAUSED
@@ -430,6 +437,7 @@ mod tests {
                 status: Some(status),
                 pid: Some(77),
                 exit_code: Some(143),
+                started_at: Some("2026-12-01T03:00:00Z".into()),
                 finished_at: Some("2026-12-01T04:00:00Z".into()),
                 ..ContainerState::default()
             }),
@@ -489,6 +497,26 @@ mod tests {
         let created = info(inspected(ContainerStateStatusEnum::CREATED))?;
         assert_eq!(created.status, ContainerStatus::Created);
         assert_eq!((created.exit_code, created.finished_at), (None, None));
+        Ok(())
+    }
+
+    // The forced removal of a container whose start failed on a taken port, seen by an observer meanwhile.
+    #[test]
+    fn a_container_removed_before_it_ever_ran_is_created_not_ended() -> Result<(), EngineError> {
+        for s in [
+            ContainerStateStatusEnum::DEAD,
+            ContainerStateStatusEnum::REMOVING,
+        ] {
+            for never in [Some("0001-01-01T00:00:00Z".to_owned()), None] {
+                let mut r = inspected(s);
+                if let Some(state) = r.state.as_mut() {
+                    state.started_at = never;
+                }
+                let i = info(r)?;
+                assert_eq!(i.status, ContainerStatus::Created);
+                assert_eq!((i.exit_code, i.finished_at, i.pid), (None, None, None));
+            }
+        }
         Ok(())
     }
 
