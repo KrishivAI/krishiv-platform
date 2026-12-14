@@ -20,8 +20,9 @@ pub struct Unconfirmed {
     pub limits: Vec<(String, serde_json::Value)>,
 }
 
-/// Every live compute of the install with a limit that waits, in a fixed order. Reads only, with no holder set (the
-/// `cross_org` policy).
+/// Every live compute of the install with a limit that waits, in a fixed order. A `registered` one is left out: the
+/// platform never puts its limits in force (`enforcement` answers `not_applicable`), so there is nothing to confirm.
+/// Reads only, with no holder set (the `cross_org` policy).
 ///
 /// The column of confirmed limits is read through `to_jsonb`, so the list is the same before this release's migration,
 /// when the column is not there yet: every stored limit waits. The stored objects are compared field by field and not
@@ -35,7 +36,7 @@ pub async fn unconfirmed(store: &Store) -> Result<Vec<Unconfirmed>, StoreError> 
         r#"SELECT c.workspace_id, c.id, c.name, c.limits,
                   coalesce(to_jsonb(c) -> 'limits_confirmed', '{}') AS "confirmed!"
            FROM computes c
-           WHERE c.deleted_at IS NULL AND jsonb_strip_nulls(c.limits) <> '{}'
+           WHERE c.deleted_at IS NULL AND c.backend <> 'registered' AND jsonb_strip_nulls(c.limits) <> '{}'
            ORDER BY c.org_id, c.workspace_id, c.name_key, c.id"#
     )
     .fetch_all(&mut *tx)

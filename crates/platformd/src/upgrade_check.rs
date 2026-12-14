@@ -24,7 +24,8 @@ pub async fn list(store: &Store) -> Result<String, ServeError> {
 }
 
 /// The text of the list. A name is a person's text, so it is printed quoted and escaped: it cannot start a line of
-/// its own or send the terminal a control sequence.
+/// its own or send the terminal a control sequence. So is a limit's field, which a row written past the API may hold;
+/// JSON escapes a value's line breaks and ESC, not its other controls, so a value that is not a number is escaped too.
 fn report(found: &[Unconfirmed]) -> String {
     if found.is_empty() {
         return format!("{NOTHING}\n");
@@ -34,7 +35,7 @@ fn report(found: &[Unconfirmed]) -> String {
         found.len()
     )];
     lines.extend(found.iter().map(|c| {
-        let limits: Vec<String> = c.limits.iter().map(|(f, v)| format!("{f}={v}")).collect();
+        let limits: Vec<String> = c.limits.iter().map(|(f, v)| limit(f, v)).collect();
         format!(
             "workspace {} compute {} {:?}: {}",
             c.workspace_id,
@@ -51,6 +52,18 @@ fn report(found: &[Unconfirmed]) -> String {
     lines.join("\n") + "\n"
 }
 
+/// `field=value`, as they are only when neither can hold a control character.
+fn limit(field: &str, value: &serde_json::Value) -> String {
+    let plain = field
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if plain && value.is_number() {
+        format!("{field}={value}")
+    } else {
+        format!("{field:?}={:?}", value.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,10 +77,12 @@ mod tests {
             limits: vec![
                 ("concurrency".to_owned(), 4.into()),
                 ("time_limit_seconds".to_owned(), 60.into()),
+                ("x\n".to_owned(), "\u{9b}2J".into()),
             ],
         }]);
         assert_eq!(text.lines().count(), 3, "{text}");
-        assert!(!text.contains('\u{1b}'));
+        assert!(!text.contains(['\u{1b}', '\u{9b}']), "{text:?}");
+        assert!(text.contains(r#" "x\n"="\"\u{9b}2J\"""#), "{text}");
         assert!(
             text.contains(r#""a\n\u{1b}[2Jb": concurrency=4 time_limit_seconds=60"#),
             "{text}"

@@ -9,6 +9,8 @@
 - Added: a compute's `limits` take `max_queued`, the queries that may wait for a slot (0: none waits); `max_queued_time_s` is
   refused until the engine can enforce it. The compute answer's new `enforcement` says per limit whether it is in
   force. For now every limit answers `pending`: it is stored and not yet sent to the engine, as in 0.1.
+  On a `registered` compute it answers `not_applicable`, since the platform does not configure that server, and
+  `max_queued` is refused there.
 - Internal: the row of a compute records which limits were set or confirmed since 0.1 (`limits_confirmed`), so that a limit
   stored by 0.1 does not begin to apply at the upgrade. A change that names a limit confirms it, also with the same value.
 - Changed: a compute starts with a workload group file of its own, which follows its profile: `sql` computes get a separate
@@ -20,4 +22,5 @@
   compute had no effect there and does not begin to apply at the upgrade: it waits until an admin confirms it.
   `platformd upgrade-check` lists those limits (in the compose install:
   `docker compose exec platformd platformd upgrade-check`). To confirm one, send a `PATCH` of the compute that names it
-  in `limits`, also with the same value; `null` removes it.
+  in `limits`, also with the same value; `null` removes it. Before a step back to 0.1, remove `max_queued` from every
+  compute: 0.1 does not know the field, and one compute that has it fails the list of its workspace.

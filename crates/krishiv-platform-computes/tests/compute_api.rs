@@ -1318,6 +1318,8 @@ async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust()
         )
         .await?;
     assert_eq!(status, StatusCode::CREATED, "{reg}");
+    assert_eq!(reg["enforcement"]["concurrency"], "not_applicable");
+    assert_eq!(reg["enforcement"]["time_limit_seconds"], Value::Null);
     let id = reg["id"]
         .as_str()
         .ok_or("an id")?
@@ -1382,6 +1384,22 @@ async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust()
     assert_eq!(moved["endpoints"]["spark_connect"], "other.example.com:443");
     assert_eq!(moved["trusts_install_root"], true);
 
+    // A limit 0.1 took is kept and says it never applies; `null` is accepted for the one that is refused.
+    let (status, _, kept) = w
+        .json(
+            "PATCH",
+            &uri,
+            &serde_json::json!({ "limits": { "time_limit_seconds": 60, "max_queued": null } }),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(
+        kept["enforcement"],
+        serde_json::json!({ "concurrency": "not_applicable", "memory_per_query_bytes": null,
+                            "time_limit_seconds": "not_applicable", "max_queued": null })
+    );
+
     // `limits: null` removes every limit.
     let (status, _, open) = w
         .json("PATCH", &uri, &serde_json::json!({ "limits": null }), None)
@@ -1394,6 +1412,11 @@ async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust()
     for (body, name, want) in [
         (serde_json::json!({ "url": null }), "url", ""),
         (serde_json::json!({ "profile": null }), "profile", ""),
+        (
+            serde_json::json!({ "limits": { "max_queued": 0 } }),
+            "limits",
+            "KRISHIV_COMPUTE_LIMIT_INVALID",
+        ),
         (
             serde_json::json!({ "engine_setting": null }),
             "engine_setting",
@@ -1499,6 +1522,12 @@ async fn a_refused_create_names_its_class_and_writes_nothing() -> TestResult {
                              "url": "sc://h/;use_ssl=true" }),
             StatusCode::BAD_REQUEST,
             "KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE",
+        ),
+        (
+            serde_json::json!({ "name": "a", "size": "S", "backend": "registered", "limits": { "max_queued": 3 },
+                             "url": "sc://h/;use_ssl=true" }),
+            StatusCode::BAD_REQUEST,
+            "KRISHIV_COMPUTE_LIMIT_INVALID",
         ),
         (
             serde_json::json!({ "name": "-a", "size": "S" }),

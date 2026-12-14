@@ -6,8 +6,9 @@
 //!
 //! **`PATCH`** is a JSON merge patch (RFC 7396) of the editable fields: `idle_timeout`, `engine_setting`,
 //! `profile`, `limits` (merged by key, `null` removes one; the result is checked whole; a named limit is also
-//! confirmed, `limits_confirmed`, which one stored by 0.1 is not) and, for a `registered` compute, `url`, `flight_sql_url` (checked as at register; `flight_sql_url` `null` removes it) and
-//! `trusts_install_root`. A new `url` resets the health check (`not_checked` until the new address answers).
+//! confirmed, `limits_confirmed`, which one stored by 0.1 is not; `max_queued` is refused for a `registered` one)
+//! and, for a `registered` compute, `url`, `flight_sql_url` (checked as at register; `flight_sql_url` `null` removes
+//! it) and `trusts_install_root`. A new `url` resets the health check (`not_checked` until the new address answers).
 //! `limits: null` removes every limit; an empty patch `{}` writes nothing. A `null` that cannot remove anything
 //! (`url`, `profile`, `engine_setting`, `trusts_install_root`) is `400` naming the field; `idle_timeout: null` is
 //! always on (a `registered` compute takes no idle timeout). Every other field (`name`, `kind`, `backend`, `size`:
@@ -46,6 +47,7 @@ use uuid::Uuid;
 use super::act::find;
 use super::create::{
     bad_field, engine_setting, idle_timeout, limits, present, refused_field, registered_idle,
+    registered_limits,
 };
 use super::read::{one, workspace};
 use super::wire::Privilege;
@@ -303,10 +305,16 @@ async fn write_patch(
             (none.clone(), none)
         }
         // A named limit is confirmed, also with the value it has; the others stay as they are.
-        Some(Some(changes)) => (
-            limits(&merged(current.limits, &changes))?,
-            limits(&merged(current.limits_confirmed, &changes))?,
-        ),
+        Some(Some(changes)) => {
+            let both = (
+                limits(&merged(current.limits, &changes))?,
+                limits(&merged(current.limits_confirmed, &changes))?,
+            );
+            if registered {
+                registered_limits(&Value::Object(changes))?;
+            }
+            both
+        }
     };
     let only_registered = [
         ("url", patch.url.is_some()),

@@ -14,8 +14,8 @@
 //! (`KRISHIV_COMPUTE_ENGINE_SETTING_INVALID`, then the admin's list:
 //! `KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED`); `idle_timeout` (absent: the workspace default of the profile;
 //! `null`: always on; a `batch` or `registered` compute takes none,
-//! `KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE`, and a `registered` one stores none); `limits`; the registered
-//! URLs (only and always with `registered`, [`crate::registered_url`]); the workload rule (so a create in the
+//! `KRISHIV_COMPUTE_IDLE_TIMEOUT_NOT_APPLICABLE`, and a `registered` one stores none); `limits` (a `registered` compute takes
+//! no `max_queued`, [`registered_limits`]); the registered URLs (only and always with `registered`, [`crate::registered_url`]); the workload rule (so a create in the
 //! operations workspace is refused). A live compute with the same `name_key` is `409`
 //! `KRISHIV_COMPUTE_NAME_TAKEN`.
 //!
@@ -46,7 +46,7 @@ use super::{ComputeApi, ComputeRules, caller, during, internal, invalid, object_
 use crate::engine::{EngineError, EngineSetting};
 use crate::refusal::KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED;
 use crate::registered_url::{normalise_connect_url, normalise_flight_sql_url};
-use crate::settings::{IdleRule, Limits, Profile};
+use crate::settings::{IdleRule, KRISHIV_COMPUTE_LIMIT_INVALID, Limits, Profile};
 
 /// `KRISHIV_COMPUTE_NAME_TAKEN`: a live compute of the workspace has the name's key.
 pub const KRISHIV_COMPUTE_NAME_TAKEN: &str = "KRISHIV_COMPUTE_NAME_TAKEN";
@@ -237,6 +237,20 @@ pub(super) fn registered_idle(given: Option<Option<u32>>) -> Result<Option<i32>,
     }
 }
 
+/// Refuses the limits that are new since 0.1 on a `registered` compute: the platform cannot put them in force on a
+/// server it does not configure. Those 0.1 took stay accepted, and `enforcement` answers `not_applicable` for them;
+/// `null` removes any. `given` is what the request names, not what is stored.
+pub(super) fn registered_limits(given: &serde_json::Value) -> Result<(), HttpError> {
+    if given.get("max_queued").is_some_and(|v| !v.is_null()) {
+        return Err(refused_field(
+            KRISHIV_COMPUTE_LIMIT_INVALID,
+            "limits",
+            "A registered compute takes no `max_queued`: the platform does not configure its server.",
+        ));
+    }
+    Ok(())
+}
+
 /// Checks a full `limits` object; the stored jsonb.
 pub(super) fn limits(value: &serde_json::Value) -> Result<serde_json::Value, HttpError> {
     let limits = Limits::from_json(value).map_err(|e| {
@@ -329,7 +343,11 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
     } else {
         idle_timeout(rules, profile, body.idle_timeout)?
     };
-    let limits = limits(body.limits.as_ref().unwrap_or(&serde_json::json!({})))?;
+    let limits = body.limits.unwrap_or_else(|| serde_json::json!({}));
+    if registered {
+        registered_limits(&limits)?;
+    }
+    let limits = self::limits(&limits)?;
     let (url, flight_sql_url) = if registered {
         let url = body
             .url

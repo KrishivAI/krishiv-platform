@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.workspace_id, c.id, c.name, c.limits,\n                  coalesce(to_jsonb(c) -> 'limits_confirmed', '{}') AS \"confirmed!\"\n           FROM computes c\n           WHERE c.deleted_at IS NULL AND jsonb_strip_nulls(c.limits) <> '{}'\n           ORDER BY c.org_id, c.workspace_id, c.name_key, c.id",
+  "query": "SELECT c.workspace_id, c.id, c.name, c.limits,\n                  coalesce(to_jsonb(c) -> 'limits_confirmed', '{}') AS \"confirmed!\"\n           FROM computes c\n           WHERE c.deleted_at IS NULL AND c.backend <> 'registered' AND jsonb_strip_nulls(c.limits) <> '{}'\n           ORDER BY c.org_id, c.workspace_id, c.name_key, c.id",
   "describe": {
     "columns": [
       {
@@ -65,5 +65,5 @@
       null
     ]
   },
-  "hash": "e8f50b7d71a81a8b8bd149fdcf8057067089c3fe0fa8bdb4fc2a4712a772c20c"
+  "hash": "ef7de40cdfbe1f533e55b3499844c1f44ea1541d369d242294af3a26467f2f22"
 }

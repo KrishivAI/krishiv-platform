@@ -206,6 +206,8 @@ pub enum Enforcement {
     SessionDefault,
     /// Stored, not in force.
     Pending,
+    /// Stored, and never in force: the platform does not configure a `registered` compute's server.
+    NotApplicable,
 }
 
 /// `enforcement`: one entry per limit, null where the limit is not set.
@@ -222,15 +224,21 @@ pub struct LimitEnforcement {
 }
 
 impl LimitEnforcement {
-    /// No limit is written to a member yet, so each one that is set is [`Enforcement::Pending`].
+    /// No limit is written to a member yet, so each one that is set is [`Enforcement::Pending`]; on a `registered`
+    /// compute, which has no member, it is [`Enforcement::NotApplicable`].
     #[must_use]
-    pub fn of(limits: &Limits) -> Self {
-        let pending = |set: bool| set.then_some(Enforcement::Pending);
+    pub fn of(limits: &Limits, backend: &str) -> Self {
+        let word = if backend == "registered" {
+            Enforcement::NotApplicable
+        } else {
+            Enforcement::Pending
+        };
+        let stated = |set: bool| set.then_some(word);
         Self {
-            concurrency: pending(limits.concurrency.is_some()),
-            memory_per_query_bytes: pending(limits.memory_per_query_bytes.is_some()),
-            time_limit_seconds: pending(limits.time_limit_seconds.is_some()),
-            max_queued: pending(limits.max_queued.is_some()),
+            concurrency: stated(limits.concurrency.is_some()),
+            memory_per_query_bytes: stated(limits.memory_per_query_bytes.is_some()),
+            time_limit_seconds: stated(limits.time_limit_seconds.is_some()),
+            max_queued: stated(limits.max_queued.is_some()),
         }
     }
 }

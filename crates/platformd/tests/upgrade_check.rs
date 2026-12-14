@@ -105,6 +105,13 @@ async fn it_lists_the_stored_limits_that_no_admin_confirmed() -> TestResult {
         "UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE name = 'gone'",
     )
     .await?;
+    // Nor is a registered one: nothing can put its limits in force.
+    compute(&db, one, "theirs", 'g', json!({ "concurrency": 3 })).await?;
+    admin(
+        &db,
+        "UPDATE computes SET backend = 'registered', url = 'sc://h:443/;use_ssl=true' WHERE name = 'theirs'",
+    )
+    .await?;
     let etl_line = |limits: &str| format!("workspace {} compute {etl} \"etl\": {limits}\n", one.1);
     let bi_line = format!("workspace {} compute {bi} \"bi\": concurrency=2\n", two.1);
 
