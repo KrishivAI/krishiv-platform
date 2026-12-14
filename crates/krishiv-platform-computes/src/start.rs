@@ -271,7 +271,7 @@ async fn user_wait_hold(
 }
 
 /// Makes the compute due at once and wakes the loops (at commit).
-pub(crate) async fn wake(tx: &mut sqlx::PgConnection, k: &ComputeKey) -> Result<(), AskError> {
+pub(crate) async fn wake(tx: &mut sqlx::PgConnection, k: &ComputeKey) -> Result<(), StoreError> {
     sqlx::query!(
         "UPDATE compute_claims SET due_at = CASE WHEN lease_owner IS NULL THEN least(due_at, now()) \
              ELSE greatest(now(), due_at + interval '1 microsecond') END \

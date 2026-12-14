@@ -601,6 +601,7 @@ mod tests {
             members,
             asked,
             operation: None,
+            start_turn: None,
         }
     }
 

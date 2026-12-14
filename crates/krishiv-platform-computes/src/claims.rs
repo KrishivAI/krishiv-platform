@@ -42,6 +42,7 @@ use crate::operations::{OperationKind, PendingOperation};
 use crate::refusal::StartRefusal;
 use crate::router_table;
 use crate::settings::Profile;
+use crate::start_queue::{self, Standing};
 
 /// The install-wide advisory lock of the `local_uid` allocation ([`Fenced::take_local_uid`]): the bytes of
 /// `krlouid`.
@@ -296,6 +297,17 @@ pub struct Snapshot {
     pub asked: Option<StartCause>,
     /// A person's operation in flight (`compute_claims.operation_id`, [`crate::operations`]).
     pub operation: Option<PendingOperation>,
+    /// The turn of the compute's entry in the start queue, while it may have one (`compute_claims.start_turn`,
+    /// [`crate::start_queue`]).
+    pub start_turn: Option<i64>,
+}
+
+impl Snapshot {
+    /// Whether a member is on its way to `running`: it holds the compute's start slot.
+    #[must_use]
+    pub fn starts(&self) -> bool {
+        self.members.iter().any(|m| m.state.is_starting())
+    }
 }
 
 /// A new member, inserted `pending` before the backend is asked.
@@ -507,6 +519,18 @@ pub async fn locate(store: &Store, compute_id: Uuid) -> Result<Option<ComputeKey
         workspace_id: r.workspace_id,
         compute_id,
     }))
+}
+
+/// The computes whose next pass has something to do in the start queue ([`start_queue::next`]), across organizations.
+/// A read only.
+///
+/// # Errors
+/// The database.
+pub async fn next_starts(store: &Store, at: Timestamp) -> Result<Vec<ComputeKey>, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let next = start_queue::next(&mut tx, at).await?;
+    tx.commit().await?;
+    Ok(next)
 }
 
 /// Claims one due compute whose lease is free or lapsed at `now`, for `lease`; the oldest due first. `None` when
@@ -739,7 +763,7 @@ impl Fenced {
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
         let claim = sqlx::query!(
-            "SELECT c.start_cause, c.operation_id, o.kind AS \"kind?\" FROM compute_claims c \
+            "SELECT c.start_cause, c.operation_id, c.start_turn, o.kind AS \"kind?\" FROM compute_claims c \
              LEFT JOIN operations o \
                  ON o.org_id = c.org_id AND o.workspace_id = c.workspace_id AND o.id = c.operation_id \
              WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3",
@@ -749,21 +773,23 @@ impl Fenced {
         )
         .fetch_optional(&mut *self.tx)
         .await?;
-        let (asked, operation) = match claim {
+        let (asked, operation, start_turn) = match claim {
             Some(c) => (
                 c.start_cause.as_deref().map(parsed).transpose()?,
                 c.operation_id.map(|id| PendingOperation {
                     id,
                     kind: c.kind.as_deref().and_then(OperationKind::of),
                 }),
+                c.start_turn,
             ),
-            None => (None, None),
+            None => (None, None, None),
         };
         Ok(Some(Snapshot {
             compute,
             members,
             asked,
             operation,
+            start_turn,
         }))
     }
 
@@ -957,6 +983,69 @@ impl Fenced {
         .execute(&mut *self.tx)
         .await?;
         Ok(done.rows_affected() == 1)
+    }
+
+    /// Asks a start slot for the member this transaction is about to insert, and keeps the entry's turn on the claim
+    /// row: `false` when the compute waits in the queue, and the member is then not inserted. The slot is held until
+    /// [`Fenced::release_slot`].
+    ///
+    /// Takes the admission row, which is one for the whole install: the caller commits soon after.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn take_slot(&mut self, at: Timestamp) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let queued = start_queue::restore(&mut self.tx, k.compute_id, at).await?;
+        let admitted = queued.admitted
+            || matches!(
+                start_queue::admit(&mut self.tx, k.compute_id, at).await?,
+                Some((Standing::Admitted, _))
+            );
+        sqlx::query!(
+            "UPDATE compute_claims SET start_turn = $4 \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+            queued.turn,
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(admitted)
+    }
+
+    /// Gives up the compute's entry in the start queue, its slot with it, in the write that records how the start
+    /// ended or that none is wanted any more. `true` when there was one: after the commit the caller makes the next
+    /// computes due. Takes the admission row, as [`Fenced::take_slot`] does.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn release_slot(&mut self) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let turn = sqlx::query_scalar!(
+            "SELECT start_turn FROM compute_claims \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?
+        .flatten();
+        // A start of before the queue has no entry.
+        let Some(turn) = turn else {
+            return Ok(false);
+        };
+        sqlx::query!(
+            "UPDATE compute_claims SET start_turn = NULL \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        start_queue::release(&mut self.tx, k.compute_id, turn).await
     }
 
     /// Writes the loop's columns of a member as `m` holds them and bumps its generation; `updated_at` is `at`, the

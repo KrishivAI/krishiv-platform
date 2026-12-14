@@ -3036,3 +3036,123 @@ async fn a_restart_whose_member_waits_out_third_ends_failed_though_the_pass_stop
     assert_eq!(row, ("stopped".into(), Some("CrashLoop".into())));
     Ok(())
 }
+
+/// One start at a time for the install.
+async fn one_slot(db: &TestDb) -> TestResult {
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("UPDATE compute_admission SET slots = 1")
+        .execute(&mut admin)
+        .await?;
+    Ok(())
+}
+
+/// The state and the turn of the compute's queue entry, and the turn its claim row keeps.
+async fn entry(
+    db: &TestDb,
+    key: ComputeKey,
+) -> Result<(Option<(String, i64)>, Option<i64>), Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    let queued =
+        sqlx::query_as("SELECT state, turn FROM compute_start_queue WHERE compute_id = $1")
+            .bind(key.compute_id)
+            .fetch_optional(&mut admin)
+            .await?;
+    let turn = sqlx::query_scalar("SELECT start_turn FROM compute_claims WHERE compute_id = $1")
+        .bind(key.compute_id)
+        .fetch_one(&mut admin)
+        .await?;
+    Ok((queued, turn))
+}
+
+#[tokio::test]
+async fn a_start_waits_for_a_slot_and_the_pass_that_frees_it_makes_it_due() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+
+    pass(&exec, &clock, first, 1).await?;
+    let admitted = (Some(("admitted".to_owned(), 1)), Some(1));
+    assert_eq!(entry(&db, first).await?, admitted);
+
+    // The only slot is taken: no member, and no pass of it before its turn or the timer.
+    let second = compute(&db, "q2", true).await?;
+    pass(&exec, &clock, second, 0).await?;
+    assert_eq!(members(&db, second).await?, vec![]);
+    let queued = (Some(("queued".to_owned(), 1)), Some(1));
+    assert_eq!(entry(&db, second).await?, queued);
+
+    pass(&exec, &clock, first, 2).await?;
+    let id = one(&members(&db, first).await?)?.0;
+    assert_eq!(entry(&db, first).await?, admitted);
+    fake.set(id, ObservedState::Running).await;
+    pass(&exec, &clock, first, 2).await?;
+    assert_eq!(one(&members(&db, first).await?)?.1, "running");
+    assert_eq!(entry(&db, first).await?, (None, None));
+
+    // Due at once: the clock has not moved.
+    pass(&exec, &clock, second, 0).await?;
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    assert_eq!(entry(&db, second).await?, admitted);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_fails_gives_its_slot_back() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let key = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+
+    pass(&exec, &clock, key, 1).await?;
+    fake.state.lock().await.create_error = Some(refused());
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(one(&members(&db, key).await?)?.1, "failed");
+    assert_eq!(entry(&db, key).await?, (None, None));
+
+    let other = compute(&db, "q2", true).await?;
+    pass(&exec, &clock, other, 0).await?;
+    assert_eq!(one(&members(&db, other).await?)?.1, "pending");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_queued_start_that_is_stopped_leaves_the_queue_and_holds_back_no_one() -> TestResult {
+    let db = TestDb::new().await?;
+    let outside = Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: false,
+    };
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let stopped = compute(&db, "q2", true).await?;
+    pass(&exec, &clock, stopped, 0).await?;
+    let third = compute(&db, "q3", true).await?;
+    pass(&exec, &clock, third, 0).await?;
+    assert_eq!(entry(&db, third).await?.0, Some(("queued".to_owned(), 1)));
+
+    start::ask_stop(&db.store, &stopped, &outside).await?;
+    pass(&exec, &clock, stopped, 0).await?;
+    assert_eq!(entry(&db, stopped).await?, (None, None));
+
+    // A stop of the member that holds the slot frees it, and the stopped compute is not in the third one's way.
+    start::ask_stop(&db.store, &first, &outside).await?;
+    pass(&exec, &clock, first, 0).await?;
+    assert_eq!(one(&members(&db, first).await?)?.1, "stopped");
+    // Due since the slot was freed, so before the first one's next pass.
+    pass(&exec, &clock, third, 0).await?;
+    assert_eq!(one(&members(&db, third).await?)?.1, "pending");
+    Ok(())
+}

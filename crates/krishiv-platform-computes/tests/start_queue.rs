@@ -692,3 +692,47 @@ async fn displacement_release_and_attach_at_once_abort_no_transaction() -> TestR
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_restore_newer_than_the_starts_of_its_workspace_is_not_the_one_displaced() -> TestResult {
+    let db = TestDb::new().await?;
+    let big = organization(&db, 1, 4).await?[0].clone();
+    let other = organization(&db, 1, 1).await?[0][0];
+    for key in &big[..2] {
+        start(&db, key, 0).await?;
+    }
+    for key in &big[2..] {
+        let mut tx = pass(&db.store, key).await?;
+        start_queue::restore(&mut tx, key.compute_id, at(0)?).await?;
+        tx.commit().await?;
+    }
+    let bounds = Bounds {
+        install: 2,
+        organization: None,
+        workspace: 2,
+    };
+    let queued = ask(&db, &other, Class::Interactive, (0, 300, None), &bounds).await?;
+    assert_eq!(queued.map(|q| q.displaced), Ok(true));
+    assert_eq!(displaced(&db).await?, ids(&big[1..2]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_organization_over_its_part_is_refused_in_a_workspace_that_is_not() -> TestResult {
+    let db = TestDb::new().await?;
+    let org = organization(&db, 2, 2).await?;
+    let other = organization(&db, 1, 1).await?[0][0];
+    let bounds = Bounds {
+        install: 4,
+        organization: None,
+        workspace: 4,
+    };
+    let ask_at = |key| ask(&db, key, Class::Interactive, (0, 300, None), &bounds);
+    for key in org[0].iter().chain(&org[1][..1]).chain([&other]) {
+        assert!(ask_at(key).await?.is_ok());
+    }
+    // Parts of 2 for the organization, which has 3, and of 1 for the workspace, which has 1.
+    assert_eq!(ask_at(&org[1][1]).await?, Err(Full::OverShare));
+    assert!(displaced(&db).await?.is_empty());
+    Ok(())
+}

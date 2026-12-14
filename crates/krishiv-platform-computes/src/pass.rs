@@ -144,6 +144,9 @@ enum Step {
     /// Go on, but this pass's activity poll of a member that takes new sessions did not answer idle (busy, an
     /// error or no answer within [`ACTIVITY_BOUND`]): the pass takes no idle stop (Fable 7f9a3e3 finding 1).
     NotIdle,
+    /// Go on: the start waits in the queue, so its member was not inserted. The pass that frees its slot makes the
+    /// compute due.
+    Queued,
     /// The claim is lost: stop.
     Lost,
 }
@@ -315,7 +318,17 @@ where
                 f.clear_asked(*cause).await?;
             }
         }
+        // An entry with no start behind it any more (the compute was stopped or deleted while it waited): a restore
+        // has no deadline, so nothing else would end it.
+        let inserts = |a: &Action| matches!(a, Action::Insert { .. });
+        let freed = snap.start_turn.is_some()
+            && !snap.starts()
+            && !plan.actions.iter().any(inserts)
+            && f.release_slot().await?;
         f.commit().await?;
+        if freed {
+            self.wake_next(&key).await?;
+        }
         let mut next_due = plan.next_due;
         // A draining member's step goes last, so a start asked during the drain is inserted first.
         let draining = |a: &&Action| match a {
@@ -336,6 +349,11 @@ where
             match self.act(&claim, &snap, *a).await? {
                 Step::Next => {}
                 Step::NotIdle => idle_confirmed = false,
+                // The plan's second is for a member that moves; with none, a queued start waits for its turn.
+                Step::Queued if !snap.members.iter().any(|m| m.state.is_live()) => {
+                    next_due = after(now, TIMER);
+                }
+                Step::Queued => {}
                 Step::DueNow => next_due = next_due.min(now),
                 Step::Lost => return Ok(Outcome::Lost(key)),
             }
@@ -345,6 +363,19 @@ where
         };
         f.finish(next_due).await?;
         Ok(Outcome::Done(key))
+    }
+
+    /// Makes the computes due whose turn in the start queue has come, after the commit that gave a slot back (a claim
+    /// row may not be locked under the admission row). One transaction each, so two passes that free slots at once
+    /// and pick the same computes hold one claim row at a time. One lost on the way is found by the timer.
+    async fn wake_next(&self, own: &ComputeKey) -> Result<(), StoreError> {
+        let next = claims::next_starts(self.store, (self.clock)()).await?;
+        for key in next.iter().filter(|k| *k != own) {
+            let mut tx = self.store.workspace(key.org_id, key.workspace_id).await?;
+            crate::start::wake(&mut tx, key).await?;
+            tx.commit().await?;
+        }
+        Ok(())
     }
 
     async fn fence(&self, claim: &ComputeClaim) -> Result<Option<Fenced>, StoreError> {
@@ -482,6 +513,10 @@ where
         };
         let id = Uuid::now_v7();
         let now = (self.clock)();
+        if !f.take_slot(now).await? {
+            f.commit().await?;
+            return Ok(Step::Queued);
+        }
         f.insert_member(
             &NewMember {
                 id,
@@ -1360,7 +1395,14 @@ where
         let step = self
             .apply(&mut f, snap, m, event, observed, message, causes)
             .await?;
+        // The start is over, whichever way: last, since the admission row is one for the whole install.
+        let over = m.state.is_starting()
+            && transition(m.state, event).is_ok_and(|t| t.changed && !t.to.is_starting());
+        let freed = over && f.release_slot().await?;
         f.commit().await?;
+        if freed {
+            self.wake_next(&claim.key).await?;
+        }
         if let Ok(t) = transition(m.state, event)
             && t.changed
             && t.to == MemberState::Failed

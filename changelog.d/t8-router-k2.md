@@ -25,5 +25,8 @@
   in `limits`, also with the same value; `null` removes it. Before a step back to 0.1, remove `max_queued` from every
   compute: 0.1 does not know the field, and one compute that has it fails the list of its workspace.
 - Internal: the tables and functions of the queue of compute starts: one entry per compute, at most a set number of starts
-  at once for the install, turns shared equally by organization and then by workspace. No start goes through it yet.
-- Upgrade: a migration adds `compute_admission` and `compute_start_queue`; nothing to do before or after it.
+  at once for the install, turns shared equally by organization and then by workspace.
+- Changed: at most 4 computes of an install start at once. The start of a further one, a restart after a crash among
+  them, waits for its turn, and begins when an earlier start has ended. A compute that runs takes no turn.
+- Upgrade: migrations add `compute_admission`, `compute_start_queue` and `compute_claims.start_turn`; nothing to do before
+  or after them.

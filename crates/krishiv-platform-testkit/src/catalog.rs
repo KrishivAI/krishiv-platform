@@ -431,6 +431,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         why: "the pass that inserts the asked member clears the asked cause (computes.md sections 6.1, 6.2)",
     },
     XorgGrant {
+        table: "compute_claims",
+        privilege: "UPDATE (start_turn)",
+        why: "the pass keeps the turn of its compute's entry in the start queue (computes.md section 6.1, T8 K2.2)",
+    },
+    XorgGrant {
         table: "compute_members",
         privilege: "INSERT",
         why: "the reconcile loop's new member, pending before the backend call (computes.md sections 3, 6.1)",

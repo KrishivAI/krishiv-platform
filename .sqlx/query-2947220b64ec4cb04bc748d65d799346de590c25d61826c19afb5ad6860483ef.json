@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.start_cause, c.operation_id, o.kind AS \"kind?\" FROM compute_claims c LEFT JOIN operations o ON o.org_id = c.org_id AND o.workspace_id = c.workspace_id AND o.id = c.operation_id WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3",
+  "query": "SELECT c.start_cause, c.operation_id, c.start_turn, o.kind AS \"kind?\" FROM compute_claims c LEFT JOIN operations o ON o.org_id = c.org_id AND o.workspace_id = c.workspace_id AND o.id = c.operation_id WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "start_turn",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "start_turn"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "kind?",
         "type_info": "Text",
         "origin": {
@@ -47,8 +58,9 @@
     "nullable": [
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "20c26a37ed8ef31a51d0e2707d126984993b39fb037562e1f79e1288362a0d8e"
+  "hash": "2947220b64ec4cb04bc748d65d799346de590c25d61826c19afb5ad6860483ef"
 }
