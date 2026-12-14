@@ -3532,6 +3532,61 @@ async fn a_start_operation_ends_at_its_own_deadline_and_a_parked_wake_keeps_the_
         (Some(("queued".to_owned(), 1)), Some(1))
     );
     assert_eq!(asked_intent(&db, second).await?.2.as_deref(), Some("start"));
+
+    // No client comes back: at the end of the grace its pass takes the place out, and nothing starts.
+    pass_over(&exec, &clock, second, 3_600).await?;
+    assert_eq!(entry(&db, second).await?, (None, None));
+    assert_eq!(
+        asked_intent(&db, second).await?,
+        ("stopped".to_owned(), None, None)
+    );
+    assert_eq!(members(&db, second).await?, vec![]);
+    Ok(())
+}
+
+/// A person presses Start again before the pass of the compute has seen that the first start waited too long.
+#[tokio::test]
+async fn a_start_right_after_the_queue_timeout_is_queued_and_started() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+    pass(&exec, &clock, first, 2).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    let late = start_with_operation(&db, second).await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = now() - interval '1 second' WHERE compute_id = $1",
+    )
+    .bind(second.compute_id)
+    .execute(&mut admin)
+    .await?;
+    let again = start_with_operation(&db, second).await?;
+    assert_eq!(
+        entry(&db, second).await?,
+        (Some(("queued".to_owned(), 2)), Some(2))
+    );
+
+    fake.set(one(&members(&db, first).await?)?.0, ObservedState::Running)
+        .await;
+    pass_over(&exec, &clock, first, 2).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    let (state, class, _) = operation_end(&db, second, late).await?;
+    assert_eq!(
+        (state.as_str(), class.as_deref()),
+        ("failed", Some("KRISHIV_COMPUTE_START_QUEUE_TIMEOUT"))
+    );
+    let (_, class, held) = operation_end(&db, second, again).await?;
+    assert_eq!(
+        (class, held),
+        (None, Some(again)),
+        "not ended for the old one"
+    );
     Ok(())
 }
 
@@ -3821,6 +3876,100 @@ async fn a_pass_that_dies_after_the_admission_leaks_no_slot() -> TestResult {
         .await;
     pass(&exec, &clock, key, 2).await?;
     assert_eq!(slots_in_use(&db).await?, 0);
+    Ok(())
+}
+
+/// The process died after the commit that freed the slot and before it made the next compute due: the timer finds it.
+#[tokio::test]
+async fn a_freed_slot_that_no_one_was_told_of_is_taken_within_the_timer() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+    pass(&exec, &clock, first, 2).await?;
+    let second = compute(&db, "q2", true).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "REVOKE EXECUTE ON FUNCTION compute_start_next(timestamptz) FROM krishiv_platform_xorg",
+    )
+    .execute(&mut admin)
+    .await?;
+    fake.set(one(&members(&db, first).await?)?.0, ObservedState::Running)
+        .await;
+    clock.advance(2);
+    assert!(exec.run().await.is_err(), "it ended before the next step");
+    assert_eq!(slots_in_use(&db).await?, 0, "the slot is free");
+    sqlx::query(
+        "GRANT EXECUTE ON FUNCTION compute_start_next(timestamptz) TO krishiv_platform_xorg",
+    )
+    .execute(&mut admin)
+    .await?;
+
+    let after = executor(&db, &fake, &clock, Policy::default());
+    assert_eq!(after.run().await?, Outcome::Idle, "no one was told");
+    pass_over(&after, &clock, second, claims::TIMER.as_secs()).await?;
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    Ok(())
+}
+
+/// The queue is in the database: a program that starts anew goes on with it where the last one was.
+#[tokio::test]
+async fn queued_starts_go_on_in_their_order_after_a_restart() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let mut queued = Vec::new();
+    for n in 0..12 {
+        let key = compute(&db, &format!("o{n}"), false).await?;
+        start::ask_start(
+            &db.store,
+            &key,
+            AskedStart::Start,
+            &CLEAR,
+            &Admission::default(),
+        )
+        .await?;
+        queued.push(key.compute_id);
+    }
+    let mut admin = db.connect_admin().await?;
+    // Past the tests' clock, however long the queue takes.
+    sqlx::query("UPDATE compute_start_queue SET deadline = deadline + interval '1 day'")
+        .execute(&mut admin)
+        .await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let mut exec = executor(&db, &fake, &clock, Policy::default());
+    let mut order: Vec<Uuid> = Vec::new();
+    for _ in 0..1_000 {
+        let idle = exec.run().await? == Outcome::Idle;
+        assert!(slots_in_use(&db).await? <= 1);
+        let started: Vec<(Uuid, Uuid, String)> =
+            sqlx::query_as("SELECT compute_id, id, state FROM compute_members")
+                .fetch_all(&mut admin)
+                .await?;
+        for (compute, member, state) in started {
+            if !order.contains(&compute) {
+                order.push(compute);
+                if order.len().is_multiple_of(4) {
+                    exec = executor(&db, &fake, &clock, Policy::default());
+                }
+            }
+            if state == "starting" {
+                fake.set(member, ObservedState::Running).await;
+            }
+        }
+        if order.len() == queued.len() {
+            break;
+        }
+        if idle {
+            clock.advance(1);
+        }
+    }
+    assert_eq!(order, queued);
     Ok(())
 }
 

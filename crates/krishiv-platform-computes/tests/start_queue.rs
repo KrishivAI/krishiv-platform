@@ -633,6 +633,45 @@ async fn a_parked_wake_keeps_its_place_and_holds_back_no_one() -> TestResult {
     Ok(())
 }
 
+/// A queue that stays 90 s long, longer than a wake waits (70 s of the router's hold of 100 s): the client that comes back
+/// at each end of its hold gets its compute.
+#[tokio::test]
+async fn a_client_that_comes_back_to_a_steady_queue_gets_its_compute_within_two_retries()
+-> TestResult {
+    let db = TestDb::new().await?;
+    slots(&db, 1).await?;
+    let mut others = organization(&db, 1, 16).await?.remove(0);
+    let client = others.pop().ok_or("no compute")?;
+    let wake = |now| {
+        ask(
+            &db,
+            &client,
+            Class::Interactive,
+            (now, now + 70, Some(now + 160)),
+            &WIDE,
+        )
+    };
+    // Three starts of 30 s each are before it, and one more comes at the end of each.
+    for key in &others[..3] {
+        start(&db, key, 0).await?;
+    }
+    assert!(wake(0).await?.is_ok());
+    let mut retries = 0;
+    for round in 0..12 {
+        let now = i64::from(round) * 30;
+        while (retries + 1) * 100 <= now {
+            retries += 1;
+            assert!(wake(retries * 100).await?.is_ok());
+        }
+        if one_by_one(&db, now, 1).await? == [client] {
+            assert!((1..=2).contains(&retries), "{retries} retries");
+            return Ok(());
+        }
+        start(&db, &others[3 + usize::try_from(round)?], now).await?;
+    }
+    Err("the client never got its compute".into())
+}
+
 #[tokio::test]
 async fn a_new_request_revives_a_dead_entry_with_a_new_turn() -> TestResult {
     let db = TestDb::new().await?;
@@ -807,6 +846,61 @@ async fn a_restore_newer_than_the_starts_of_its_workspace_is_not_the_one_displac
     let queued = ask(&db, &other, Class::Interactive, (0, 300, None), &bounds).await?;
     assert_eq!(queued.map(|q| q.displaced), Ok(true));
     assert_eq!(displaced(&db).await?, ids(&big[1..2]));
+    Ok(())
+}
+
+/// Restores are in no bound: however many wait, another tenant's wake has its place.
+#[tokio::test]
+async fn a_hundred_waiting_restores_take_no_place_of_a_wake() -> TestResult {
+    let db = TestDb::new().await?;
+    slots(&db, 1).await?;
+    for key in organization(&db, 1, 100).await?.concat() {
+        let mut tx = pass(&db.store, &key).await?;
+        start_queue::restore(&mut tx, key.compute_id, at(0)?).await?;
+        tx.commit().await?;
+    }
+    let other = organization(&db, 1, 1).await?[0][0];
+    let one = Bounds {
+        install: 1,
+        organization: Some(1),
+        workspace: 1,
+    };
+    let queued = ask(&db, &other, Class::Interactive, (1, 71, Some(161)), &one).await?;
+    assert_eq!(
+        queued.map(|q| (q.admitted, q.displaced)),
+        Ok((false, false))
+    );
+    Ok(())
+}
+
+/// With the default bounds and several organizations, neither one that fills ten workspaces nor nine that fill the
+/// install keep the next one out.
+#[tokio::test]
+async fn organizations_at_their_bounds_refuse_no_other() -> TestResult {
+    let bounds = Bounds {
+        install: 256,
+        organization: Some(128),
+        workspace: 32,
+    };
+    for (organizations, workspaces, displaces) in [(1, 10, false), (9, 1, true)] {
+        let db = TestDb::new().await?;
+        let ask_at = async |key: ComputeKey| {
+            ask(&db, &key, Class::Interactive, (0, 300, None), &bounds).await
+        };
+        let mut refused = 0;
+        for _ in 0..organizations {
+            for key in organization(&db, workspaces, 33).await?.concat() {
+                refused += usize::from(ask_at(key).await?.is_err());
+            }
+        }
+        assert!(refused > 0, "{organizations} organizations at their bounds");
+        let other = organization(&db, 1, 1).await?[0][0];
+        assert_eq!(
+            ask_at(other).await?.map(|q| q.displaced),
+            Ok(displaces),
+            "beside {organizations} organizations"
+        );
+    }
     Ok(())
 }
 

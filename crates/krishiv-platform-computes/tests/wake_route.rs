@@ -15,8 +15,9 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, RouteTable};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::ComputeKey;
-use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::start::{self, AskedStart, Outside};
 use krishiv_platform_computes::wake_route::{self, WakeAccess, WakeApi};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step};
 use krishiv_platform_testkit::TestDb;
@@ -752,13 +753,8 @@ async fn housekeeping_removes_wakes_past_the_hour_and_a_deleted_compute_takes_it
     Ok(())
 }
 
-/// The start queue's bound for one workspace is the install's answer: no wake is counted, none is recorded, and the
-/// next call is taken as soon as there is room.
-#[tokio::test]
-async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> TestResult {
-    let db = TestDb::new().await?;
-    let key = compute(&db, "wsq").await?;
-    let mut admin = db.connect_admin().await?;
+/// Queues the starts of two more computes of the workspace of `key`.
+async fn fill_workspace(admin: &mut sqlx::PgConnection, key: ComputeKey) -> TestResult {
     sqlx::query(
         "WITH others AS ( \
              INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
@@ -773,27 +769,41 @@ async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> Te
          SELECT org_id, workspace_id, id, 2, now() + interval '1 hour', 0, 0, now() FROM others",
     )
     .bind(key.compute_id)
-    .execute(&mut admin)
+    .execute(admin)
     .await?;
+    Ok(())
+}
+
+/// The start queue's bound for one workspace is the install's answer: no wake is counted, none is recorded, and the
+/// next call is taken as soon as there is room.
+#[tokio::test]
+async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsq").await?;
+    let mut admin = db.connect_admin().await?;
+    fill_workspace(&mut admin, key).await?;
     let mut api = WakeApi::new(db.store.clone(), Arc::new(Causes::default()) as _);
     api.admission.queue_max_per_workspace = 2;
     let metrics = Arc::clone(&api.metrics);
     let router = router(api)?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsq.local.krishiv.test"));
-    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
-    assert!(
-        answer
-            .to_string()
-            .contains("KRISHIV_COMPUTE_START_QUEUE_FULL"),
-        "{answer}"
-    );
+    // One more than guard 2 takes from one source: the install's refusals are not among them.
+    for _ in 0..4 {
+        let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+        assert!(
+            answer
+                .to_string()
+                .contains("KRISHIV_COMPUTE_START_QUEUE_FULL"),
+            "{answer}"
+        );
+    }
     assert_eq!(wakes(&db, key).await?, 0);
     let (desired, records) = state(&db, key).await?;
     assert_eq!((desired.as_str(), records.len()), ("stopped", 0));
     assert!(metrics.render().contains(
-        "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 1\n"
+        "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 4\n"
     ));
 
     sqlx::query("DELETE FROM compute_start_queue")
@@ -844,6 +854,75 @@ async fn a_wake_right_after_its_start_was_displaced_is_queued_again() -> TestRes
         (StatusCode::ACCEPTED, json!({"state": "starting"}))
     );
     assert_eq!(causes.asked.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+/// Displaced, and its share has no room for it now: the wake says so, and the dead entry stays for its pass.
+#[tokio::test]
+async fn a_wake_of_a_displaced_start_is_refused_when_its_share_is_full() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wso").await?;
+    let mut api = WakeApi::new(db.store.clone(), Arc::new(Causes::default()) as _);
+    api.admission.queue_max_per_workspace = 2;
+    let router = router(api)?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wso.local.krishiv.test"));
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("UPDATE compute_start_queue SET state = 'displaced'")
+        .execute(&mut admin)
+        .await?;
+    fill_workspace(&mut admin, key).await?;
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+    assert_eq!(
+        answer["error"]["details"]["reason"], "over_share",
+        "{answer}"
+    );
+    let entry: (String, i64) =
+        sqlx::query_as("SELECT state, turn FROM compute_start_queue WHERE compute_id = $1")
+            .bind(key.compute_id)
+            .fetch_one(&mut admin)
+            .await?;
+    assert_eq!(entry, ("displaced".to_owned(), 1));
+    Ok(())
+}
+
+/// Connections, a person's `:start` and a statement for one compute, at once: one place in the queue.
+#[tokio::test]
+async fn wakes_a_start_and_a_statement_at_once_make_one_entry() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsm").await?;
+    let causes = Arc::new(Causes::default());
+    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wsm.local.krishiv.test"));
+    let calls: Vec<_> = (0..10)
+        .map(|_| {
+            let (router, id, name) = (router.clone(), id.clone(), name.clone());
+            tokio::spawn(async move {
+                call(&router, Some("krishiv-router"), &id, &name)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+        })
+        .collect();
+    let outside = causes.outside(&key).await.map_err(|e| e.to_string())?;
+    let settings = Admission::default();
+    let ask = |asked| start::ask_start(&db.store, &key, asked, &outside, &settings);
+    let (person, statement) = tokio::join!(ask(AskedStart::Start), ask(AskedStart::Statement));
+    person?;
+    statement?;
+    for c in calls {
+        let (status, answer) = c.await??;
+        assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    }
+    let mut admin = db.connect_admin().await?;
+    let turns: Vec<i64> = sqlx::query_scalar("SELECT turn FROM compute_start_queue")
+        .fetch_all(&mut admin)
+        .await?;
+    assert_eq!(turns, [1]);
     Ok(())
 }
 
@@ -919,7 +998,7 @@ async fn a_remembered_wake_of_a_compute_stopped_since_is_refused() -> TestResult
         .outside(&key)
         .await
         .map_err(|e| e.to_string())?;
-    krishiv_platform_computes::start::ask_stop(&db.store, &key, &outside).await?;
+    start::ask_stop(&db.store, &key, &outside).await?;
     let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     Ok(())
