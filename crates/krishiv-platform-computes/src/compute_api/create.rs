@@ -43,6 +43,7 @@ use super::read::{Row, wire_new, workspace};
 use super::setup::SETUP_COMPUTE;
 use super::wire::{Compute, Privilege};
 use super::{ComputeApi, ComputeRules, caller, during, internal, invalid, object_body};
+use crate::auto::{Auto, Bounds, Knob, Mode};
 use crate::engine::{EngineError, EngineSetting};
 use crate::refusal::KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED;
 use crate::registered_url::{normalise_connect_url, normalise_flight_sql_url};
@@ -84,6 +85,15 @@ pub struct ComputeCreate {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<u32>)]
     pub idle_timeout: Option<Option<u32>>,
+    /// `auto` (the default) or `fixed`; a `registered` compute is `fixed`. With `auto`, Auto moves the idle timeout and
+    /// `limits.concurrency` except where this body names them: send only the fields that a person set.
+    #[serde(default)]
+    #[schema(value_type = Option<super::ComputeMode>)]
+    pub mode: Option<String>,
+    /// The bounds of Auto's values.
+    #[serde(default)]
+    #[schema(value_type = Option<super::AutoBounds>)]
+    pub auto: Option<serde_json::Value>,
     /// The compute's own limits.
     #[serde(default)]
     #[schema(value_type = Option<super::ComputeLimits>)]
@@ -120,6 +130,7 @@ struct Checked {
     engine_setting: String,
     idle_timeout: Option<i32>,
     limits: serde_json::Value,
+    auto: Auto,
     url: Option<String>,
     flight_sql_url: Option<String>,
     trusts_install_root: bool,
@@ -263,6 +274,61 @@ pub(super) fn limits(value: &serde_json::Value) -> Result<serde_json::Value, Htt
     Ok(limits.to_json())
 }
 
+/// Reads a `mode`. Auto's other goals need a compute's size to follow its load, which no release does yet.
+pub(super) fn mode(word: &str, registered: bool) -> Result<Mode, HttpError> {
+    let refused = |message: &str| refused_field(KRISHIV_COMPUTE_LIMIT_INVALID, "mode", message);
+    match word {
+        "cost" | "speed" => Err(refused("The mode is not valid: mode: needs sizing (C23).")),
+        "auto" if registered => Err(refused(
+            "A registered compute is `fixed`: the platform does not configure its server.",
+        )),
+        word => Mode::parse(word)
+            .map_err(|_| refused("The mode is not valid: it is `auto` or `fixed`.")),
+    }
+}
+
+/// Reads the full `auto` bounds.
+pub(super) fn bounds(rules: &ComputeRules, value: &serde_json::Value) -> Result<Bounds, HttpError> {
+    Bounds::from_json(value, rules.idle).map_err(|e| {
+        refused_field(
+            KRISHIV_COMPUTE_LIMIT_INVALID,
+            "auto",
+            format!("The bounds are not valid: {e}."),
+        )
+    })
+}
+
+/// A new compute's mode, bounds and pins: what the body names is pinned.
+fn new_auto(
+    rules: &ComputeRules,
+    body: &ComputeCreate,
+    registered: bool,
+) -> Result<Auto, HttpError> {
+    let mut auto = Auto {
+        mode: match body.mode.as_deref() {
+            Some(word) => mode(word, registered)?,
+            None if registered => Mode::Fixed,
+            None => Mode::Auto,
+        },
+        bounds: match &body.auto {
+            Some(value) => bounds(rules, value)?,
+            None => Bounds::default(),
+        },
+        ..Auto::default()
+    };
+    if body.idle_timeout.is_some() {
+        auto.pin(Knob::IdleTimeout);
+    }
+    if body
+        .limits
+        .as_ref()
+        .is_some_and(|l| l.get("concurrency").is_some())
+    {
+        auto.pin(Knob::Concurrency);
+    }
+    Ok(auto)
+}
+
 fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
     let rules = &api.rules;
     if !dns_label(&body.name) {
@@ -306,7 +372,7 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
                 )
             })?,
     };
-    let backend = match body.backend {
+    let backend = match &body.backend {
         None => rules.backends.first().cloned().ok_or_else(|| {
             refused_field(
                 KRISHIV_COMPUTE_BACKEND_UNAVAILABLE,
@@ -314,7 +380,7 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
                 "This install offers no backend for computes.",
             )
         })?,
-        Some(b) if rules.backends.contains(&b) => b,
+        Some(b) if rules.backends.contains(b) => b.clone(),
         Some(b) => {
             return Err(refused_field(
                 KRISHIV_COMPUTE_BACKEND_UNAVAILABLE,
@@ -343,6 +409,7 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
     } else {
         idle_timeout(rules, profile, body.idle_timeout)?
     };
+    let auto = new_auto(rules, &body, registered)?;
     let limits = body.limits.unwrap_or_else(|| serde_json::json!({}));
     if registered {
         registered_limits(&limits)?;
@@ -387,6 +454,7 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
         engine_setting,
         idle_timeout,
         limits,
+        auto,
         url,
         flight_sql_url,
         trusts_install_root: registered && body.trusts_install_root.unwrap_or(false),
@@ -448,10 +516,11 @@ async fn insert(
         Row,
         "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
                                backend, engine_setting, spark_version, idle_timeout, limits, owner_principal, \
-                               created_by, url, flight_sql_url, trusts_install_root, limits_confirmed) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $14) \
+                               created_by, url, flight_sql_url, trusts_install_root, limits_confirmed, mode, \
+                               auto_bounds, pinned) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $14, $19, $20, $21) \
          RETURNING id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                   limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
+                   limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                    trusts_install_root, trust_stale, \
                    false AS \"fresh!\", health_reason, desired_state, stop_reason, start_refusal, generation, \
                    (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\"",
@@ -473,6 +542,9 @@ async fn insert(
         c.url,
         c.flight_sql_url,
         c.trusts_install_root,
+        c.auto.mode.as_str(),
+        serde_json::to_value(c.auto.bounds).map_err(internal)?,
+        &c.auto.pinned_words(),
     )
     .fetch_one(&mut *tx)
     .await

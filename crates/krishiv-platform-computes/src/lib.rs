@@ -16,6 +16,7 @@
 
 pub mod admission;
 pub mod adopt;
+pub mod auto;
 pub mod billing;
 pub mod catalog_settings;
 pub mod claims;

@@ -7,6 +7,7 @@
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::auto::{Bounds, Knob, Mode};
 use crate::settings::Limits;
 
 /// A compute (`GET /computes/{compute}`, each item of `GET /computes`).
@@ -61,7 +62,15 @@ pub struct Compute {
     pub idle_timeout: Option<u32>,
     /// The compute's own limits.
     pub limits: ComputeLimits,
-    /// How each limit that is set is enforced.
+    /// `auto`: Auto may move `idle_timeout` and `limits.concurrency` within `auto`, except a field in `pinned`.
+    pub mode: ComputeMode,
+    /// The bounds of Auto's values.
+    pub auto: AutoBounds,
+    /// The fields that a create or a change named, which Auto does not move.
+    pub pinned: Vec<PinnedField>,
+    /// The values in effect of the fields that Auto can move.
+    pub effective: Effective,
+    /// How each limit in effect is enforced.
     pub enforcement: LimitEnforcement,
     /// The live members' running queries; null until the query records are on main (AU-T2's `query_live`).
     pub running_queries: Option<u64>,
@@ -196,6 +205,78 @@ impl From<Limits> for ComputeLimits {
     }
 }
 
+/// `mode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ComputeMode {
+    /// Auto moves the fields that are not pinned.
+    Auto,
+    /// Every field is as set.
+    Fixed,
+}
+
+impl From<Mode> for ComputeMode {
+    fn from(mode: Mode) -> Self {
+        match mode {
+            Mode::Auto => Self::Auto,
+            Mode::Fixed => Self::Fixed,
+        }
+    }
+}
+
+/// `auto`: the bounds of Auto's values. Also the schema of a create's and a patch's `auto`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AutoBounds {
+    /// The shortest idle timeout in seconds; null is one minute.
+    pub idle_timeout_min_s: Option<u32>,
+    /// The longest idle timeout in seconds; null is the compute's own `idle_timeout`, which Auto then only shortens.
+    pub idle_timeout_max_s: Option<u32>,
+    /// The least concurrent queries; null is 1.
+    pub concurrency_min: Option<u32>,
+    /// The most concurrent queries; null is no bound.
+    pub concurrency_max: Option<u32>,
+}
+
+impl From<Bounds> for AutoBounds {
+    fn from(b: Bounds) -> Self {
+        Self {
+            idle_timeout_min_s: b.idle_timeout_min_s,
+            idle_timeout_max_s: b.idle_timeout_max_s,
+            concurrency_min: b.concurrency_min,
+            concurrency_max: b.concurrency_max,
+        }
+    }
+}
+
+/// A field that Auto can move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PinnedField {
+    /// `idle_timeout`.
+    IdleTimeout,
+    /// `limits.concurrency`.
+    Concurrency,
+}
+
+impl From<Knob> for PinnedField {
+    fn from(knob: Knob) -> Self {
+        match knob {
+            Knob::IdleTimeout => Self::IdleTimeout,
+            Knob::Concurrency => Self::Concurrency,
+        }
+    }
+}
+
+/// `effective`: the value that a person set, or else Auto's within its bounds, or else the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, ToSchema)]
+pub struct Effective {
+    /// Seconds; null is no idle stop by a timeout.
+    pub idle_timeout: Option<u32>,
+    /// Concurrent queries; null is no limit of the compute's own. `enforcement` says whether it is in force.
+    pub concurrency: Option<u32>,
+}
+
 /// How a limit is enforced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -269,6 +350,15 @@ pub struct ComputePatch {
     pub profile: Option<String>,
     /// The compute's own limits, merged into the stored ones; `null` removes every limit.
     pub limits: Option<ComputeLimits>,
+    /// `auto` or `fixed`, which drops the values that Auto chose.
+    #[schema(nullable = false, value_type = Option<ComputeMode>)]
+    pub mode: Option<String>,
+    /// The bounds of Auto's values, merged into the stored ones; `null` removes every bound.
+    pub auto: Option<AutoBounds>,
+    /// The fields that stay pinned: leave one out to give it free. A field that this change names is pinned too,
+    /// so send only the fields that a person changed.
+    #[schema(nullable = false, value_type = Option<Vec<PinnedField>>)]
+    pub pinned: Option<Vec<String>>,
     /// A registered compute's Spark Connect address.
     #[schema(nullable = false)]
     pub url: Option<String>,

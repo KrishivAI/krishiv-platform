@@ -54,3 +54,9 @@
 - Added: `GET /metrics` of `platformd` shows the queue of compute starts: `krishiv_platform_admission_start_slots` and
   `krishiv_platform_admission_starts_queued` (gauges for the whole install, the same from every process),
   `krishiv_platform_admission_wait_seconds` by `class`, and `krishiv_platform_admission_refused_total` by `class` and `reason`.
+- Added: a compute has a `mode`. A new one is `auto` unless the request says `fixed`: Auto will be able to move its
+  `idle_timeout` and its `limits.concurrency`, within the bounds in `auto`. It never moves a field that a create or a change
+  named; the answer lists those in `pinned`, and a change that leaves one out of `pinned` gives it free. `effective` has
+  the values in effect. Nothing moves a value yet, so for now only the bounds have an effect. A `registered` compute is `fixed`.
+- Upgrade: a migration adds `mode`, `auto_bounds`, `pinned` and `auto_values` to `computes`; nothing to do before or after it.
+  Computes that exist stay `fixed`, with both fields pinned.

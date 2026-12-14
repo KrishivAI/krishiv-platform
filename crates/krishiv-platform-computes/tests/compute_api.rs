@@ -706,6 +706,11 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "spark_version",
         "idle_timeout",
         "limits",
+        // T8 K2.4.
+        "mode",
+        "auto",
+        "pinned",
+        "effective",
         "running_queries",
         "queued_queries",
         "running_since",
@@ -1649,6 +1654,142 @@ async fn a_limit_stored_by_0_1_is_confirmed_by_a_patch_that_names_it() -> TestRe
     let made: ComputeId = made["id"].as_str().ok_or("an id")?.parse()?;
     want.concurrency = Some(2);
     assert_eq!(w.confirmed(made.as_uuid()).await?, want);
+    Ok(())
+}
+
+#[tokio::test]
+async fn auto_never_holds_a_field_that_a_person_named() -> TestResult {
+    let w = World::new().await?;
+    let uri = format!("{}/etl", w.base());
+    let body = serde_json::json!({ "name": "etl", "size": "S", "auto": { "concurrency_max": 6 } });
+    let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    assert_eq!(made["mode"], "auto");
+    assert_eq!(made["pinned"], serde_json::json!([]));
+    assert_eq!(made["auto"]["concurrency_max"], 6);
+    assert_eq!(made["limits"]["concurrency"], Value::Null);
+    assert_eq!(
+        made["effective"],
+        serde_json::json!({ "idle_timeout": 600, "concurrency": 6 })
+    );
+    assert_eq!(made["enforcement"]["concurrency"], "pending");
+
+    let id = made["id"]
+        .as_str()
+        .ok_or("an id")?
+        .parse::<ComputeId>()?
+        .as_uuid();
+    let chosen = "UPDATE computes SET auto_values = '{\"idle_timeout\": 300, \"concurrency\": 5}' \
+                  WHERE org_id = $1 AND workspace_id = $2 AND id = $3";
+    w.exec(chosen, id).await?;
+    w.running_member(id, "{}").await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["idle_timeout"], 600);
+    assert_eq!(
+        c["effective"],
+        serde_json::json!({ "idle_timeout": 300, "concurrency": 5 })
+    );
+    assert_eq!(c["idle_stop_at"], "2026-12-08T10:35:00Z");
+
+    let steps = [
+        // Lower bounds hold at once, and a field that no one named keeps Auto's value.
+        (
+            serde_json::json!({ "auto": { "concurrency_max": 4 }, "engine_setting": "lts" }),
+            serde_json::json!([]),
+            serde_json::json!({ "idle_timeout": 300, "concurrency": 4 }),
+        ),
+        (
+            serde_json::json!({ "idle_timeout": 900 }),
+            serde_json::json!(["idle_timeout"]),
+            serde_json::json!({ "idle_timeout": 900, "concurrency": 4 }),
+        ),
+        // Given free again, the person's value is the one Auto starts from; another limit pins nothing.
+        (
+            serde_json::json!({ "pinned": [], "limits": { "max_queued": 3 } }),
+            serde_json::json!([]),
+            serde_json::json!({ "idle_timeout": 900, "concurrency": 4 }),
+        ),
+        (
+            serde_json::json!({ "limits": { "concurrency": 9 } }),
+            serde_json::json!(["concurrency"]),
+            serde_json::json!({ "idle_timeout": 900, "concurrency": 9 }),
+        ),
+        (
+            serde_json::json!({ "pinned": ["idle_timeout"], "limits": null, "auto": null }),
+            serde_json::json!(["idle_timeout", "concurrency"]),
+            serde_json::json!({ "idle_timeout": 900, "concurrency": null }),
+        ),
+    ];
+    for (change, pinned, effective) in steps {
+        let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::OK, "{change}: {c}");
+        assert_eq!(c["pinned"], pinned, "{change}");
+        assert_eq!(c["effective"], effective, "{change}");
+    }
+
+    // `fixed` drops Auto's values, and they do not come back with `auto`.
+    let (status, _, c) = w
+        .json("PATCH", &uri, &serde_json::json!({ "pinned": [] }), None)
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{c}");
+    w.exec(chosen, id).await?;
+    for mode in ["fixed", "auto"] {
+        let (status, _, c) = w
+            .json("PATCH", &uri, &serde_json::json!({ "mode": mode }), None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        assert_eq!(c["mode"], mode);
+        assert_eq!(
+            c["effective"],
+            serde_json::json!({ "idle_timeout": 900, "concurrency": null })
+        );
+    }
+
+    for (change, field) in [
+        (serde_json::json!({ "mode": "cost" }), "mode"),
+        (serde_json::json!({ "mode": "fast" }), "mode"),
+        (serde_json::json!({ "mode": null }), "mode"),
+        (serde_json::json!({ "pinned": ["size"] }), "pinned"),
+        (
+            serde_json::json!({ "auto": { "concurrency_max": 0 } }),
+            "auto",
+        ),
+    ] {
+        let (status, _, answer) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{change}: {answer}");
+        assert!(
+            answer.to_string().contains(&format!("\"{field}\"")),
+            "{answer}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_of_0_1_and_a_registered_one_are_fixed() -> TestResult {
+    let w = World::new().await?;
+    w.compute("old", "shared", 'o').await?;
+    let (_, _, c) = w.read(&format!("{}/old", w.base())).await?;
+    assert_eq!(c["mode"], "fixed");
+    assert_eq!(
+        c["effective"],
+        serde_json::json!({ "idle_timeout": 600, "concurrency": 4 })
+    );
+
+    let mut body = serde_json::json!({ "name": "far", "size": "S", "backend": "registered",
+                                       "url": "sc://h/;use_ssl=true" });
+    let (status, _, c) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{c}");
+    assert_eq!(c["mode"], "fixed");
+    let auto = serde_json::json!({ "mode": "auto" });
+    let (status, _, c) = w
+        .json("PATCH", &format!("{}/far", w.base()), &auto, None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    body["name"] = "further".into();
+    body["mode"] = "auto".into();
+    let (status, _, c) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
     Ok(())
 }
 

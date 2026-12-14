@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", health_reason, stop_reason, start_refusal, generation, CASE WHEN EXISTS (SELECT 1 FROM compute_claims q WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) THEN 'running' ELSE desired_state END AS \"desired_state!\", (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" FROM computes WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND deleted_at IS NULL AND ($2::text IS NULL OR kind = $2) AND ($3::text IS NULL OR (name COLLATE \"C\", id) > ($3 COLLATE \"C\", $4::uuid)) ORDER BY name COLLATE \"C\", id LIMIT $5",
+  "query": "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, engine_setting, spark_version, idle_timeout, limits, owner_principal, created_by, url, flight_sql_url, trusts_install_root, limits_confirmed, mode, auto_bounds, pinned) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $15, $16, $17, $18, $14, $19, $20, $21) RETURNING id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, false AS \"fresh!\", health_reason, desired_state, stop_reason, start_refusal, generation, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\"",
   "describe": {
     "columns": [
       {
@@ -121,6 +121,50 @@
       },
       {
         "ordinal": 11,
+        "name": "mode",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "mode"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "auto_bounds",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "auto_bounds"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "pinned",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "pinned"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "auto_values",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "auto_values"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
         "name": "owner_principal",
         "type_info": "Uuid",
         "origin": {
@@ -131,7 +175,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 16,
         "name": "url",
         "type_info": "Text",
         "origin": {
@@ -142,7 +186,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 17,
         "name": "flight_sql_url",
         "type_info": "Text",
         "origin": {
@@ -153,7 +197,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 18,
         "name": "health_ok",
         "type_info": "Bool",
         "origin": {
@@ -164,7 +208,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 19,
         "name": "trusts_install_root",
         "type_info": "Bool",
         "origin": {
@@ -175,7 +219,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 20,
         "name": "trust_stale",
         "type_info": "Bool",
         "origin": {
@@ -186,13 +230,13 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 21,
         "name": "fresh!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 18,
+        "ordinal": 22,
         "name": "health_reason",
         "type_info": "Text",
         "origin": {
@@ -203,7 +247,18 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 23,
+        "name": "desired_state",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "desired_state"
+          }
+        }
+      },
+      {
+        "ordinal": 24,
         "name": "stop_reason",
         "type_info": "Text",
         "origin": {
@@ -214,7 +269,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 25,
         "name": "start_refusal",
         "type_info": "Text",
         "origin": {
@@ -225,7 +280,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 26,
         "name": "generation",
         "type_info": "Int8",
         "origin": {
@@ -236,13 +291,7 @@
         }
       },
       {
-        "ordinal": 22,
-        "name": "desired_state!",
-        "type_info": "Text",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 23,
+        "ordinal": 27,
         "name": "created_us!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -251,11 +300,26 @@
     "parameters": {
       "Left": [
         "Uuid",
-        "Text",
-        "Text",
         "Uuid",
-        "Int8",
-        "Float8"
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Jsonb",
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool",
+        "Text",
+        "Jsonb",
+        "TextArray"
       ]
     },
     "nullable": [
@@ -271,6 +335,10 @@
       true,
       null,
       false,
+      false,
+      false,
+      false,
+      false,
       true,
       true,
       false,
@@ -278,12 +346,12 @@
       false,
       null,
       true,
+      false,
       true,
       true,
       false,
-      null,
       null
     ]
   },
-  "hash": "7dbd17e994921791626e16545e0e7bf9daf670413e3542f5a3c7bbd1038fb91f"
+  "hash": "6858d475eeefff32b534c3a822233fdeb1c364c1d78e9bf716c66904cf562223"
 }

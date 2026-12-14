@@ -23,10 +23,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::wire::{
-    Compute, ComputeList, Endpoints, EndpointsNote, LastFailure, LimitEnforcement, Privilege,
-    TlsRoot,
+    Compute, ComputeList, Effective, Endpoints, EndpointsNote, LastFailure, LimitEnforcement,
+    Privilege, TlsRoot,
 };
 use super::{ComputeApi, caller, internal, invalid};
+use crate::auto::Auto;
 use crate::compute_state::{DesiredState, LiveMember, PageState, StopReason};
 use crate::home::{REGISTERED_FRESH_SECONDS, page_state, page_word, parsed};
 use crate::member::MemberState;
@@ -60,6 +61,10 @@ pub(super) struct Row {
     pub(super) spark_version: String,
     pub(super) idle_timeout: Option<i32>,
     pub(super) limits: String,
+    pub(super) mode: String,
+    pub(super) auto_bounds: serde_json::Value,
+    pub(super) pinned: Vec<String>,
+    pub(super) auto_values: serde_json::Value,
     pub(super) owner_principal: Uuid,
     pub(super) url: Option<String>,
     pub(super) flight_sql_url: Option<String>,
@@ -231,14 +236,18 @@ fn wire(
 ) -> Result<Compute, HttpError> {
     let limits = Limits::from_json(&serde_json::from_str(&row.limits).map_err(internal)?)
         .map_err(internal)?;
-    let idle_timeout = row.idle_timeout.and_then(|s| u32::try_from(s).ok());
+    let auto = Auto::from_columns(&row.mode, &row.auto_bounds, &row.pinned, &row.auto_values)
+        .map_err(internal)?;
+    let own_idle = row.idle_timeout.and_then(|s| u32::try_from(s).ok());
+    let idle_timeout = auto.idle_timeout(own_idle);
+    let in_effect = auto.limits(limits);
     let mut compute = Compute {
         id: ComputeId::from_uuid(row.id).to_string(),
         name: row.name,
         kind: row.kind,
         size: row.size,
         profile: row.profile,
-        enforcement: LimitEnforcement::of(&limits, &row.backend),
+        enforcement: LimitEnforcement::of(&in_effect, &row.backend),
         backend: row.backend,
         workload: row.workload,
         state: String::new(),
@@ -255,8 +264,15 @@ fn wire(
         engine_setting: row.engine_setting,
         engine_version: None,
         spark_version: row.spark_version,
-        idle_timeout,
+        idle_timeout: own_idle,
         limits: limits.into(),
+        mode: auto.mode.into(),
+        auto: auto.bounds.into(),
+        pinned: auto.pinned.iter().copied().map(Into::into).collect(),
+        effective: Effective {
+            idle_timeout,
+            concurrency: in_effect.concurrency,
+        },
         running_queries: None,
         queued_queries: None,
         running_since: None,
@@ -500,7 +516,7 @@ pub(super) async fn list(
         let rows = sqlx::query_as!(
             Row,
             "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                    limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
+                    limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                     trusts_install_root, trust_stale, \
                     coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", \
                     health_reason, stop_reason, start_refusal, generation, \
@@ -604,7 +620,7 @@ pub(super) async fn one(
     let row = sqlx::query_as!(
         Row,
         "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
+                limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                 trusts_install_root, trust_stale, \
                 coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", \
                 health_reason, stop_reason, start_refusal, generation, \

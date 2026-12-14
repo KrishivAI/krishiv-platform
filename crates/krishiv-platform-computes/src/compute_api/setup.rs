@@ -82,8 +82,8 @@ impl ComputeApi {
         sqlx::query!(
             "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
                                    backend, engine_setting, spark_version, idle_timeout, owner_principal, \
-                                   created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, 'shared', $7, $8, $9, $10, $11, $12, $13, $13)",
+                                   created_by, mode) \
+             VALUES ($1, $2, $3, $4, $5, $6, 'shared', $7, $8, $9, $10, $11, $12, $13, $13, 'auto')",
             org_id,
             workspace_id,
             id,

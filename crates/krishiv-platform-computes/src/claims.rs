@@ -36,6 +36,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::ParseError;
+use crate::auto::Auto;
 use crate::backend::{BackendRef, ClientEndpoints};
 use crate::compute_state::{DesiredState, StopReason};
 use crate::local::users::{UserRange, Waiter};
@@ -194,7 +195,7 @@ pub struct ComputeRow {
     pub spark_version: String,
     /// `engine_setting`.
     pub engine_setting: String,
-    /// `idle_timeout`; `None` is always on.
+    /// The idle timeout in effect ([`Auto::idle_timeout`]); `None` is always on.
     pub idle_timeout: Option<SignedDuration>,
     /// `desired_state`.
     pub desired: DesiredState,
@@ -711,7 +712,8 @@ impl Fenced {
     pub async fn snapshot(&mut self, now: Timestamp) -> Result<Option<Snapshot>, StoreError> {
         let k = self.claim.key;
         let Some(c) = sqlx::query!(
-            "SELECT name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, desired_state, \
+            "SELECT name, kind, profile, size, backend, spark_version, engine_setting, idle_timeout, mode, \
+                    auto_bounds, pinned, auto_values, desired_state, \
                     stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", \
                     generation \
              FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
@@ -724,6 +726,8 @@ impl Fenced {
         else {
             return Ok(None);
         };
+        let auto = Auto::from_columns(&c.mode, &c.auto_bounds, &c.pinned, &c.auto_values)
+            .map_err(|e| StoreError::Refused(format!("computes: {e}")))?;
         let compute = ComputeRow {
             name: c.name,
             kind: c.kind,
@@ -733,8 +737,8 @@ impl Fenced {
             backend: c.backend,
             spark_version: c.spark_version,
             engine_setting: c.engine_setting,
-            idle_timeout: c
-                .idle_timeout
+            idle_timeout: auto
+                .idle_timeout(c.idle_timeout.and_then(|s| u32::try_from(s).ok()))
                 .map(|s| SignedDuration::from_secs(i64::from(s))),
             desired: parsed(&c.desired_state)?,
             stop_reason: c.stop_reason.as_deref().map(parsed).transpose()?,

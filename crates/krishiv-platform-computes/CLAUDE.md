@@ -17,6 +17,9 @@ another layer-3 crate. Tasks: CM-T1 (data model), CM-T2 (state machine, reconcil
 - `src/settings.rs`: profiles and their idle rules, the idle range, workspace idle defaults, `computes.limits`
   (§8.1, §8.2; the byte caps are refused until engine E6). Only `Limits::confirmed_by(limits_confirmed)` may reach a
   member: a limit stored by 0.1 waits for a `PATCH` that names it.
+- `src/auto.rs` (T8 K2.4): `mode`, Auto's bounds, the pinned fields and Auto's own values (migration `20261214210000`), and
+  the values in effect. Take an idle timeout or a `concurrency` that something acts on from `Auto::idle_timeout` and
+  `Auto::limits`, never from the columns `idle_timeout` and `limits`. The loop that writes `auto_values` is not built.
 - `src/stored_limits.rs`: the install-wide list of limits that wait so, which `platformd upgrade-check` prints.
 - `src/resource_groups.rs`: the member's resource-group document from its profile and the limits in force (§8.1, §8.2);
   the memory limit is on every leaf, since the engine does not read it from a parent. A member starts

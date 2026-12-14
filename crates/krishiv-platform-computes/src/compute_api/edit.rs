@@ -46,12 +46,13 @@ use uuid::Uuid;
 
 use super::act::find;
 use super::create::{
-    bad_field, engine_setting, idle_timeout, limits, present, refused_field, registered_idle,
-    registered_limits,
+    bad_field, bounds, engine_setting, idle_timeout, limits, mode, present, refused_field,
+    registered_idle, registered_limits,
 };
 use super::read::{one, workspace};
 use super::wire::Privilege;
 use super::{ComputeApi, caller, during, internal, invalid, object_body};
+use crate::auto::{Auto, Knob};
 use crate::claims::ComputeKey;
 use crate::operations;
 use crate::registered_url::{normalise_connect_url, normalise_flight_sql_url};
@@ -71,6 +72,12 @@ struct Patch {
     #[serde(default, deserialize_with = "present")]
     limits: Option<Option<Map<String, Value>>>,
     #[serde(default, deserialize_with = "present")]
+    mode: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present")]
+    auto: Option<Option<Map<String, Value>>>,
+    #[serde(default, deserialize_with = "present")]
+    pinned: Option<Option<Vec<String>>>,
+    #[serde(default, deserialize_with = "present")]
     url: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     flight_sql_url: Option<Option<String>>,
@@ -85,6 +92,9 @@ impl Patch {
             && self.engine_setting.is_none()
             && self.profile.is_none()
             && self.limits.is_none()
+            && self.mode.is_none()
+            && self.auto.is_none()
+            && self.pinned.is_none()
             && self.url.is_none()
             && self.flight_sql_url.is_none()
             && self.trusts_install_root.is_none()
@@ -97,6 +107,8 @@ impl Patch {
         [
             ("engine_setting", matches!(self.engine_setting, Some(None))),
             ("profile", matches!(self.profile, Some(None))),
+            ("mode", matches!(self.mode, Some(None))),
+            ("pinned", matches!(self.pinned, Some(None))),
             ("url", matches!(self.url, Some(None))),
             (
                 "trusts_install_root",
@@ -117,6 +129,7 @@ struct Current {
     engine_setting: String,
     limits: Value,
     limits_confirmed: Value,
+    auto: Auto,
     url: Option<String>,
     flight_sql_url: Option<String>,
 }
@@ -161,7 +174,7 @@ async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError>
     .map_err(internal)?;
     let row = sqlx::query!(
         "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, limits_confirmed, \
-                url, flight_sql_url \
+                mode, auto_bounds, pinned, auto_values, url, flight_sql_url \
          FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
         key.org_id,
         key.workspace_id,
@@ -171,6 +184,8 @@ async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError>
     .await
     .map_err(internal)?
     .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    let auto = Auto::from_columns(&row.mode, &row.auto_bounds, &row.pinned, &row.auto_values)
+        .map_err(internal)?;
     Ok(Current {
         generation: row.generation,
         backend: row.backend,
@@ -179,6 +194,7 @@ async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError>
         engine_setting: row.engine_setting,
         limits: row.limits,
         limits_confirmed: row.limits_confirmed,
+        auto,
         url: row.url,
         flight_sql_url: row.flight_sql_url,
     })
@@ -223,6 +239,44 @@ fn new_idle(
     }
 }
 
+/// What the change leaves of the mode, the bounds, the pins and Auto's values. A field that the change names is the
+/// person's from now on, also where `pinned` leaves it out.
+fn new_auto(api: &ComputeApi, current: &Current, patch: &Patch) -> Result<Auto, HttpError> {
+    let mut auto = current.auto.clone();
+    if let Some(Some(word)) = &patch.mode {
+        auto.set_mode(mode(word, current.backend == "registered")?);
+    }
+    auto.bounds = match &patch.auto {
+        None => auto.bounds,
+        Some(None) => bounds(&api.rules, &Value::Object(Map::new()))?,
+        Some(Some(changes)) => {
+            let stored = serde_json::to_value(auto.bounds).map_err(internal)?;
+            bounds(&api.rules, &merged(stored, changes))?
+        }
+    };
+    if let Some(Some(words)) = &patch.pinned {
+        auto.pinned = words
+            .iter()
+            .map(|w| Knob::parse(w))
+            .collect::<Result<_, _>>()
+            .map_err(|e| bad_field("pinned", format!("The pinned fields are not valid: {e}.")))?;
+        for knob in Knob::ALL {
+            if auto.pinned.contains(&knob) {
+                auto.forget(knob);
+            }
+        }
+    }
+    if patch.idle_timeout.is_some() {
+        auto.pin(Knob::IdleTimeout);
+    }
+    let names_concurrency =
+        |l: &Option<Map<String, Value>>| l.as_ref().is_none_or(|l| l.contains_key("concurrency"));
+    if patch.limits.as_ref().is_some_and(names_concurrency) {
+        auto.pin(Knob::Concurrency);
+    }
+    Ok(auto)
+}
+
 /// `PATCH /api/v1/w/{ws}/computes/{compute}`.
 pub(super) async fn patch(
     State(api): State<ComputeApi>,
@@ -236,8 +290,8 @@ pub(super) async fn patch(
     let workspace_id = workspace(&ws)?;
     let patch: Patch = object_body(
         &body,
-        "a compute change (`idle_timeout`, `engine_setting`, `profile`, `limits`, `url`, `flight_sql_url`, \
-         `trusts_install_root`)",
+        "a compute change (`idle_timeout`, `engine_setting`, `profile`, `limits`, `mode`, `auto`, `pinned`, \
+         `url`, `flight_sql_url`, `trusts_install_root`)",
     )?;
     if let Some(field) = patch.kept_null() {
         return Err(bad_field(
@@ -274,6 +328,7 @@ async fn write_patch(
     if patch.is_empty() {
         return tx.rollback().await.map_err(internal);
     }
+    let auto = new_auto(api, &current, &patch)?;
     let before = Profile::parse(&current.profile).map_err(internal)?;
     let after = match patch.profile.flatten().as_deref() {
         None => before,
@@ -349,7 +404,7 @@ async fn write_patch(
     sqlx::query!(
         "UPDATE computes SET profile = $4, idle_timeout = $5, engine_setting = $6, limits = $7, url = $8, \
                 flight_sql_url = $9, trusts_install_root = coalesce($10, trusts_install_root), \
-                limits_confirmed = $12, \
+                limits_confirmed = $12, mode = $13, auto_bounds = $14, pinned = $15, auto_values = $16, \
                 health_ok = health_ok AND NOT $11, \
                 health_checked_at = CASE WHEN $11 THEN NULL ELSE health_checked_at END, \
                 health_reason = CASE WHEN $11 THEN NULL ELSE health_reason END, \
@@ -367,6 +422,10 @@ async fn write_patch(
         patch.trusts_install_root.flatten(),
         new_address,
         confirmed_after,
+        auto.mode.as_str(),
+        serde_json::to_value(auto.bounds).map_err(internal)?,
+        &auto.pinned_words(),
+        serde_json::to_value(auto.values).map_err(internal)?,
     )
     .execute(&mut *tx)
     .await
