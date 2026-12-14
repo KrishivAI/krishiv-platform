@@ -15,7 +15,10 @@
 -- test `no_setting_sees_and_writes_nothing_on_a_fresh_and_a_reused_connection`.
 --
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
--- select-only `owner_read` on the six tables the partition drop reads, AU-T8), and the position role reads
+-- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
+-- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
+-- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression), and
+-- the position role reads
 -- nothing, unless it is `positioned` (`position_apply`, the testkit's `POSITIONED`): then it also has the position
 -- role's `position_read` and `position_stamp`, the application role inserts content columns only and updates or
 -- deletes nothing, and the position role reads the positions of every organization (never the content) and stamps
@@ -658,6 +661,9 @@ DECLARE
     owner_read constant boolean := tbl = ANY (ARRAY['legal_holds', 'org_audit_exports', 'org_retention_settings',
                                                     'organizations', 'retention_settings', 'system_exports']);
     no_write text := CASE WHEN positioned THEN 'error 42501' ELSE 'rows 0' END;
+    -- The table `query_history_rewrite()` writes (AU-T2; the testkit's `OWNER_POLICIES`): the owner's three.
+    owner_write constant boolean := tbl = 'query_history';
+    p text;
 BEGIN
     EXECUTE tap_tests.stmt('SELECT count(*) FROM {t} WHERE ' || mine, tbl, col) INTO own_rows;
     EXECUTE tap_tests.stmt('SELECT count(*) FROM {t} WHERE {c} = {b}', tbl, col) INTO b_rows;
@@ -668,9 +674,28 @@ BEGIN
     RETURN NEXT ok((SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE oid = tbl::regclass),
                    tbl || ': row security enabled and forced');
     own_write := CASE WHEN positioned THEN 'error 42501' ELSE 'rows ' || own_rows END;
+    IF positioned AND owner_write THEN
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'position_read', 'position_stamp',
+                                                      'owner_select', 'owner_delete', 'owner_insert'],
+                                 tbl || ': exactly the two policies, the position role''s pair and the owner''s three');
+        FOREACH p IN ARRAY ARRAY['owner_select', 'owner_delete', 'owner_insert'] LOOP
+            RETURN NEXT policy_roles_are('public', tbl, p, ARRAY['krishiv_platform_owner'],
+                                         tbl || ': ' || p || ' is the migration owner''s only');
+        END LOOP;
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_select', 'SELECT', tbl || ': owner_select only reads');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_delete', 'DELETE', tbl || ': owner_delete only deletes');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_insert', 'INSERT', tbl || ': owner_insert only inserts');
+        RETURN NEXT is((SELECT array_agg(coalesce(qual, with_check) ORDER BY policyname) FROM pg_policies
+                        WHERE tablename = tbl AND policyname LIKE 'owner\_%'),
+                       (SELECT array_fill(qual, ARRAY[3]) FROM pg_policies
+                        WHERE tablename = tbl AND policyname = 'tenancy'),
+                       tbl || ': the owner''s three reach the holder''s rows only, tenancy''s expression');
+    END IF;
     IF positioned THEN
-        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'position_read', 'position_stamp'],
-                                 tbl || ': exactly the two policies and the position role''s pair');
+        IF NOT owner_write THEN
+            RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'position_read', 'position_stamp'],
+                                     tbl || ': exactly the two policies and the position role''s pair');
+        END IF;
         RETURN NEXT policy_roles_are('public', tbl, 'position_read', ARRAY['krishiv_platform_position'],
                                      tbl || ': position_read is the position role''s only');
         RETURN NEXT policy_roles_are('public', tbl, 'position_stamp', ARRAY['krishiv_platform_position'],
@@ -683,6 +708,16 @@ BEGIN
         RETURN NEXT policy_roles_are('public', tbl, 'owner_read', ARRAY['krishiv_platform_owner'],
                                      tbl || ': owner_read is the migration owner''s only');
         RETURN NEXT policy_cmd_is('public', tbl, 'owner_read', 'SELECT', tbl || ': owner_read only reads');
+    ELSIF tbl = 'query_live' THEN
+        -- The table `query_history_end()` reads (AU-T2; the testkit's `OWNER_POLICIES`): the owner's select only.
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'owner_select'],
+                                 tbl || ': exactly the two policies and the owner''s select');
+        RETURN NEXT policy_roles_are('public', tbl, 'owner_select', ARRAY['krishiv_platform_owner'],
+                                     tbl || ': owner_select is the migration owner''s only');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_select', 'SELECT', tbl || ': owner_select only reads');
+        RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_select'),
+                       (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
+                       tbl || ': owner_select reaches the holder''s rows only, tenancy''s expression');
     ELSE
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org'], tbl || ': exactly the two policies');
     END IF;

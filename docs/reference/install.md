@@ -31,6 +31,31 @@ the listener they read the catalogs over are on the container's loopback and are
 
 Tables and the sample data are in the Docker volume `krishiv_krishiv-platformd`, under `lake/`.
 
+## Signing in
+
+- **One person per install.** 0.1 has no way to invite or remove people. The recovery below adds an account for the same
+  person.
+- **Setup and every sign-in need a browser with passkeys**, on `http://localhost:8470` (not `127.0.0.1`). 0.1 takes no
+  one-time codes from an authenticator app and no recovery codes: a lost passkey is replaced on the machine.
+
+### A lost passkey
+
+Whoever can run Docker on the machine can make one more organization admin, with a new passkey:
+
+```sh
+cd ~/krishiv    # the install folder
+./krishiv admin init --recover
+```
+
+It prints a link that works once, and until when. Open it in a browser with passkeys, type
+your name, a new password and an email address that is not in this install yet (the lost account keeps its own), and add
+a passkey on the next page. If you close that page before the passkey is added, sign in at `http://localhost:8470` with
+the new address and password within 24 hours, and the console asks for it again. The new account is admin of the
+organization and of the workspace `default`.
+
+**The old account stays, and 0.1 cannot remove it.** Someone who has its passkey can still sign in, without the
+password. If the passkey was stolen and not just lost, stop the install (`./krishiv stop`).
+
 ## What this form does not do
 
 - **Computes are not separated from the platform.** They run as the same operating system user as `platformd`, in the

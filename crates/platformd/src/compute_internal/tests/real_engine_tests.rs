@@ -6,8 +6,8 @@
 //! refused). The sample is installed into that folder from a TPC-H bundle;
 //! the member's token file holds a compute-internal token minted by the platform's `Signer`, and the listener
 //! checks it with the production verifier (`PlatformKeys` holding that signer's key), so the whole J6-E4 chain
-//! runs. Ignored by default (CI has no engine binary or `tpchgen-cli`); run it with an engine of krishiv-engine
-//! #1239, #1242 and the `USE` of a read-only session, built with `--features server,catalog-iceberg-rest,telemetry-logs`, a database as the other
+//! runs. Ignored by default (CI has no engine binary or `tpchgen-cli`); run it with the engine `engine-version.toml`
+//! pins (0.3.2, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
 //! `platformd` tests take one, and `tpchgen-cli` on the path:
 //!
 //! ```text
@@ -24,17 +24,21 @@ use std::net::{SocketAddr, TcpListener};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use axum::extract::{Request, State};
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::Response;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::FrameConfig;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
 use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, EngineFailure, Progress, READ_ONLY, StatementEngine, Submission, Submitted,
-    Target,
+    ConnectEngine, EngineFailure, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE, StatementEngine,
+    Submission, Submitted, Target,
 };
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::{
@@ -196,8 +200,33 @@ fn parquet_under(dir: &Path) -> Result<PathBuf, Box<dyn Error>> {
     Err("no Parquet file was installed".into())
 }
 
-/// The compute-internal listener over `router`, on a loopback port.
-async fn listen(router: axum::Router) -> Result<SocketAddr, Box<dyn Error>> {
+/// The bodies of the refusals the listener answered, in order.
+type Refusals = Arc<Mutex<Vec<String>>>;
+
+/// Keeps `answer`'s body in `refusals` when its status is an error's.
+async fn record(
+    State(refusals): State<Refusals>,
+    request: Request,
+    next: Next,
+) -> Result<Response, StatusCode> {
+    let answer = next.run(request).await;
+    if !answer.status().is_client_error() && !answer.status().is_server_error() {
+        return Ok(answer);
+    }
+    let (parts, body) = answer.into_parts();
+    let body = axum::body::to_bytes(body, 1 << 20)
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    refusals
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(String::from_utf8_lossy(&body).into_owned());
+    Ok(Response::from_parts(parts, body.into()))
+}
+
+/// The compute-internal listener over `router`, on a loopback port, its refusals kept in `refusals`.
+async fn listen(router: axum::Router, refusals: &Refusals) -> Result<SocketAddr, Box<dyn Error>> {
+    let router = router.layer(middleware::from_fn_with_state(refusals.clone(), record));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     tokio::spawn(async move {
@@ -409,7 +438,8 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
     let keys = PlatformKeys::new();
     let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
     assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
-    let address = listen(router_over(state, keys, FrameConfig::default())?).await?;
+    let refusals = Refusals::default();
+    let address = listen(router_over(state, keys, FrameConfig::default())?, &refusals).await?;
 
     // The member's settings, as the spec resolver makes them (its managed folder made first).
     let mut folder = root
@@ -458,49 +488,47 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
         "{end:?}\n{}",
         log()
     );
-    // What a person sends to look around, and the request's `catalog` alone.
-    for (catalog, text) in [
-        (None, "SHOW CATALOGS"),
-        (None, "SHOW NAMESPACES IN samples"),
-        (None, "SHOW TABLES IN samples.tpch"),
-        (None, "DESCRIBE QUERY SELECT * FROM samples.tpch.nation"),
+    // What a person sends to look around.
+    for text in [
+        "SHOW CATALOGS",
+        "SHOW NAMESPACES IN samples",
+        "SHOW TABLES IN samples.tpch",
+        "DESCRIBE QUERY SELECT * FROM samples.tpch.nation",
         // The member's settings stay out of a statement's text.
-        (
-            None,
-            "SELECT assert_true('${krishiv.io.local.allowedRoots}' LIKE '%{krishiv.io%')",
-        ),
-        (None, "SELECT * FROM samples.tpch.nation LIMIT 10"),
-        (None, "EXPLAIN SELECT * FROM samples.tpch.nation"),
-        (Some("samples"), "SELECT count(*) FROM tpch.nation"),
-        (Some("samples"), "SELECT count(*) FROM samples.tpch.nation"),
+        "SELECT assert_true('${krishiv.io.local.allowedRoots}' LIKE '%{krishiv.io%')",
+        "SELECT * FROM samples.tpch.nation LIMIT 10",
+        "EXPLAIN SELECT * FROM samples.tpch.nation",
     ] {
-        let end = run_at(&authority, &server, member, asha, text, catalog, None).await?;
+        let end = run(&authority, &server, member, asha, text).await?;
         assert!(
             matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
-            "{catalog:?} {text}: {end:?}\n{}",
+            "{text}: {end:?}\n{}",
             log()
         );
     }
-    // With a `schema` the engine's `USE samples.tpch` is not supported of a declared catalog, whatever the session.
-    let end = run_at(
-        &authority,
-        &server,
-        member,
-        asha,
-        "SELECT count(*) FROM nation",
-        Some("samples"),
-        Some("tpch"),
-    )
-    .await?;
-    let Outcome::Refused(failure) = &end else {
-        return Err(format!("catalog and schema: {end:?}").into());
-    };
-    assert_eq!(failure.class, "KRISHIV_UNSUPPORTED_FEATURE", "{end:?}");
-    assert!(
-        failure.message.contains("Leave out `schema`"),
-        "{}",
-        failure.message
-    );
+    // The request's `catalog` and `schema`: engine 0.3.2 refuses the `USE` they need in a session that only reads
+    // (krishiv-engine #1281 allows it, after 0.3.2). When the pin moves to an engine with it, `catalog` alone
+    // succeeds and `catalog` with `schema` is KRISHIV_UNSUPPORTED_FEATURE ("Leave out `schema`").
+    for (catalog, schema, text) in [
+        (Some("samples"), None, "SELECT count(*) FROM tpch.nation"),
+        (
+            Some("samples"),
+            None,
+            "SELECT count(*) FROM samples.tpch.nation",
+        ),
+        (Some("samples"), Some("tpch"), "SELECT count(*) FROM nation"),
+        (None, Some("default"), "SELECT 1"),
+    ] {
+        let end = run_at(&authority, &server, member, asha, text, catalog, schema).await?;
+        let Outcome::Refused(failure) = &end else {
+            return Err(format!("{catalog:?} {schema:?} {text}: {end:?}").into());
+        };
+        assert_eq!(
+            (failure.class.as_str(), failure.message.as_str()),
+            (READ_ONLY, READ_ONLY_POSITION_MESSAGE),
+            "{catalog:?} {schema:?} {text}: {end:?}"
+        );
+    }
     // The same table's files by their path, which the member itself may read, are not the person's to read.
     let file = parquet_under(&lake)?;
     for path in [file.as_path(), file.parent().unwrap_or(&file)] {
@@ -512,6 +540,8 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
         assert_eq!(failure.class, READ_ONLY, "{text}: {end:?}");
     }
     // A principal with no open statement on the member: the listener refuses the act-as.
+    let taken = || std::mem::take(&mut *refusals.lock().unwrap_or_else(PoisonError::into_inner));
+    taken();
     let end = run(
         &authority,
         &server,
@@ -524,10 +554,13 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
         return Err(format!("the stranger's statement ran: {end:?}\n{}", log()).into());
     };
     assert_eq!(failure.class, "KRISHIV_CATALOG_FAILURE", "{end:?}");
-    // The engine's log names the listener's answer: refused for want of an open statement, not another fault.
+    // The listener's own answer: refused for want of an open statement, not another fault.
+    let answers = taken();
     assert!(
-        log().contains("runs no open statement on this member"),
-        "{}",
+        answers
+            .iter()
+            .any(|a| a.contains("runs no open statement on this member")),
+        "{answers:?}\n{}",
         log()
     );
     Ok(())

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use krishiv_platform_computes::statement_api::{
     CancelAnswer, ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST,
-    EngineReattach, Progress, READ_ONLY, READ_ONLY_MESSAGE, STATEMENT_GROUPS, StatementEngine,
-    Submission, Submitted, Target,
+    EngineReattach, Progress, READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE,
+    STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target,
 };
 use krishiv_platform_computes::statements::{
     End, HeldOperation, OUTCOME_UNKNOWN, Reattach, Reattached,
@@ -187,6 +187,33 @@ async fn a_read_only_refusal_has_the_platforms_class_and_words() -> TestResult {
     };
     assert_eq!(f.class, "KRISHIV_UNSUPPORTED_FEATURE");
     assert!(f.message.contains("Leave out `schema`"), "{}", f.message);
+    Ok(())
+}
+
+/// A refused `catalog` or `schema` is told apart from a refused text, which is not sent.
+#[tokio::test]
+async fn a_read_only_refusal_of_the_catalog_says_to_leave_it_out() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    for (catalog, schema) in [
+        (Some("readonly"), None),
+        (Some("readonly"), Some("sales")),
+        (None, Some("readonly")),
+    ] {
+        let s = Submission {
+            catalog: catalog.map(str::to_owned),
+            schema: schema.map(str::to_owned),
+            ..submission(&target, "SELECT 1")
+        };
+        let Submitted::Refused(f) = engine.submit(&s).await? else {
+            return Err(format!("{catalog:?} {schema:?}: expected a refusal").into());
+        };
+        assert_eq!(
+            (f.class.as_str(), f.message.as_str()),
+            (READ_ONLY, READ_ONLY_POSITION_MESSAGE),
+            "{catalog:?} {schema:?}"
+        );
+    }
+    assert!(!fake.lock().queries.contains(&"SELECT 1".to_owned()));
     Ok(())
 }
 

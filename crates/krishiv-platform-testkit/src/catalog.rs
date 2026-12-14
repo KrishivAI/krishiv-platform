@@ -9,7 +9,7 @@
 //! - a table of schema `public` that is neither on [`INSTALL_WIDE`] nor under enabled and forced row security with
 //!   exactly the two policies and the grants the helper writes (both compared with the helper's own output on a
 //!   scratch table, rolled back, plus the table's entries of [`XORG_GRANTS`], [`XORG_COLUMN_GRANTS`] and
-//!   [`XORG_SELECT`]), its tenancy
+//!   [`XORG_SELECT`], and the owner's policies of [`OWNER_POLICIES`]), its tenancy
 //!   columns `NOT NULL` and leading its primary key; a table is a workspace table when its `tenancy` policy reads
 //!   `krishiv.workspace_id`, not because it has a `workspace_id` column, and a table with a `NOT NULL`
 //!   `workspace_id` whose `tenancy` policy does not read it fails (made as an organization table by mistake); a
@@ -37,8 +37,8 @@
 //!   differ from its entry, or an entry with no function; any other function of ours that a role may execute; a
 //!   leakproof one;
 //! - a policy `TO` a role other than the application and cross-organization roles (but the position role's pair on
-//!   a table of [`POSITIONED`], the policies of [`INSTALL_POLICIES`] and the owner's [`OWNER_READ_POLICY`] on a
-//!   table of [`OWNER_READ`]);
+//!   a table of [`POSITIONED`], the policies of [`INSTALL_POLICIES`] and [`OWNER_POLICIES`], and the owner's
+//!   [`OWNER_READ_POLICY`] on a table of [`OWNER_READ`]);
 //! - the helper itself: exactly one `tenancy_apply`, with the five-argument signature, and what it writes pinned
 //!   here, not only compared with itself: `tenancy` `TO` both roles with its `USING` and `WITH CHECK` for each
 //!   kind ([`ORG_COND`], [`WS_COND`]), `cross_org` `FOR SELECT` with no holder set ([`CROSS_ORG_QUAL`]), the
@@ -206,7 +206,8 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
     },
 ];
 
-/// One expected policy: name, command (`pg_policy.polcmd`: `a` insert, `r` select, `w` update), its one role,
+/// One expected policy: name, command (`pg_policy.polcmd`: `a` insert, `r` select, `w` update, `d` delete), its one
+/// role,
 /// `USING` and `WITH CHECK` as `pg_get_expr` prints them (empty when absent).
 pub type ListedPolicy = (
     &'static str,
@@ -243,7 +244,7 @@ pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox"];
 
 /// The tenant tables the migration owner reads (and forced row security applies to it): each has, besides the
 /// helper's two, exactly [`OWNER_READ_POLICY`]. No other table has a policy for the owner but
-/// `install_audit_records`'s insert.
+/// `install_audit_records`'s insert and those of [`OWNER_POLICIES`].
 pub const OWNER_READ: &[&str] = &[
     "legal_holds",
     "org_audit_exports",
@@ -255,6 +256,24 @@ pub const OWNER_READ: &[&str] = &[
 
 /// The owner's select-only policy on each table of [`OWNER_READ`]: name, command, its one role, `USING`.
 pub const OWNER_READ_POLICY: (&str, &str, &str, &str) = ("owner_read", "r", OWNER, "true");
+
+/// The migration owner's policies on a tenant table besides the helper's two, exactly, for a definer function that
+/// writes it (forced row security binds the owner, which has no `BYPASSRLS`). Each reaches the holder's rows only,
+/// with tenancy's own expression ([`WS_COND`]), so an unset setting reaches none. `query_history`:
+/// `query_history_rewrite()`, the ingest loop's fill and replace; `query_history_platform_end()` reads through the
+/// select.
+pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
+    (
+        "query_history",
+        &[
+            ("owner_delete", "d", OWNER, WS_COND, ""),
+            ("owner_insert", "a", OWNER, "", WS_COND),
+            ("owner_select", "r", OWNER, WS_COND, ""),
+        ],
+    ),
+    // `query_history_end()` reads the live row's content as the owner.
+    ("query_live", &[("owner_select", "r", OWNER, WS_COND, "")]),
+];
 
 /// The tenant tables whose rows the relay stamps with a position: each has the position role's grants and two
 /// policies, exactly as `position_apply` writes them.
@@ -315,6 +334,12 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         why: "housekeeping's aged-row removal, per organization (api.md section 3; design note item 3)",
     },
     XorgGrant {
+        table: "outbox",
+        privilege: "INSERT (<content>)",
+        why: "query.state in the transaction that changes a query_live row's state, through outbox::append_holder \
+              (AU-T2)",
+    },
+    XorgGrant {
         table: "sign_in_steps",
         privilege: "DELETE",
         why: "housekeeping's sweep of ended steps, per organization",
@@ -341,6 +366,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "query_history",
         privilege: "INSERT (<content>)",
         why: "the ingest loop's rows and its replace of a row",
+    },
+    XorgGrant {
+        table: "ingest_positions",
+        privilege: "INSERT",
+        why: "the ingest loop's first position of a member's stream (AU-T2)",
     },
     XorgGrant {
         table: "audit_records",
@@ -617,38 +647,76 @@ pub struct XorgColumnGrant {
 }
 
 /// The cross-organization role's column writes on tenant tables, exactly (with [`XORG_GRANTS`]).
-pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[XorgColumnGrant {
-    table: "query_live",
-    privilege: "INSERT",
-    columns: &[
-        "org_id",
-        "workspace_id",
-        "compute_id",
-        "session_id",
-        "query_id",
-        "member_id",
-        "state",
-        "principal_id",
-        "principal_name",
-        "principal_kind",
-        "actor_id",
-        "actor_name",
-        "actor_kind",
-        "statement_class",
-        "statement_text",
-        "submitted_at",
-        "started_at",
-        "ended_at",
-        "ended_by",
-        "job_id",
-        "job_run_id",
-        "task_key",
-        "space_id",
-        "seq",
-    ],
-    why: "the statement housekeeping's platform end of a statement's query, every column but updated_at (J6-D, \
-          query_live; the ingest loop's upsert takes the same list, AU-T2)",
-}];
+pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
+    XorgColumnGrant {
+        table: "query_live",
+        privilege: "INSERT",
+        columns: &[
+            "org_id",
+            "workspace_id",
+            "compute_id",
+            "session_id",
+            "query_id",
+            "member_id",
+            "state",
+            "principal_id",
+            "principal_name",
+            "principal_kind",
+            "actor_id",
+            "actor_name",
+            "actor_kind",
+            "statement_class",
+            "statement_text",
+            "submitted_at",
+            "started_at",
+            "ended_at",
+            "ended_by",
+            "job_id",
+            "job_run_id",
+            "task_key",
+            "space_id",
+            "seq",
+            "submitted_seen",
+            "state_seq",
+        ],
+        why: "the ingest loop's upsert and the statement housekeeping's platform end of a statement's query, every \
+              column but updated_at (AU-T2, J6-D)",
+    },
+    XorgColumnGrant {
+        table: "query_live",
+        privilege: "UPDATE",
+        columns: &[
+            "state",
+            "principal_id",
+            "principal_name",
+            "principal_kind",
+            "actor_id",
+            "actor_name",
+            "actor_kind",
+            "statement_class",
+            "statement_text",
+            "submitted_at",
+            "started_at",
+            "ended_at",
+            "ended_by",
+            "job_id",
+            "job_run_id",
+            "task_key",
+            "space_id",
+            "seq",
+            "updated_at",
+            "submitted_seen",
+            "state_seq",
+        ],
+        why: "the upsert's update and the late Submitted's fill, never the key or member_id (audit section 4, AU-T2)",
+    },
+    XorgColumnGrant {
+        table: "ingest_positions",
+        privilege: "UPDATE",
+        columns: &["position", "updated_at", "member_ended_at", "final_at"],
+        why: "the batch's position, the final batch and the interval close (AU-T2)",
+    },
+];
 
 /// Tenant tables whose migration passes `xorg_select` as a column list (a records table: its tenancy columns,
 /// partition column and `position`, `tenancy.md` section 5 "Who deletes rows" (a); an identity table that holds a
@@ -668,7 +736,9 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "position",
         ],
     ),
-    // Its row key only: the ingest loop's sweep deletes a live row by its key (audit section 4, AU-T3).
+    // Its row key: the ingest loop's sweep deletes a live row by its key (audit section 4, AU-T3); and the states
+    // and times the upsert's condition, its RETURNING and the history replace read, and `query.state`'s counter, no
+    // content (AU-T2).
     (
         "query_live",
         &[
@@ -677,6 +747,14 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "compute_id",
             "session_id",
             "query_id",
+            "seq",
+            "state",
+            "ended_at",
+            "ended_by",
+            "submitted_seen",
+            "state_seq",
+            // The interval close's and the sweep's `WHERE member_id = ...`.
+            "member_id",
         ],
     ),
     (
@@ -789,6 +867,15 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ("install_denial_sweep(integer)", XORG),
     ("records_partition_candidates()", HOUSEKEEPING),
     ("records_partition_drop(text,date)", HOUSEKEEPING),
+    (
+        "query_history_rewrite(uuid,uuid,text,text,text,timestamp with time zone,jsonb,boolean)",
+        XORG,
+    ),
+    ("query_history_end(uuid,uuid,text,text,text,jsonb)", XORG),
+    (
+        "query_history_platform_end(uuid,uuid,text,text,text,timestamp with time zone)",
+        XORG,
+    ),
 ];
 
 /// The materialized views and foreign tables allowed (none: row security applies to neither).
@@ -986,6 +1073,25 @@ async fn tables(
                 found.push(format!(
                     "{name}: on OWNER_READ and without the owner's select-only {n} policy"
                 ));
+            }
+        }
+        if let Some((_, listed)) = OWNER_POLICIES.iter().find(|(t, _)| *t == name) {
+            for (n, cmd, role, qual, chk) in *listed {
+                let owner = (
+                    (*n).to_owned(),
+                    (*cmd).to_owned(),
+                    true,
+                    (*role).to_owned(),
+                    (*qual).to_owned(),
+                    (*chk).to_owned(),
+                );
+                if let Some(i) = have.iter().position(|p| *p == owner) {
+                    have.remove(i);
+                } else {
+                    found.push(format!(
+                        "{name}: on OWNER_POLICIES and without the owner's {n} policy {owner:?}"
+                    ));
+                }
             }
         }
         if Some(&have) != want.map(|h| &h.policies) {
@@ -1474,6 +1580,7 @@ async fn policies_and_roles(
     .bind(
         INSTALL_POLICIES
             .iter()
+            .chain(OWNER_POLICIES)
             .flat_map(|(t, ps)| ps.iter().map(move |p| format!("{t}.{}", p.0)))
             .collect::<Vec<_>>(),
     )
@@ -1558,10 +1665,11 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
     out
 }
 
-/// The helper is compared with itself on every table, so what it writes is pinned here: a helper changed back
-/// to `FOR ALL`, `USING (true)` or a write grant, in a migration that also remakes every table with it, would
+/// The helper is compared with itself on every table, so what it writes is pinned here: a helper changed back to
+/// `FOR ALL`, `USING (true)` or a write grant, in a migration that also remakes every table with it, would
 /// otherwise pass on all of them at once. Also: exactly one `tenancy_apply`, with the five-argument signature;
-/// and every [`XORG_GRANTS`] and [`XORG_SELECT`] entry names a tenant table that exists.
+/// and every [`XORG_GRANTS`], [`XORG_COLUMN_GRANTS`], [`XORG_SELECT`], [`OWNER_POLICIES`] and [`POSITION_SELECT`]
+/// entry names a tenant table that exists.
 async fn helper_pinned(
     conn: &mut PgConnection,
     helper: &BTreeMap<&'static str, Helper>,
@@ -1630,6 +1738,7 @@ async fn helper_pinned(
         .map(|g| g.table)
         .chain(XORG_COLUMN_GRANTS.iter().map(|g| g.table))
         .chain(XORG_SELECT.iter().map(|(t, _)| *t))
+        .chain(OWNER_POLICIES.iter().map(|(t, _)| *t))
         .chain(POSITION_SELECT.iter().map(|(t, _)| *t))
         .collect();
     for table in listed {
@@ -1643,7 +1752,8 @@ async fn helper_pinned(
         .await?;
         if !present {
             found.push(format!(
-                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT or POSITION_SELECT and not a tenant table"
+                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES or POSITION_SELECT \
+                 and not a tenant table"
             ));
         }
     }

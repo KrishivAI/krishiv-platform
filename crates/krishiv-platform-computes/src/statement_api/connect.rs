@@ -104,6 +104,11 @@ pub const READ_ONLY_MESSAGE: &str = "In this release a statement only reads, and
 const POSITION_MESSAGE: &str = "In this release a statement cannot start in a schema of a workspace catalog. Leave \
      out `schema`, and name each table with its schema: schema.table, or catalog.schema.table.";
 
+/// What a [`READ_ONLY`] refusal of a request's `catalog` or `schema` says: the engine (0.3.2) refuses to set them in a
+/// session that only reads.
+pub const READ_ONLY_POSITION_MESSAGE: &str = "The compute's engine version takes no `catalog` or `schema` with a \
+     statement. Leave both out, and name each table in full: catalog.schema.table.";
+
 /// The class of a statement refused because its compute's engine does not confirm a read-only session.
 pub const ENGINE_NOT_READ_ONLY: &str = "KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY";
 
@@ -509,8 +514,14 @@ impl ConnectEngine {
                     let mut failure = Self::failure(&client, own.ids(), e).await;
                     // Its position is in the `USE`, a text the caller never sent.
                     (failure.start, failure.stop) = (None, None);
-                    if failure.class == "KRISHIV_UNSUPPORTED_FEATURE" {
-                        POSITION_MESSAGE.clone_into(&mut failure.message);
+                    match failure.class.as_str() {
+                        "KRISHIV_UNSUPPORTED_FEATURE" => {
+                            POSITION_MESSAGE.clone_into(&mut failure.message);
+                        }
+                        READ_ONLY => {
+                            READ_ONLY_POSITION_MESSAGE.clone_into(&mut failure.message);
+                        }
+                        _ => {}
                     }
                     return Ok(Submitted::Refused(failure));
                 }

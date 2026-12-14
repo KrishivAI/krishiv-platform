@@ -62,8 +62,8 @@ use uuid::Uuid;
 
 pub use connect::{
     ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, KEEP_EVERY,
-    PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, READ_ONLY, READ_ONLY_MESSAGE, STATEMENT_GROUPS,
-    TlsSource,
+    PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, READ_ONLY, READ_ONLY_MESSAGE,
+    READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, TlsSource,
 };
 pub use engine::{
     CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL, Page,
@@ -373,7 +373,10 @@ fn fixed_message(class: &str, error: Option<&Value>) -> String {
                 .to_owned()
         }
         NOT_RUN => statements::NOT_RUN_MESSAGE.to_owned(),
-        READ_ONLY => READ_ONLY_MESSAGE.to_owned(),
+        // The row does not say whether the text or the request's `catalog` or `schema` was refused.
+        READ_ONLY => format!(
+            "{READ_ONLY_MESSAGE} If the request had a `catalog` or a `schema`: {READ_ONLY_POSITION_MESSAGE}"
+        ),
         ENGINE_NOT_READ_ONLY => ENGINE_NOT_READ_ONLY_MESSAGE.to_owned(),
         MEMBER_LOST => "The compute member that ran the statement is gone.".to_owned(),
         ROW_TOO_LARGE => {
