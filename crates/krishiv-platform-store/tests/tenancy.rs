@@ -871,6 +871,10 @@ async fn the_application_role_cannot_get_around_the_policies() -> TestResult {
         "UPDATE schema_compat SET oldest_release = '0.0'",
         "INSERT INTO relay_lease DEFAULT VALUES",
         "SELECT * FROM relay_lease",
+        "SELECT * FROM compute_start_queue",
+        "DELETE FROM compute_start_queue",
+        "UPDATE compute_admission SET slots = 100",
+        "SELECT compute_start_restore(gen_random_uuid(), now())",
         "SELECT * FROM endpoint_labels",
         "TRUNCATE organizations",
     ] {

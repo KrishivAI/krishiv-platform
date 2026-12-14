@@ -12,7 +12,9 @@
 //! **Lock order: the claim row first.** Every writer of a compute's claim row and of its `computes` row or its
 //! `compute_events` takes the claim row first (`SELECT ... FROM compute_claims ... FOR UPDATE`, or the fence),
 //! then the others: the fence does, and so must the start, stop and delete paths and the API's event writer.
-//! Two writers taking them the other way round deadlock and Postgres aborts one (a person's `:start`). Holding
+//! Two writers taking them the other way round deadlock and Postgres aborts one (a person's `:start`). After the
+//! `computes` row come the admission row and then the entries of the start queue ([`crate::start_queue`]); whoever
+//! holds the admission row takes no other claim row. Holding
 //! the claim row also serialises [`Fenced::event`]'s `max(seq) + 1` with every other event writer of the compute.
 //! The writes of the `computes` row a pass decided from its snapshot are checked against the snapshot's
 //! `generation` ([`Fenced::stop_compute`]), so a person's newer change is never overwritten.

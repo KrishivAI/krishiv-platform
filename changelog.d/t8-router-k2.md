@@ -24,3 +24,6 @@
   `docker compose exec platformd platformd upgrade-check`). To confirm one, send a `PATCH` of the compute that names it
   in `limits`, also with the same value; `null` removes it. Before a step back to 0.1, remove `max_queued` from every
   compute: 0.1 does not know the field, and one compute that has it fails the list of its workspace.
+- Internal: the tables and functions of the queue of compute starts: one entry per compute, at most a set number of starts
+  at once for the install, turns shared equally by organization and then by workspace. No start goes through it yet.
+- Upgrade: a migration adds `compute_admission` and `compute_start_queue`; nothing to do before or after it.

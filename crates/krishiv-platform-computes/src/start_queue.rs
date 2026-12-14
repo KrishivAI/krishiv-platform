@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The queue of compute starts (T8 RT-2, K2.2): one entry per compute that waits for a start slot or holds one,
+//! admitted under the install's one admission row.
+//!
+//! The rules are in the database (migration `20261213225000`), since the bounds and the fair share read every
+//! tenant's entries and no role may: this module is the typed call of each function. The order is by class, then
+//! round robin over the organizations, then over an organization's workspaces, then by arrival.
+//!
+//! **Lock order** ([`crate::claims`]): the claim row, the `computes` row, the admission row, then entries. Every
+//! function here but [`next`] takes the admission row, so a caller that holds the compute's claim row calls it after
+//! the locks of its own rows, and takes no claim row after it. Both roles' transactions are `READ COMMITTED`.
+//!
+//! The caller of [`enqueue`], [`restore`], [`admit`] and [`release`] is in a transaction set to the compute's
+//! workspace; [`next`] is the cross-organization role's with no holder set.
+
+use std::str::FromStr;
+
+use jiff::Timestamp;
+use krishiv_platform_store::StoreError;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::ParseError;
+use crate::claims::ComputeKey;
+
+/// The class of a start that can be refused; a restore ([`restore`]) is ahead of all of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Class {
+    /// A person's start, a statement or a wake on connect.
+    Interactive,
+    /// A scheduled job run.
+    Job,
+    /// A fill of a warm pool.
+    Warm,
+}
+
+impl Class {
+    const fn number(self) -> i16 {
+        match self {
+            Self::Interactive => 2,
+            Self::Job => 3,
+            Self::Warm => 4,
+        }
+    }
+}
+
+/// How many waiting and parked entries the queue takes, restores not counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bounds {
+    /// For the install.
+    pub install: i32,
+    /// For one organization; `None` in the open edition, which has one.
+    pub organization: Option<i32>,
+    /// For one workspace.
+    pub workspace: i32,
+}
+
+/// Why a request that waited on an earlier turn of the entry has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndedAs {
+    /// Past its deadline, with no wake's grace left.
+    Timeout,
+    /// Displaced by a share under its part.
+    OverShare,
+}
+
+/// Why the queue did not take a start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Full {
+    /// The workspace or the organization is at its bound, or over its part of a full queue.
+    OverShare,
+    /// The whole install is the cause: the queue is full and no share is over its part.
+    Degraded,
+}
+
+/// A start the queue took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Queued {
+    /// The turn to wait on.
+    pub turn: i64,
+    /// The entry holds a slot already.
+    pub admitted: bool,
+    /// This request revived a dead entry: why its earlier turns ended. The caller ends their operations so.
+    pub ended: Option<EndedAs>,
+    /// Another compute's entry was displaced: a loop has to make it due ([`next`]).
+    pub displaced: bool,
+}
+
+/// What a compute's entry is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Waits for a slot.
+    Waiting,
+    /// Past its deadline and kept for a wake that comes back.
+    Parked,
+    /// Holds a slot.
+    Admitted,
+    /// Dead: its pass ends its operations and releases it.
+    Dead(EndedAs),
+}
+
+impl FromStr for Standing {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(match s {
+            "waiting" => Self::Waiting,
+            "parked" => Self::Parked,
+            "admitted" => Self::Admitted,
+            "displaced" => Self::Dead(EndedAs::OverShare),
+            "ended" => Self::Dead(EndedAs::Timeout),
+            _ => return Err(ParseError::new("start queue standing", s)),
+        })
+    }
+}
+
+fn word(what: &'static str, word: &str) -> StoreError {
+    StoreError::Refused(format!(
+        "compute_start_queue: {}",
+        ParseError::new(what, word)
+    ))
+}
+
+fn ended_as(stored: Option<&str>) -> Result<Option<EndedAs>, StoreError> {
+    match stored {
+        None => Ok(None),
+        Some("timeout") => Ok(Some(EndedAs::Timeout)),
+        Some("over_share") => Ok(Some(EndedAs::OverShare)),
+        Some(other) => Err(word("end of a turn", other)),
+    }
+}
+
+/// Queues a start of `compute`, or attaches to its live entry. Past `deadline` the entry takes no slot; until
+/// `parked_until` (a wake's grace) it keeps its place even so.
+///
+/// # Errors
+/// The database, a deadline not after `at` among it.
+pub async fn enqueue(
+    tx: &mut PgConnection,
+    compute: Uuid,
+    class: Class,
+    (deadline, parked_until): (Timestamp, Option<Timestamp>),
+    at: Timestamp,
+    bounds: &Bounds,
+) -> Result<Result<Queued, Full>, StoreError> {
+    let row = sqlx::query!(
+        "SELECT answer AS \"answer!\", turn, ended_as, displaced AS \"displaced!\" \
+         FROM compute_start_enqueue($1, $2, \
+             to_timestamp($3::bigint / 1000000.0), \
+             to_timestamp($4::bigint / 1000000.0), \
+             to_timestamp($5::bigint / 1000000.0), $6, $7, $8)",
+        compute,
+        class.number(),
+        deadline.as_microsecond(),
+        parked_until.map(Timestamp::as_microsecond),
+        at.as_microsecond(),
+        bounds.install,
+        bounds.organization,
+        bounds.workspace,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let refused = match row.answer.as_str() {
+        "queued" | "admitted" => None,
+        "over_share" => Some(Full::OverShare),
+        "degraded" => Some(Full::Degraded),
+        other => return Err(word("answer", other)),
+    };
+    if let Some(full) = refused {
+        return Ok(Err(full));
+    }
+    Ok(Ok(Queued {
+        turn: row.turn.ok_or_else(|| word("turn", "null"))?,
+        admitted: row.answer == "admitted",
+        ended: ended_as(row.ended_as.as_deref())?,
+        displaced: row.displaced,
+    }))
+}
+
+/// Queues the start of a compute that was running (a crash restart, a resize, a restart, a replace by the
+/// platform): first of all classes, with no deadline, never refused or displaced. The reconcile loop's alone.
+///
+/// # Errors
+/// The database.
+pub async fn restore(
+    tx: &mut PgConnection,
+    compute: Uuid,
+    at: Timestamp,
+) -> Result<Queued, StoreError> {
+    let row = sqlx::query!(
+        "SELECT answer AS \"answer!\", turn AS \"turn!\", ended_as \
+         FROM compute_start_restore($1, to_timestamp($2::bigint / 1000000.0))",
+        compute,
+        at.as_microsecond(),
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(Queued {
+        turn: row.turn,
+        admitted: row.answer == "admitted",
+        ended: ended_as(row.ended_as.as_deref())?,
+        displaced: false,
+    })
+}
+
+/// In the compute's own fenced write: gives the compute a slot when it is among the first free ones, then answers
+/// what its entry is, with its turn. `None`: it has no entry.
+///
+/// # Errors
+/// The database.
+pub async fn admit(
+    tx: &mut PgConnection,
+    compute: Uuid,
+    at: Timestamp,
+) -> Result<Option<(Standing, i64)>, StoreError> {
+    let row = sqlx::query!(
+        "SELECT standing AS \"standing!\", turn \
+         FROM compute_start_admit($1, to_timestamp($2::bigint / 1000000.0))",
+        compute,
+        at.as_microsecond(),
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let Some(turn) = row.turn else {
+        return Ok(None);
+    };
+    let standing = row
+        .standing
+        .parse()
+        .map_err(|e: ParseError| StoreError::Refused(format!("compute_start_queue: {e}")))?;
+    Ok(Some((standing, turn)))
+}
+
+/// Removes the compute's entry and gives its slot back, in the fenced write that records how the start ended. False
+/// when the entry is of a later turn (a new request revived it) or gone.
+///
+/// # Errors
+/// The database.
+pub async fn release(tx: &mut PgConnection, compute: Uuid, turn: i64) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar!(
+        "SELECT compute_start_release($1, $2) AS \"released!\"",
+        compute,
+        turn
+    )
+    .fetch_one(&mut *tx)
+    .await?)
+}
+
+/// The computes whose next pass has something to do in the queue: a free slot is theirs, or their entry is dead. A
+/// loop makes each due in a transaction of its own after a slot is freed or an entry displaced, since the claim row
+/// may not be taken under the admission row.
+///
+/// # Errors
+/// The database.
+pub async fn next(tx: &mut PgConnection, at: Timestamp) -> Result<Vec<ComputeKey>, StoreError> {
+    Ok(sqlx::query_as!(
+        ComputeKey,
+        "SELECT org_id AS \"org_id!\", workspace_id AS \"workspace_id!\", compute_id AS \"compute_id!\" \
+         FROM compute_start_next(to_timestamp($1::bigint / 1000000.0))",
+        at.as_microsecond(),
+    )
+    .fetch_all(&mut *tx)
+    .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EndedAs, Standing, ended_as};
+
+    #[test]
+    fn a_stored_word_is_read_or_named() {
+        assert_eq!("ended".parse(), Ok(Standing::Dead(EndedAs::Timeout)));
+        assert_eq!("displaced".parse(), Ok(Standing::Dead(EndedAs::OverShare)));
+        let unknown = "lost".parse::<Standing>().map_err(|e| e.to_string());
+        assert_eq!(
+            unknown,
+            Err("unknown start queue standing: \"lost\"".to_owned())
+        );
+        assert!(ended_as(Some("lost")).is_err());
+    }
+}

@@ -37,6 +37,7 @@ pub mod serve;
 pub mod settings;
 pub mod sizes;
 pub mod start;
+pub mod start_queue;
 pub mod statement_api;
 mod statement_history;
 pub mod statements;

@@ -158,6 +158,18 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         row_security: false,
         grants: &[(XORG, "SELECT"), (XORG, "INSERT"), (XORG, "UPDATE")],
     },
+    // The starts of every tenant's computes share one queue and one admission row (T8 RT-2, K2.2): no role reads or
+    // writes either, only the `compute_start_*` definer functions.
+    InstallWide {
+        table: "compute_admission",
+        row_security: false,
+        grants: &[],
+    },
+    InstallWide {
+        table: "compute_start_queue",
+        row_security: false,
+        grants: &[],
+    },
     InstallWide {
         table: "endpoint_labels",
         row_security: false,
@@ -876,6 +888,15 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
         "query_history_platform_end(uuid,uuid,text,text,text,timestamp with time zone)",
         XORG,
     ),
+    (
+        "compute_start_enqueue(uuid,smallint,timestamp with time zone,timestamp with time zone,\
+         timestamp with time zone,integer,integer,integer)",
+        APP,
+    ),
+    ("compute_start_restore(uuid,timestamp with time zone)", XORG),
+    ("compute_start_admit(uuid,timestamp with time zone)", XORG),
+    ("compute_start_release(uuid,bigint)", XORG),
+    ("compute_start_next(timestamp with time zone)", XORG),
 ];
 
 /// The materialized views and foreign tables allowed (none: row security applies to neither).
