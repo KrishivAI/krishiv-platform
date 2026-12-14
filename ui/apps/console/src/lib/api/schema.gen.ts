@@ -1703,6 +1703,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/operations/{op}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** A workspace's operation; with `wait_seconds`, waits up to 30 seconds for it to end. */
+    get: operations["get_operation"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/samples:install": {
     parameters: {
       query?: never;
@@ -8065,6 +8082,43 @@ export interface operations {
         content?: never;
       };
       /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_operation: {
+    parameters: {
+      query?: {
+        /** @description Seconds to wait for the operation to end before answering; it answers as soon as it ends. */
+        wait_seconds?: number;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        op: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The operation. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
           [name: string]: unknown;

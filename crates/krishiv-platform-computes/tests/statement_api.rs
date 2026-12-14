@@ -245,7 +245,38 @@ async fn authenticate(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
+/// A process serving the routes over `api`.
+fn replica(
+    mut api: StatementApi,
+    start_poll: Duration,
+    gate: Arc<Gate>,
+) -> Result<Router, Box<dyn Error>> {
+    api.start_poll = start_poll;
+    api.row_poll = Duration::from_millis(20);
+    let table = RouteTable::new(statement_api::entries())
+        .map_err(|p| format!("the table is valid: {p:?}"))?;
+    let app = statement_api::mount(
+        ApiRouter::<StatementApi>::new(table, Listener::Public)
+            .authenticate(axum::middleware::from_fn(authenticate))
+            .access(gate),
+    )?
+    .finish(api, FrameConfig::default())?;
+    Ok(app)
+}
+
 impl World {
+    /// The routes of a process started after this one's end.
+    fn restart(&mut self) -> TestResult {
+        let api = StatementApi::new(
+            self.db.store.clone(),
+            self.access.clone(),
+            self.engine.clone(),
+            self.clock.clone(),
+        );
+        self.app = replica(api, Duration::from_millis(20), self.gate.clone())?;
+        Ok(())
+    }
+
     async fn new(label: &str) -> Result<Self, Box<dyn Error>> {
         Self::polling(label, Duration::from_millis(20)).await
     }
@@ -258,22 +289,13 @@ impl World {
         let engine = Arc::new(Engine::default());
         let access = Arc::new(Access::default());
         let gate = Arc::new(Gate::default());
-        let mut api = StatementApi::new(
+        let api = StatementApi::new(
             db.store.clone(),
             access.clone(),
             engine.clone(),
             clock.clone(),
         );
-        api.start_poll = start_poll;
-        api.row_poll = Duration::from_millis(20);
-        let table = RouteTable::new(statement_api::entries())
-            .map_err(|p| format!("the table is valid: {p:?}"))?;
-        let app = statement_api::mount(
-            ApiRouter::<StatementApi>::new(table, Listener::Public)
-                .authenticate(axum::middleware::from_fn(authenticate))
-                .access(gate.clone()),
-        )?
-        .finish(api, FrameConfig::default())?;
+        let app = replica(api, start_poll, gate.clone())?;
         let engine_refs = Arc::strong_count(&engine);
         Ok(Self {
             db,
@@ -860,7 +882,7 @@ async fn a_person_stop_refuses_with_its_class_and_a_repeat_answers_it() -> TestR
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_engine_error_keeps_its_class_and_never_its_message() -> TestResult {
-    let w = World::new("stmtapierr").await?;
+    let mut w = World::new("stmtapierr").await?;
     serving(&w).await?;
     let secret = "column `ssn` = '123-45-6789' not found";
     w.engine
@@ -882,7 +904,11 @@ async fn an_engine_error_keeps_its_class_and_never_its_message() -> TestResult {
         "no message"
     );
 
-    // While the member holds it, the state answers the engine's message; otherwise the fixed text.
+    // This process remembers the message for its own person; nobody else reads the statement.
+    assert_eq!(body["error"]["message"], secret);
+
+    // After a restart: while the member holds it, the state answers the engine's message; otherwise the fixed text.
+    w.restart()?;
     w.engine.script().progress = Some(Progress::Failed(failure("UNRESOLVED_COLUMN", secret)));
     let (_, body) = w.state(&id, 0).await?;
     assert_eq!(body["error"]["message"], secret);
@@ -1372,7 +1398,29 @@ async fn the_call_that_waits_answers_a_refusals_message() -> TestResult {
     request["wait_timeout"] = json!(10);
     let (_, body) = w.run(request, Some("k")).await?;
     assert_eq!(body["error"]["message"], "at 'x'", "{body}");
-    let (_, body) = w.state(&id_of(&body)?, 0).await?;
-    assert_ne!(body["error"]["message"], "at 'x'", "never kept: {body}");
+    // The state route answers it too, more than once.
+    let id = id_of(&body)?;
+    for _ in 0..2 {
+        let (_, body) = w.state(&id, 0).await?;
+        assert_eq!(body["error"]["message"], "at 'x'", "{body}");
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_does_not_wait_leaves_the_refusals_message_to_the_state() -> TestResult {
+    let w = World::new("stmtapimsgz").await?;
+    serving(&w).await?;
+    w.engine
+        .script()
+        .submits
+        .push_back(Submitted::Refused(failure("PARSE_SYNTAX_ERROR", "at 'x'")));
+    let mut request = select("SELEX x");
+    request["wait_timeout"] = json!(0);
+    let (_, body) = w.run(request, None).await?;
+    let body = w
+        .state_until(&id_of(&body)?, |b| b["state"] == "failed")
+        .await?;
+    assert_eq!(body["error"]["message"], "at 'x'", "{body}");
     Ok(())
 }

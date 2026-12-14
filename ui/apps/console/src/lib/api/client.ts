@@ -5,6 +5,7 @@
 // error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";
 import type { components, paths } from "./schema.gen";
+import { type Named, WorkspaceIds } from "./workspace-ids";
 
 export type ErrorObject = components["schemas"]["ErrorObject"];
 
@@ -99,19 +100,43 @@ function isErrorObject(v: unknown): v is ErrorObject {
   return ["class", "support_id", "sqlstate", "hint"].every((k) => o[k] === undefined || typeof o[k] === "string");
 }
 
-const consoleMiddleware: Middleware = {
-  onRequest({ request, schemaPath }) {
+const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
+  async onRequest({ request: built, schemaPath }) {
+    const request = await withWorkspaceId(built, ids);
     request.headers.set("X-Krishiv-Csrf", "1");
     if (MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`)) {
       request.headers.set("Idempotency-Key", crypto.randomUUID());
     }
     return request;
   },
-  async onResponse({ response }) {
-    if (response.ok) return response;
+  async onResponse({ request, response, schemaPath }) {
+    const ofWorkspaces = schemaPath.startsWith("/api/v1/org/workspaces");
+    if (response.ok) {
+      if (ofWorkspaces && MUTATING.has(request.method)) ids.forget();
+      return response;
+    }
+    if (response.status === 401) ids.forget();
+    else if (response.status === 404 && schemaPath.includes("{ws}")) ids.notFound();
     throw await toApiError(response);
   },
-};
+});
+
+/** `request` with the workspace's id in its path. A request's URL cannot change, so a new one takes its parts. */
+async function withWorkspaceId(request: Request, ids: WorkspaceIds): Promise<Request> {
+  const url = new URL(request.url);
+  const path = await ids.inPath(url.pathname);
+  if (path === url.pathname) return request;
+  url.pathname = path;
+  // The body as bytes: a stream would need `duplex`, which HTTP/1 does not carry.
+  const bytes = await request.arrayBuffer();
+  return new Request(url, {
+    method: request.method,
+    headers: request.headers,
+    body: bytes.byteLength > 0 ? bytes : undefined,
+    credentials: request.credentials,
+    signal: request.signal,
+  });
+}
 
 async function toApiError(response: Response): Promise<ApiError> {
   let parsed: unknown;
@@ -135,16 +160,19 @@ async function toApiError(response: Response): Promise<ApiError> {
  */
 export async function openStream(
   path: string,
-  options: { signal: AbortSignal; lastEventId?: string; fetch?: typeof globalThis.fetch },
+  options: { signal: AbortSignal; lastEventId?: string; fetch?: typeof globalThis.fetch; ids?: WorkspaceIds },
 ): Promise<ReadableStream<Uint8Array>> {
   const headers = new Headers({ Accept: "text/event-stream", "X-Krishiv-Csrf": "1" });
   if (options.lastEventId) headers.set("Last-Event-ID", options.lastEventId);
-  const request = new Request(new URL(path, globalThis.location?.origin), {
+  const ids = options.ids ?? workspaceIds;
+  const request = new Request(new URL(await ids.inPath(path), globalThis.location?.origin), {
     headers,
     credentials: "same-origin",
     signal: options.signal,
   });
   const response = await (options.fetch ?? globalThis.fetch)(request);
+  if (response.status === 401) ids.forget();
+  else if (response.status === 404) ids.notFound();
   if (!response.ok) throw await toApiError(response);
   if (!response.body) throw new ApiError(response.status, undefined);
   return response.body;
@@ -179,19 +207,41 @@ export async function dataPlane(
 
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.
 
-/** Builds the console's client; tests pass their own `fetch`. */
-export function makeClient(options: { baseUrl?: string; fetch?: typeof globalThis.fetch } = {}) {
+type ClientOptions = { baseUrl?: string; fetch?: typeof globalThis.fetch };
+
+function build(options: ClientOptions) {
   const client = createClient<paths>({
     // The page's own origin; explicit, so a Request never depends on a relative URL resolving.
     baseUrl: options.baseUrl ?? globalThis.location?.origin ?? "",
     fetch: options.fetch ?? ((input: Request) => globalThis.fetch(input)),
     credentials: "same-origin",
   });
-  client.use(consoleMiddleware);
-  return client;
+  const ids = new WorkspaceIds(async () => {
+    const all: Named[] = [];
+    let pageToken: string | undefined;
+    do {
+      const query = { page_size: "100", ...(pageToken === undefined ? {} : { page_token: pageToken }) };
+      const page = body(await client.GET("/api/v1/org/workspaces", { params: { query } }));
+      all.push(...page.items);
+      pageToken = page.next_page_token ?? undefined;
+    } while (pageToken);
+    return all;
+  });
+  client.use(consoleMiddleware(ids));
+  return { client, ids };
 }
 
-export const api = makeClient();
+/** Builds the console's client; tests pass their own `fetch`. */
+export function makeClient(options: ClientOptions = {}) {
+  return build(options).client;
+}
+
+const shared = build({});
+
+export const api = shared.client;
+
+/** The ids the console's own client uses, for the paths it does not request itself: the stream and plain links. */
+export const workspaceIds = shared.ids;
 
 /** The body of an answer that has one; the middleware has already thrown on an error answer. */
 export function body<T>(answer: { data?: T; response: Response }): T {

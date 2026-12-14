@@ -8,7 +8,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, ME, NOW, QUERIES, QUERY_RECORD, queryList, queryRow, stubApi, type Overrides } from "./stubs";
 
-const MONITOR = { "GET /api/v1/w/acme/me/capabilities": { json: { ...CAPABILITIES, monitor: ["etl-m"] } } };
+const MONITOR = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: { ...CAPABILITIES, monitor: ["etl-m"] } },
+};
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -20,7 +22,7 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
 
 const listCalls = (stubs: Awaited<ReturnType<typeof stubApi>>) =>
   stubs.sent
-    .filter((s) => s.method === "GET" && s.path === "/api/v1/w/acme/queries")
+    .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries")
     .map((s) => new URL(s.request.url()).searchParams);
 
 test("my queries first: the live block on top, a failure names its error class", async ({ page }) => {
@@ -76,7 +78,7 @@ async function myFiles(page: Page, taken: readonly string[] = []) {
   const files = new Map<string, string>(taken.map((p) => [p, ""]));
   const puts: { path: string; text: string }[] = [];
   await page.route(
-    (url) => url.pathname === "/api/v1/w/acme/tickets",
+    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets",
     async (route) => {
       const path = encodeURIComponent(String((route.request().postDataJSON() as { path: string }).path));
       await route.fulfill({
@@ -110,7 +112,9 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
   const text = "DELETE FROM main.ops.readings WHERE day < ?";
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
   await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page, { "GET /api/v1/w/acme/queries/q_cx1": { json: { ...cx, statement_text: text } } });
+  const stubs = await stubApi(page, {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
+  });
   // The person's own "Untitled.sql" is there already: the text takes the next free name.
   const puts = await myFiles(page, ["Untitled.sql"]);
   await page.goto("/w/acme/queries");
@@ -123,16 +127,20 @@ test("run again opens a cancelled query's text in the SQL editor, never runs the
   expect(puts).toEqual([{ path: "Untitled 2.sql", text: `${masked}\n${text}\n` }]);
   await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
   // Nothing ran: the person checks the text and runs it there.
-  expect(stubs.sent.some((s) => s.method === "POST" && s.path === "/api/v1/w/acme/statements")).toBe(false);
+  expect(
+    stubs.sent.some((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements"),
+  ).toBe(false);
   // The server reads a record by the engine's id alone.
-  const read = stubs.sent.find((s) => s.method === "GET" && s.path === "/api/v1/w/acme/queries/q_cx1");
+  const read = stubs.sent.find(
+    (s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1",
+  );
   expect(new URL(read?.request.url() ?? "http://x").search).toBe("");
 });
 
 test("a record with no text cannot run again, and says so in words", async ({ page }) => {
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
   await open(page, "/w/acme/queries", {
-    "GET /api/v1/w/acme/queries/q_cx1": { json: { ...cx, statement_text: null } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: null } },
   });
   await page.getByRole("button", { name: /^Open the query SELECT \* FROM samples\.orders_10gb/ }).click();
   await expect(page.getByText("Could not open the query in the SQL editor: its record holds no text.")).toBeVisible();
@@ -140,7 +148,7 @@ test("a record with no text cannot run again, and says so in words", async ({ pa
 
 test("a failed capabilities read is a failed page with a retry, not a skeleton for ever", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", {
-    "GET /api/v1/w/acme/me/capabilities": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
       status: 500,
       json: { error: { code: "internal", message: "down", support_id: "cap-500" } },
     },
@@ -160,7 +168,7 @@ test("a query that ends on its own leaves the live block and enters the finished
   await expect(grid).not.toContainText("percentile");
   // From now on the server holds it as ended: no longer live, now in history.
   const wait = QUERIES.find((r) => r.query_id === "q_wait1");
-  await page.route("**/api/v1/w/acme/queries?*", async (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", async (route) => {
     const list = queryList(new URL(route.request().url()).searchParams);
     const rest = list.items.filter((r) => r.query_id !== "q_wait1");
     const ended = wait ? [{ ...wait, phase: "history", state: "finished", ended_at: NOW }] : [];
@@ -184,7 +192,7 @@ test("ended queries stay reachable behind pages of live ones", async ({ page }) 
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page);
   const reads: URLSearchParams[] = [];
-  await page.route("**/api/v1/w/acme/queries?*", (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", (route) => {
     const params = new URL(route.request().url()).searchParams;
     reads.push(params);
     return route.fulfill({ json: queryList(params, [...busy, ...QUERIES]) });
@@ -306,7 +314,7 @@ test.describe("the Query page", () => {
 
   test("a failed query shows its error class", async ({ page }) => {
     await open(page, "/w/acme/queries/q_7f3a91", {
-      "GET /api/v1/w/acme/queries/q_7f3a91": {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91": {
         json: { ...QUERY_RECORD, state: "failed", error_class: "INSUFFICIENT_PERMISSIONS" },
       },
     });

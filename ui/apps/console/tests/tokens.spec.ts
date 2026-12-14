@@ -63,7 +63,7 @@ test("New token sends the name, the workspace and a 90-day end, then shows the s
   expect(post?.request.postDataJSON()).toEqual({
     name: "superset-prod",
     scope: "read",
-    workspaces: ["w-1"],
+    workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37a"],
     expires_at: new Date(Date.parse(NOW) + 90 * 86_400_000).toISOString(),
   });
   expect(post?.request.headers()["x-krishiv-csrf"]).toBe("1");

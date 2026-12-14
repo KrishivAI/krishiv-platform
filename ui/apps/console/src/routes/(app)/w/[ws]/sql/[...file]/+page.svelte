@@ -87,6 +87,7 @@
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
   import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
+  import { workspaceIdQuery } from "#lib/session.ts";
   import ResultGrid from "#lib/sql/ResultGrid.svelte";
   import ResultTabs from "#lib/sql/ResultTabs.svelte";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
@@ -100,6 +101,7 @@
   $effect(() => live?.watch(["statement.state", "compute.state"]));
 
   const usable = createQuery(() => usableComputesQuery(ws));
+  const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
   const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws)));
   const noCompute = $derived(usable.isSuccess && compute === null);
@@ -842,7 +844,7 @@
                     {#each DOWNLOAD_FORMATS as f (f)}
                       <a
                         role="menuitem"
-                        href={downloadHref(ws, id, f)}
+                        href={downloadHref(workspaceId.data, id, f)}
                         download={downloadName(file, f)}
                         onclick={close}
                       >
@@ -863,7 +865,7 @@
                     {m.truncated({ rows: fmtCount.format(HOLD_ROWS) })}
                     {#if runId}
                       <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie, BP4), not a console route -->
-                      <a href={downloadHref(ws, runId, "csv")} download={downloadName(file, "csv")}>
+                      <a href={downloadHref(workspaceId.data, runId, "csv")} download={downloadName(file, "csv")}>
                         {m.downloadAll()}
                       </a>
                       <!-- eslint-enable svelte/no-navigation-without-resolve -->

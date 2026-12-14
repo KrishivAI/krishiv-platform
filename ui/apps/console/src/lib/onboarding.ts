@@ -3,7 +3,7 @@
 // The "Set up with your agent" page's reads and rules (AO1-7): the caller's steps, each computed by the server
 // from its records (no call here marks one), whether Home sends a first-run person to the page, and the MCP
 // commands to copy, built from the console's own origin.
-import { api, body } from "./api/client";
+import { api, ApiError, body } from "./api/client";
 import type { components } from "./api/schema.gen";
 import { keys } from "./query";
 
@@ -76,3 +76,39 @@ export const AGENT_PROMPT = "Set up Krishiv with me: https://krishiv.ai/new";
 export const SAMPLE_QUERY =
   "SELECT l_returnflag, l_linestatus, count(*) AS line_items, round(sum(l_extendedprice), 2) AS revenue\n" +
   "FROM samples.tpch.lineitem\nGROUP BY 1, 2\nORDER BY 1, 2";
+
+export type Operation = components["schemas"]["Operation"];
+
+const ENDED: ReadonlySet<string> = new Set(["succeeded", "failed", "cancelled"]);
+
+/** An operation the console started, read every 2 s until it ends; off until `started` is there. */
+export const operationQuery = (ws: string, started: Operation | undefined) => ({
+  queryKey: keys.operation(ws, started?.id ?? ""),
+  queryFn: async () =>
+    body(await api.GET("/api/v1/w/{ws}/operations/{op}", { params: { path: { ws, op: started?.id ?? "" } } })),
+  enabled: started !== undefined,
+  refetchInterval: (query: { state: { data?: Operation; status: string } }) =>
+    query.state.status === "error" || ENDED.has(query.state.data?.state ?? "") ? false : 2_000,
+});
+
+export type SampleInstallState = "absent" | "installing" | "installed" | "present" | "failed";
+
+/** Where an install of the sample is, from its request and its operation. */
+export function sampleInstallState(
+  install: { isPending: boolean; error: unknown; data?: Operation },
+  operation: { isError: boolean; data?: Operation },
+): SampleInstallState {
+  if (install.isPending) return "installing";
+  if (install.error) {
+    // "already installed" has no class; a catalog of the person's own in the way has one.
+    const e = install.error;
+    return e instanceof ApiError && e.status === 409 && e.errorClass !== "KRISHIV_SAMPLE_CATALOG_TAKEN"
+      ? "present"
+      : "failed";
+  }
+  if (!install.data) return "absent";
+  if (operation.isError) return "failed";
+  const state = operation.data?.state ?? install.data.state;
+  if (state === "succeeded") return "installed";
+  return ENDED.has(state) ? "failed" : "installing";
+}

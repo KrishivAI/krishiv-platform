@@ -32,6 +32,7 @@
     type StepName,
   } from "#lib/onboarding.ts";
   import { keys } from "#lib/query.ts";
+  import SampleData from "#lib/SampleData.svelte";
   import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -127,6 +128,7 @@
     <Loading />
   {:else if absent}
     <p>{m.notAvailable()}</p>
+    <SampleData {ws} editor={`${base}/sql`} />
     <a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{m.goHome()}</a>
   {:else if ob.isError && !ob.data}
     <ErrorState read error={ob.error} onRetry={() => ob.refetch()} />

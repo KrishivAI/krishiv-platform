@@ -54,8 +54,8 @@ const PAGES: {
     controls: 28,
     // With the right to create a connection, so the connection form's entry is audited too.
     overrides: {
-      "GET /api/v1/w/acme/onboarding": { json: onboarding(2) },
-      "GET /api/v1/w/acme/me/capabilities": {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
         json: { ...CAPABILITIES, create: [...CAPABILITIES.create, "connection"] },
       },
     },
@@ -65,7 +65,7 @@ const PAGES: {
     path: "/w/acme/computes/new",
     ready: "New compute",
     controls: 25,
-    overrides: { "GET /api/v1/w/acme/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
+    overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 31 },
   { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 25, part: "#advisor-h" },

@@ -48,6 +48,7 @@
   import * as m from "#lib/i18n/gen/computes.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { workspaceIdQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -64,6 +65,7 @@
   const name = $derived(page.params.compute ?? "");
   const compute = createQuery(() => computeQuery(ws, name));
   const sizes = createQuery(() => computeSizesQuery(ws));
+  const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const caps = createQuery(() => ({ ...computeCapabilitiesQuery(ws, name), enabled: compute.isSuccess }));
   const client = useQueryClient();
   const c = $derived(compute.data);
@@ -375,7 +377,7 @@
                     <!-- eslint-disable svelte/no-navigation-without-resolve -- an API download (same-origin cookie), not a console route -->
                     <a
                       class="k-btn k-btn--sm"
-                      href="/api/v1/w/{encodeURIComponent(ws)}/trust-roots.pem"
+                      href={workspaceId.data && `/api/v1/w/${encodeURIComponent(workspaceId.data)}/trust-roots.pem`}
                       download={ROOTS_FILE}
                     >
                       {m.rootsDownload()}

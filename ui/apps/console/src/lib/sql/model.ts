@@ -48,10 +48,15 @@ export type DownloadFormat = (typeof DOWNLOAD_FORMATS)[number];
  * The whole result as one file: the rows path with `download` (the parameter is the console's proposal). A plain
  * same-origin link while the rows go through `platformd` (BP4, the cookie's `/api/` path), so the browser writes the
  * file to disk as it arrives and the tab never holds the result; `platformd` audits `result.download` with the row
- * count.
+ * count. `workspace` is the id (`workspaceIdQuery`); no link until it is known.
  */
-export function downloadHref(ws: string, statement: string, format: DownloadFormat): string {
-  return `/api/v1/w/${encodeURIComponent(ws)}/statements/${encodeURIComponent(statement)}/result?download=${format}`;
+export function downloadHref(
+  workspace: string | undefined,
+  statement: string,
+  format: DownloadFormat,
+): string | undefined {
+  if (workspace === undefined) return undefined;
+  return `/api/v1/w/${encodeURIComponent(workspace)}/statements/${encodeURIComponent(statement)}/result?download=${format}`;
 }
 
 /** The download's file name: the query file's name with the format's extension, or "result" for a new query. */

@@ -8323,6 +8323,70 @@
         }
       }
     },
+    "/api/v1/w/{ws}/operations/{op}": {
+      "get": {
+        "operationId": "get_operation",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "op",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Seconds to wait for the operation to end before answering; it answers as soon as it ends.",
+            "in": "query",
+            "name": "wait_seconds",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 30,
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The operation."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on."
+          }
+        },
+        "summary": "A workspace's operation; with `wait_seconds`, waits up to 30 seconds for it to end.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/samples:install": {
       "post": {
         "operationId": "wsSamplesInstall",
@@ -8456,7 +8520,7 @@
             "type": "string"
           },
           "id": {
-            "description": "The caller's principal id (`usr_\u2026` for a person, `sp_\u2026` for a service principal).",
+            "description": "The caller's principal id (`usr_…` for a person, `sp_…` for a service principal).",
             "type": "string"
           },
           "max_token_lifetime_days": {
@@ -8925,7 +8989,7 @@
       },
       "GrantChange": {
         "additionalProperties": false,
-        "description": "The body of `POST` (adds) and `DELETE` (removes) of `\u2026/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
+        "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
         "properties": {
           "grantee": {
             "description": "The grantee's id.",
@@ -9129,7 +9193,7 @@
         "type": "object"
       },
       "ObjectGrants": {
-        "description": "The grants of one object (`GET \u2026/grants?object=<kind>/<id>`).",
+        "description": "The grants of one object (`GET …/grants?object=<kind>/<id>`).",
         "properties": {
           "items": {
             "description": "The rows the caller may see.",
@@ -9637,7 +9701,7 @@
       },
       "Roles": {
         "additionalProperties": false,
-        "description": "The body of `PUT \u2026/role-bindings/{principal}`.",
+        "description": "The body of `PUT …/role-bindings/{principal}`.",
         "properties": {
           "roles": {
             "description": "Every role the principal holds here after the call.",
@@ -9781,7 +9845,7 @@
             "description": "Its id."
           },
           "member_count": {
-            "description": "How many people and service principals are its members (the rows of `GET \u2026/teams/{team}/members`).",
+            "description": "How many people and service principals are its members (the rows of `GET …/teams/{team}/members`).",
             "format": "int64",
             "type": "integer"
           },
@@ -9879,7 +9943,7 @@
       },
       "TotpConfirm": {
         "additionalProperties": false,
-        "description": "`\u2026/totp:finish`: one code from the app.",
+        "description": "`…/totp:finish`: one code from the app.",
         "properties": {
           "challenge_id": {
             "description": "The enrolment's id from its `:begin`.",

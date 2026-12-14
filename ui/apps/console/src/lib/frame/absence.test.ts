@@ -5,11 +5,20 @@ import { ApiError } from "#lib/api/client.ts";
 import { isNotServed, workspaceHidden } from "./absence";
 
 const missing = new ApiError(404, undefined);
-const listed = { items: [{ name: "acme" }, { name: "beta" }] };
+const listed = {
+  items: [
+    { id: "ws_a", name: "acme" },
+    { id: "ws_b", name: "beta" },
+  ],
+};
 
 describe("a workspace's absence", () => {
   it("is never decided for a listed workspace, even when its capability read answers 404", () => {
     expect(workspaceHidden(missing, listed, "acme")).toBe(false);
+  });
+  it("takes a workspace's id for its name", () => {
+    expect(workspaceHidden(missing, listed, "ws_a")).toBe(false);
+    expect(workspaceHidden(missing, listed, "ws_c")).toBe(true);
   });
   it("hides a workspace the list does not name when its capability read answers 404", () => {
     expect(workspaceHidden(missing, listed, "gamma")).toBe(true);

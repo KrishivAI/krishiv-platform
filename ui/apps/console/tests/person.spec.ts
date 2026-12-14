@@ -153,7 +153,10 @@ test("a new owner who is not in every owning workspace is said in the page's wor
   const deactivate = `POST /api/v1/org/people/${PRIYA?.id}:deactivate`;
   // One id the switcher holds (its name shown), one it does not (its id shown).
   await open(page, PRIYA?.id, {
-    [deactivate]: { status: 409, json: ERROR("reassign_not_member", { workspaces: ["w-2", "ws_unknown"] }) },
+    [deactivate]: {
+      status: 409,
+      json: ERROR("reassign_not_member", { workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37c", "ws_unknown"] }),
+    },
   });
   await page.getByRole("button", { name: "Suspend" }).click();
   const dialog = page.getByRole("dialog", { name: "Suspend Priya Shah?" });

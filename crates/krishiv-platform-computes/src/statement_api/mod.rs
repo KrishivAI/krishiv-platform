@@ -23,7 +23,9 @@
 //! idempotency_mismatch`). A run without the header gets a fresh key: it can never be repeated.
 //!
 //! **No rows are kept**: a page goes from the engine to the answer; the row keeps the cursor. The engine's
-//! message is answered, never stored ([`EngineFailure::message`]).
+//! message is answered, never stored ([`EngineFailure::message`]); one of a submit the engine refused is held in
+//! this process's memory for some minutes, because the engine keeps nothing of it and the console's run does not
+//! wait.
 //!
 //! **The engine:** [`ConnectEngine`] is [`StatementEngine`] over Spark Connect (Flight SQL mints the operation
 //! ids itself, so it cannot repeat or reattach under the row's ids; `krishiv-platform-engine-client`).
@@ -37,6 +39,7 @@ mod connect;
 mod engine;
 mod housekeeping;
 mod read;
+mod refusals;
 mod rows;
 mod run;
 mod wire;
@@ -154,6 +157,8 @@ pub struct StatementApi {
     pub start_poll: Duration,
     /// [`ROW_POLL`]; shorter in tests.
     pub row_poll: Duration,
+    /// The messages of the statements the engine refused; shared by the clones.
+    refusals: Arc<refusals::Refusals>,
 }
 
 impl std::fmt::Debug for StatementApi {
@@ -183,6 +188,7 @@ impl StatementApi {
             clock,
             start_poll: START_POLL,
             row_poll: ROW_POLL,
+            refusals: Arc::default(),
         }
     }
 }

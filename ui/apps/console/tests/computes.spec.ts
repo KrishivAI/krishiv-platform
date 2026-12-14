@@ -24,8 +24,8 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
 
 const asViewer = COMPUTES.items.map((c) => ({ ...c, privileges: ["USE"] }));
 const viewer = {
-  "GET /api/v1/w/acme/computes": { json: { items: asViewer } },
-  "GET /api/v1/w/acme/computes/etl-m": { json: asViewer[0] },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: asViewer } },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: asViewer[0] },
 };
 
 test("the list shows state, size, load, idle stop and engine, as the wireframe", async ({ page }) => {
@@ -92,13 +92,17 @@ test("stop a running compute: the confirm says queries finish first, then :stop"
     .toBe(true);
   // The list is read again after the stop.
   await expect
-    .poll(() => stubs.sent.filter((s) => s.method === "GET" && s.path === "/api/v1/w/acme/computes").length)
+    .poll(
+      () =>
+        stubs.sent.filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes")
+          .length,
+    )
     .toBeGreaterThan(1);
 });
 
 test("a start that the server refuses says why", async ({ page }) => {
   await open(page, "/w/acme/computes", {
-    "POST /api/v1/w/acme/computes/bi:start": {
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi:start": {
       status: 409,
       json: {
         error: {
@@ -116,9 +120,9 @@ test("a start that the server refuses says why", async ({ page }) => {
 test("create XS with an idle stop: POST with an Idempotency-Key, then its page", async ({ page }) => {
   const created = { ...COMPUTES.items[2], id: "cmp-9", name: "reports-s", size: "XS", idle_timeout: 900 };
   const stubs = await open(page, "/w/acme/computes", {
-    "GET /api/v1/w/acme/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "POST /api/v1/w/acme/computes": { status: 201, json: created },
-    "GET /api/v1/w/acme/computes/reports-s": { json: created },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { status: 201, json: created },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/reports-s": { json: created },
   });
   await page.getByRole("link", { name: "New compute" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("New compute");
@@ -132,7 +136,9 @@ test("create XS with an idle stop: POST with an Idempotency-Key, then its page",
   await page.getByRole("radio", { name: "15 minutes" }).check();
   await page.getByRole("button", { name: "Create compute" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/computes\/reports-s$/);
-  const post = stubs.sent.find((s) => s.method === "POST" && s.path === "/api/v1/w/acme/computes");
+  const post = stubs.sent.find(
+    (s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes",
+  );
   expect(post).toBeDefined();
   expect(post?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
   expect(post?.request.postDataJSON()).toEqual({
@@ -148,8 +154,8 @@ test("create XS with an idle stop: POST with an Idempotency-Key, then its page",
 
 test("a taken name is shown on the name field", async ({ page }) => {
   await open(page, "/w/acme/computes/new", {
-    "GET /api/v1/w/acme/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "POST /api/v1/w/acme/computes": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
       status: 409,
       json: { error: { code: "KRISHIV_COMPUTE_NAME_TAKEN", message: "taken", support_id: "req_2" } },
     },
@@ -163,8 +169,8 @@ test("a taken name is shown on the name field", async ({ page }) => {
 
 test("a save sent with Enter in another field still moves focus to the field in error", async ({ page }) => {
   await open(page, "/w/acme/computes/new", {
-    "GET /api/v1/w/acme/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "POST /api/v1/w/acme/computes": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
       status: 409,
       json: { error: { code: "KRISHIV_COMPUTE_NAME_TAKEN", message: "taken", support_id: "req_2" } },
     },
@@ -218,7 +224,9 @@ test("router off: a member's own address, only the clients it publishes, and why
     endpoints: { spark_connect: "127.0.0.1:15002", flight_sql: null, port: null, tls_root: "platform" },
     endpoints_note: "loopback_only",
   };
-  await open(page, "/w/acme/computes/etl-m", { "GET /api/v1/w/acme/computes/etl-m": { json: off } });
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: off },
+  });
   await expect(page.getByLabel("PySpark snippet")).toContainText('"sc://127.0.0.1:15002/;use_ssl=true;token="');
   await expect(page.getByRole("button", { name: "JDBC" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Flight SQL" })).toHaveCount(0);
@@ -232,9 +240,11 @@ test("install roots: a download and snippets that trust them for the one connect
     endpoints: { spark_connect: "10.0.0.7:15002", flight_sql: "10.0.0.7:32010", port: null, tls_root: "platform" },
     endpoints_note: null,
   };
-  await open(page, "/w/acme/computes/etl-m", { "GET /api/v1/w/acme/computes/etl-m": { json: off } });
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: off },
+  });
   const link = page.getByRole("link", { name: "Download the install's roots" });
-  await expect(link).toHaveAttribute("href", "/api/v1/w/acme/trust-roots.pem");
+  await expect(link).toHaveAttribute("href", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/trust-roots.pem");
   await expect(link).toHaveAttribute("download", "krishiv-roots.pem");
   await expect(page.getByLabel("PySpark snippet")).toContainText("root_certificates=ROOTS");
   await page.getByRole("button", { name: "JDBC" }).click();
@@ -254,7 +264,9 @@ test("a registered compute: its own address, its admin's certificate, no roots d
     },
     endpoints_note: null,
   };
-  await open(page, "/w/acme/computes/etl-m", { "GET /api/v1/w/acme/computes/etl-m": { json: reg } });
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: reg },
+  });
   await expect(page.getByLabel("PySpark snippet")).toContainText(
     '"sc://spark.corp.example:15002/;use_ssl=true;token="',
   );
@@ -273,7 +285,7 @@ test("a registered compute out of reach: why, its registered address, no Workloa
     endpoints_note: "not_registered",
   };
   const stubs = await open(page, "/w/acme/computes/etl-m?tab=workload", {
-    "GET /api/v1/w/acme/computes/etl-m": { json: reg },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: reg },
   });
   await expect(page.getByText("Unreachable", { exact: true }).first()).toBeVisible();
   await expect(
@@ -300,12 +312,12 @@ test("workload: a starting compute reads nothing; a 409 from a compute that just
 }) => {
   const starting = { ...COMPUTES.items[0], state: "starting" };
   const stubs = await open(page, "/w/acme/computes/etl-m?tab=workload", {
-    "GET /api/v1/w/acme/computes/etl-m": { json: starting },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: starting },
   });
   await expect(page.getByText("Shown while it runs; it is Starting now.")).toBeVisible();
   expect(stubs.sent.some((s) => s.path.endsWith("/workload"))).toBe(false);
   await open(page, "/w/acme/computes/etl-m?tab=workload", {
-    "GET /api/v1/w/acme/computes/etl-m/workload": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/workload": {
       status: 409,
       json: {
         error: {
@@ -328,7 +340,9 @@ test("no client address: the panel says why and offers no snippet", async ({ pag
     endpoints: { spark_connect: null, flight_sql: null, port: null, tls_root: "platform" },
     endpoints_note: "no_client_address",
   };
-  await open(page, "/w/acme/computes/etl-m", { "GET /api/v1/w/acme/computes/etl-m": { json: none } });
+  await open(page, "/w/acme/computes/etl-m", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": { json: none },
+  });
   await expect(page.getByText("gives clients no address for this compute", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "PySpark" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Download the install's roots" })).toHaveCount(0);
@@ -340,7 +354,8 @@ test("sessions poll every 10 s while visible, and End closes one", async ({ page
   await expect(grid.getByRole("row")).toHaveCount(4);
   await expect(grid.getByRole("row").nth(1)).toContainText("nightly-stats (job)");
   await expect(grid.getByRole("row").nth(2)).toContainText("4 min");
-  const reads = () => stubs.sent.filter((s) => s.path === "/api/v1/w/acme/computes/etl-m/sessions").length;
+  const reads = () =>
+    stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/sessions").length;
   const first = reads();
   await page.clock.runFor(10_500);
   await expect.poll(reads).toBeGreaterThan(first);
@@ -365,7 +380,8 @@ test("workload: groups under their parents, limits, a count at its limit, hidden
   await expect(rows.nth(3).getByRole("cell").nth(2)).toHaveText("By priority, 5");
   await expect(rows.nth(3).getByRole("cell").nth(4)).toHaveText("0 / 0 at the limit");
   await expect(rows.nth(3).getByRole("cell").nth(7)).toContainText("12 GiB / 100 GiB");
-  const reads = () => stubs.sent.filter((s) => s.path === "/api/v1/w/acme/computes/etl-m/workload").length;
+  const reads = () =>
+    stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/workload").length;
   const first = reads();
   await page.clock.runFor(10_500);
   await expect.poll(reads).toBeGreaterThan(first);
@@ -376,7 +392,7 @@ test("workload: stopped says so without a read; an engine without the view names
   await expect(page.getByText("It is stopped, so no queries are admitted.")).toBeVisible();
   expect(stubs.sent.some((s) => s.path.endsWith("/workload"))).toBe(false);
   await open(page, "/w/acme/computes/etl-m?tab=workload", {
-    "GET /api/v1/w/acme/computes/etl-m/capabilities": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/capabilities": {
       json: { views: { sessions: { available: true }, workload: { available: false, since: "0.5.0" } } },
     },
   });
@@ -385,7 +401,7 @@ test("workload: stopped says so without a read; an engine without the view names
 
 test("workload: no groups configured says every query is admitted as it arrives", async ({ page }) => {
   await open(page, "/w/acme/computes/etl-m?tab=workload", {
-    "GET /api/v1/w/acme/computes/etl-m/workload": { json: { items: [] } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/workload": { json: { items: [] } },
   });
   await expect(page.getByRole("heading", { name: "No resource groups" })).toBeVisible();
 });
@@ -404,7 +420,8 @@ test("advisor: the best column per table, the other candidates, a filter, read a
   ]);
   await expect(rows.nth(2).getByRole("cell").nth(4)).toHaveText("<0.1%");
   await expect(rows.nth(2).getByRole("cell").nth(5)).toHaveText("—");
-  const reads = () => stubs.sent.filter((s) => s.path === "/api/v1/w/acme/computes/etl-m/advice").length;
+  const reads = () =>
+    stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/advice").length;
   const first = reads();
   await page.clock.runFor(60_000);
   expect(reads()).toBe(first);
@@ -419,7 +436,7 @@ test("advisor: the best column per table, the other candidates, a filter, read a
 
 test("advisor: an engine without the view says so; stopped reads nothing", async ({ page }) => {
   await open(page, "/w/acme/computes/etl-m?tab=advisor", {
-    "GET /api/v1/w/acme/computes/etl-m/capabilities": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/capabilities": {
       json: { views: { sessions: { available: true }, advisor: { available: false, since: null } } },
     },
   });
@@ -438,7 +455,7 @@ test("a stopped compute has no sessions to show and offers Start", async ({ page
 
 test("an engine too old for the sessions view says which version adds it", async ({ page }) => {
   await open(page, "/w/acme/computes/etl-m?tab=sessions", {
-    "GET /api/v1/w/acme/computes/etl-m/capabilities": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/capabilities": {
       json: { views: { sessions: { available: false, since: "0.5.0" } } },
     },
   });
@@ -467,7 +484,9 @@ test("tabs move with the arrow keys", async ({ page }) => {
 
 test("edit sends only what changed, with If-Match", async ({ page }) => {
   const stubs = await open(page, "/w/acme/computes/etl-m/edit", {
-    "PATCH /api/v1/w/acme/computes/etl-m": { json: { ...COMPUTES.items[0], idle_timeout: null, generation: 8 } },
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": {
+      json: { ...COMPUTES.items[0], idle_timeout: null, generation: 8 },
+    },
   });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit etl-m");
   await expect(page.getByLabel("Size")).toBeDisabled();
@@ -490,7 +509,7 @@ test("while a save is pending the fields take no typing, and come back with its 
   await open(page, "/w/acme/computes/etl-m/edit");
   let answer: () => void = () => {};
   const held = new Promise<void>((resolve) => (answer = resolve));
-  await page.route("**/api/v1/w/acme/computes/etl-m", async (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m", async (route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
     await held;
     await route.fulfill(CONFLICT);
@@ -507,7 +526,7 @@ test("while a save is pending the fields take no typing, and come back with its 
  * requests it answered (the stubs' `sent` does not see a route added after them). */
 async function sequence(page: Page, method: string, answers: { status?: number; json: unknown }[]) {
   const seen: Request[] = [];
-  await page.route("**/api/v1/w/acme/computes/etl-m", async (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m", async (route) => {
     if (route.request().method() !== method) return route.fallback();
     seen.push(route.request());
     const a = answers[Math.min(seen.length - 1, answers.length - 1)]!;
@@ -519,13 +538,13 @@ async function sequence(page: Page, method: string, answers: { status?: number; 
 test("after a save the list shows the new value (the whole compute branch is read again)", async ({ page }) => {
   let saved = false;
   const stubs = await open(page, "/w/acme/computes");
-  await page.route("**/api/v1/w/acme/computes?*", async (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes?*", async (route) => {
     if (!saved || new URL(route.request().url()).searchParams.get("usable") === "1") return route.fallback();
     await route.fulfill({
       json: { items: COMPUTES.items.map((c) => (c.name === "etl-m" ? { ...c, idle_timeout: null } : c)) },
     });
   });
-  await page.route("**/api/v1/w/acme/computes/etl-m", async (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m", async (route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
     saved = true;
     await route.fulfill({ json: { ...ETL, idle_timeout: null, generation: 8 } });
@@ -601,7 +620,7 @@ test("a list of two pages shows every compute: the count, the filter and the pic
   const extra = { ...COMPUTES.items[2]!, id: "cmp-9", name: "late-page" };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page);
-  await page.route("**/api/v1/w/acme/computes?*", async (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes?*", async (route) => {
     const q = new URL(route.request().url()).searchParams;
     if (q.get("page_token") === "p2") await route.fulfill({ json: { items: [extra] } });
     else await route.fulfill({ json: { items: COMPUTES.items, next_page_token: "p2" } });
@@ -620,7 +639,7 @@ async function paged(page: Page, tab: string, pages: Record<string, { status?: n
   const tokens: string[] = [];
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page);
-  await page.route(`**/api/v1/w/acme/computes/etl-m/${tab}?*`, async (route) => {
+  await page.route(`**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m/${tab}?*`, async (route) => {
     const token = new URL(route.request().url()).searchParams.get("page_token") ?? "";
     const nth = tokens.filter((t) => t === token).length;
     tokens.push(token);
@@ -686,7 +705,7 @@ test("workload: a page token stale a second time is an error, not a third read",
 
 test("delete asks for the name first", async ({ page }) => {
   const stubs = await open(page, "/w/acme/computes/bi?tab=settings", {
-    "DELETE /api/v1/w/acme/computes/bi": { status: 204 },
+    "DELETE /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi": { status: 204 },
   });
   await page.getByRole("button", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete bi?" });
@@ -694,7 +713,9 @@ test("delete asks for the name first", async ({ page }) => {
   await dialog.getByLabel("Name of the compute").fill("bi");
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/computes$/);
-  const del = stubs.sent.find((s) => s.method === "DELETE" && s.path === "/api/v1/w/acme/computes/bi");
+  const del = stubs.sent.find(
+    (s) => s.method === "DELETE" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi",
+  );
   expect(del?.request.headers()["if-match"]).toBe('"4"');
 });
 
@@ -705,8 +726,8 @@ test("a compute that is not shared is not found", async ({ page }) => {
 
 test("the size list is the admin's (sizes not available are absent)", async ({ page }) => {
   await open(page, "/w/acme/computes/new", {
-    "GET /api/v1/w/acme/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "GET /api/v1/w/acme/compute-sizes": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes": {
       json: { items: SIZES.items.map((s) => ({ ...s, available: s.name !== "M" })) },
     },
   });
@@ -752,10 +773,10 @@ test("a choice saved in another tab shows in this one without a reload", async (
 
 test("the picker shows the price an hour on cloud sizes and is absent without a usable compute", async ({ page }) => {
   const cloud = { items: SIZES.items.map((s) => ({ ...s, credits_per_hour: s.name === "M" ? 4 : 1 })) };
-  await open(page, "/w/acme", { "GET /api/v1/w/acme/compute-sizes": { json: cloud } });
+  await open(page, "/w/acme", { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes": { json: cloud } });
   await page.getByRole("button", { name: /Change compute$/ }).click();
   await expect(page.getByRole("menuitemradio", { name: /^etl-m/ })).toContainText("4 credits an hour");
-  await open(page, "/w/acme", { "GET /api/v1/w/acme/computes": { json: { items: [] } } });
+  await open(page, "/w/acme", { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: [] } } });
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveCount(0);
 });
 

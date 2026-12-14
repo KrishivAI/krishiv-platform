@@ -39,7 +39,7 @@ async function myFiles(page: Page, files: Record<string, Stored>) {
   };
   let n = 0;
   await page.route(
-    (url) => url.pathname === "/api/v1/w/acme/tickets",
+    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets",
     async (route: Route) => {
       const b = JSON.parse(route.request().postData() ?? "{}") as Json;
       tickets.push({ ...b, cookie: (await route.request().allHeaders())["cookie"] });
