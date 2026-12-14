@@ -21,7 +21,9 @@ use krishiv_platform_compute_backend::{
 use krishiv_platform_compute_conformance::{Crash, lifecycle, survival};
 use krishiv_platform_compute_docker::client::BollardEngine;
 use krishiv_platform_compute_docker::engine::Engine;
-use krishiv_platform_compute_docker::{DockerBackend, DockerConfig, Identity, ReadyProbe, labels};
+use krishiv_platform_compute_docker::{
+    DockerBackend, DockerConfig, Identity, ReadyProbe, container_name, labels,
+};
 use uuid::Uuid;
 
 const IMAGE: &str = "krishiv-test-engine:cm-t13";
@@ -210,8 +212,9 @@ struct Kill(BollardEngine);
 
 impl Crash for Kill {
     async fn crash(&self, r: &BackendRef) {
-        if let Some(id) = r.get("container").and_then(serde_json::Value::as_str) {
-            let _ = self.0.kill(id, "SIGKILL").await;
+        let name = container_of(r).ok();
+        if let Some(name) = name {
+            let _ = self.0.kill(&name, "SIGKILL").await;
         }
     }
 }
@@ -221,11 +224,13 @@ async fn inspect(id: &str, format: &str) -> Result<String, Box<dyn std::error::E
     Ok(String::from_utf8(o.stdout)?.trim().to_owned())
 }
 
-fn container_id(r: &BackendRef) -> Result<String, Box<dyn std::error::Error>> {
-    Ok(r.get("container")
+/// The name of a member's container: its id changes when a start makes it again after a host port clash.
+fn container_of(r: &BackendRef) -> Result<String, Box<dyn std::error::Error>> {
+    let m = r
+        .get("member")
         .and_then(serde_json::Value::as_str)
-        .ok_or("no container")?
-        .to_owned())
+        .ok_or("no member")?;
+    Ok(container_name(MemberId(Uuid::parse_str(m)?)))
 }
 
 /// Wait until the member is seen running (the stand-in answers its admin port).
@@ -253,7 +258,7 @@ async fn trust_rotation_reaches_the_engine_process_through_init() -> TestResult 
         let r = b.create(&spec(IMAGE)).await?;
         b.start(&r).await?;
         running(&b, &r).await?;
-        let id = container_id(&r)?;
+        let id = container_of(&r)?;
         b.update_trust(&r, &trust("two")).await?;
         let mut seen = String::new();
         for _ in 0..50 {
@@ -316,7 +321,7 @@ async fn a_paused_member_is_stopped() -> TestResult {
         let r = b.create(&spec(IMAGE)).await?;
         b.start(&r).await?;
         running(&b, &r).await?;
-        let id = container_id(&r)?;
+        let id = container_of(&r)?;
         let paused = docker(["pause", id.as_str()]).await?;
         assert!(
             paused.status.success(),
@@ -407,11 +412,7 @@ async fn a_real_container_has_the_limits_mount_and_no_restart() -> TestResult {
         let s = spec(IMAGE);
         b.validate(&s).await?;
         let r = b.create(&s).await?;
-        let id = r
-            .get("container")
-            .and_then(serde_json::Value::as_str)
-            .ok_or("no container")?
-            .to_owned();
+        let id = container_of(&r)?;
         assert_eq!(
             inspect(&id, "{{.HostConfig.RestartPolicy.Name}}").await?,
             "no"
@@ -467,6 +468,52 @@ async fn a_real_container_has_the_limits_mount_and_no_restart() -> TestResult {
         );
         b.delete(&r).await?;
         assert_eq!(b.observe(&r).await?.state, ObservedState::Absent);
+        Ok(())
+    })
+    .await
+}
+
+// The next host ports are held outside the engine, as another program on the host would. A rootless engine picks
+// them all the same: its start fails, and a second start of the same container runs it with no network (29.1.3,
+// seen in staging). A rootful engine passes over them, so there this shows only that the member is reached.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_is_reached_when_the_host_ports_picked_first_were_taken() -> TestResult {
+    bounded(async {
+        let Some(engine) = engine().await? else {
+            return Ok(());
+        };
+        let rootless = engine.support().await?.rootless;
+        let scratch = Scratch::new()?;
+        let install = InstallId(fresh());
+        let _cleanup = Cleanup(install);
+        let b = DockerBackend::new(config(&scratch, rootless)?, install, engine, Probe).await?;
+        let first = b.create(&spec(IMAGE)).await?;
+        b.start(&first).await?;
+        running(&b, &first).await?;
+        let seen = b.observe(&first).await?;
+        let address: SocketAddr = seen.address.ok_or("no address")?.parse()?;
+        // A member takes two ports, one after the other, and a start tries three containers: two clashes, then room.
+        let held: Vec<_> = (2..=3)
+            .filter_map(|n| {
+                let port = address.port().checked_add(n)?;
+                std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()
+            })
+            .collect();
+        let second = b.create(&spec(IMAGE)).await?;
+        b.start(&second).await?;
+        running(&b, &second).await?;
+        let made = second
+            .get("container")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("no container")?;
+        let now = inspect(&container_of(&second)?, "{{.Id}}").await?;
+        eprintln!(
+            "first at {address}, held {held:?}, made again: {}",
+            now != made
+        );
+        b.delete(&second).await?;
+        b.delete(&first).await?;
+        assert_eq!(b.observe(&second).await?.state, ObservedState::Absent);
         Ok(())
     })
     .await

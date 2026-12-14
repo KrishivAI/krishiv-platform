@@ -16,6 +16,14 @@
 //! - **Stop**: `SIGTERM` (the engine's drain), then `SIGKILL` once the grace ends, both by the Engine API's kill
 //!   call, so no call waits on the engine longer than [`client::CALL_TIMEOUT_SECS`]. One member is one process
 //!   lifetime: a container that ended is never started again.
+//! - **Start**: a container is started at most once. When the host port the engine picked is taken, the start fails
+//!   and the container stays `created`, but a rootless engine (29.1) then runs it on the next start **without any
+//!   network**, with no error: its ports never answer. So the container is removed and made again from the spec
+//!   `create` kept in `<root>/<member>/container.json` (which goes at the first call that sees the member ran), and
+//!   `<root>/<member>/start_tried` names the container a start was tried on, for a `platformd` that takes over in
+//!   between. A start the engine did not answer in time is also followed by a new container: the removal is forced,
+//!   so a process that began meanwhile ends before it was ever ready. A reference whose container was made again
+//!   names the member's container by its name.
 //! - **Survival**: containers outlive `platformd` (`survives_platformd_restart`); `ready_at` is kept in
 //!   `<root>/<member>/ready_at` (first writer wins) so a new `platformd`, or a second observer, reads the same time.
 //! - **Limits**: [`DockerBackend::new`] reads the engine's `/info` once. Without the memory or CPU controller (a
@@ -62,8 +70,8 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::engine::{
-    Bind, ContainerInfo, ContainerSpec, ContainerStatus, Engine, EngineError, EngineSupport,
-    Publish,
+    Bind, ContainerInfo, ContainerSpec, ContainerStatus, Created, Engine, EngineError,
+    EngineSupport, Publish,
 };
 
 /// The backend's kind (`computes.backend`).
@@ -100,7 +108,7 @@ pub mod labels {
 const STOP_POLL: Duration = Duration::from_millis(250);
 /// How long a stop waits after `SIGKILL`.
 const KILL_WAIT: Duration = Duration::from_secs(10);
-/// How many times one `start` asks the engine to start a container whose host port it picked was taken.
+/// How many containers one `start` tries when the host port the engine picked was taken.
 const PORT_TAKEN_TRIES: u32 = 3;
 /// The engine settings the backend sets itself (as `local`).
 const TLS_CERT_KEY: &str = "krishiv.server.tls.certFile";
@@ -122,6 +130,11 @@ const READY_FILE: &str = "ready_at";
 /// Written in the member directory before a container the engine took with warnings is removed: a retry that
 /// finds the container (its removal failed) removes it again instead of adopting it.
 const REFUSED_FILE: &str = "refused";
+/// The container as `create` asked for it ([`ContainerSpec`]), kept until the member runs: what a start whose host
+/// port was taken makes again.
+const SPEC_FILE: &str = "container.json";
+/// The id of the container a start was tried on, written before the engine's start.
+const TRIED_FILE: &str = "start_tried";
 /// The suffix of every temporary file name.
 const TMP_SUFFIX: &str = ".tmp";
 /// A temporary file this old is a crashed writer's.
@@ -224,7 +237,7 @@ fn foreign(reason: impl Into<String>) -> BackendError {
 
 /// Whether the engine's start failed because the host port it picked for a published port was taken meanwhile by
 /// another process (rootless `PortManager.AddPort`: `bind: address already in use`; docker-proxy: `port is already
-/// allocated`). The container stays `created`, and the next start picks another port.
+/// allocated`). The container stays `created`, and is never started again (see the crate's "Start").
 fn port_taken(e: &EngineError) -> bool {
     match e {
         EngineError::Unavailable(reason) | EngineError::Refused(reason) => {
@@ -428,17 +441,28 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
         self.support
     }
 
-    /// Start a `created` container, again (up to [`PORT_TAKEN_TRIES`] in all) when the host port the engine
-    /// picked was taken before it could bind it: the start never ran the process, so a new start is the same one.
-    /// The tries run back to back: each start picks a new ephemeral port, so waiting would not make a clash less
-    /// likely. When they run out the error is [`BackendError::Unavailable`] (retryable) whatever the engine's
-    /// status was, since a taken port is a passing clash, never a refusal of the member.
-    async fn start_created(&self, m: MemberId, id: &str) -> Result<(), BackendError> {
+    /// Start the member's `created` container `id` (`None` when a start that was cut short removed it). A container
+    /// a start was tried on already is made again first, and so is one whose host port was taken, up to
+    /// [`PORT_TAKEN_TRIES`] containers in all: the process never ran in any of them, so the member still has one
+    /// lifetime. The tries run back to back: each picks a new ephemeral port, so waiting would not make a clash
+    /// less likely. When they run out the error is [`BackendError::Unavailable`] (retryable) whatever the engine's
+    /// status was, since a taken port is a passing clash, never a refusal of the member. The caller holds the
+    /// member's lock.
+    async fn start_created(&self, m: MemberId, id: Option<String>) -> Result<(), BackendError> {
+        let mut id = match id {
+            Some(id) if self.tried(m)?.as_deref() != Some(id.as_str()) => id,
+            used => self.make_again(m, used.as_deref()).await?,
+        };
         let mut tries = 1;
         loop {
-            match self.engine.start(id).await {
-                Ok(()) => return Ok(()),
-                Err(e) if port_taken(&e) && tries < PORT_TAKEN_TRIES => tries += 1,
+            write_replace(&self.dir(m).join(TRIED_FILE), id.as_bytes())
+                .map_err(|e| unavailable(TRIED_FILE, &e))?;
+            match self.engine.start(&id).await {
+                Ok(()) => return self.forget_spec(m),
+                Err(e) if port_taken(&e) && tries < PORT_TAKEN_TRIES => {
+                    tries += 1;
+                    id = self.make_again(m, Some(&id)).await?;
+                }
                 Err(e) if port_taken(&e) => {
                     return Err(BackendError::Unavailable {
                         reason: e.to_string(),
@@ -446,6 +470,69 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
                 }
                 Err(e) => return Err(engine_error(m, e)),
             }
+        }
+    }
+
+    /// Remove the member's container `id` and make it again from the kept spec; the new container's id. A removal
+    /// or a create that fails is retryable: [`TRIED_FILE`] still names the old container, so the next start
+    /// comes back here.
+    async fn make_again(&self, m: MemberId, id: Option<&str>) -> Result<String, BackendError> {
+        let kept = self.kept(m, SPEC_FILE)?.ok_or_else(|| {
+            invalid("start_failed: the container cannot be started again and its spec was not kept")
+        })?;
+        let spec: ContainerSpec = serde_json::from_str(&kept)
+            .map_err(|e| invalid(format!("start_failed: {SPEC_FILE}: {e}")))?;
+        if let Some(id) = id {
+            match self.engine.remove(id).await {
+                Ok(()) | Err(EngineError::NotFound(_)) => {}
+                Err(e) => return Err(engine_error(m, e)),
+            }
+        }
+        match self.engine.create(&spec).await {
+            Ok(c) => self.unless_warned(m, c).await,
+            Err(EngineError::NotFound(reason)) => Err(invalid(format!("image missing: {reason}"))),
+            Err(e) => Err(engine_error(m, e)),
+        }
+    }
+
+    /// The new container's id; one the engine took with warnings is removed and refused: a warning is a limit or
+    /// setting it discarded, and the member never runs like that.
+    async fn unless_warned(&self, m: MemberId, c: Created) -> Result<String, BackendError> {
+        if c.warnings.is_empty() {
+            return Ok(c.id);
+        }
+        let reason = format!(
+            "engine_warning: the engine did not take the member as asked: {}",
+            c.warnings.join("; ")
+        );
+        // Kept (with the container's id) until the container is gone, so a retry that finds it does not adopt it.
+        // The removal is tried even when the file cannot be written: only both failing leaves a container a retry
+        // would adopt.
+        let marked = format!("{}\n{reason}", c.id);
+        let _unmarked = write_replace(&self.dir(m).join(REFUSED_FILE), marked.as_bytes());
+        Err(self.remove_refused(m, &c.id, reason).await)
+    }
+
+    /// A file of the member's directory, `None` when there is none.
+    fn kept(&self, m: MemberId, file: &'static str) -> Result<Option<String>, BackendError> {
+        match fs::read_to_string(self.dir(m).join(file)) {
+            Ok(s) => Ok(Some(s)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(unavailable(file, &e)),
+        }
+    }
+
+    /// The container a start was tried on.
+    fn tried(&self, m: MemberId) -> Result<Option<String>, BackendError> {
+        self.kept(m, TRIED_FILE)
+    }
+
+    /// The member ran: its container is never made again, so a removal by hand ends it.
+    fn forget_spec(&self, m: MemberId) -> Result<(), BackendError> {
+        match fs::remove_file(self.dir(m).join(SPEC_FILE)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(unavailable(SPEC_FILE, &e)),
         }
     }
 
@@ -603,23 +690,30 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
         Ok(())
     }
 
-    /// The container a reference names, `None` when the engine holds none.
+    /// The container a reference names, `None` when the engine holds none. A reference whose container is gone names
+    /// the member's container by its name: a start may have made it again ([`Self::start_created`]). That costs one
+    /// failed inspect by id a call from then on.
+    ///
+    /// Every call of the backend on a reference reads the container here, so this is also where the member's spec
+    /// goes once its container ran, also when the `platformd` that started it ended before it could remove it.
     ///
     /// # Errors
     /// [`BackendError::ForeignRef`] for another backend's reference or another install's or member's container;
     /// the engine's error otherwise.
     pub async fn container(&self, r: &BackendRef) -> Result<Option<ContainerInfo>, BackendError> {
         let (m, id) = ref_parts(r)?;
-        let Some(info) = self
-            .engine
-            .inspect(&id)
-            .await
-            .map_err(|e| engine_error(m, e))?
-        else {
-            return Ok(None);
-        };
-        self.check_labels(m, &info.labels)?;
-        Ok(Some(info))
+        for key in [id, container_name(m)] {
+            let found = self.engine.inspect(&key).await;
+            if let Some(info) = found.map_err(|e| engine_error(m, e))? {
+                self.check_labels(m, &info.labels)?;
+                if info.status != ContainerStatus::Created {
+                    // Best effort: a read answers what it saw, and the next call that sees the member tries again.
+                    let _kept = self.forget_spec(m);
+                }
+                return Ok(Some(info));
+            }
+        }
+        Ok(None)
     }
 
     fn check_spec(&self, spec: &MemberSpec) -> Result<String, BackendError> {
@@ -774,7 +868,7 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
         match fs::read_to_string(&path) {
             Ok(kept) => match kept.split_once('\n') {
                 Some((id, reason)) if id == info.id => {
-                    self.remove_refused(m, &info.id, reason.to_owned()).await
+                    Err(self.remove_refused(m, &info.id, reason.to_owned()).await)
                 }
                 _ => match fs::remove_file(&path) {
                     Ok(()) => Ok(reference(m, &info.id)),
@@ -788,18 +882,13 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
     }
 
     /// Remove a container a create refused, then its directory, and answer the refusal.
-    async fn remove_refused(
-        &self,
-        m: MemberId,
-        id: &str,
-        reason: String,
-    ) -> Result<BackendRef, BackendError> {
+    async fn remove_refused(&self, m: MemberId, id: &str, reason: String) -> BackendError {
         match self.engine.remove(id).await {
             Ok(()) | Err(EngineError::NotFound(_)) => {}
-            Err(e) => return Err(engine_error(m, e)),
+            Err(e) => return engine_error(m, e),
         }
         self.drop_half_object(m).await;
-        Err(invalid(reason))
+        invalid(reason)
     }
 
     fn write_trust(&self, m: MemberId, t: &TrustMaterial) -> Result<(), BackendError> {
@@ -913,27 +1002,19 @@ impl<E: Engine, P: ReadyProbe> ComputeBackend for DockerBackend<E, P> {
             return Err(invalid(reason));
         }
         self.write_trust(m, &spec.trust)?;
-        let made = self.engine.create(&self.container_spec(spec, image)).await;
+        let container = self.container_spec(spec, image);
+        let kept = serde_json::to_vec(&container)
+            .map_err(|e| unavailable(SPEC_FILE, &io::Error::other(e)))?;
+        write_replace(&self.dir(m).join(SPEC_FILE), &kept)
+            .map_err(|e| unavailable(SPEC_FILE, &e))?;
+        let made = self.engine.create(&container).await;
         if let Err(e) = &made
             && !matches!(e, EngineError::Conflict(_) | EngineError::Unavailable(_))
         {
             self.drop_half_object(m).await;
         }
         match made {
-            Ok(c) if c.warnings.is_empty() => Ok(reference(m, &c.id)),
-            // A warning is a limit or setting the engine discarded: the member never runs like that.
-            Ok(c) => {
-                let reason = format!(
-                    "engine_warning: the engine did not take the member as asked: {}",
-                    c.warnings.join("; ")
-                );
-                // Kept (with the container's id) until the container is gone, so a retry that finds it does not
-                // adopt it. The removal is tried even when the file cannot be written: only both failing leaves a
-                // container a retry would adopt.
-                let marked = format!("{}\n{reason}", c.id);
-                let _unmarked = write_replace(&self.dir(m).join(REFUSED_FILE), marked.as_bytes());
-                self.remove_refused(m, &c.id, reason).await
-            }
+            Ok(c) => Ok(reference(m, &self.unless_warned(m, c).await?)),
             // Made by a call this lock did not see (another `platformd`): answer with what is there.
             Err(EngineError::Conflict(_)) => match self
                 .engine
@@ -952,35 +1033,46 @@ impl<E: Engine, P: ReadyProbe> ComputeBackend for DockerBackend<E, P> {
     }
 
     async fn start(&self, r: &BackendRef) -> Result<(), BackendError> {
-        let (m, id) = ref_parts(r)?;
+        let (m, _) = ref_parts(r)?;
         let _held = self.lock(m).await?;
         let Some(info) = self.container(r).await? else {
+            // Removed by a start that was cut short before it made the container again; the spec goes once the
+            // member runs, so one that ran and lost its container is not found.
+            if self.tried(m)?.is_some() && self.kept(m, SPEC_FILE)?.is_some() {
+                return self.start_created(m, None).await;
+            }
             return Err(BackendError::NotFound(m));
         };
         match info.status {
-            ContainerStatus::Running => Ok(()),
+            // `container` tried this already; here a file that does not go is the start's error.
+            ContainerStatus::Running => self.forget_spec(m),
             // One member is one process lifetime: a new start is a new member.
-            ContainerStatus::Exited => Err(invalid("member_ended")),
-            ContainerStatus::Created => self.start_created(m, &id).await,
+            ContainerStatus::Exited => {
+                self.forget_spec(m)?;
+                Err(invalid("member_ended"))
+            }
+            ContainerStatus::Created => self.start_created(m, Some(info.id)).await,
         }
     }
 
     async fn signal_stop(&self, r: &BackendRef) -> Result<(), BackendError> {
-        let (m, id) = ref_parts(r)?;
+        let (m, _) = ref_parts(r)?;
         match self.container(r).await? {
             None => Err(BackendError::NotFound(m)),
-            Some(i) if i.status == ContainerStatus::Running => self.signal(m, &id, "SIGTERM").await,
+            Some(i) if i.status == ContainerStatus::Running => {
+                self.signal(m, &i.id, "SIGTERM").await
+            }
             Some(_) => Ok(()),
         }
     }
 
     async fn stop(&self, r: &BackendRef, grace: Duration) -> Result<(), BackendError> {
-        let (m, id) = ref_parts(r)?;
-        match self.container(r).await? {
+        let (m, _) = ref_parts(r)?;
+        let id = match self.container(r).await? {
             None => return Err(BackendError::NotFound(m)),
             Some(i) if i.status != ContainerStatus::Running => return Ok(()),
-            Some(_) => {}
-        }
+            Some(i) => i.id,
+        };
         if !grace.is_zero() {
             self.signal(m, &id, "SIGTERM").await?;
             if self.wait_ended(r, grace).await? {
@@ -998,11 +1090,11 @@ impl<E: Engine, P: ReadyProbe> ComputeBackend for DockerBackend<E, P> {
     }
 
     async fn delete(&self, r: &BackendRef) -> Result<(), BackendError> {
-        let (m, id) = ref_parts(r)?;
+        let (m, _) = ref_parts(r)?;
         let _held = self.lock(m).await?;
-        if self.container(r).await?.is_some() {
+        if let Some(info) = self.container(r).await? {
             self.engine
-                .remove(&id)
+                .remove(&info.id)
                 .await
                 .map_err(|e| engine_error(m, e))?;
         }
@@ -1120,14 +1212,14 @@ impl<E: Engine, P: ReadyProbe> ComputeBackend for DockerBackend<E, P> {
     }
 
     async fn update_trust(&self, r: &BackendRef, t: &TrustMaterial) -> Result<(), BackendError> {
-        let (m, id) = ref_parts(r)?;
+        let (m, _) = ref_parts(r)?;
         let _held = self.lock(m).await?;
         let Some(info) = self.container(r).await? else {
             return Err(BackendError::NotFound(m));
         };
         self.write_trust(m, t)?;
         if info.status == ContainerStatus::Running {
-            self.signal(m, &id, "SIGHUP").await?;
+            self.signal(m, &info.id, "SIGHUP").await?;
         }
         Ok(())
     }

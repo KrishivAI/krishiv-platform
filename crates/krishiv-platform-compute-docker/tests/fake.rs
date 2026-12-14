@@ -36,6 +36,8 @@ struct Container {
     exit_code: Option<i64>,
     finished_at: Option<Timestamp>,
     ports: BTreeMap<u16, SocketAddr>,
+    /// A start of it failed on a taken host port: the next one runs it without a network, as a rootless engine does.
+    no_network: bool,
     signals: Vec<String>,
 }
 
@@ -70,6 +72,8 @@ struct State {
     port_taken_starts: usize,
     /// Those failures answer a `4xx` (`EngineError::Refused`) instead of a `500`.
     port_taken_refused: bool,
+    /// The next create fails before it makes anything.
+    create_fails_once: bool,
     /// Start calls so far.
     starts: usize,
     /// The next create says it has entered (first), then waits to be let through (second) before it makes the
@@ -190,6 +194,7 @@ impl Fake {
                 exit_code: None,
                 finished_at: None,
                 ports: BTreeMap::new(),
+                no_network: false,
                 signals: Vec::new(),
             });
             id
@@ -222,6 +227,9 @@ impl Engine for Fake {
             if std::mem::take(&mut s.conflict_once) {
                 return Err(EngineError::Conflict("name taken".into()));
             }
+            if std::mem::take(&mut s.create_fails_once) {
+                return Err(EngineError::Unavailable("socket gone".into()));
+            }
             if s.containers.iter().any(|c| c.spec.name == spec.name) {
                 return Err(EngineError::Conflict("name taken".into()));
             }
@@ -241,6 +249,7 @@ impl Engine for Fake {
                 exit_code: None,
                 finished_at: None,
                 ports: BTreeMap::new(),
+                no_network: false,
                 signals: Vec::new(),
             });
             Ok(Created {
@@ -281,6 +290,9 @@ impl Engine for Fake {
             if s.port_taken_starts > 0 {
                 s.port_taken_starts -= 1;
                 s.next += 2;
+                if let Some(c) = s.containers.iter_mut().find(|c| c.id == container) {
+                    c.no_network = true;
+                }
                 let reason = "driver failed programming external connectivity: (RootlessKit \
                      PortManager.AddPort(): listen tcp4 127.0.0.1:32872: bind: address already in use)";
                 return Err(if s.port_taken_refused {
@@ -301,7 +313,8 @@ impl Engine for Fake {
                 c.pid = Some(i64::from(base));
                 c.exit_code = None;
                 c.finished_at = None;
-                for (i, p) in c.spec.ports.iter().enumerate() {
+                let published = if c.no_network { &[][..] } else { &c.spec.ports };
+                for (i, p) in published.iter().enumerate() {
                     let host = base + u16::try_from(i).unwrap_or(0);
                     c.ports.insert(
                         p.port,
@@ -773,19 +786,170 @@ async fn a_start_whose_host_port_was_taken_is_tried_again() -> TestResult {
     let b = backend(&scratch, InstallId(fresh()), &fake).await?;
     let r = b.create(&spec(IMAGE)).await?;
     fake.with(|s| s.port_taken_starts = 2);
-    let before = fake.with(|s| s.next);
     b.start(&r).await?;
     assert_eq!(fake.with(|s| s.starts), 3);
+    // Each try had a container of its own: the same one started again would run without its ports.
+    assert_eq!(fake.with(|s| s.containers.len()), 1);
     let seen = b.observe(&r).await?;
     assert!(
         !matches!(seen.state, ObservedState::Exited { .. }),
         "{:?}",
         seen.state
     );
-    // The published port is the one the third (successful) start picked, not the first one's.
-    let port = 40_000 + before + 6;
-    let address = seen.address.ok_or("no address")?;
-    assert!(address.ends_with(&format!(":{port}")), "{address}");
+    // The member is reached at the port the last container got, by the reference `create` gave.
+    assert_eq!(seen.state, ObservedState::Running);
+    let port = fake
+        .with(|s| s.containers[0].ports.get(&CONNECT_PORT).copied())
+        .ok_or("no port")?;
+    assert_eq!(seen.address, Some(port.to_string()));
+    // The stored reference still names the member for every later call.
+    b.update_trust(&r, &trust("two")).await?;
+    b.stop(&r, Duration::from_secs(1)).await?;
+    b.delete(&r).await?;
+    assert_eq!(fake.with(|s| s.containers.len()), 0);
+    assert!(!b.dir(spec_member(&r)?).exists());
+    Ok(())
+}
+
+/// The member a reference names.
+fn spec_member(r: &BackendRef) -> Result<MemberId, Box<dyn std::error::Error>> {
+    let m = r
+        .get("member")
+        .and_then(serde_json::Value::as_str)
+        .ok_or("no member")?;
+    Ok(MemberId(Uuid::parse_str(m)?))
+}
+
+// Every way a start can end between the clash and the new container: the next start, also another `platformd`'s,
+// never starts the old container again.
+#[tokio::test]
+async fn a_start_after_a_clash_cut_short_makes_the_container_again() -> TestResult {
+    for cut in ["remove fails", "remove answer lost", "create fails"] {
+        let scratch = Scratch::new()?;
+        let fake = Fake::new();
+        let install = InstallId(fresh());
+        let b = backend(&scratch, install, &fake).await?;
+        let r = b.create(&spec(IMAGE)).await?;
+        fake.with(|s| {
+            s.port_taken_starts = 1;
+            match cut {
+                "remove fails" => s.remove_fails_once = true,
+                "remove answer lost" => s.remove_answer_lost_once = true,
+                _ => s.create_fails_once = true,
+            }
+        });
+        let e = b.start(&r).await;
+        assert!(matches!(&e, Err(e) if e.is_retryable()), "{cut}: {e:?}");
+        let again = backend(&scratch, install, &fake).await?;
+        again.start(&r).await?;
+        let seen = again.observe(&r).await?;
+        assert_eq!(seen.state, ObservedState::Running, "{cut}");
+        assert!(seen.address.is_some(), "{cut}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_started_member_whose_container_is_gone_is_not_made_again() -> TestResult {
+    let scratch = Scratch::new()?;
+    let fake = Fake::new();
+    let b = backend(&scratch, InstallId(fresh()), &fake).await?;
+    let r = b.create(&spec(IMAGE)).await?;
+    b.start(&r).await?;
+    fake.with(|s| s.containers.clear());
+    let e = b.start(&r).await;
+    assert!(matches!(e, Err(BackendError::NotFound(_))), "{e:?}");
+    assert_eq!(fake.with(|s| s.containers.len()), 0);
+    Ok(())
+}
+
+// A `platformd` that ended between the engine's start and the spec's removal leaves the spec; whoever sees that the
+// member ran removes it, so the member is not made again either.
+#[tokio::test]
+async fn a_member_seen_running_or_ended_is_not_made_again_after_a_crash() -> TestResult {
+    for ended in [false, true] {
+        let scratch = Scratch::new()?;
+        let fake = Fake::new();
+        let b = backend(&scratch, InstallId(fresh()), &fake).await?;
+        let r = b.create(&spec(IMAGE)).await?;
+        let file = b.dir(spec_member(&r)?).join("container.json");
+        let kept = fs::read(&file)?;
+        b.start(&r).await?;
+        if ended {
+            b.stop(&r, Duration::ZERO).await?;
+        }
+        fs::write(&file, &kept)?;
+        let seen = b.observe(&r).await?.state;
+        assert_eq!(
+            matches!(seen, ObservedState::Exited { .. }),
+            ended,
+            "{seen:?}"
+        );
+        fake.with(|s| s.containers.clear());
+        let e = b.start(&r).await;
+        assert!(matches!(e, Err(BackendError::NotFound(_))), "{e:?}");
+        assert_eq!(fake.with(|s| s.containers.len()), 0);
+        assert!(!file.exists(), "ended: {ended}");
+    }
+    Ok(())
+}
+
+// An observer beside a start that makes the container again reads a container that never ran: the spec stays, so a
+// start cut short there still makes it again.
+#[tokio::test]
+async fn a_member_seen_before_it_ever_ran_keeps_its_spec() -> TestResult {
+    let scratch = Scratch::new()?;
+    let fake = Fake::new();
+    let b = backend(&scratch, InstallId(fresh()), &fake).await?;
+    let r = b.create(&spec(IMAGE)).await?;
+    let file = b.dir(spec_member(&r)?).join("container.json");
+    fake.with(|s| s.port_taken_starts = 3);
+    let e = b.start(&r).await;
+    assert!(matches!(e, Err(BackendError::Unavailable { .. })), "{e:?}");
+    assert_eq!(b.observe(&r).await?.state, ObservedState::Created);
+    b.signal_stop(&r).await?;
+    assert!(file.exists());
+    fake.with(|s| s.containers.clear());
+    b.start(&r).await?;
+    assert_eq!(fake.with(|s| s.containers.len()), 1);
+    assert!(!file.exists());
+    Ok(())
+}
+
+// A container made again is held to the same rule as the first: one the engine took with warnings never runs.
+#[tokio::test]
+async fn a_warning_on_the_container_made_again_refuses_the_member() -> TestResult {
+    let scratch = Scratch::new()?;
+    let fake = Fake::new();
+    let b = backend(&scratch, InstallId(fresh()), &fake).await?;
+    let r = b.create(&spec(IMAGE)).await?;
+    fake.with(|s| {
+        s.port_taken_starts = 1;
+        s.warn_on_create = Some("Limitation discarded.".into());
+    });
+    let e = b.start(&r).await;
+    assert!(
+        matches!(&e, Err(BackendError::Invalid { reason }) if reason.starts_with("engine_warning")),
+        "{e:?}"
+    );
+    assert_eq!(fake.with(|s| s.containers.len()), 0);
+    Ok(())
+}
+
+// A container of a `platformd` that kept no spec: its first start runs, a clash ends the member, never the fault.
+#[tokio::test]
+async fn a_clash_without_the_kept_spec_ends_the_member() -> TestResult {
+    let scratch = Scratch::new()?;
+    let fake = Fake::new();
+    let b = backend(&scratch, InstallId(fresh()), &fake).await?;
+    let r = b.create(&spec(IMAGE)).await?;
+    fs::remove_file(b.dir(spec_member(&r)?).join("container.json"))?;
+    fake.with(|s| s.port_taken_starts = 1);
+    for _ in 0..2 {
+        let e = b.start(&r).await;
+        assert!(matches!(&e, Err(e) if !e.is_retryable()), "{e:?}");
+    }
+    assert_eq!(fake.with(|s| s.starts), 1);
     Ok(())
 }
 
