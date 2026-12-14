@@ -182,7 +182,7 @@ pub static STARTS_REFUSED: MetricDef = MetricDef {
     labels: &[Label::Class, Label::Reason],
     help: "Starts this process refused because the queue of starts was full. `class` as for the wait; `reason` is \
            `over_share` (the workspace or the organization has its part of the queue) or `degraded` (the whole \
-           install is the cause).",
+           install is the cause). A start that was in the queue and lost its place to another one is not in it.",
 };
 
 /// Every metric, in the order the text and the reference show them.

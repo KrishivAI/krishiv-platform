@@ -172,9 +172,9 @@ pub struct WakeApi {
     pub access: Arc<dyn WakeAccess>,
     /// How long an answer repeats: [`IDEMPOTENT_FOR`]; shorter in tests.
     pub window: Duration,
-    /// The install's bounds and waits of the queue of starts; the defaults unless the mount sets them.
+    /// The install's bounds and waits of the queue of starts.
     pub admission: Admission,
-    /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
+    /// Counts the starts the full queue refused: the registry that `GET /metrics` answers from.
     pub metrics: Arc<Metrics>,
     /// Per compute, its last `202` or per-compute `429`; the async lock makes concurrent calls for one compute wait for the first.
     recent: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<Last>>>>>,
@@ -192,13 +192,18 @@ impl std::fmt::Debug for WakeApi {
 impl WakeApi {
     /// The route's state.
     #[must_use]
-    pub fn new(store: Store, access: Arc<dyn WakeAccess>) -> Self {
+    pub fn new(
+        store: Store,
+        access: Arc<dyn WakeAccess>,
+        admission: Admission,
+        metrics: Arc<Metrics>,
+    ) -> Self {
         Self {
             store,
             access,
             window: IDEMPOTENT_FOR,
-            admission: Admission::default(),
-            metrics: Arc::default(),
+            admission,
+            metrics,
             recent: Arc::default(),
         }
     }

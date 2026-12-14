@@ -550,8 +550,12 @@ where
         let Some(mut f) = self.fence(claim).await? else {
             return Ok(Step::Lost);
         };
-        let ended = f.end_turn(why, turn, (self.clock)()).await?;
+        let now = (self.clock)();
+        let ended = f.end_turn(why, turn, now).await?;
+        // Revived meanwhile, it may have got its slot in this transaction.
+        let waited = if ended { None } else { f.waited(now).await? };
         f.commit().await?;
+        self.count_wait(waited);
         Ok(if ended { Step::Next } else { Step::DueNow })
     }
 
@@ -562,7 +566,7 @@ where
         };
         let now = (self.clock)();
         let admitted = f.take_slot(cause, now).await?;
-        let waited = f.waited(now).await?;
+        let waited = if admitted { f.waited(now).await? } else { None };
         f.commit().await?;
         self.count_wait(waited);
         Ok(if admitted { Step::DueNow } else { Step::Queued })

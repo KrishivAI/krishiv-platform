@@ -4060,6 +4060,9 @@ async fn a_request_that_attaches_after_a_turn_was_found_dead_keeps_the_entry() -
             .await?
             .ok_or("the claim is lost")?;
         assert_eq!(f.end_turn(EndedAs::Timeout, 1, late).await?, ended);
+        // Kept, it got the free slot here, so its wait is counted here.
+        let class = f.waited(late).await?.map(|(class, _)| class);
+        assert_eq!(class, (!ended).then_some("interactive"));
         f.commit().await?;
         let (queued, turn) = entry(&db, key).await?;
         assert_eq!((queued.is_none(), turn.is_none()), (ended, ended));

@@ -19,6 +19,7 @@ use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{self, AskedStart, Outside};
 use krishiv_platform_computes::wake_route::{self, WakeAccess, WakeApi};
+use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -81,6 +82,11 @@ impl InternalAuth for ByName {
             })
             .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "No caller."))
     }
+}
+
+/// The route's state with the default settings and a registry of its own.
+fn wake_api(store: Store, access: Arc<dyn WakeAccess>) -> WakeApi {
+    WakeApi::new(store, access, Admission::default(), Arc::default())
 }
 
 fn router(api: WakeApi) -> Result<Router, Box<dyn Error>> {
@@ -198,7 +204,7 @@ async fn a_wake_starts_the_compute_once_with_its_record_and_repeats_for_30_s() -
     let db = TestDb::new().await?;
     let key = compute(&db, "wsa").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
 
     let (status, answer) = call(
@@ -224,7 +230,7 @@ async fn a_wake_starts_the_compute_once_with_its_record_and_repeats_for_30_s() -
     );
     assert_eq!(causes.asked.load(Ordering::SeqCst), 1);
     assert_eq!(
-        WakeApi::new(db.store.clone(), causes as _).window,
+        wake_api(db.store.clone(), causes as _).window,
         wake_route::IDEMPOTENT_FOR
     );
 
@@ -247,7 +253,7 @@ async fn a_refusal_answers_409_with_a_failed_record_and_is_not_remembered() -> T
     let key = compute(&db, "wsb").await?;
     let causes = Arc::new(Causes::default());
     causes.plan.store(true, Ordering::SeqCst);
-    let mut api = WakeApi::new(db.store.clone(), Arc::clone(&causes) as _);
+    let mut api = wake_api(db.store.clone(), Arc::clone(&causes) as _);
     api.window = WINDOW;
     let router = router(api)?;
     let id = key.compute_id.to_string();
@@ -286,7 +292,7 @@ async fn another_name_an_unknown_id_or_another_program_changes_nothing() -> Test
     let key = compute(&db, "wsc").await?;
     let other = compute(&db, "wsd").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let good = body(&format!("{COMPUTE_LABEL}.wsc.local.krishiv.test"));
 
@@ -338,7 +344,7 @@ async fn ten_concurrent_wakes_start_once_and_write_one_record() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wse").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wse.local.krishiv.test");
     let calls: Vec<_> = (0..10)
@@ -418,7 +424,7 @@ async fn guard_2_counts_wakes_over_both_copies_per_source_and_per_compute() -> T
     let causes = Arc::new(Causes::default());
     // Two copies of platformd with no repeat window: every call is a wake, counted in Postgres.
     let copies = [(), ()].map(|()| {
-        let mut api = WakeApi::new(db.store.clone(), Arc::clone(&causes) as _);
+        let mut api = wake_api(db.store.clone(), Arc::clone(&causes) as _);
         api.window = Duration::ZERO;
         router(api)
     });
@@ -475,7 +481,7 @@ async fn guard_2_forgets_a_source_after_10_minutes() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wsg").await?;
     let causes = Arc::new(Causes::default());
-    let mut api = WakeApi::new(db.store.clone(), Arc::clone(&causes) as _);
+    let mut api = wake_api(db.store.clone(), Arc::clone(&causes) as _);
     api.window = Duration::ZERO;
     let router = router(api)?;
     let id = key.compute_id.to_string();
@@ -509,7 +515,7 @@ async fn a_sources_limit_is_not_repeated_to_another_source() -> TestResult {
     let key = compute(&db, "wsh").await?;
     let causes = Arc::new(Causes::default());
     // The default window: the in-memory answer and guard 2 together.
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wsh.local.krishiv.test");
     add_wakes(&db, key, 3, "192.0.2.1", "5 minutes").await?;
@@ -556,7 +562,7 @@ async fn a_failed_call_spends_no_wake_so_the_retry_is_the_only_one() -> TestResu
     let key = compute(&db, "wsj").await?;
     let causes = Arc::new(Causes::default());
     causes.fail.store(true, Ordering::SeqCst);
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsj.local.krishiv.test"));
     let (status, _) = call(&router, Some("krishiv-router"), &id, &name).await?;
@@ -574,8 +580,8 @@ async fn two_copies_inside_the_window_are_one_wake() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wsk").await?;
     let causes = Arc::new(Causes::default());
-    let a = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
-    let b = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let a = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
+    let b = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wsk.local.krishiv.test");
     for (router, source) in [(&a, "192.0.2.1"), (&b, "192.0.2.2")] {
@@ -597,8 +603,8 @@ async fn a_cause_lifted_after_a_refusal_starts_through_another_copy_counted_and_
     let key = compute(&db, "wsl").await?;
     let causes = Arc::new(Causes::default());
     causes.plan.store(true, Ordering::SeqCst);
-    let a = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
-    let b = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let a = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
+    let b = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsl.local.krishiv.test"));
     assert_eq!(
@@ -621,8 +627,8 @@ async fn a_refusal_inside_the_window_of_a_start_is_counted_and_recorded() -> Tes
     let db = TestDb::new().await?;
     let key = compute(&db, "wsq").await?;
     let causes = Arc::new(Causes::default());
-    let a = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
-    let b = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let a = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
+    let b = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsq.local.krishiv.test"));
     let (status, answer) = call(&a, Some("krishiv-router"), &id, &name).await?;
@@ -659,7 +665,7 @@ async fn the_cloud_form_names_the_organizations_host_label() -> TestResult {
         .await?;
     tx.commit().await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let open_form = body(&format!("{COMPUTE_LABEL}.wsm.local.krishiv.test"));
     assert_eq!(
@@ -679,7 +685,7 @@ async fn no_claim_row_or_an_overlong_field_counts_nothing() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wsn").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = format!("{COMPUTE_LABEL}.wsn.local.krishiv.test");
     let long_router =
@@ -782,7 +788,7 @@ async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> Te
     let key = compute(&db, "wsq").await?;
     let mut admin = db.connect_admin().await?;
     fill_workspace(&mut admin, key).await?;
-    let mut api = WakeApi::new(db.store.clone(), Arc::new(Causes::default()) as _);
+    let mut api = wake_api(db.store.clone(), Arc::new(Causes::default()) as _);
     api.admission.queue_max_per_workspace = 2;
     let metrics = Arc::clone(&api.metrics);
     let router = router(api)?;
@@ -821,7 +827,7 @@ async fn a_wake_right_after_its_start_was_displaced_is_queued_again() -> TestRes
     let db = TestDb::new().await?;
     let key = compute(&db, "wsd").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsd.local.krishiv.test"));
     let mut admin = db.connect_admin().await?;
@@ -862,7 +868,7 @@ async fn a_wake_right_after_its_start_was_displaced_is_queued_again() -> TestRes
 async fn a_wake_of_a_displaced_start_is_refused_when_its_share_is_full() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wso").await?;
-    let mut api = WakeApi::new(db.store.clone(), Arc::new(Causes::default()) as _);
+    let mut api = wake_api(db.store.clone(), Arc::new(Causes::default()) as _);
     api.admission.queue_max_per_workspace = 2;
     let router = router(api)?;
     let id = key.compute_id.to_string();
@@ -895,7 +901,7 @@ async fn wakes_a_start_and_a_statement_at_once_make_one_entry() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wsm").await?;
     let causes = Arc::new(Causes::default());
-    let router = router(WakeApi::new(db.store.clone(), Arc::clone(&causes) as _))?;
+    let router = router(wake_api(db.store.clone(), Arc::clone(&causes) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsm.local.krishiv.test"));
     let calls: Vec<_> = (0..10)
@@ -936,12 +942,7 @@ async fn a_wake_that_comes_back_to_its_place_in_the_queue_is_the_same_wake() -> 
     let name = body(&format!("{COMPUTE_LABEL}.wsp.local.krishiv.test"));
     let mut admin = db.connect_admin().await?;
     // Another copy each time: nothing is remembered.
-    let copy = || {
-        router(WakeApi::new(
-            db.store.clone(),
-            Arc::new(Causes::default()) as _,
-        ))
-    };
+    let copy = || router(wake_api(db.store.clone(), Arc::new(Causes::default()) as _));
     let (status, _) = call(&copy()?, Some("krishiv-router"), &id, &name).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
     add_wakes(&db, key, 2, "192.0.2.7", "2 minutes").await?;
@@ -986,10 +987,7 @@ async fn a_wake_that_comes_back_to_its_place_in_the_queue_is_the_same_wake() -> 
 async fn a_remembered_wake_of_a_compute_stopped_since_is_refused() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "wss").await?;
-    let router = router(WakeApi::new(
-        db.store.clone(),
-        Arc::new(Causes::default()) as _,
-    ))?;
+    let router = router(wake_api(db.store.clone(), Arc::new(Causes::default()) as _))?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wss.local.krishiv.test"));
     let (status, _) = call(&router, Some("krishiv-router"), &id, &name).await?;
