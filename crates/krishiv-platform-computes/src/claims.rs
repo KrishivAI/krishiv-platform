@@ -42,7 +42,7 @@ use crate::operations::{OperationKind, PendingOperation};
 use crate::refusal::StartRefusal;
 use crate::router_table;
 use crate::settings::Profile;
-use crate::start_queue::{self, Standing};
+use crate::start_queue::{self, EndedAs, Standing};
 
 /// The install-wide advisory lock of the `local_uid` allocation ([`Fenced::take_local_uid`]): the bytes of
 /// `krlouid`.
@@ -308,6 +308,29 @@ impl Snapshot {
     pub fn starts(&self) -> bool {
         self.members.iter().any(|m| m.state.is_starting())
     }
+
+    /// Whether the asked start of a stopped compute waits in the queue of starts: the pass that admits it makes
+    /// `desired_state` `running`.
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        !self.compute.deleted
+            && self.compute.desired == DesiredState::Stopped
+            && self.asked.is_some()
+            && self.start_turn.is_some()
+    }
+}
+
+/// What [`Fenced::admit_asked`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// The compute has a slot and should run.
+    Admitted,
+    /// It waits on.
+    Waits,
+    /// Its turn is over with no slot: why, and which turn.
+    Over(EndedAs, i64),
+    /// No start waits any more.
+    Moved,
 }
 
 /// A new member, inserted `pending` before the backend is asked.
@@ -763,7 +786,9 @@ impl Fenced {
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
         let claim = sqlx::query!(
-            "SELECT c.start_cause, c.operation_id, c.start_turn, o.kind AS \"kind?\" FROM compute_claims c \
+            "SELECT c.start_cause, c.operation_id, c.start_turn, o.kind AS \"kind?\", \
+                 (extract(epoch FROM c.operation_deadline) * 1000000)::bigint AS deadline_us \
+             FROM compute_claims c \
              LEFT JOIN operations o \
                  ON o.org_id = c.org_id AND o.workspace_id = c.workspace_id AND o.id = c.operation_id \
              WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3",
@@ -776,10 +801,14 @@ impl Fenced {
         let (asked, operation, start_turn) = match claim {
             Some(c) => (
                 c.start_cause.as_deref().map(parsed).transpose()?,
-                c.operation_id.map(|id| PendingOperation {
-                    id,
-                    kind: c.kind.as_deref().and_then(OperationKind::of),
-                }),
+                match c.operation_id {
+                    Some(id) => Some(PendingOperation {
+                        id,
+                        kind: c.kind.as_deref().and_then(OperationKind::of),
+                        deadline: opt_time(c.deadline_us, "operation_deadline")?,
+                    }),
+                    None => None,
+                },
                 c.start_turn,
             ),
             None => (None, None, None),
@@ -1012,6 +1041,80 @@ impl Fenced {
         .execute(&mut *self.tx)
         .await?;
         Ok(admitted)
+    }
+
+    /// Asks the slot of a start that waits in the queue ([`Snapshot::waits`]) and, when the compute gets it, makes
+    /// `desired_state` `running` in the same transaction. [`Turn::Moved`]: a stop or a delete came since the snapshot.
+    ///
+    /// Takes the admission row, as [`Fenced::take_slot`] does.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn admit_asked(&mut self, at: Timestamp) -> Result<Turn, StoreError> {
+        let k = self.claim.key;
+        // The claim row is locked, so no start path writes meanwhile; the compute's row is locked before the
+        // admission row.
+        let waits = sqlx::query_scalar!(
+            "SELECT p.desired_state = 'stopped' AND p.deleted_at IS NULL AND EXISTS ( \
+                 SELECT 1 FROM compute_claims c \
+                 WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 \
+                   AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) AS \"waits!\" \
+             FROM computes p WHERE p.org_id = $1 AND p.workspace_id = $2 AND p.id = $3 FOR NO KEY UPDATE OF p",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?
+        .unwrap_or(false);
+        if !waits {
+            return Ok(Turn::Moved);
+        }
+        match start_queue::admit(&mut self.tx, k.compute_id, at).await? {
+            Some((Standing::Admitted, _)) => {}
+            Some((Standing::Waiting | Standing::Parked, _)) => return Ok(Turn::Waits),
+            Some((Standing::Dead(why), turn)) => return Ok(Turn::Over(why, turn)),
+            None => {
+                self.end_asked(None).await?;
+                return Ok(Turn::Moved);
+            }
+        }
+        sqlx::query!(
+            "UPDATE computes SET desired_state = 'running', generation = generation + 1, updated_at = now() \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        self.moved = true;
+        Ok(Turn::Admitted)
+    }
+
+    /// Voids the asked start whose `turn` of the queue is over and removes its entry (`None`: there is no entry).
+    /// Nothing when a new request began another turn since.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn end_asked(&mut self, turn: Option<i64>) -> Result<(), StoreError> {
+        let k = self.claim.key;
+        let done = sqlx::query!(
+            "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND ($4::bigint IS NULL OR start_turn = $4)",
+            k.org_id,
+            k.workspace_id,
+            k.compute_id,
+            turn,
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        if let Some(turn) = turn
+            && done.rows_affected() == 1
+        {
+            start_queue::release(&mut self.tx, k.compute_id, turn).await?;
+        }
+        Ok(())
     }
 
     /// Gives up the compute's entry in the start queue, its slot with it, in the write that records how the start

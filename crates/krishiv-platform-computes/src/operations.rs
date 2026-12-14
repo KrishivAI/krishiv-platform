@@ -18,6 +18,7 @@
 //! the pass still holds the claim, no start is asked and the compute's generation (read after the lock) is the
 //! snapshot's ([`EndFence`]), so a pass that lost the race to a new ask (of either kind) ends nothing.
 
+use jiff::Timestamp;
 use krishiv_platform_api::new_support_id;
 use krishiv_platform_api::operation::{self, Outcome, Scope};
 use krishiv_platform_store::{Store, StoreError};
@@ -66,6 +67,8 @@ pub struct PendingOperation {
     /// Its kind; `None` when the row is gone (removed 7 days after it ended) or names another kind: the pass
     /// clears the column.
     pub kind: Option<OperationKind>,
+    /// Until when a `:start` waits for a start slot (`compute_claims.operation_deadline`).
+    pub deadline: Option<Timestamp>,
 }
 
 /// How the pass ends an operation.
@@ -78,6 +81,8 @@ pub enum OperationEnd {
         /// That member.
         member: Uuid,
     },
+    /// The `:start` got no start slot before its own deadline ([`crate::start_queue`]).
+    QueueTimeout,
     /// The compute's intent moved the other way (or the column names no operation of these kinds).
     Cancelled,
 }
@@ -91,6 +96,8 @@ pub struct EndFence {
     pub epoch: i64,
     /// `computes.generation` in the snapshot the end was planned from.
     pub generation: i64,
+    /// The asked start waits in the queue of starts, so the end is its own: else an asked start ends nothing.
+    pub queued: bool,
 }
 
 /// What [`end`] did.
@@ -137,7 +144,7 @@ pub async fn end(
     .await?;
     let answer = match row {
         Some(r) if r.lease_owner == Some(fence.holder) && r.lease_epoch == fence.epoch => {
-            if r.operation_id == Some(id) && r.start_cause.is_none() {
+            if r.operation_id == Some(id) && (fence.queued || r.start_cause.is_none()) {
                 let generation = sqlx::query_scalar!(
                     "SELECT generation FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
                     key.org_id,
@@ -200,7 +207,7 @@ pub(crate) async fn finish_open(
 /// The database.
 pub(crate) async fn clear(tx: &mut sqlx::PgConnection, key: &ComputeKey) -> Result<(), StoreError> {
     sqlx::query!(
-        "UPDATE compute_claims SET operation_id = NULL \
+        "UPDATE compute_claims SET operation_id = NULL, operation_deadline = NULL \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
         key.org_id,
         key.workspace_id,
@@ -209,6 +216,23 @@ pub(crate) async fn clear(tx: &mut sqlx::PgConnection, key: &ComputeKey) -> Resu
     .execute(&mut *tx)
     .await?;
     Ok(())
+}
+
+/// The error object of a start that got no start slot: `class`, and `reason` in `details`.
+pub(crate) fn not_started(
+    class: &str,
+    message: &str,
+    hint: &str,
+    reason: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "code": ErrorCode::Unavailable,
+        "class": class,
+        "message": message,
+        "hint": hint,
+        "details": { "reason": reason },
+        "support_id": new_support_id().to_string(),
+    })
 }
 
 /// The failed start's error object: [`KRISHIV_COMPUTE_START_FAILED`], the member's `state_reason` in

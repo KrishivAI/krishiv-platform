@@ -55,7 +55,8 @@ use uuid::Uuid;
 
 use crate::claims::{self, ComputeKey};
 use crate::refusal::GateRefusal;
-use crate::start::{AskError, AskedStart, Outside, start_in};
+use crate::start::{AskError, Asked, AskedStart, Outside, start_in, wake_next};
+use crate::start_queue::Full;
 
 /// The suffix Flight SQL adds to the compute's label (reading RO1).
 pub const FLIGHT_SQL_SUFFIX: &str = "-f";
@@ -144,6 +145,8 @@ type Last = Option<(Instant, Answer)>;
 enum Answer {
     Starting,
     Refused(GateRefusal),
+    /// The queue of starts is full: the install's state, so no wake is counted and nothing is remembered.
+    Full(Full),
     /// Guard 2: too many wakes of the compute from all sources (repeated to every source for up to the window).
     Limited,
     /// Guard 2: too many wakes from this source (never repeated to another).
@@ -336,6 +339,7 @@ async fn wake(
     match answer {
         Answer::Starting => Ok((StatusCode::ACCEPTED, ApiJson(Woken { state: "starting" }))),
         Answer::Refused(refusal) => Err(refused(refusal)),
+        Answer::Full(full) => Err(HttpError(full.error())),
         Answer::Limited | Answer::SourceLimited => Err(HttpError(ApiError::new(
             ErrorCode::RateLimited,
             "The compute was woken too often; start it through the API.",
@@ -405,10 +409,12 @@ async fn wake_once(
         // other refused call does.
         savepoint(&mut tx, "SAVEPOINT wake_repeat").await?;
         match start_in(&mut tx, key, AskedStart::Wake, outside).await {
-            Ok(_) => {
+            Ok(asked) => {
                 tx.commit().await.map_err(internal)?;
+                wake_displaced(api, key, asked).await;
                 return Ok(Answer::Starting);
             }
+            Err(AskError::Full(full)) => return Ok(Answer::Full(full)),
             Err(AskError::Refused(_)) => {
                 savepoint(&mut tx, "ROLLBACK TO SAVEPOINT wake_repeat").await?;
             }
@@ -445,8 +451,10 @@ async fn wake_once(
         record
     };
     savepoint(&mut tx, "SAVEPOINT wake_start").await?;
+    let mut made = None;
     let answer = match start_in(&mut tx, key, AskedStart::Wake, outside).await {
-        Ok(_) => {
+        Ok(asked) => {
+            made = Some(asked);
             audit::write_record(&mut tx, &record(Outcome::Allowed))
                 .await
                 .map_err(internal)?;
@@ -465,6 +473,8 @@ async fn wake_once(
             .map_err(internal)?;
             Answer::Refused(refusal)
         }
+        // Nothing is committed: not a wake guard 2 counts, and no record either (`Audit` has the request's).
+        Err(AskError::Full(full)) => return Ok(Answer::Full(full)),
         Err(AskError::NotFound) => return Err(not_found()),
         Err(AskError::Store(e)) => return Err(internal(e)),
         Err(AskError::NotRunning) => return Err(stopped()),
@@ -484,7 +494,19 @@ async fn wake_once(
     .await
     .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
+    if let Some(asked) = made {
+        wake_displaced(api, key, asked).await;
+    }
     Ok(answer)
+}
+
+/// After the commit of a start that displaced another: that compute is told now. A failure leaves it to the timer.
+async fn wake_displaced(api: &WakeApi, key: &ComputeKey, asked: Asked) {
+    if asked == (Asked::Queued { displaced: true })
+        && let Err(e) = wake_next(&api.store, Timestamp::now(), Some(key)).await
+    {
+        tracing::warn!(cause = %krishiv_platform_api::store_cause(&e), "waking a displaced start");
+    }
 }
 
 async fn savepoint(tx: &mut TenantTx, statement: &'static str) -> Result<(), HttpError> {

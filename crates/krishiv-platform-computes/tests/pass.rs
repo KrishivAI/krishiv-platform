@@ -24,7 +24,8 @@ use krishiv_platform_computes::local::users::UserRange;
 use krishiv_platform_computes::pass::{Activity, Executor, Outcome, Specs};
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::refusal::RefusalCauses;
-use krishiv_platform_computes::start::{self, Outside};
+use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
+use krishiv_platform_computes::statements::{self, Waiting};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, PlatformId};
@@ -613,6 +614,24 @@ async fn pass<C: Fn() -> Timestamp + Send + Sync>(
     clock.advance(secs);
     assert_eq!(exec.run().await?, Outcome::Done(key));
     Ok(())
+}
+
+/// Runs passes until the one over `key`, for a test of more than one compute.
+async fn pass_over<C: Fn() -> Timestamp + Send + Sync>(
+    exec: &Executor<'_, Fake, FixedSpecs, C>,
+    clock: &Clock,
+    key: ComputeKey,
+    secs: i64,
+) -> TestResult {
+    clock.advance(secs);
+    for _ in 0..10 {
+        match exec.run().await? {
+            Outcome::Done(k) if k == key => return Ok(()),
+            Outcome::Done(_) => {}
+            other => return Err(format!("no pass over the compute: {other:?}").into()),
+        }
+    }
+    Err("no pass over the compute".into())
 }
 
 fn one(rows: &[Member]) -> Result<&Member, Box<dyn Error>> {
@@ -3154,5 +3173,235 @@ async fn a_queued_start_that_is_stopped_leaves_the_queue_and_holds_back_no_one()
     // Due since the slot was freed, so before the first one's next pass.
     pass(&exec, &clock, third, 0).await?;
     assert_eq!(one(&members(&db, third).await?)?.1, "pending");
+    Ok(())
+}
+
+const CLEAR: Outside = Outside {
+    plan: false,
+    spending_cap: false,
+    quota: false,
+    org_certificate_issued: true,
+    in_operations_workspace: false,
+};
+
+/// `desired_state`, `stop_reason`, the asked cause.
+async fn asked_intent(
+    db: &TestDb,
+    key: ComputeKey,
+) -> Result<(String, Option<String>, Option<String>), Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    Ok(sqlx::query_as(
+        "SELECT c.desired_state, c.stop_reason, k.start_cause \
+         FROM computes c JOIN compute_claims k ON k.compute_id = c.id WHERE c.id = $1",
+    )
+    .bind(key.compute_id)
+    .fetch_one(&mut admin)
+    .await?)
+}
+
+/// A `:start` of the stopped `key` with its operation, as the route writes them.
+async fn start_with_operation(db: &TestDb, key: ComputeKey) -> Result<Uuid, Box<dyn Error>> {
+    start::ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?;
+    let op = hold_operation(db, key, "compute.start").await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE compute_claims SET operation_deadline = now() + interval '65 minutes' WHERE compute_id = $1",
+    )
+    .bind(key.compute_id)
+    .execute(&mut admin)
+    .await?;
+    on_the_tests_clock(db, key).await?;
+    Ok(op)
+}
+
+/// Moves the entry's times to the tests' [`Clock`], which is ahead of the database's that queued it.
+async fn on_the_tests_clock(db: &TestDb, key: ComputeKey) -> TestResult {
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = deadline + interval '1 hour', \
+             parked_until = parked_until + interval '1 hour' WHERE compute_id = $1",
+    )
+    .bind(key.compute_id)
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stopped_compute_runs_only_once_its_start_is_admitted() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    assert_eq!(
+        start::ask_start(&db.store, &second, AskedStart::Wake, &CLEAR).await?,
+        Asked::Queued { displaced: false }
+    );
+    on_the_tests_clock(&db, second).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    let waits = ("stopped".to_owned(), None, Some("wake".to_owned()));
+    assert_eq!(asked_intent(&db, second).await?, waits);
+    assert_eq!(entry(&db, second).await?.0, Some(("queued".to_owned(), 1)));
+    assert_eq!(
+        statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
+        Waiting::Starting
+    );
+    // Another request joins the entry.
+    assert_eq!(
+        start::ask_start(&db.store, &second, AskedStart::Statement, &CLEAR).await?,
+        Asked::Queued { displaced: false }
+    );
+    assert_eq!(entry(&db, second).await?.0, Some(("queued".to_owned(), 1)));
+
+    start::ask_stop(&db.store, &first, &CLEAR).await?;
+    pass_over(&exec, &clock, first, 0).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(
+        asked_intent(&db, second).await?,
+        ("running".to_owned(), None, None)
+    );
+    assert_eq!(one(&members(&db, second).await?)?.1, "pending");
+    assert_eq!(
+        entry(&db, second).await?.0,
+        Some(("admitted".to_owned(), 1))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_past_its_deadline_ends_with_the_queue_timeout_and_the_compute_stays_stopped()
+-> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    let op = start_with_operation(&db, second).await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(operation_end(&db, second, op).await?.0, "pending");
+
+    pass_over(&exec, &clock, second, 301).await?;
+    let (state, class, _) = operation_end(&db, second, op).await?;
+    assert_eq!(
+        (state.as_str(), class.as_deref()),
+        ("failed", Some("KRISHIV_COMPUTE_START_QUEUE_TIMEOUT"))
+    );
+    pass_over(&exec, &clock, second, 1).await?;
+    assert_eq!(
+        asked_intent(&db, second).await?,
+        ("stopped".to_owned(), None, None)
+    );
+    assert_eq!(entry(&db, second).await?, (None, None));
+    assert_eq!(members(&db, second).await?, vec![]);
+    assert_eq!(
+        statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
+        Waiting::Off
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_operation_ends_at_its_own_deadline_and_a_parked_wake_keeps_the_place() -> TestResult
+{
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    let op = start_with_operation(&db, second).await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE compute_start_queue SET parked_until = now() + interval '2 hours' WHERE compute_id = $1",
+    )
+    .bind(second.compute_id)
+    .execute(&mut admin)
+    .await?;
+    pass_over(&exec, &clock, second, 301).await?;
+    assert_eq!(
+        operation_end(&db, second, op).await?.1.as_deref(),
+        Some("KRISHIV_COMPUTE_START_QUEUE_TIMEOUT")
+    );
+    assert_eq!(
+        entry(&db, second).await?,
+        (Some(("queued".to_owned(), 1)), Some(1))
+    );
+    assert_eq!(asked_intent(&db, second).await?.2.as_deref(), Some("start"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_displaced_start_ends_as_over_share_also_when_a_new_one_came_before_its_pass()
+-> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let mut admin = db.connect_admin().await?;
+    for (name, again) in [("q2", false), ("q3", true)] {
+        let key = compute(&db, name, false).await?;
+        let op = start_with_operation(&db, key).await?;
+        sqlx::query("UPDATE compute_start_queue SET state = 'displaced' WHERE compute_id = $1")
+            .bind(key.compute_id)
+            .execute(&mut admin)
+            .await?;
+        if again {
+            start::ask_start(&db.store, &key, AskedStart::Wake, &CLEAR).await?;
+            assert_eq!(
+                entry(&db, key).await?,
+                (Some(("queued".to_owned(), 2)), Some(2))
+            );
+        } else {
+            pass_over(&exec, &clock, key, 0).await?;
+            assert_eq!(entry(&db, key).await?, (None, None));
+            assert_eq!(
+                asked_intent(&db, key).await?,
+                ("stopped".to_owned(), None, None)
+            );
+        }
+        let (state, class, _) = operation_end(&db, key, op).await?;
+        assert_eq!(
+            (state.as_str(), class.as_deref()),
+            ("failed", Some("KRISHIV_COMPUTE_START_QUEUE_FULL")),
+            "{name}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_of_a_waiting_start_voids_it() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+
+    let second = compute(&db, "q2", false).await?;
+    start::ask_start(&db.store, &second, AskedStart::Start, &CLEAR).await?;
+    start::ask_stop(&db.store, &second, &CLEAR).await?;
+    let spec = ("stopped".to_owned(), Some("Spec".to_owned()), None);
+    assert_eq!(asked_intent(&db, second).await?, spec);
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(entry(&db, second).await?, (None, None));
+    assert_eq!(asked_intent(&db, second).await?, spec);
     Ok(())
 }

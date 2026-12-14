@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", health_reason, desired_state, stop_reason, start_refusal, generation, (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" FROM computes WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND deleted_at IS NULL AND ($2::text IS NULL OR kind = $2) AND ($3::text IS NULL OR (name COLLATE \"C\", id) > ($3 COLLATE \"C\", $4::uuid)) ORDER BY name COLLATE \"C\", id LIMIT $5",
+  "query": "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, trusts_install_root, trust_stale, coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", health_reason, stop_reason, start_refusal, generation, CASE WHEN EXISTS (SELECT 1 FROM compute_claims q WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) THEN 'running' ELSE desired_state END AS \"desired_state!\", (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" FROM computes WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND (id = $4 OR ($4::uuid IS NULL AND name_key = $2)) AND deleted_at IS NULL",
   "describe": {
     "columns": [
       {
@@ -204,17 +204,6 @@
       },
       {
         "ordinal": 19,
-        "name": "desired_state",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "computes",
-            "name": "desired_state"
-          }
-        }
-      },
-      {
-        "ordinal": 20,
         "name": "stop_reason",
         "type_info": "Text",
         "origin": {
@@ -225,7 +214,7 @@
         }
       },
       {
-        "ordinal": 21,
+        "ordinal": 20,
         "name": "start_refusal",
         "type_info": "Text",
         "origin": {
@@ -236,7 +225,7 @@
         }
       },
       {
-        "ordinal": 22,
+        "ordinal": 21,
         "name": "generation",
         "type_info": "Int8",
         "origin": {
@@ -245,6 +234,12 @@
             "name": "generation"
           }
         }
+      },
+      {
+        "ordinal": 22,
+        "name": "desired_state!",
+        "type_info": "Text",
+        "origin": "Expression"
       },
       {
         "ordinal": 23,
@@ -257,10 +252,8 @@
       "Left": [
         "Uuid",
         "Text",
-        "Text",
-        "Uuid",
-        "Int8",
-        "Float8"
+        "Float8",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -283,12 +276,12 @@
       false,
       null,
       true,
-      false,
       true,
       true,
       false,
+      null,
       null
     ]
   },
-  "hash": "22674dcc624833b0cc6b6d50bc609714470b025de18cf9fa6fcce41a8f868904"
+  "hash": "2040c8d9208ce4cf0d7f1951bff7534737f7da0af75a49c7a02f012a10b26980"
 }

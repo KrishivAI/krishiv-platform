@@ -18,12 +18,16 @@
 use std::str::FromStr;
 
 use jiff::Timestamp;
+use krishiv_platform_api::operation::Outcome;
 use krishiv_platform_store::StoreError;
+use krishiv_platform_types::{ApiError, ErrorCode};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::ParseError;
 use crate::claims::ComputeKey;
+use crate::operations;
+use crate::refusal::{KRISHIV_COMPUTE_START_QUEUE_FULL, KRISHIV_COMPUTE_START_QUEUE_TIMEOUT};
 
 /// The class of a start that can be refused; a restore ([`restore`]) is ahead of all of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,6 +61,15 @@ pub struct Bounds {
     pub workspace: i32,
 }
 
+impl Bounds {
+    /// The bounds until `[admission]` of `platformd.toml` sets them.
+    pub const DEFAULT: Self = Self {
+        install: 256,
+        organization: Some(128),
+        workspace: 32,
+    };
+}
+
 /// Why a request that waited on an earlier turn of the entry has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndedAs {
@@ -64,6 +77,27 @@ pub enum EndedAs {
     Timeout,
     /// Displaced by a share under its part.
     OverShare,
+}
+
+impl EndedAs {
+    /// The outcome of the `:start` operation that waited on the turn.
+    #[must_use]
+    pub fn outcome(self) -> Outcome {
+        Outcome::Failed(match self {
+            Self::Timeout => operations::not_started(
+                KRISHIV_COMPUTE_START_QUEUE_TIMEOUT,
+                "The compute got no turn to start in time.",
+                "Other computes were starting; start it again.",
+                "timeout",
+            ),
+            Self::OverShare => operations::not_started(
+                KRISHIV_COMPUTE_START_QUEUE_FULL,
+                "The compute lost its place in the full queue of starts.",
+                "This workspace or organization has many computes waiting to start; start it again later.",
+                Full::OverShare.as_str(),
+            ),
+        })
+    }
 }
 
 /// Why the queue did not take a start.
@@ -74,6 +108,30 @@ pub enum Full {
     /// The whole install is the cause: the queue is full, and neither the workspace nor the organization is over its
     /// part.
     Degraded,
+}
+
+impl Full {
+    /// The `reason` of the answer.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OverShare => "over_share",
+            Self::Degraded => "degraded",
+        }
+    }
+
+    /// The `429` of a start the queue did not take.
+    #[must_use]
+    pub fn error(self) -> ApiError {
+        let message = match self {
+            Self::OverShare => {
+                "Too many computes of this workspace or organization wait to start; try again later."
+            }
+            Self::Degraded => "Too many computes wait to start; try again later.",
+        };
+        ApiError::new(ErrorCode::RateLimited, message)
+            .with_class(KRISHIV_COMPUTE_START_QUEUE_FULL, None)
+    }
 }
 
 /// A start the queue took.

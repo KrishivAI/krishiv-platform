@@ -164,12 +164,12 @@ async fn a_persons_stop_refuses_an_on_demand_start_and_only_start_lifts_it() -> 
 
     assert_eq!(
         ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?,
-        Asked::Changed
+        Asked::Queued { displaced: false }
     );
     let (desired, reason, refusal, generation, cause, due, _) = row(&db, key).await?;
     assert_eq!(
         (desired.as_str(), reason, refusal, cause.as_deref(), due),
-        ("running", None, None, Some("start"), true)
+        ("stopped", None, None, Some("start"), true)
     );
     assert_eq!(generation, before.3 + 1);
     Ok(())
@@ -181,12 +181,12 @@ async fn an_idle_stop_is_woken_on_demand_and_its_reason_cleared() -> TestResult 
     let key = compute(&db, "s2", Some("IdleStop")).await?;
     assert_eq!(
         ask_start(&db.store, &key, AskedStart::Wake, &CLEAR).await?,
-        Asked::Changed
+        Asked::Queued { displaced: false }
     );
     let (desired, reason, _, _, cause, due, _) = row(&db, key).await?;
     assert_eq!(
         (desired.as_str(), reason, cause.as_deref(), due),
-        ("running", None, Some("wake"), true)
+        ("stopped", None, Some("wake"), true)
     );
     Ok(())
 }
@@ -206,7 +206,7 @@ async fn an_admin_cause_refuses_even_a_persons_start() -> TestResult {
     // The crash loop is a person's to lift: `:start` passes once the plan allows it.
     assert_eq!(
         ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?,
-        Asked::Changed
+        Asked::Queued { displaced: false }
     );
     assert_eq!(row(&db, key).await?.1, None);
     Ok(())
@@ -230,7 +230,7 @@ async fn the_workload_rule_runs_at_every_start() -> TestResult {
     };
     assert_eq!(
         ask_start(&db.store, &key, AskedStart::Statement, &ops).await?,
-        Asked::Changed
+        Asked::Queued { displaced: false }
     );
     Ok(())
 }
@@ -593,7 +593,7 @@ async fn a_wake_or_statement_within_60_s_of_a_timed_out_wait_for_a_user_fails_at
     tx.commit().await?;
     assert_eq!(
         ask_start(&db.store, &key, AskedStart::Wake, &CLEAR).await?,
-        Asked::Changed
+        Asked::Queued { displaced: false }
     );
     Ok(())
 }
@@ -605,11 +605,11 @@ async fn a_persons_start_and_a_scheduled_start_are_never_held_back() -> TestResu
     ended_member(&db, key, "failed", "local_users_exhausted", 5).await?;
     assert_eq!(
         ask_start(&db.store, &key, AskedStart::Scheduled, &CLEAR).await?,
-        Asked::Changed
+        Asked::Queued { displaced: false }
     );
     assert_eq!(
         ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?,
-        Asked::CauseLeft
+        Asked::Queued { displaced: false }
     );
     Ok(())
 }
@@ -630,7 +630,7 @@ async fn only_the_newest_member_holds_a_wake_back() -> TestResult {
     ended_member(&db, other, "failed", "start_timeout", 5).await?;
     assert_eq!(
         ask_start(&db.store, &other, AskedStart::Statement, &CLEAR).await?,
-        Asked::Changed
+        Asked::Queued { displaced: false }
     );
     Ok(())
 }

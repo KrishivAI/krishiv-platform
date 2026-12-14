@@ -23,16 +23,17 @@ use crate::backend::{
 use crate::billing::{self, BillReason, StartRoute};
 use crate::claims::{
     self, ComputeClaim, ComputeKey, ComputeRow, Fenced, FirstInterval, IdleMark, KILL_REFUSED,
-    LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER,
+    LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER, Turn,
 };
 use crate::compute_state::StopReason;
 use crate::local::users::UserRange;
 use crate::member::{
     ComputeEffect, IntervalEffect, MemberEvent, MemberState, StateReason, Transition, transition,
 };
-use crate::operations::{self, OperationEnd};
+use crate::operations::{self, OperationEnd, OperationKind};
 use crate::reconcile::{self, Action, Policy};
 use crate::refusal::{RefusalCauses, start_refusal};
+use crate::start_queue::EndedAs;
 use krishiv_platform_api::operation::Outcome as OpOutcome;
 
 /// How long the pass waits for a member's activity answer before it reads the poll as failed: under a pass timer
@@ -323,6 +324,7 @@ where
         let inserts = |a: &Action| matches!(a, Action::Insert { .. });
         let freed = snap.start_turn.is_some()
             && !snap.starts()
+            && !snap.waits()
             && !plan.actions.iter().any(inserts)
             && f.release_slot().await?;
         f.commit().await?;
@@ -369,13 +371,7 @@ where
     /// row may not be locked under the admission row). One transaction each, so two passes that free slots at once
     /// and pick the same computes hold one claim row at a time. One lost on the way is found by the timer.
     async fn wake_next(&self, own: &ComputeKey) -> Result<(), StoreError> {
-        let next = claims::next_starts(self.store, (self.clock)()).await?;
-        for key in next.iter().filter(|k| *k != own) {
-            let mut tx = self.store.workspace(key.org_id, key.workspace_id).await?;
-            crate::start::wake(&mut tx, key).await?;
-            tx.commit().await?;
-        }
-        Ok(())
+        crate::start::wake_next(self.store, (self.clock)(), Some(own)).await
     }
 
     async fn fence(&self, claim: &ComputeClaim) -> Result<Option<Fenced>, StoreError> {
@@ -477,6 +473,7 @@ where
             Action::EndOperation { operation, end } => {
                 let outcome = match end {
                     OperationEnd::Succeeded => OpOutcome::Succeeded(None),
+                    OperationEnd::QueueTimeout => EndedAs::Timeout.outcome(),
                     OperationEnd::Cancelled => OpOutcome::Cancelled,
                     OperationEnd::Failed { member: id } => {
                         OpOutcome::Failed(operations::start_failed(
@@ -484,22 +481,62 @@ where
                         ))
                     }
                 };
-                let fence = operations::EndFence {
-                    holder: claim.holder,
-                    epoch: claim.epoch,
-                    generation: snap.compute.generation,
-                };
-                Ok(
-                    match operations::end(self.store, &claim.key, fence, operation, &outcome)
-                        .await?
-                    {
-                        operations::EndAnswer::Ended => Step::Next,
-                        operations::EndAnswer::Moved => Step::DueNow,
-                        operations::EndAnswer::Lost => Step::Lost,
-                    },
-                )
+                self.end_operation(claim, snap, operation, &outcome).await
             }
         }
+    }
+
+    async fn end_operation(
+        &self,
+        claim: &ComputeClaim,
+        snap: &Snapshot,
+        operation: Uuid,
+        outcome: &OpOutcome,
+    ) -> Result<Step, StoreError> {
+        let fence = operations::EndFence {
+            holder: claim.holder,
+            epoch: claim.epoch,
+            generation: snap.compute.generation,
+            queued: snap.waits(),
+        };
+        Ok(
+            match operations::end(self.store, &claim.key, fence, operation, outcome).await? {
+                operations::EndAnswer::Ended => Step::Next,
+                operations::EndAnswer::Moved => Step::DueNow,
+                operations::EndAnswer::Lost => Step::Lost,
+            },
+        )
+    }
+
+    /// The asked start's `turn` of the queue is over with no slot (K2.2): its `:start` ends, then the start is void.
+    /// In this order, so a pass that dies in between is repeated; a request that revived the entry meanwhile ended the
+    /// operation itself and keeps its own turn ([`crate::start::start_in`]).
+    async fn turn_over(
+        &self,
+        claim: &ComputeClaim,
+        snap: &Snapshot,
+        why: EndedAs,
+        turn: i64,
+    ) -> Result<Step, StoreError> {
+        if let Some(op) = snap.operation
+            && op.kind == Some(OperationKind::Start)
+        {
+            match self
+                .end_operation(claim, snap, op.id, &why.outcome())
+                .await?
+            {
+                Step::Lost => return Ok(Step::Lost),
+                // A new ask, or this pass ended it at its own deadline: the next pass plans again.
+                Step::DueNow => return Ok(Step::DueNow),
+                _ => {}
+            }
+        }
+        let Some(mut f) = self.fence(claim).await? else {
+            return Ok(Step::Lost);
+        };
+        f.end_asked(Some(turn)).await?;
+        f.commit().await?;
+        Ok(Step::Next)
     }
 
     async fn insert(
@@ -513,9 +550,20 @@ where
         };
         let id = Uuid::now_v7();
         let now = (self.clock)();
-        if !f.take_slot(now).await? {
+        let turn = if snap.waits() {
+            f.admit_asked(now).await?
+        } else if f.take_slot(now).await? {
+            Turn::Admitted
+        } else {
+            Turn::Waits
+        };
+        if turn != Turn::Admitted {
             f.commit().await?;
-            return Ok(Step::Queued);
+            return match turn {
+                Turn::Over(why, turn) => self.turn_over(claim, snap, why, turn).await,
+                Turn::Moved => Ok(Step::DueNow),
+                Turn::Admitted | Turn::Waits => Ok(Step::Queued),
+            };
         }
         f.insert_member(
             &NewMember {

@@ -43,7 +43,7 @@ use uuid::Uuid;
 use crate::claims::{KILL_REFUSED, MemberRow, RECENT, STOP_SENT, Snapshot, StartCause, TIMER};
 use crate::compute_state::DesiredState;
 use crate::member::{MemberState, StateReason};
-use crate::operations::{OperationEnd, OperationKind};
+use crate::operations::{OperationEnd, OperationKind, PendingOperation};
 
 /// How soon a compute with a member in motion (pending, starting, draining) is due again.
 pub const IN_MOTION: SignedDuration = SignedDuration::from_secs(1);
@@ -428,7 +428,7 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     if let Some(op) = s.operation {
         // The person's operation ends on the pass that sees its end, so a pass soon after.
         next_due = next_due.min(in_motion);
-        if let Some(end) = operation_end(s, op.kind, run, &live, takes_new) {
+        if let Some(end) = operation_end(s, op, now, run, &live, takes_new) {
             ended = Some(Action::EndOperation {
                 operation: op.id,
                 end,
@@ -442,10 +442,18 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     if all_idle {
         actions.push(Action::IdleStop);
     }
+    let waits = s.waits();
     if let Some(cause) = s.asked
-        && (serving || !run)
+        && (if run { serving } else { !waits })
     {
         actions.push(Action::ClearAsked(cause));
+    }
+    // The start of a stopped compute: the pass inserts its member once the queue of starts admits it.
+    if let Some(cause) = s.asked
+        && waits
+        && !resizing
+    {
+        actions.push(Action::Insert { cause });
     }
     if run && !serving && !resizing {
         match (
@@ -512,17 +520,23 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
 /// person's). A stop ends `succeeded` once no member is live.
 fn operation_end(
     s: &Snapshot,
-    kind: Option<OperationKind>,
+    op: PendingOperation,
+    now: Timestamp,
     run: bool,
     live: &[&MemberRow],
     takes_new: impl Fn(&MemberRow) -> bool,
 ) -> Option<OperationEnd> {
-    let Some(kind) = kind else {
+    let Some(kind) = op.kind else {
         return Some(OperationEnd::Cancelled);
     };
     match kind {
         OperationKind::Stop if run => Some(OperationEnd::Cancelled),
         OperationKind::Stop => live.is_empty().then_some(OperationEnd::Succeeded),
+        // It waits for a start slot, until its own deadline: the entry may stay longer for a wake.
+        OperationKind::Start if s.waits() => op
+            .deadline
+            .is_some_and(|at| at <= now)
+            .then_some(OperationEnd::QueueTimeout),
         OperationKind::Start | OperationKind::Restart if !run => Some(OperationEnd::Cancelled),
         _ if s.asked.is_some() => None,
         _ if live
@@ -1560,6 +1574,7 @@ mod tests {
         s.operation = Some(crate::operations::PendingOperation {
             id: Uuid::from_u128(99),
             kind: Some(kind),
+            deadline: None,
         });
         s
     }
@@ -1628,6 +1643,7 @@ mod tests {
         s.operation = Some(crate::operations::PendingOperation {
             id: Uuid::from_u128(99),
             kind: None,
+            deadline: None,
         });
         assert_eq!(op_end(&s), Some(OperationEnd::Cancelled));
     }

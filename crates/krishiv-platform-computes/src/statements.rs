@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use crate::ParseError;
 use crate::claims::{ComputeKey, opt_time, time};
-use crate::start::{AskError, Asked, AskedStart, Outside, ask_start, gate_unlocked};
+use crate::start::{AskError, Asked, AskedStart, Gate, Outside, ask_start, gate_unlocked};
 use crate::statement_history::{Ends, record_ends};
 
 /// How long after the row's commit a repeat may submit again with the same ids (well inside the engine's 30
@@ -957,7 +957,7 @@ pub async fn start_for_statement(
     outside: &Outside,
 ) -> Result<ForStatement, AskError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    if !gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? {
+    if gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? != Gate::Open {
         tx.commit().await?;
         return Ok(ForStatement::Starting(
             ask_start(store, key, AskedStart::Statement, outside).await?,
@@ -1004,7 +1004,8 @@ pub enum Waiting {
         /// Its in-cell address.
         address: String,
     },
-    /// The compute should run and the gate passes, but no member takes sessions yet.
+    /// The compute should run, or its start waits for a start slot, and the gate passes, but no member takes
+    /// sessions yet.
     Starting,
     /// The compute is no longer asked to run (a person stopped or deleted it, or it is gone), or the gate refuses
     /// now: the statement will not run on this start.
@@ -1022,21 +1023,23 @@ pub async fn waiting_for_start(
     outside: &Outside,
 ) -> Result<Waiting, StoreError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let open = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
-        Ok(open) => open,
-        Err(AskError::Refused(_) | AskError::NotFound | AskError::NotRunning) => false,
+    let gate = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
+        Ok(gate) => gate,
+        Err(
+            AskError::Refused(_) | AskError::NotFound | AskError::NotRunning | AskError::Full(_),
+        ) => Gate::Closed,
         Err(AskError::Store(e)) => return Err(e),
     };
-    let serving = if open {
+    let serving = if gate == Gate::Open {
         serving_member(&mut tx, key).await?
     } else {
         None
     };
     tx.commit().await?;
-    Ok(match (open, serving) {
-        (false, _) => Waiting::Off,
-        (true, None) => Waiting::Starting,
-        (true, Some((member_id, address))) => Waiting::Serving { member_id, address },
+    Ok(match (gate, serving) {
+        (Gate::Closed, _) => Waiting::Off,
+        (_, None) => Waiting::Starting,
+        (_, Some((member_id, address))) => Waiting::Serving { member_id, address },
     })
 }
 

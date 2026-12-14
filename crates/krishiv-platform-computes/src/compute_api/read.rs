@@ -68,6 +68,7 @@ pub(super) struct Row {
     pub(super) trust_stale: bool,
     pub(super) fresh: bool,
     pub(super) health_reason: Option<String>,
+    /// `running` too while the start of a stopped compute waits for its turn: it was asked to run.
     pub(super) desired_state: String,
     pub(super) stop_reason: Option<String>,
     pub(super) start_refusal: Option<String>,
@@ -502,7 +503,11 @@ pub(super) async fn list(
                     limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
                     trusts_install_root, trust_stale, \
                     coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", \
-                    health_reason, desired_state, stop_reason, start_refusal, generation, \
+                    health_reason, stop_reason, start_refusal, generation, \
+                    CASE WHEN EXISTS (SELECT 1 FROM compute_claims q \
+                        WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id \
+                          AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) \
+                        THEN 'running' ELSE desired_state END AS \"desired_state!\", \
                     (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" \
              FROM computes \
              WHERE org_id = $1 \
@@ -602,7 +607,11 @@ pub(super) async fn one(
                 limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
                 trusts_install_root, trust_stale, \
                 coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", \
-                health_reason, desired_state, stop_reason, start_refusal, generation, \
+                health_reason, stop_reason, start_refusal, generation, \
+                CASE WHEN EXISTS (SELECT 1 FROM compute_claims q \
+                    WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id \
+                      AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) \
+                    THEN 'running' ELSE desired_state END AS \"desired_state!\", \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" \
          FROM computes \
          WHERE org_id = $1 \

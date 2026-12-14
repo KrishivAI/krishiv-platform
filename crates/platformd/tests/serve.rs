@@ -569,12 +569,13 @@ async fn signs_in_with_the_setup_link_and_admits_changes_from_the_console_only()
     let (id, desired, email, cause, mcp) = &made[0];
     assert_eq!(
         (
-            desired.as_str(),
+            // `stopped` until a pass gets its start slot.
+            ["running", "stopped"].contains(&desired.as_str()),
             email.as_str(),
             cause.as_deref(),
             mcp.as_ref()
         ),
-        ("running", "asha@example.com", Some("start"), Some(id))
+        (true, "asha@example.com", Some("start"), Some(id))
     );
     let session = cookies
         .iter()

@@ -804,6 +804,7 @@ impl World {
                     holder: c.holder,
                     epoch: c.epoch,
                     generation: self.claim(compute).await?.3,
+                    queued: false,
                 });
             }
         }
@@ -844,8 +845,13 @@ async fn a_start_answers_its_operation_and_a_second_start_the_same_one() -> Test
         held.map(|u| OperationId::from_uuid(u).to_string()),
         Some(op.clone())
     );
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "stopped", "until a pass gets its start slot");
     assert_eq!(moved, generation + 1);
+
+    let (_, _, shown) = w
+        .get(&format!("{}/ETL", w.base()), Some(w.principal), None)
+        .await?;
+    assert_eq!(shown["state"], "starting");
 
     // Still starting: the same operation.
     let (status, _, again) = w.post(&format!("{}/ETL:start", w.base())).await?;
@@ -1864,7 +1870,7 @@ async fn setup_makes_default_started_owned_named_for_the_mcp_and_audited() -> Te
     let (cause, _, desired, _) = w.claim(id).await?;
     assert_eq!(
         (cause.as_deref(), desired.as_str()),
-        (Some("start"), "running")
+        (Some("start"), "stopped")
     );
     assert_eq!(mcp_compute(&w).await?, Some(id));
 

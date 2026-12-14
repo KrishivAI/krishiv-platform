@@ -158,6 +158,13 @@ pub(super) async fn run(
                     .map_err(store_internal)?;
                 return Err(HttpError(ApiError::not_found()));
             }
+            Err(AskError::Full(full)) => {
+                // The row never ran; the caller sends the statement again later.
+                statements::not_run(&api.store, &owner, row.id, now)
+                    .await
+                    .map_err(store_internal)?;
+                return Err(HttpError(full.error()));
+            }
             Err(AskError::Store(e)) => return Err(store_internal(e)),
             // Only a `:restart` answers it.
             Err(AskError::NotRunning) => return Err(internal(crate::start::STOPPED)),

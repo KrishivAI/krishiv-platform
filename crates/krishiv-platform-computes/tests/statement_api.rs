@@ -835,7 +835,7 @@ async fn a_statement_on_a_stopped_compute_waits_for_the_start() -> TestResult {
     let (state, recorded, ..) = w.stored(&id).await?;
     assert_eq!((state.as_str(), recorded), ("pending", None));
 
-    let member_id = member(&w, "running").await?;
+    let member_id = serving(&w).await?;
     let body = w.state_until(&id, |b| b["state"] == "running").await?;
     assert!(body["started_at"].is_string(), "{body}");
     assert_eq!(w.engine.script().submitted[0].target.member_id, member_id);
@@ -853,7 +853,7 @@ async fn a_start_that_outlasts_the_window_ends_not_run() -> TestResult {
     assert!(w.engine.script().submitted.is_empty(), "never submitted");
 
     // A member that comes later never gets it.
-    member(&w, "running").await?;
+    serving(&w).await?;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(w.engine.script().submitted.is_empty());
     Ok(())
@@ -1179,7 +1179,9 @@ async fn desired(w: &World) -> Result<String, Box<dyn Error>> {
         w.db.store
             .workspace(w.key.org_id, w.key.workspace_id)
             .await?;
-    let (d,): (String,) = sqlx::query_as("SELECT desired_state FROM computes WHERE id = $1")
+    let (d,): (String,) = sqlx::query_as("SELECT CASE WHEN c.desired_state = 'stopped' AND k.start_cause IS NOT NULL AND k.start_turn IS NOT NULL \
+             THEN 'queued' ELSE c.desired_state END \
+         FROM computes c JOIN compute_claims k ON k.compute_id = c.id WHERE c.id = $1")
         .bind(w.key.compute_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1235,17 +1237,20 @@ async fn a_repeat_past_the_edge_asks_no_start() -> TestResult {
     let id = id_of(&body)?;
     assert_eq!(
         desired(&w).await?,
-        "running",
+        "queued",
         "the first run asked the start"
     );
     let mut tx =
         w.db.store
             .workspace(w.key.org_id, w.key.workspace_id)
             .await?;
-    sqlx::query("UPDATE computes SET desired_state = 'stopped' WHERE id = $1")
-        .bind(w.key.compute_id)
-        .execute(&mut *tx)
-        .await?;
+    // The queued start is over.
+    sqlx::query(
+        "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL WHERE compute_id = $1",
+    )
+    .bind(w.key.compute_id)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     // Inside the window, past its edge (the window less one submit's bound).
@@ -1282,7 +1287,7 @@ async fn a_repeats_reattach_is_never_cancelled_by_the_first_submit() -> TestResu
     let (_, again) = w.run(select("SELECT 1"), Some("k")).await?;
     let id = id_of(&first)?;
     assert_eq!(id_of(&again)?, id);
-    member(&w, "running").await?;
+    serving(&w).await?;
 
     // The second submit answers `Known`; its reattach makes the row `running`; then the first answers.
     w.state_until(&id, |b| b["state"] == "running").await?;
@@ -1319,7 +1324,7 @@ async fn a_late_acceptance_never_releases_a_succeeded_rows_results() -> TestResu
     let (_, again) = w.run(select("SELECT 1"), Some("k")).await?;
     let id = id_of(&first)?;
     assert_eq!(id_of(&again)?, id);
-    member(&w, "running").await?;
+    serving(&w).await?;
 
     // One task's submit is accepted and a read settles the row; then the other's answers.
     w.state_until(&id, |b| b["state"] == "succeeded").await?;

@@ -175,7 +175,9 @@ async fn state(
     key: ComputeKey,
 ) -> Result<(String, Vec<(String, Option<String>, String, Value)>), Box<dyn Error>> {
     let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
-    let desired: String = sqlx::query_scalar("SELECT desired_state FROM computes WHERE id = $1")
+    let desired: String = sqlx::query_scalar("SELECT CASE WHEN c.desired_state = 'stopped' AND k.start_cause IS NOT NULL AND k.start_turn IS NOT NULL \
+             THEN 'queued' ELSE c.desired_state END \
+         FROM computes c LEFT JOIN compute_claims k ON k.compute_id = c.id WHERE c.id = $1")
         .bind(key.compute_id)
         .fetch_one(&mut *tx)
         .await?;
@@ -223,7 +225,7 @@ async fn a_wake_starts_the_compute_once_with_its_record_and_repeats_for_30_s() -
     );
 
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     assert_eq!(records.len(), 1, "{records:?}");
     let (outcome, reason, ip, details) = &records[0];
     assert_eq!(outcome, "allowed");
@@ -266,7 +268,7 @@ async fn a_refusal_answers_409_with_a_failed_record_and_is_not_remembered() -> T
     let (status, _) = call(&router, Some("krishiv-router"), &id, &body(&name)).await?;
     assert_eq!(status, StatusCode::ACCEPTED);
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     let outcomes: Vec<&str> = records.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(outcomes, ["failed", "failed", "allowed"]);
     assert_eq!(wakes(&db, key).await?, 3);
@@ -351,7 +353,7 @@ async fn ten_concurrent_wakes_start_once_and_write_one_record() -> TestResult {
     }
     assert_eq!(causes.asked.load(Ordering::SeqCst), 1);
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     assert_eq!(records.len(), 1);
     Ok(())
 }
@@ -563,7 +565,7 @@ async fn two_copies_inside_the_window_are_one_wake() -> TestResult {
     }
     assert_eq!(wakes(&db, key).await?, 1);
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     assert_eq!(records.len(), 1);
     Ok(())
 }
@@ -588,7 +590,7 @@ async fn a_cause_lifted_after_a_refusal_starts_through_another_copy_counted_and_
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     assert_eq!(wakes(&db, key).await?, 2);
     let (desired, records) = state(&db, key).await?;
-    assert_eq!(desired, "running");
+    assert_eq!(desired, "queued");
     let outcomes: Vec<&str> = records.iter().map(|r| r.0.as_str()).collect();
     assert_eq!(outcomes, ["failed", "allowed"]);
     Ok(())
@@ -728,5 +730,55 @@ async fn housekeeping_removes_wakes_past_the_hour_and_a_deleted_compute_takes_it
         .await?;
     tx.commit().await?;
     assert_eq!(wakes(&db, key).await?, 0);
+    Ok(())
+}
+
+/// The start queue's bound for one workspace is the install's answer: no wake is counted, none is recorded, and the
+/// next call is taken as soon as there is room.
+#[tokio::test]
+async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "wsq").await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "WITH others AS ( \
+             INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                                   backend, spark_version, owner_principal, created_by, desired_state) \
+             SELECT c.org_id, c.workspace_id, gen_random_uuid(), 'o' || n, 'o' || n, \
+                    repeat('a', 24) || chr(97 + n % 26) || chr(97 + n / 26), c.kind, c.size, \
+                    c.profile, c.backend, c.spark_version, c.owner_principal, c.created_by, 'stopped' \
+             FROM computes c, generate_series(1, 32) n WHERE c.id = $1 \
+             RETURNING org_id, workspace_id, id) \
+         INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, deadline, org_served, \
+                                          workspace_served, queued_at) \
+         SELECT org_id, workspace_id, id, 2, now() + interval '1 hour', 0, 0, now() FROM others",
+    )
+    .bind(key.compute_id)
+    .execute(&mut admin)
+    .await?;
+    let router = router(WakeApi::new(
+        db.store.clone(),
+        Arc::new(Causes::default()) as _,
+    ))?;
+    let id = key.compute_id.to_string();
+    let name = body(&format!("{COMPUTE_LABEL}.wsq.local.krishiv.test"));
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{answer}");
+    assert!(
+        answer
+            .to_string()
+            .contains("KRISHIV_COMPUTE_START_QUEUE_FULL"),
+        "{answer}"
+    );
+    assert_eq!(wakes(&db, key).await?, 0);
+    let (desired, records) = state(&db, key).await?;
+    assert_eq!((desired.as_str(), records.len()), ("stopped", 0));
+
+    sqlx::query("DELETE FROM compute_start_queue")
+        .execute(&mut admin)
+        .await?;
+    let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    assert_eq!(wakes(&db, key).await?, 1);
     Ok(())
 }

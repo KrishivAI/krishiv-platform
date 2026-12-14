@@ -31,6 +31,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
@@ -42,12 +43,12 @@ use krishiv_platform_types::{
 use uuid::Uuid;
 
 use super::wire::Privilege;
-use super::{ComputeApi, Failure, caller, during, internal, invalid};
+use super::{ComputeApi, Failure, caller, during, internal, invalid, store_cause};
 use crate::claims::ComputeKey;
 use crate::operations::{self, OperationKind};
 use crate::refusal::GateRefusal;
 use crate::registered;
-use crate::start::{self, AskError, AskedStart};
+use crate::start::{self, AskError, Asked, AskedStart};
 
 /// `KRISHIV_COMPUTE_STATE_CONFLICT`: a `:restart` of a stopped compute.
 pub(super) const KRISHIV_COMPUTE_STATE_CONFLICT: &str = "KRISHIV_COMPUTE_STATE_CONFLICT";
@@ -227,9 +228,7 @@ async fn ask(
         Act::Stop => start::ask_stop_in(&mut tx, key, outside).await,
         Act::Restart => start::ask_restart_in(&mut tx, key, outside).await,
     };
-    if let Err(e) = asked {
-        return Err(refused(e));
-    }
+    let asked = asked.map_err(refused)?;
     let scope = Scope::Workspace(key.workspace_id);
     let kind = act.kind();
     let operation = match in_flight(&mut tx, key).await? {
@@ -266,12 +265,20 @@ async fn ask(
                 operations::clear(&mut tx, key).await.map_err(server)?;
                 operation::finish(&mut tx, scope, made.id, &Outcome::Succeeded(None)).await?
             } else {
-                hold(&mut tx, key, made.id).await?;
+                let wait = matches!(act, Act::Start).then_some(start::QUEUE_WAIT);
+                hold(&mut tx, key, made.id, wait).await?;
                 operation::start(&mut tx, scope, made.id).await?
             }
         }
     };
-    answer(tx, reservation, key, &operation).await
+    let answer = answer(tx, reservation, key, &operation).await?;
+    // Committed: a start that lost its place to this one is told at once, else its pass's timer does it.
+    if asked == (Asked::Queued { displaced: true })
+        && let Err(e) = start::wake_next(&api.store, Timestamp::now(), Some(key)).await
+    {
+        tracing::warn!(cause = %store_cause(&e), "waking a displaced start");
+    }
+    Ok(answer)
 }
 
 /// The `202` with `operation`, stored for the idempotency key, and the commit.
@@ -349,15 +356,22 @@ async fn there(tx: &mut TenantTx, key: &ComputeKey, act: Act) -> Result<bool, Ap
     })
 }
 
-/// Leaves the operation on the claim row for the pass.
-async fn hold(tx: &mut TenantTx, key: &ComputeKey, id: OperationId) -> Result<(), ApiError> {
+/// Leaves the operation on the claim row for the pass, with how long it waits for a start slot.
+async fn hold(
+    tx: &mut TenantTx,
+    key: &ComputeKey,
+    id: OperationId,
+    wait: Option<SignedDuration>,
+) -> Result<(), ApiError> {
     sqlx::query!(
-        "UPDATE compute_claims SET operation_id = $4 \
+        "UPDATE compute_claims SET operation_id = $4, \
+             operation_deadline = now() + make_interval(secs => $5::bigint) \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
         key.org_id,
         key.workspace_id,
         key.compute_id,
         id.as_uuid(),
+        wait.map(|w| w.as_secs()),
     )
     .execute(&mut **tx)
     .await
@@ -387,6 +401,7 @@ fn refused(e: AskError) -> ApiError {
             "The compute is stopped; start it instead.",
         )
         .with_class(KRISHIV_COMPUTE_STATE_CONFLICT, None),
+        AskError::Full(full) => full.error(),
         AskError::Store(e) => server(e),
     }
 }

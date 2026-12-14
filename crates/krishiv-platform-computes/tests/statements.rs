@@ -485,7 +485,7 @@ async fn a_statement_starts_a_stopped_compute_and_takes_a_serving_member_as_it_i
     let k = compute(&db, "s5").await?;
     assert_eq!(
         statements::start_for_statement(&db.store, &k, &CLEAR).await?,
-        ForStatement::Starting(Asked::Changed)
+        ForStatement::Starting(Asked::Queued { displaced: false })
     );
     let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
     let (desired, cause): (String, Option<String>) = sqlx::query_as(
@@ -499,10 +499,10 @@ async fn a_statement_starts_a_stopped_compute_and_takes_a_serving_member_as_it_i
     tx.commit().await?;
     assert_eq!(
         (desired.as_str(), cause.as_deref()),
-        ("running", Some("statement"))
+        ("stopped", Some("statement"))
     );
 
-    let m = member(&db, &k, "running").await?;
+    let m = running(&db, &k).await?;
     assert_eq!(
         statements::start_for_statement(&db.store, &k, &CLEAR).await?,
         ForStatement::Serving {
@@ -767,7 +767,12 @@ async fn a_running_statement_on_a_failed_member_is_lost() -> TestResult {
 
 /// Sets the compute running, with a member that takes sessions.
 async fn running(db: &TestDb, k: &ComputeKey) -> Result<Uuid, Box<dyn Error>> {
-    statements::start_for_statement(&db.store, k, &CLEAR).await?;
+    let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
+    sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
+        .bind(k.compute_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
     member(db, k, "running").await
 }
 

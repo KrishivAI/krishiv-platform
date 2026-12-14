@@ -467,6 +467,9 @@ impl Failure for crate::start::AskError {
             Self::Refused(refusal) => Cause::new("refused: ").words(refusal.error_class()),
             Self::NotFound => Cause::new("no such compute"),
             Self::NotRunning => Cause::new(crate::start::STOPPED),
+            Self::Full(full) => {
+                Cause::new("the queue of compute starts is full: ").words(full.as_str())
+            }
             Self::Store(e) => store_cause(e),
         }
     }
