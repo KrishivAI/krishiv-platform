@@ -58,8 +58,8 @@ In 0.1 a statement on a compute (from the console or `/statements`) only reads, 
 - Reading a file path (`` SELECT * FROM parquet.`/…` ``), writing, creating or dropping objects, `GRANT`, `REVOKE`, `SET` and temporary
   views are refused with the class `KRISHIV_STATEMENT_READ_ONLY`. Each statement runs in a session of its own, so a
   setting or a temporary view would not last to the next statement.
-- The request's `catalog` sets the current catalog. A `schema` inside a workspace catalog is not supported yet: name
-  the table with its schema.
+- Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one, also with
+  `KRISHIV_STATEMENT_READ_ONLY`. Name each table in full (`catalog.schema.table`).
 - The compute's `system.queries` and `system.sessions` show you your own statements only.
 - The compute's engine must support read-only sessions. On one that does not, every statement is refused with
   `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent.

@@ -3195,7 +3195,7 @@
         "description": "`POST /statements`'s body. Its `Debug` leaves the text out.",
         "properties": {
           "catalog": {
-            "description": "The session's current catalog.",
+            "description": "The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full\n(`catalog.schema.table`).",
             "type": [
               "string",
               "null"
@@ -3217,7 +3217,7 @@
             ]
           },
           "schema": {
-            "description": "The session's current schema.",
+            "description": "The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.",
             "type": [
               "string",
               "null"

@@ -32,6 +32,23 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/queries.rs",
         "AssertSqlSafe",
     ),
+    // The records ingest (AU-T2, audit section 3 and section 4 row `query_live`): one batch per cross-organization
+    // transaction with the member's holder set first; its statements are built from fixed column names (the
+    // `Columns` lists in the file, never a caller's text), every value is a bound `$n` or the `$1`/`$6` record.
+    (
+        "crates/krishiv-platform-records/src/write.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-records/src/write.rs",
+        "AssertSqlSafe",
+    ),
+    // The ingest window's oldest `query_history` partition (AU-T2): one read of the catalog (`pg_inherits`), no
+    // row of any organization, rolled back.
+    (
+        "crates/krishiv-platform-records/src/serve.rs",
+        ".cross_organization()",
+    ),
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
     ("crates/platformd/src/serve.rs", ".cross_organization()"),

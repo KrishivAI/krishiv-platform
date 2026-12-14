@@ -153,6 +153,84 @@ pub async fn append(tx: &mut TenantTx, event: &NewEvent) -> Result<(), StoreErro
     Ok(())
 }
 
+/// Appends an event as the cross-organization role, in the change's transaction `tx` with a holder set
+/// (`krishiv.org_id` and `krishiv.workspace_id`): the row's organization **and** workspace are the holder's, never
+/// an argument, so `event.workspace_id` is not read. The role may insert the content columns only (the outbox grant
+/// of the AU-T2 migration). `query.state` is written this way, in the transaction that changes a `query_live` row's
+/// state.
+///
+/// Unlike [`append`] it does not wake the relay: a writer that appends many events in one transaction calls
+/// [`wake_relay`] once before it commits.
+///
+/// # Errors
+/// [`StoreError::Refused`] when the organization or the workspace setting is unset; the database as [`append`].
+pub async fn append_holder(tx: &mut CrossOrgTx, event: &NewEvent) -> Result<(), StoreError> {
+    let done = sqlx::query!(
+        "INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema) \
+         SELECT s.org, $1, s.ws, $2, $3, $4, $5, $6::text::jsonb, $7::text::jsonb, $8 \
+         FROM (SELECT nullif(current_setting('krishiv.org_id', true), '')::uuid AS org, \
+                      nullif(current_setting('krishiv.workspace_id', true), '')::uuid AS ws) s \
+         WHERE s.org IS NOT NULL AND s.ws IS NOT NULL",
+        event.id,
+        event.kind,
+        event.subject_type,
+        event.subject_id,
+        event.seq,
+        event.actor,
+        event.data,
+        event.schema,
+    )
+    .execute(&mut **tx)
+    .await?;
+    if done.rows_affected() != 1 {
+        return Err(StoreError::Refused(format!(
+            "outbox: event {} has no holder (organization and workspace) set",
+            event.id
+        )));
+    }
+    Ok(())
+}
+
+/// Wakes the relay when `tx` commits: one `pg_notify` for every [`append_holder`] of the transaction (Postgres
+/// would drop the repeats anyway, but each would be a round trip).
+///
+/// # Errors
+/// The database.
+pub async fn wake_relay(tx: &mut CrossOrgTx) -> Result<(), StoreError> {
+    sqlx::query!("SELECT pg_notify($1, '') AS sent", APPENDED)
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// The UUIDv5 namespace of [`query_subject_id`] (one place).
+pub const QUERY_SUBJECT_NAMESPACE: Uuid =
+    Uuid::from_u128(0x3e8c_5d46_41ff_4367_9018_749e_5301_527f);
+
+/// `query.state`'s `subject_id`: the UUIDv5, under [`QUERY_SUBJECT_NAMESPACE`], of the four ids each preceded by its
+/// UTF-8 byte length in decimal and `:` (`<len>:<workspace><len>:<compute><len>:<session><len>:<query>`), so the
+/// name is one-to-one and ids holding `/` cannot collide. It cannot be opened: a receiver reads the ids from the
+/// event's `data`.
+#[must_use]
+pub fn query_subject_id(workspace: Uuid, compute: &str, session: &str, query: &str) -> Uuid {
+    use sha1::{Digest as _, Sha1};
+    // UUIDv5 is SHA-1 by definition (RFC 9562 section 5.5): a name-based identifier, not a security hash; nothing
+    // relies on it being hard to collide or to invert (the ids are in the event's data).
+    // nosemgrep: rust.lang.security.insecure-hashes.insecure-hashes
+    let mut hash = Sha1::new();
+    hash.update(QUERY_SUBJECT_NAMESPACE.as_bytes());
+    let workspace = workspace.hyphenated().to_string();
+    for part in [workspace.as_str(), compute, session, query] {
+        hash.update(part.len().to_string().as_bytes());
+        hash.update(b":");
+        hash.update(part.as_bytes());
+    }
+    let digest = hash.finalize();
+    let mut bytes = [0_u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    uuid::Builder::from_sha1_bytes(bytes).into_uuid()
+}
+
 /// Where a new stream of `tx`'s organization starts: after its newest stamped event, or after the removed prefix
 /// when it has none left. A reader that starts here never gets [`Read::Reload`] for the rows before it.
 ///

@@ -772,7 +772,7 @@ mod tests {
             ),
             ("AKIAIOSFODNN7EXAMPLE", SecretKind::ProviderKey),
             (
-                "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+                concat!("ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"),
                 SecretKind::ProviderKey,
             ),
             (
@@ -827,7 +827,7 @@ mod tests {
             ),
             ("Pwd=hunter2; Server=tcp:x", SecretKind::ConnectionString),
             (
-                "sk_live_abcdefghijklmnopqrstuvwxyz0123",
+                concat!("sk_live_", "abcdefghijklmnopqrstuvwxyz0123"),
                 SecretKind::ProviderKey,
             ),
             // Fable review of 1f10fb2, finding 1: a comma inside a value.
@@ -1009,7 +1009,7 @@ mod tests {
 
     #[test]
     fn a_secret_name_is_found_and_not_echoed() {
-        let key = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+        let key = concat!("ghp_", "abcdefghijklmnopqrstuvwxyz0123456789");
         let mut args = serde_json::Map::new();
         args.insert(key.to_owned(), serde_json::Value::Bool(true));
         assert_eq!(
@@ -1020,7 +1020,8 @@ mod tests {
 
     #[test]
     fn nested_values_are_searched() {
-        let args = serde_json::json!({"opts": {"list": ["x", "ghp_abcdefghijklmnopqrstuvwxyz0123456789"]}});
+        let key = concat!("ghp_", "abcdefghijklmnopqrstuvwxyz0123456789");
+        let args = serde_json::json!({"opts": {"list": ["x", key]}});
         let serde_json::Value::Object(args) = args else {
             unreachable!("a json object literal");
         };

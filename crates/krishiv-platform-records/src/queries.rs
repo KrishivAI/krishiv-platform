@@ -615,6 +615,10 @@ const SOURCES: &[&str] = &[
     "other",
 ];
 
+/// The `source` of a `console_statements` row `s`, as SQL: the words `statement_history::source` writes.
+pub(crate) const STATEMENT_SOURCE: &str =
+    "CASE WHEN s.origin = 'mcp' THEN 'agent' ELSE 'sql_editor' END";
+
 /// The `source` a row has, as SQL over its columns: a history row's `tags.source` names its client; a live row has
 /// no tags, so a live query a console or MCP statement ran takes its source from that statement's origin (the words
 /// `statement_history::source` writes at its end: `agent` for MCP, `sql_editor` for the console), and any other
@@ -630,7 +634,7 @@ fn source_sql(history: bool) -> String {
         format!(
             "CASE WHEN job_id IS NOT NULL THEN 'job_run' \
              WHEN principal_kind = 'agent' OR actor_kind = 'agent' THEN 'agent' \
-             ELSE coalesce((SELECT CASE WHEN s.origin = 'mcp' THEN 'agent' ELSE 'sql_editor' END {}), 'other') END",
+             ELSE coalesce((SELECT {STATEMENT_SOURCE} {}), 'other') END",
             statement_of(false)
         )
     }

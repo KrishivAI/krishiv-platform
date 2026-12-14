@@ -15,16 +15,19 @@ workspace = true
 axum = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-collector = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 utoipa = { workspace = true }
-uuid = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 krishiv-platform-testkit = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }
 uuid = { workspace = true, features = ["v4"] }

@@ -5,7 +5,7 @@
 //! position 0..4 by `FetchErrorDetails`, after one in a view's text), `NO INFO` answers a status without `ErrorInfo`, `RUNNING` stays running until
 //! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CUT` cuts its first
 //! stream after one response, `SLOW` answers its first response after [`SLOW`] (and is cancelled when the call is
-//! dropped before it), `READ PATH` is refused as a read-only session refuses, ``USE `lake`.`sales` `` as of a
+//! dropped before it), `READ PATH` (and the catalog or schema `readonly`) is refused as a read-only session refuses, ``USE `lake`.`sales` `` as of a
 //! declared catalog, `LONG ERROR` is refused without `errorClass`, `BIG` sends a 5 MiB batch; anything else succeeds with two batches and `result_complete`. A repeat of a held
 //! operation id attaches when its text is the same, else answers `OPERATION_ALREADY_EXISTS`; of a released one,
 //! `OPERATION_ABANDONED`.
@@ -183,6 +183,15 @@ pub const SLOW: Duration = Duration::from_millis(600);
 #[derive(Debug, Clone, Default)]
 pub struct Fake(Arc<Mutex<State>>);
 
+/// What a read-only session answers for a statement it does not take.
+fn not_allowed() -> Status {
+    engine_error(
+        "KRISHIV_MCP_STATEMENT_NOT_ALLOWED",
+        "42501",
+        "this statement is of class READ of a path.",
+    )
+}
+
 /// A status as the engine sends one: `ErrorInfo` with `errorClass`, `sqlState` and `errorId` `err-1`.
 #[must_use]
 pub fn engine_error(class: &str, sqlstate: &str, message: &str) -> Status {
@@ -337,7 +346,11 @@ impl Fake {
             return Ok(self.stream(op, 0, items, false));
         }
         if let Some(set) = root.catalog.and_then(|c| c.set_current_catalog) {
+            let refused = set.catalog_name == "readonly";
             st.catalogs.push(set.catalog_name);
+            if refused {
+                return Err(not_allowed());
+            }
             return Ok(Box::pin(tokio_stream::iter([Ok(response(
                 &op, "c1", None,
             ))])));
@@ -352,12 +365,8 @@ impl Fake {
                     "syntax error at 'SELEX'",
                 ));
             }
-            "READ PATH" => {
-                return Err(engine_error(
-                    "KRISHIV_MCP_STATEMENT_NOT_ALLOWED",
-                    "42501",
-                    "this statement is of class READ of a path.",
-                ));
+            "READ PATH" | "USE `readonly`.`sales`" | "USE SCHEMA `readonly`" => {
+                return Err(not_allowed());
             }
             "USE `lake`.`sales`" => {
                 return Err(engine_error(

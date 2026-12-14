@@ -424,6 +424,66 @@ fn code(body: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+/// The way back in when the only admin lost the passkey (docs/reference/install.md): `init --recover`'s link makes a
+/// second admin with a password, a later password sign-in opens the enrolment, and the new passkey ends it.
+#[tokio::test]
+async fn a_recover_link_lets_a_second_admin_in_by_password_then_passkey() -> TestResult {
+    let world = World::new(true).await?;
+    let mut lost = Authenticator::new(1)?;
+    let enrolled = world.register(&world.enrol_cookie, &mut lost).await?;
+    assert_eq!(enrolled.status, StatusCode::CREATED, "{}", enrolled.body);
+
+    let mut tx = world.db.store.cross_organization().await?;
+    let link = mint_link(&mut tx, world.org, LinkKind::Recover).await?;
+    tx.commit().await?;
+    let redeemed = world
+        .post(
+            "/api/v1/auth/setup",
+            None,
+            None,
+            Some(
+                json!({"code": link.secret, "name": "Asha Rao", "email": "asha+2@example.com",
+                        "password": PASSWORD}),
+            ),
+        )
+        .await?;
+    assert_eq!(redeemed.status, StatusCode::OK, "{}", redeemed.body);
+    assert_eq!(redeemed.body["state"], "enrol", "{}", redeemed.body);
+
+    // Another browser, with nothing of that answer.
+    let password = world
+        .post(
+            "/api/v1/auth/password",
+            None,
+            None,
+            Some(json!({"email": "asha+2@example.com", "password": PASSWORD})),
+        )
+        .await?;
+    assert_eq!(password.status, StatusCode::OK, "{}", password.body);
+    assert_eq!(password.body["state"], "enrol", "{}", password.body);
+    let restricted = password
+        .cookie(session::COOKIE)
+        .ok_or("no enrolment session")?;
+    let mut key = Authenticator::new(2)?;
+    let finish = world.register(restricted, &mut key).await?;
+    assert_eq!(finish.status, StatusCode::CREATED, "{}", finish.body);
+
+    let begin = world
+        .post("/api/v1/auth/passkey:begin", None, None, None)
+        .await?;
+    let signed_in = world
+        .post(
+            "/api/v1/auth/passkey:finish",
+            None,
+            None,
+            Some(json!({"challenge_id": begin.body["challenge_id"],
+                        "credential": key.assert(&begin.body)?})),
+        )
+        .await?;
+    assert_eq!(signed_in.body, json!({"state": "signed_in"}));
+    Ok(())
+}
+
 #[tokio::test]
 async fn register_from_the_restricted_session_then_a_passkey_alone_signs_in() -> TestResult {
     let world = World::new(true).await?;

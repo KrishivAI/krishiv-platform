@@ -1,0 +1,983 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! Records ingest, the transaction: one collector batch, checked by [`prepare`], is written in one
+//! cross-organization transaction under the member's holder, with the member's `ingest_positions` row locked first,
+//! so two batches of one member never interleave.
+//!
+//! Per record, against the query's live row (read with its lock; the role reads states and times only):
+//! - **no live row**: insert it; an end inserts it `ended` and its `query_history` row with it;
+//! - **the seq rule takes it** (`seq` above the row's, and the row not `ended` unless the record is an end): update
+//!   the row; an end over a running row inserts the history row, an end over an ended one (the platform's, or a
+//!   lower-`seq` engine end) replaces it (`query_history_rewrite`, the engine's columns win);
+//! - **refused by the rule**: a `Submitted` fills the live columns still unseen and, when the row is ended, the
+//!   history row's still-null ones; any other record changes nothing (counted as stale).
+//!
+//! The history row's statement text, times and "who" columns come from the live row inside `query_history_end`.
+//! `Progress` writes nothing (the usage fold is O9b's).
+//!
+//! Every text value is bound with U+0000 replaced by U+FFFD (neither `text` nor `jsonb` holds it, and a user's
+//! statement may carry it), and each record runs under a savepoint: a value the database still refuses (class 22, or a
+//! `CHECK` failure) rolls back that record only and is counted `rejected`, so one record never wedges a member's
+//! ingest. A record for a key with no live row that is older than the live rows' 8 days (housekeeping deleted the row)
+//! is dropped and counted `late` (`late_ends` for an end), as says. A newer end with no live row first looks for a
+//! history row of the query the platform ended (`query_history_platform_end`: the row the platform ended more than 8
+//! days before, then deleted) and replaces it as above, counted `late`, so the query is listed once; its `query.state`
+//! starts again at 1 (the deleted row held the counter) and is sent only when the state changes. Only an end looks for
+//! that row: a `Started` newer than 8 days that arrives before the end (a query queued for more than a day on a
+//! cut-off member) inserts a `running` live row, and the end then writes a second history row next to the platform's.
+//! A `CHECK` failure includes "no partition of relation found for row": inside the window that means
+//! `records_partition_ensure` (today ± 8 days) has not run for days, and those records are dropped as `rejected`, not
+//! retried, so the `rejected` counter is the signal of a housekeeping outage. An end with a state `query_history` does
+//! not hold (counted `unknown_state`) leaves the live row as it was, `running` until the sweep ends it as the
+//! platform's.
+//!
+//! **`query.state`** (the note's item 2): each record that changes the live row's state raises
+//! `query_live.state_seq` by one under the row's lock and appends one event in the same transaction
+//! ([`outbox::append_holder`]), its `seq` that counter, so a query's events are 1, 2, 3 with no hole. An insert
+//! starts at 1; an update to another state raises it; an engine end that replaces an ended row raises it when the
+//! replaced history row's state differs from the new one (or no old row was left). A record that keeps the state
+//! (`Queued` after `Submitted`), a fill, or one the rules refuse sends nothing. `data` holds the ids and the state
+//! (`queued`, `running`, `finished`, `failed`, `denied`, `cancelled`), never content. The batch wakes the relay once
+//! ([`outbox::wake_relay`]) when it appended any.
+
+use std::borrow::Cow;
+use std::fmt::Write as _;
+
+use jiff::Timestamp;
+use krishiv_platform_collector::event::{Body, QueryEvent, UsageRecord};
+use krishiv_platform_collector::reader::Position;
+use krishiv_platform_collector::run::IngestBatch;
+use krishiv_platform_store::outbox::{self, NewEvent, query_subject_id};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use serde_json::{Map, Value, json};
+use sqlx::Row;
+use uuid::Uuid;
+
+use crate::ingest::{IngestCounts, Refusal, Window, prepare};
+use crate::queries::STATEMENT_SOURCE;
+
+/// The `ingest_positions.stream` of the engine's event file.
+pub const EVENTS_STREAM: &str = "events";
+
+/// The member a batch comes from, as the caller's token and the compute row name it (never the body).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    /// The compute's organization.
+    pub org_id: Uuid,
+    /// The compute's workspace.
+    pub workspace_id: Uuid,
+    /// The compute.
+    pub compute_id: String,
+    /// The member.
+    pub member_id: String,
+}
+
+/// What a batch's transaction did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Written {
+    /// What [`prepare`] left out.
+    pub counts: IngestCounts,
+    /// Records that changed a live or history row.
+    pub applied: u64,
+    /// Records the seq or ended rule refused, a replayed `Submitted` and `Progress`: nothing changed.
+    pub stale: u64,
+    /// A fill or a replace that found no history row, or a record for a key whose live row housekeeping deleted
+    /// (`records_late_total`).
+    pub late: u64,
+    /// Of `late`, the end records for a deleted live row (`records_late_total{kind="query_end"}`).
+    pub late_ends: u64,
+    /// End records whose state is not one `query_history` holds: left out.
+    pub unknown_state: u64,
+    /// Records whose values the database refused (class 22 or a `CHECK`): rolled back alone, the batch kept.
+    pub rejected: u64,
+    /// `query.state` events appended (one per state change).
+    pub events: u64,
+}
+
+/// How long an `ended` live row is kept after its `ended_at`: a record for a key with no live row emitted before
+/// `now - LIVE_KEPT_MS` finds its row deleted by housekeeping and is dropped as late.
+pub const LIVE_KEPT_MS: i64 = 8 * 24 * 60 * 60 * 1000;
+
+/// Why a batch was not written.
+#[derive(Debug, thiserror::Error)]
+pub enum IngestError {
+    /// Nothing of the batch may be written (`403` or `400`).
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    /// The stored position is not a `{generation, line}` object.
+    #[error("the stored ingest position does not parse: {0}")]
+    Position(#[source] serde_json::Error),
+    /// The database.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+impl From<sqlx::Error> for IngestError {
+    fn from(e: sqlx::Error) -> Self {
+        Self::Store(StoreError::Database(e))
+    }
+}
+
+/// Checks and writes one batch of `member`'s, in one transaction.
+///
+/// # Errors
+/// [`IngestError::Refused`] when the batch is refused whole (nothing written); the database otherwise.
+pub async fn ingest(
+    store: &Store,
+    member: &Member,
+    batch: IngestBatch,
+    window: Window,
+) -> Result<Written, IngestError> {
+    let mut tx = store.cross_organization().await?;
+    hold(&mut tx, member).await?;
+    let stored = stored_position(&mut tx, member).await?;
+    let prepared = match prepare(batch, stored, &member.compute_id, window) {
+        Ok(p) => p,
+        Err(refusal) => {
+            tx.rollback().await?;
+            return Err(refusal.into());
+        }
+    };
+    let mut written = Written {
+        counts: prepared.counts,
+        ..Written::default()
+    };
+    let now_ms = Timestamp::now().as_millisecond();
+    for record in &prepared.records {
+        sqlx::query("SAVEPOINT ingest_record")
+            .execute(&mut *tx)
+            .await?;
+        let before = written;
+        match apply(&mut tx, member, &record.event, now_ms, &mut written).await {
+            Ok(()) => {
+                sqlx::query("RELEASE SAVEPOINT ingest_record")
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            Err(IngestError::Store(StoreError::Database(e))) if refused_value(&e) => {
+                sqlx::query("ROLLBACK TO SAVEPOINT ingest_record")
+                    .execute(&mut *tx)
+                    .await?;
+                written = before;
+                written.rejected += 1;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    put_position(&mut tx, member, prepared.position, prepared.final_batch).await?;
+    if written.events > 0 {
+        // One wake-up for the batch's `query.state` events.
+        outbox::wake_relay(&mut tx).await?;
+    }
+    tx.commit().await?;
+    Ok(written)
+}
+
+/// Whether the database refused a record's values (data exception class 22, or a `CHECK` violation 23514): that
+/// record cannot ever be written, so it is rolled back alone; any other error fails the batch, to be retried.
+fn refused_value(e: &sqlx::Error) -> bool {
+    e.as_database_error()
+        .and_then(|d| d.code())
+        .is_some_and(|c| c.starts_with("22") || c == "23514")
+}
+
+/// `v` with U+0000 replaced by U+FFFD in every string and object key (Postgres `text` and `jsonb` refuse it).
+fn scrub(v: Value) -> Value {
+    match v {
+        Value::String(s) => Value::String(scrub_str(&s).into_owned()),
+        Value::Array(a) => Value::Array(a.into_iter().map(scrub).collect()),
+        Value::Object(o) => Value::Object(
+            o.into_iter()
+                .map(|(k, v)| (scrub_str(&k).into_owned(), scrub(v)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// `s` with U+0000 replaced by U+FFFD.
+fn scrub_str(s: &str) -> Cow<'_, str> {
+    if s.contains('\0') {
+        Cow::Owned(s.replace('\0', "\u{FFFD}"))
+    } else {
+        Cow::Borrowed(s)
+    }
+}
+
+/// Sets the member's holder, local to the transaction.
+async fn hold(tx: &mut CrossOrgTx, member: &Member) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT set_config('krishiv.org_id', $1, true), set_config('krishiv.workspace_id', $2, true)",
+    )
+    .bind(member.org_id.to_string())
+    .bind(member.workspace_id.to_string())
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The member's stored position, its row locked to the end of the transaction; `None` before its first batch.
+async fn stored_position(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+) -> Result<Option<Position>, IngestError> {
+    let stored: Option<Value> = sqlx::query_scalar(
+        "SELECT position FROM ingest_positions WHERE org_id = $1 AND compute_id = $2 AND member_id = $3 \
+         AND stream = $4 FOR UPDATE",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .fetch_optional(&mut **tx)
+    .await?;
+    stored
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(IngestError::Position)
+}
+
+/// Writes the member's position; the final batch sets `final_at` once (a replayed final batch keeps the first).
+async fn put_position(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    position: Position,
+    final_batch: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position, final_at) \
+         VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN now() END) \
+         ON CONFLICT (org_id, compute_id, member_id, stream) DO UPDATE \
+         SET position = excluded.position, updated_at = now(), \
+         final_at = CASE WHEN $6 THEN coalesce(ingest_positions.final_at, now()) ELSE ingest_positions.final_at END",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .bind(json!({"generation": position.generation, "line": position.line}))
+    .bind(final_batch)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The live row's columns the role reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Live {
+    /// `queued`, `running` or `ended`.
+    pub(crate) state: String,
+    /// The highest applied `seq`.
+    pub(crate) seq: i64,
+    /// `ended_at` as text, set when `ended` (it finds the history row's partition).
+    pub(crate) ended_at: Option<String>,
+    /// Whether the query's `Submitted` was applied.
+    pub(crate) submitted_seen: bool,
+    /// The last `query.state` event's `seq` (0 before the first).
+    pub(crate) state_seq: i64,
+}
+
+/// What one record does to its query's rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// No live row: insert it (and the history row for an end).
+    Insert,
+    /// The seq rule takes it over a row not ended.
+    Update,
+    /// An engine end over an ended row: replace the history row found by the old `ended_at`.
+    Replace {
+        /// The live row's `ended_at`.
+        old_ended_at: String,
+    },
+    /// A `Submitted` the rule refused whose columns are unseen: fill them, and the history row's when ended.
+    Fill {
+        /// The live row's `ended_at` when it is ended.
+        ended_at: Option<String>,
+    },
+    /// Nothing changes.
+    Stale,
+}
+
+/// The live state a record sets, `None` for `Progress`.
+fn live_state(body: &Body) -> Option<&'static str> {
+    match body {
+        Body::Submitted { .. } | Body::Queued => Some("queued"),
+        Body::Started { .. } => Some("running"),
+        Body::Finished { .. } | Body::Cancelled { .. } => Some("ended"),
+        Body::Progress { .. } => None,
+    }
+}
+
+/// The step for a record of state `new_state` and `seq`, given the query's live row.
+pub(crate) fn decide(live: Option<&Live>, new_state: &str, seq: i64, submitted: bool) -> Step {
+    let Some(live) = live else {
+        return Step::Insert;
+    };
+    let ended = live.state == "ended";
+    if seq > live.seq && (!ended || new_state == "ended") {
+        return match (&live.ended_at, ended) {
+            (Some(old), true) => Step::Replace {
+                old_ended_at: old.clone(),
+            },
+            _ => Step::Update,
+        };
+    }
+    if submitted && !live.submitted_seen {
+        return Step::Fill {
+            ended_at: live.ended_at.clone().filter(|_| ended),
+        };
+    }
+    Step::Stale
+}
+
+/// The `query_history.state` of an engine end, `None` for a state the table does not hold. The engine's
+/// `denied` is a failure whose error class says why (the table has no `denied`).
+pub(crate) fn history_state(body: &Body) -> Option<&'static str> {
+    match body {
+        Body::Finished { state, .. } => match state.as_str() {
+            "finished" | "succeeded" => Some("finished"),
+            "failed" | "denied" => Some("failed"),
+            _ => None,
+        },
+        Body::Cancelled { .. } => Some("cancelled"),
+        _ => None,
+    }
+}
+
+/// The event's time as RFC 3339 text for a `timestamptz`; `None` outside jiff's range.
+fn at(ms: i64) -> Option<String> {
+    Timestamp::from_millisecond(ms).ok().map(|t| t.to_string())
+}
+
+const KEY: &str =
+    "org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND session_id = $4 AND query_id = $5";
+
+/// [`KEY`] qualified, for an update that joins the record's columns.
+const LIVE_KEY: &str = "query_live.org_id = $1 AND query_live.workspace_id = $2 AND query_live.compute_id = $3 \
+     AND query_live.session_id = $4 AND query_live.query_id = $5";
+
+/// Applies one record.
+async fn apply(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+    now_ms: i64,
+    written: &mut Written,
+) -> Result<(), IngestError> {
+    let Some(state) = live_state(&event.body) else {
+        written.stale += 1;
+        return Ok(());
+    };
+    let end = state == "ended";
+    let history = if end {
+        let Some(h) = history_state(&event.body) else {
+            written.unknown_state += 1;
+            return Ok(());
+        };
+        Some(h)
+    } else {
+        None
+    };
+    let seq = i64::try_from(event.seq).unwrap_or(i64::MAX);
+    let emitted = at(event.emitted_at_ms);
+    let (session_id, query_id) = (
+        scrub_str(&event.query.session_id),
+        scrub_str(&event.query.query_id),
+    );
+    let live = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT state, seq, ended_at::text AS ended_at, submitted_seen, state_seq FROM query_live WHERE {KEY} \
+         FOR UPDATE"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*session_id)
+    .bind(&*query_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .map(|r| -> Result<Live, sqlx::Error> {
+        Ok(Live {
+            state: r.try_get("state")?,
+            seq: r.try_get("seq")?,
+            ended_at: r.try_get("ended_at")?,
+            submitted_seen: r.try_get("submitted_seen")?,
+            state_seq: r.try_get("state_seq")?,
+        })
+    })
+    .transpose()?;
+    if live.is_none() && event.emitted_at_ms < now_ms.saturating_sub(LIVE_KEPT_MS) {
+        // Housekeeping deleted the row (or it never was): a late record, not a new query.
+        written.late += 1;
+        if end {
+            written.late_ends += 1;
+        }
+        return Ok(());
+    }
+    let submitted = matches!(event.body, Body::Submitted { .. });
+    let step = decide(live.as_ref(), state, seq, submitted);
+    let mut cols = live_columns(event, state, seq, emitted.as_deref());
+    let shown = event_state(&event.body, state);
+    // The `query.state` this record sends, by the live row it leaves: the counter's next value.
+    let mut changed = None;
+    match step {
+        Step::Stale => {
+            written.stale += 1;
+            return Ok(());
+        }
+        Step::Insert => {
+            cols.push(("state_seq", json!(1)));
+            changed = Some(1);
+            let mut all = key_columns(member, event);
+            all.extend(cols);
+            insert_live(tx, &all).await?;
+            if let (Some(h), Some(before)) = (history, emitted.as_deref()) {
+                // An end with no live row: housekeeping may have deleted the row the platform ended, more than 8
+                // days before, and left the platform's history row (P3).
+                if let Some(old) = platform_end(tx, member, event, before).await? {
+                    let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+                    // `None`: the row went between the two calls (its day dropped); the end is inserted below.
+                    if let Some(replaced) = rewrite(tx, member, event, &old, &row, true).await? {
+                        written.late += 1;
+                        written.applied += 1;
+                        if replaced == h {
+                            // Nothing is sent, so the counter stays at 0: a later end with another state sends 1,
+                            // not 2 (no hole; review of 4b92f4d88).
+                            update_live(tx, member, event, &vec![("state_seq", json!(0))]).await?;
+                        } else {
+                            state_event(tx, member, event, 1, shown).await?;
+                            written.events += 1;
+                        }
+                        return Ok(());
+                    }
+                }
+            }
+        }
+        Step::Update => {
+            if let Some(live) = live.as_ref().filter(|l| l.state != state) {
+                let next = live.state_seq.saturating_add(1);
+                cols.push(("state_seq", json!(next)));
+                changed = Some(next);
+            }
+            update_live(tx, member, event, &cols).await?;
+        }
+        Step::Replace { ref old_ended_at } => {
+            // Only an end replaces, and an end's state was checked above.
+            let Some(h) = history else {
+                // Unreachable (only an end replaces); counted, not an error, so the batch is never retried for
+                // ever on it.
+                written.unknown_state += 1;
+                return Ok(());
+            };
+            // The row stays ended; the engine's end and seq replace the platform's (or the lower engine end).
+            update_live(tx, member, event, &cols).await?;
+            let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+            let replaced = rewrite(tx, member, event, old_ended_at, &row, true).await?;
+            if replaced.is_none() {
+                // The old row is gone (its day dropped, or none was written): the engine's row is inserted from
+                // the live row, now ended at this end, so the query is never lost from both tables.
+                history_end(tx, member, event, &row).await?;
+                written.late += 1;
+            }
+            // The row stays `ended`: the change is in the final state, which only the rewrite saw.
+            if replaced.as_deref() != Some(h) {
+                let next = raise_state_seq(tx, member, event).await?;
+                state_event(tx, member, event, next, shown).await?;
+                written.events += 1;
+            }
+            written.applied += 1;
+            return Ok(());
+        }
+        Step::Fill { ref ended_at } => {
+            let filled = fill_live(tx, member, event, &cols).await?;
+            if filled && let Some(old) = ended_at {
+                let row: Map<String, Value> = cols
+                    .iter()
+                    .filter(|(c, _)| SUBMITTED_COLUMNS.contains(c))
+                    .map(|(c, v)| ((*c).to_owned(), v.clone()))
+                    .collect();
+                if rewrite(tx, member, event, old, &scrub(Value::Object(row)), false)
+                    .await?
+                    .is_none()
+                {
+                    written.late += 1;
+                }
+            }
+            if filled {
+                written.applied += 1;
+            } else {
+                written.stale += 1;
+            }
+            return Ok(());
+        }
+    }
+    if let Some(h) = history {
+        let row = history_row(tx, member, event, h, seq, emitted.as_deref()).await?;
+        history_end(tx, member, event, &row).await?;
+    }
+    if let Some(next) = changed {
+        state_event(tx, member, event, next, shown).await?;
+        written.events += 1;
+    }
+    written.applied += 1;
+    Ok(())
+}
+
+/// The state a `query.state` event shows: the live state, or for an end the engine's own (`denied` kept, which
+/// `query_history` holds as `failed`).
+fn event_state(body: &Body, live: &'static str) -> &'static str {
+    match body {
+        Body::Finished { state, .. } if state == "denied" => "denied",
+        _ => history_state(body).unwrap_or(live),
+    }
+}
+
+/// Raises the live row's `state_seq` by one (the row is locked by this transaction) and answers it.
+async fn raise_state_seq(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live SET state_seq = state_seq + 1 WHERE {KEY} RETURNING state_seq"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .fetch_one(&mut **tx)
+    .await
+}
+
+/// Appends the record's `query.state` at `seq`, under the holder [`hold`] set (the note's item 2).
+async fn state_event(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+    seq: i64,
+    state: &str,
+) -> Result<(), StoreError> {
+    let (session_id, query_id) = (
+        scrub_str(&event.query.session_id),
+        scrub_str(&event.query.query_id),
+    );
+    let data = json!({
+        "compute_id": member.compute_id,
+        "session_id": session_id,
+        "query_id": query_id,
+        "state": state,
+    });
+    outbox::append_holder(
+        tx,
+        &NewEvent {
+            id: Uuid::new_v4(),
+            kind: "query.state".to_owned(),
+            workspace_id: Some(member.workspace_id),
+            subject_type: "query".to_owned(),
+            subject_id: query_subject_id(
+                member.workspace_id,
+                &member.compute_id,
+                &session_id,
+                &query_id,
+            ),
+            seq,
+            actor: json!({"kind": "engine"}).to_string(),
+            data: data.to_string(),
+            schema: 1,
+        },
+    )
+    .await
+}
+
+/// The live columns a `Submitted` sets, and the fill fills.
+const SUBMITTED_COLUMNS: [&str; 5] = [
+    "principal_id",
+    "actor_id",
+    "statement_class",
+    "statement_text",
+    "submitted_at",
+];
+
+type Columns = Vec<(&'static str, Value)>;
+
+fn key_columns(member: &Member, event: &QueryEvent) -> Columns {
+    vec![
+        ("org_id", json!(member.org_id)),
+        ("workspace_id", json!(member.workspace_id)),
+        ("compute_id", json!(member.compute_id)),
+        ("session_id", json!(event.query.session_id)),
+        ("query_id", json!(event.query.query_id)),
+        ("member_id", json!(member.member_id)),
+    ]
+}
+
+/// The live columns a record sets besides the key: never one it does not carry, so an update reads no content.
+fn live_columns(event: &QueryEvent, state: &str, seq: i64, emitted: Option<&str>) -> Columns {
+    let mut cols: Columns = vec![("state", json!(state)), ("seq", json!(seq))];
+    match &event.body {
+        Body::Submitted {
+            statement_class,
+            text,
+        } => {
+            cols.push(("principal_id", json!(event.query.principal)));
+            cols.push(("actor_id", json!(event.query.delegated_by)));
+            cols.push(("statement_class", json!(statement_class)));
+            cols.push(("statement_text", json!(text)));
+            cols.push(("submitted_at", json!(emitted)));
+            cols.push(("submitted_seen", json!(true)));
+        }
+        Body::Started { .. } => cols.push(("started_at", json!(emitted))),
+        Body::Finished { .. } | Body::Cancelled { .. } => {
+            cols.push(("ended_at", json!(emitted)));
+            cols.push(("ended_by", json!("engine")));
+        }
+        Body::Queued | Body::Progress { .. } => {}
+    }
+    cols
+}
+
+/// An insert of the named columns, their values read from the record `$1` with the table's own types.
+fn insert_sql(table: &str, cols: &Columns) -> String {
+    let names = cols.iter().map(|(c, _)| *c).collect::<Vec<_>>().join(", ");
+    format!(
+        "INSERT INTO {table} ({names}) SELECT {names} FROM jsonb_populate_record(NULL::{table}, $1)"
+    )
+}
+
+async fn insert_live(tx: &mut CrossOrgTx, cols: &Columns) -> Result<(), sqlx::Error> {
+    sqlx::query(sqlx::AssertSqlSafe(insert_sql("query_live", cols)))
+        .bind(object(cols))
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
+/// The columns as one record value, U+0000 scrubbed.
+fn object(cols: &Columns) -> Value {
+    scrub(Value::Object(
+        cols.iter()
+            .map(|(c, v)| ((*c).to_owned(), v.clone()))
+            .collect(),
+    ))
+}
+
+/// `SET c = r.c, ...` from the record `$6`, plus `updated_at`.
+fn set_list(cols: &Columns) -> String {
+    let mut out = String::new();
+    for (c, _) in cols {
+        let _ = write!(out, "{c} = r.{c}, ");
+    }
+    out.push_str("updated_at = now()");
+    out
+}
+
+async fn update_live(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+    cols: &Columns,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live SET {} FROM jsonb_populate_record(NULL::query_live, $6) r WHERE {}",
+        set_list(cols),
+        LIVE_KEY
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(object(cols))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The late `Submitted`'s fill: its columns only, while unseen; no state or seq change. True when it filled.
+async fn fill_live(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+    cols: &Columns,
+) -> Result<bool, sqlx::Error> {
+    let fill: Columns = cols
+        .iter()
+        .filter(|(c, _)| SUBMITTED_COLUMNS.contains(c) || *c == "submitted_seen")
+        .cloned()
+        .collect();
+    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live SET {} FROM jsonb_populate_record(NULL::query_live, $6) r WHERE {} \
+         AND NOT query_live.submitted_seen",
+        set_list(&fill),
+        LIVE_KEY
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(object(&fill))
+    .execute(&mut **tx)
+    .await?;
+    Ok(done.rows_affected() > 0)
+}
+
+/// The `source` of the console or MCP statement whose run is this query (the words `computes` writes at a statement's
+/// end), `None` when no statement ran it. The engine's events can come before that end, which then writes no history
+/// row, so the engine end's row takes the source from the statement itself.
+async fn statement_source(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {STATEMENT_SOURCE} FROM console_statements s \
+         WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.compute_id::text = $3 \
+           AND s.session_id::text = $4 AND s.operation_id::text = $5 LIMIT 1"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .fetch_optional(&mut **tx)
+    .await
+}
+
+/// The history columns an end event gives (no key; `query_history_end` fills the rest from the live row). Its `tags`
+/// are the event's, with the statement's `source` over a client's ([`statement_source`]).
+async fn history_row(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+    state: &str,
+    seq: i64,
+    emitted: Option<&str>,
+) -> Result<Value, sqlx::Error> {
+    let q = &event.query;
+    let mut tags = q.tags.clone();
+    if let Some(source) = statement_source(tx, member, event).await? {
+        tags.insert("source".to_owned(), source);
+    }
+    let mut row = json!({
+        "ended_at": emitted,
+        "member_id": member.member_id,
+        "state": state,
+        "seq": seq,
+        "ended_by": "engine",
+        "principal_id": q.principal,
+        "actor_id": q.delegated_by,
+        "trace_id": q.trace_id,
+        "tags": tags,
+    });
+    let (usage, more) = match &event.body {
+        Body::Finished {
+            usage,
+            error_class,
+            statement_class,
+            result_cache_hit,
+            ..
+        } => (
+            usage,
+            json!({
+                "error_class": error_class,
+                "statement_class": statement_class.as_ref().or(usage.statement_class.as_ref()),
+                "result_cache_hit": *result_cache_hit || usage.result_cache_hit,
+            }),
+        ),
+        Body::Cancelled { reason, usage } => (
+            usage,
+            json!({
+                "cancel_reason": reason,
+                "statement_class": usage.statement_class,
+                "result_cache_hit": usage.result_cache_hit,
+            }),
+        ),
+        _ => return Ok(scrub(row)),
+    };
+    if let (Value::Object(row), Value::Object(more), Value::Object(usage)) =
+        (&mut row, more, usage_columns(usage))
+    {
+        row.extend(more);
+        row.extend(usage);
+    }
+    Ok(scrub(row))
+}
+
+fn usage_columns(u: &UsageRecord) -> Value {
+    json!({
+        "queued_ns": u.queued_ns,
+        "wall_ns": u.wall_ns,
+        "cpu_ns": u.cpu_ns,
+        "peak_memory_bytes": u.peak_memory_bytes,
+        "bytes_scanned": u.bytes_scanned,
+        "rows_read": u.rows_read,
+        "files_read": u.files_read,
+        "bytes_written": u.bytes_written,
+        "rows_written": u.rows_written,
+        "files_written": u.files_written,
+        "spill_bytes": u.spill_bytes,
+        "spill_files": u.spill_files,
+        "workload_class": u.workload_class,
+        "resource_group": u.resource_group,
+    })
+}
+
+async fn history_end(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+    row: &Value,
+) -> Result<(), IngestError> {
+    let found: bool = sqlx::query_scalar("SELECT query_history_end($1, $2, $3, $4, $5, $6)")
+        .bind(member.org_id)
+        .bind(member.workspace_id)
+        .bind(&member.compute_id)
+        .bind(&*scrub_str(&event.query.session_id))
+        .bind(&*scrub_str(&event.query.query_id))
+        .bind(row)
+        .fetch_one(&mut **tx)
+        .await?;
+    if found {
+        Ok(())
+    } else {
+        // The live row was written in this transaction under the same holder.
+        Err(IngestError::Store(StoreError::Refused(
+            "query_history_end found no live row in its own transaction".to_owned(),
+        )))
+    }
+}
+
+/// The `ended_at` of the newest history row of the event's query that the platform ended, at or before `before`
+/// (`query_history_platform_end`), as text for the rewrite's `old_ended_at`.
+async fn platform_end(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+    before: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT query_history_platform_end($1, $2, $3, $4, $5, $6::timestamptz)::text",
+    )
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(before)
+    .fetch_one(&mut **tx)
+    .await
+}
+
+async fn rewrite(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+    old_ended_at: &str,
+    row: &Value,
+    prefer_new: bool,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT query_history_rewrite($1, $2, $3, $4, $5, $6::timestamptz, $7, $8)")
+        .bind(member.org_id)
+        .bind(member.workspace_id)
+        .bind(&member.compute_id)
+        .bind(&*scrub_str(&event.query.session_id))
+        .bind(&*scrub_str(&event.query.query_id))
+        .bind(old_ended_at)
+        .bind(row)
+        .bind(prefer_new)
+        .fetch_one(&mut **tx)
+        .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn live(state: &str, seq: i64, seen: bool) -> Live {
+        Live {
+            state: state.to_owned(),
+            seq,
+            ended_at: (state == "ended").then(|| "t0".to_owned()),
+            submitted_seen: seen,
+            state_seq: 0,
+        }
+    }
+
+    #[test]
+    fn the_seq_and_ended_rules() {
+        assert_eq!(decide(None, "queued", 1, true), Step::Insert);
+        assert_eq!(
+            decide(Some(&live("queued", 1, true)), "running", 2, false),
+            Step::Update
+        );
+        assert_eq!(
+            decide(Some(&live("running", 3, true)), "queued", 2, false),
+            Step::Stale
+        );
+        // An ended row takes only a later end.
+        assert_eq!(
+            decide(Some(&live("ended", 3, true)), "running", 4, false),
+            Step::Stale
+        );
+        assert_eq!(
+            decide(Some(&live("ended", 3, true)), "ended", 4, false),
+            Step::Replace {
+                old_ended_at: "t0".to_owned()
+            }
+        );
+        assert_eq!(
+            decide(Some(&live("ended", 5, true)), "ended", 4, false),
+            Step::Stale
+        );
+        // A late Submitted fills while unseen, and only then.
+        assert_eq!(
+            decide(Some(&live("ended", 5, false)), "queued", 1, true),
+            Step::Fill {
+                ended_at: Some("t0".to_owned())
+            }
+        );
+        assert_eq!(
+            decide(Some(&live("running", 5, false)), "queued", 1, true),
+            Step::Fill { ended_at: None }
+        );
+        assert_eq!(
+            decide(Some(&live("ended", 5, true)), "queued", 1, true),
+            Step::Stale
+        );
+    }
+
+    #[test]
+    fn end_states() -> Result<(), serde_json::Error> {
+        let usage: UsageRecord = serde_json::from_value(json!({
+            "record_id": {"session_id": "s", "query_id": "q", "worker_id": null, "seq": 1},
+            "kind": "final", "principal": "p", "delegated_by": null, "session_id": "s", "compute_id": "c",
+            "workload_class": null, "resource_group": null, "statement_class": null,
+            "window_start_ms": 0, "window_end_ms": 0, "wall_ns": null, "queued_ns": null, "cpu_ns": null,
+            "bytes_scanned": null, "rows_read": null, "files_read": null, "bytes_written": null,
+            "rows_written": null, "files_written": null, "spill_bytes": null, "spill_files": null,
+            "peak_memory_bytes": null
+        }))?;
+        let finished = |s: &str| Body::Finished {
+            state: s.to_owned(),
+            usage: usage.clone(),
+            error_class: None,
+            statement_class: None,
+            result_cache_hit: false,
+        };
+        assert_eq!(history_state(&finished("succeeded")), Some("finished"));
+        assert_eq!(history_state(&finished("finished")), Some("finished"));
+        assert_eq!(history_state(&finished("failed")), Some("failed"));
+        assert_eq!(history_state(&finished("denied")), Some("failed"));
+        assert_eq!(history_state(&finished("odd")), None);
+        assert_eq!(
+            history_state(&Body::Cancelled {
+                reason: None,
+                usage
+            }),
+            Some("cancelled")
+        );
+        assert_eq!(history_state(&Body::Queued), None);
+        Ok(())
+    }
+}

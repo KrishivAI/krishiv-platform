@@ -38,6 +38,8 @@ krishiv-platform-access = 3
 krishiv-platform-mcp = 3
 # The compute backend interface and its conformance suite (layer 2): no store, no sqlx.
 krishiv-platform-compute-backend = 1
+# The records collector: no store, no database role [AU-R15].
+krishiv-platform-collector = 1
 krishiv-platform-compute-conformance = 2
 # The statement path's Spark Connect client of a member (HQ1-1): no store, no sqlx.
 krishiv-platform-engine-client = 1

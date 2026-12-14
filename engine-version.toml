@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv authors
 # The krishiv engine release this platform release is built and tested against (RELEASING.md "The compatibility
-# file"): `cargo xtask compat` copies `version` into `compat.json` `engine_versions`. Platform 0.1 pins 0.3.1 and
-# moves to 0.3.2 once that engine release (the CLI first slice) is published, before `v0.1.0` is tagged.
-version = "0.3.1"
+# file"): `cargo xtask compat` copies `version` into `compat.json` `engine_versions`. Platform 0.1 needs
+# 0.3.2 or later: every statement runs in a read-only session, which 0.3.1 does not have.
+version = "0.3.2"
