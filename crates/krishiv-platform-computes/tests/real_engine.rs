@@ -718,3 +718,44 @@ async fn a_member_without_a_group_file_refuses_a_replace() -> TestResult {
     assert_eq!(refusal(answer)?, GROUPS_READ_ONLY);
     Ok(())
 }
+
+/// What the activity poll of the idle stop (§6.3) sees: a query that runs, also one without a table, is work; an open
+/// session that does nothing is not. A result that no one has fetched yet is not seen: the engine reports none (E-k).
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_running_query_without_a_table_is_work_and_an_open_session_is_not() -> TestResult {
+    let (server, engine) = start().await?;
+    let admin = AdminClient::connect_lazy(&server.admin.to_string(), Some(&server.tls))?;
+    // The engine lists a query shortly after it took it, and drops it shortly after its end.
+    let becomes = async |busy: bool| -> TestResult {
+        for _ in 0..100 {
+            if admin.busy().await? == busy {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err(format!("busy is not {busy}").into())
+    };
+    assert!(!admin.busy().await?, "a new member");
+
+    let long = submission(
+        &server,
+        "SELECT count(*) FROM range(0, 4000000) a JOIN range(0, 4000000) b ON a.id + b.id = -1",
+    );
+    assert_eq!(engine.submit(&long).await?, ACCEPTED);
+    becomes(true).await?;
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(admin.busy().await?, "for as long as it runs");
+    }
+    assert_eq!(
+        engine.progress(&long.target, Duration::ZERO).await?,
+        Progress::Running
+    );
+    assert_eq!(engine.cancel(&long.target).await?, CancelAnswer::Cancelled);
+    assert_eq!(
+        engine.progress(&long.target, LONG).await?,
+        Progress::Cancelled
+    );
+    becomes(false).await
+}

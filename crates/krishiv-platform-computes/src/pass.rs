@@ -65,11 +65,12 @@ pub trait Specs: Send + Sync {
         key: &ComputeKey,
     ) -> impl Future<Output = Result<RefusalCauses, StoreError>> + Send;
 
-    /// The running member's activity for the idle stop: asked on each observation of a member that takes new
-    /// sessions on a compute with an idle timeout, so every loop timer ([`TIMER`]), finer than CS4's 30 s. Until
-    /// the engine's idle signal (E-k) lands, `ListQueries` on the member: busy while a query runs or waits or a
-    /// reattachable operation still holds results. An error leaves the idle window as it is, and the pass that made
-    /// it takes no idle stop. The pass bounds the call by [`ACTIVITY_BOUND`] (a later answer is an error) and
+    /// The running member's activity for the idle stop: asked on each observation of a member that takes
+    /// new sessions on a compute with an idle timeout, so every loop timer ([`TIMER`]), finer than CS4's 30 s.
+    /// Until the engine's idle signal (E-k) lands, `ListQueries` on the member: busy while a query runs or waits. The
+    /// engine does not list a finished query whose result is still to be fetched, so such a result keeps the member
+    /// only for the idle window after the query's end. An error leaves the idle window as it is, and the pass that
+    /// made it takes no idle stop. The pass bounds the call by [`ACTIVITY_BOUND`] (a later answer is an error) and
     /// renews its lease while it waits.
     fn activity(
         &self,
@@ -113,7 +114,7 @@ pub trait Specs: Send + Sync {
 /// A running member's activity (reading CS4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Activity {
-    /// A query runs or waits, or a result is still to be fetched.
+    /// A query runs or waits, or (once the engine reports it, E-k) a result is still to be fetched.
     Busy,
     /// Nothing runs. An open session that does nothing does not count, but one opened later than the window's
     /// start starts it again.
