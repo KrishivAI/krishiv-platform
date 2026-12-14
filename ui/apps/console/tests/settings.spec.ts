@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { CAPABILITIES, COMPUTES, NOW, SETTINGS, stubApi, WORKSPACE, type Overrides } from "./stubs";
 
-const SETTINGS_PATH = "/api/v1/w/acme/settings/";
+const SETTINGS_PATH = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/";
 
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
@@ -62,7 +62,7 @@ test("a rename goes last, on its version, and the address follows it", async ({ 
   const sent = stubs.sent.filter((s) => s.method === "PUT" || s.method === "PATCH");
   expect(sent.map((s) => [s.path, s.request.postDataJSON()])).toEqual([
     [`${SETTINGS_PATH}results.download_max_rows`, { value: 1000 }],
-    ["/api/v1/org/workspaces/acme", { name: "acme-prod" }],
+    ["/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", { name: "acme-prod" }],
   ]);
   expect(await sent[1]?.request.headerValue("If-Match")).toBe('"3"');
 });
@@ -114,7 +114,7 @@ test("a setting someone else set to what is typed here needs no second Save", as
 test("what saved stays saved when another change is refused", async ({ page }) => {
   await open(page, {
     [`PUT ${SETTINGS_PATH}results.download_max_rows`]: { status: 400, json: ERROR("too many rows") },
-    "PATCH /api/v1/org/workspaces/acme": { status: 409, json: ERROR("conflict") },
+    "PATCH /api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a": { status: 409, json: ERROR("conflict") },
   });
   await field(page, "Workspace name").fill("beta");
   await field(page, READ).fill("20");
@@ -139,24 +139,26 @@ test("a default compute that is not in the list stays chosen", async ({ page }) 
 
 test("anyone whose capability report has no settings entry reads not found, and nothing is asked", async ({ page }) => {
   const stubs = await open(page, {
-    "GET /api/v1/w/acme/me/capabilities": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
       json: { ...CAPABILITIES, menu: CAPABILITIES.menu.filter((e) => e !== "settings") },
     },
   });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
   expect(sentTo(stubs, "GET", SETTINGS_PATH)).toHaveLength(0);
-  expect(stubs.sent.some((s) => s.path === `/api/v1/org/workspaces/${WORKSPACE.name}`)).toBe(false);
+  expect(stubs.sent.some((s) => s.path === `/api/v1/org/workspaces/${WORKSPACE.id}`)).toBe(false);
 });
 
 test("a capability report that cannot be read is an error with a retry, not a missing page", async ({ page }) => {
-  const overrides: Overrides = { "GET /api/v1/w/acme/me/capabilities": { status: 503, json: ERROR("unavailable") } };
+  const overrides: Overrides = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { status: 503, json: ERROR("unavailable") },
+  };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page, overrides);
   await page.goto("/w/acme/settings");
   const retry = page.getByRole("main").getByRole("button", { name: /try again/i });
   await expect(retry).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Not found")).toHaveCount(0);
-  delete overrides["GET /api/v1/w/acme/me/capabilities"];
+  delete overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities"];
   await retry.click();
   await expect(field(page, READ)).toHaveValue("10");
 });
@@ -164,7 +166,9 @@ test("a capability report that cannot be read is an error with a retry, not a mi
 test("a computes list that cannot be read says so with a retry, and the set compute is not called gone", async ({
   page,
 }) => {
-  const overrides: Overrides = { "GET /api/v1/w/acme/computes": { status: 503, json: ERROR("unavailable") } };
+  const overrides: Overrides = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { status: 503, json: ERROR("unavailable") },
+  };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page, overrides);
   await page.goto("/w/acme/settings");
@@ -173,7 +177,7 @@ test("a computes list that cannot be read says so with a retry, and the set comp
   await expect(page.getByText("The list of computes did not load")).toBeVisible({ timeout: 15_000 });
   await expect(compute.getByRole("option", { name: /not in the list/ })).toHaveCount(0);
   await expect(field(page, READ)).toBeEnabled();
-  delete overrides["GET /api/v1/w/acme/computes"];
+  delete overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes"];
   await page.getByRole("main").getByRole("button", { name: "Try again" }).click();
   await expect(compute.getByRole("option", { name: COMPUTES.items[0]?.name ?? "", exact: true })).toBeAttached();
   await expect(compute).toHaveValue("cmp-1");

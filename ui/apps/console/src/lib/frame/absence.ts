@@ -10,6 +10,11 @@ export function isNotServed(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
 
+/** Whether an address's `ws`, a name or an id, is in the list. */
+export function isListed(items: readonly { readonly id: string; readonly name: string }[], ws: string): boolean {
+  return items.some((w) => w.name === ws || w.id === ws);
+}
+
 /**
  * The workspace is hidden from the person only when the capability read answered 404, the workspace list was read,
  * the list has no next page, and the workspace is not in it. A listed workspace always renders; before the list
@@ -17,10 +22,15 @@ export function isNotServed(error: unknown): boolean {
  */
 export function workspaceHidden(
   capsError: unknown,
-  list: { readonly items: readonly { readonly name: string }[]; readonly next_page_token?: string | null } | undefined,
+  list:
+    | {
+        readonly items: readonly { readonly id: string; readonly name: string }[];
+        readonly next_page_token?: string | null;
+      }
+    | undefined,
   ws: string,
 ): boolean {
   // A list with a next page does not name every workspace: absence is not decided then (TODO(UI-F)).
   if (list === undefined || list.next_page_token) return false;
-  return isNotServed(capsError) && !list.items.some((w) => w.name === ws);
+  return isNotServed(capsError) && !isListed(list.items, ws);
 }

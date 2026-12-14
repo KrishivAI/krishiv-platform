@@ -6,7 +6,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
-  import { isNotServed, workspaceHidden } from "#lib/frame/absence.ts";
+  import { isListed, isNotServed, workspaceHidden } from "#lib/frame/absence.ts";
   import AreaFrame from "#lib/frame/AreaFrame.svelte";
   import * as m from "#lib/i18n/gen/frame.ts";
   import * as st from "#lib/i18n/gen/states.ts";
@@ -24,7 +24,7 @@
   });
   // The workspace list decides absence (a listed workspace always renders); a capability 404 inside a listed one
   // means no capabilities are known yet, and the pages show what their own reads return.
-  const listed = $derived(workspaces.data?.items.some((w) => w.name === ws) ?? false);
+  const listed = $derived(workspaces.data ? isListed(workspaces.data.items, ws) : false);
   const hidden = $derived(workspaceHidden(caps.error, workspaces.data, ws));
 </script>
 

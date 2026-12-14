@@ -66,7 +66,7 @@ const PAGES: Screen[] = [
     path: "/w/acme/computes/new",
     ready: "New compute",
     at: NOW,
-    overrides: { "GET /api/v1/w/acme/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
+    overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { name: "compute", path: "/w/acme/computes/etl-m", ready: "etl-m", at: NOW },
   { name: "compute-advisor", path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", at: NOW, part: "#advisor-h" },

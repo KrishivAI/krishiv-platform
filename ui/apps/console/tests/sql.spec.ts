@@ -9,7 +9,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { CATALOGS, COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
 
 type Json = Record<string, unknown>;
-const STATEMENTS = /\/api\/v1\/w\/acme\/statements(\/[^/:]+)?(\/result|:cancel)?$/;
+const STATEMENTS = /\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/statements(\/[^/:]+)?(\/result|:cancel)?$/;
 
 const statement = (state: string, extra: Json = {}): Json => ({
   id: "st-1",
@@ -52,7 +52,7 @@ type Script = {
 async function statements(page: Page, script: Script) {
   const calls: { method: string; path: string; body?: Json; headers: Record<string, string>; at: number }[] = [];
   await page.route(
-    (url) => url.pathname === "/api/v1/w/acme/statements:estimate",
+    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:estimate",
     async (route: Route) => {
       script.estimates?.push(JSON.parse(route.request().postData() ?? "{}") as Json);
       if (script.holdEstimate) await script.holdEstimate;
@@ -60,7 +60,7 @@ async function statements(page: Page, script: Script) {
     },
   );
   await page.route(
-    (url) => url.pathname === "/api/v1/w/acme/statements:complete",
+    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:complete",
     async (route: Route) => {
       const req = JSON.parse(route.request().postData() ?? "{}") as { text: string; cursor: number; compute?: string };
       return route.fulfill({ json: script.complete?.(req) ?? { from: req.cursor, items: [], parse_error: null } });
@@ -148,7 +148,7 @@ test("a query runs on the picked compute and its rows show in the grid", async (
   const run = calls.find((c) => c.method === "POST");
   expect(run?.body).toEqual({ text: "SELECT * FROM samples.fleet.devices", compute: "default", wait_timeout: 0 });
   expect(run?.headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
-  const read = calls.find((c) => c.path.startsWith("/api/v1/w/acme/statements/st-1/result"));
+  const read = calls.find((c) => c.path.startsWith("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result"));
   expect(read?.headers["accept"]).toBe("application/json");
 });
 
@@ -327,7 +327,7 @@ test("Cancel while a run is being sent cancels that run once it has an id, not t
   g.open();
   await expect
     .poll(() => calls.filter((c) => c.path.endsWith(":cancel")).map((c) => c.path))
-    .toEqual(["/api/v1/w/acme/statements/st-2:cancel"]);
+    .toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-2:cancel"]);
 });
 
 test("Cancel during a later run's hung estimate drops it and sends no cancel for the finished run", async ({
@@ -358,7 +358,7 @@ test("a statement without rows says it is done", async ({ page }) => {
 });
 
 test("without a compute the editor is read-only and there is no Run", async ({ page }) => {
-  await open(page, {}, { "GET /api/v1/w/acme/computes": { json: { items: [] } } });
+  await open(page, {}, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: [] } } });
   await expect(page.getByRole("heading", { name: "No compute to run on" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveAttribute("aria-readonly", "true");
@@ -383,7 +383,10 @@ test("the grid holds a few rows in the page and reads the next page near the end
   // The next page's read starts after the scroll: wait for it rather than look once.
   await expect
     .poll(() => calls.filter((c) => c.path.includes("/result")).map((c) => c.path))
-    .toEqual(["/api/v1/w/acme/statements/st-1/result", "/api/v1/w/acme/statements/st-1/result?page_token=p2"]);
+    .toEqual([
+      "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result",
+      "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?page_token=p2",
+    ]);
   await grid.evaluate((el) => (el.scrollTop = el.scrollHeight));
   await expect(grid.getByRole("row").last()).toContainText("dev-14999");
 });
@@ -453,7 +456,8 @@ test("a statement past the read threshold shows the estimate and asks once (UI8)
     estimates,
     estimate: () => ({ estimate: { bytes: 12_345_000_000, files: 840 }, confirm_above_bytes: 10_000_000_000 }),
   });
-  const runs = () => calls.filter((c) => c.method === "POST" && c.path === "/api/v1/w/acme/statements");
+  const runs = () =>
+    calls.filter((c) => c.method === "POST" && c.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements");
   await typeSql(page, "SELECT * FROM samples.fleet.readings");
   await page.keyboard.press("ControlOrMeta+Enter");
 
@@ -502,17 +506,20 @@ test("the whole result downloads as CSV or Parquet from the rows path, named aft
 
   await page.getByRole("button", { name: "Download" }).click();
   const csv = page.getByRole("menuitem", { name: "CSV" });
-  await expect(csv).toHaveAttribute("href", "/api/v1/w/acme/statements/st-1/result?download=csv");
+  await expect(csv).toHaveAttribute(
+    "href",
+    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv",
+  );
   await expect(page.getByRole("menuitem", { name: "Parquet" })).toHaveAttribute(
     "href",
-    "/api/v1/w/acme/statements/st-1/result?download=parquet",
+    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=parquet",
   );
   const [file] = await Promise.all([page.waitForEvent("download"), csv.click()]);
   expect(file.suggestedFilename()).toBe("result.csv");
   await expect(page.getByRole("menuitem", { name: "CSV" })).toBeHidden();
   // The browser fetches a download itself (page routes do not see it); the download names its address.
   const at = new URL(file.url());
-  expect(at.pathname + at.search).toBe("/api/v1/w/acme/statements/st-1/result?download=csv");
+  expect(at.pathname + at.search).toBe("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv");
   // The page's own reads stay JSON pages; the download is the browser's, not a page read into the tab.
   expect(calls.filter((c) => c.path.includes("/result") && !c.path.includes("download=")).length).toBe(1);
 
@@ -544,7 +551,10 @@ test("a result truncated at the console's hold offers download all", async ({ pa
     await expect(page.getByText(/Showing the first 100,000 rows/)).toBeVisible({ timeout: 250 });
   }).toPass();
   const all = page.getByRole("link", { name: "Download all as CSV" });
-  await expect(all).toHaveAttribute("href", "/api/v1/w/acme/statements/st-1/result?download=csv");
+  await expect(all).toHaveAttribute(
+    "href",
+    "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result?download=csv",
+  );
   await expect(all).toHaveAttribute("download", "result.csv");
 });
 
@@ -563,7 +573,7 @@ test("the Plan tab reads the query record when it opens; Messages lists the step
       }),
   });
   // The served record (`QueryRecord`): the outcome, no plan (the engine's GetQuery is not served yet).
-  await page.route("**/api/v1/w/acme/queries/q-77", (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q-77", (route) => {
     queryReads.push(route.request().url());
     return route.fulfill({
       json: {
@@ -632,11 +642,13 @@ test("the Query page opens from the record the Plan tab read, as one cached shap
   });
   // The Plan tab's read answers; every later read of the record waits, so the Query page has only the cache.
   let reads = 0;
-  await page.route("**/api/v1/w/acme/queries/q-77", async (route) => {
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q-77", async (route) => {
     if (++reads === 1) return route.fulfill({ json: record });
     await new Promise(() => {});
   });
-  await page.route("**/api/v1/w/acme/queries?*", (route) => route.fulfill({ json: { items: [record] } }));
+  await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries?*", (route) =>
+    route.fulfill({ json: { items: [record] } }),
+  );
   await typeSql(page, text);
   await page.keyboard.press("ControlOrMeta+Enter");
   await page.getByRole("tablist", { name: "Result" }).getByRole("tab", { name: "Plan" }).click();
@@ -742,7 +754,7 @@ test("a failed Show more keeps the tree's rows and Retry reads only the next pag
   const reads: (string | null)[] = [];
   let failNext = true;
   await page.route(
-    (url) => url.pathname === "/api/v1/w/acme/catalogs",
+    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs",
     async (route: Route) => {
       const token = new URL(route.request().url()).searchParams.get("page_token");
       reads.push(token);
@@ -772,7 +784,7 @@ test("a level whose first page holds nothing visible still offers Show more, and
   const stubs = await stubApi(page);
   await statements(page, {});
   await page.route(
-    (url) => url.pathname === "/api/v1/w/acme/catalogs/cat_samples/schemas",
+    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_samples/schemas",
     async (route: Route) => {
       const token = new URL(route.request().url()).searchParams.get("page_token");
       if (token === null) return route.fulfill({ json: { items: [], next_page_token: "s2" } });
@@ -798,7 +810,7 @@ test("a level whose first page holds nothing visible still offers Show more, and
 });
 
 test("without a compute a catalog row inserts nothing in the read-only editor", async ({ page }) => {
-  await open(page, {}, { "GET /api/v1/w/acme/computes": { json: { items: [] } } });
+  await open(page, {}, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: [] } } });
   const editor = page.getByRole("textbox", { name: "SQL statement" });
   await expect(editor).toHaveAttribute("aria-readonly", "true");
   const before = await editor.textContent();
@@ -811,7 +823,7 @@ test("without a compute a catalog row inserts nothing in the read-only editor", 
 });
 
 test("without a compute, typing over a selection leaves the read-only text as it is", async ({ page }) => {
-  await open(page, {}, { "GET /api/v1/w/acme/computes": { json: { items: [] } } });
+  await open(page, {}, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: [] } } });
   const editor = page.getByRole("textbox", { name: "SQL statement" });
   await expect(editor).toHaveAttribute("aria-readonly", "true");
   const before = await editor.textContent();

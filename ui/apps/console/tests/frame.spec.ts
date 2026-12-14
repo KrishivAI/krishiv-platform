@@ -5,7 +5,7 @@
 // reloading the page once.
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
-import { ME, type Overrides, stubApi, WS_MEMBERS } from "./stubs";
+import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
 
 test("the menu shows only what the capability report names", async ({ page }) => {
   const stubs = await stubApi(page);
@@ -35,7 +35,9 @@ test("/ opens the workspace used last", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/w\/beta$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
-  expect(stubs.sent.some((s) => s.path === "/api/v1/w/beta/me/capabilities")).toBe(true);
+  await expect
+    .poll(() => stubs.sent.map((s) => s.path))
+    .toContain("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities");
 });
 
 test("a workspace the person cannot see is not found", async ({ page }) => {
@@ -263,7 +265,7 @@ test("a sign-out answered 401 (no session left) goes to the sign-in page", async
 
 test("a 401 goes to /login with the page as next", async ({ page }) => {
   await stubApi(page, {
-    "GET /api/v1/w/acme/me/capabilities": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
       status: 401,
       json: { error: { code: "KRISHIV_UNAUTHENTICATED", message: "signed out", support_id: "s-401" } },
     },
@@ -364,7 +366,7 @@ test("a chunk still missing after that one load shows the error page, with no de
 const NOT_SERVED = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found" } } };
 
 test("a listed workspace whose capability read answers 404 shows the frame with the whole menu", async ({ page }) => {
-  await stubApi(page, { "GET /api/v1/w/acme/me/capabilities": NOT_SERVED });
+  await stubApi(page, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": NOT_SERVED });
   await page.goto("/w/acme");
   const nav = page.getByRole("navigation", { name: "Workspace" });
   await expect(nav.getByRole("link", { name: "Computes" })).toBeVisible({ timeout: 15_000 });
@@ -380,8 +382,8 @@ test("a workspace the list does not name is still Not found when its capability 
 
 test("a page read the server does not serve says it is coming in a later release", async ({ page }) => {
   await stubApi(page, {
-    "GET /api/v1/w/acme/me/capabilities": NOT_SERVED,
-    "GET /api/v1/w/acme/members": NOT_SERVED,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": NOT_SERVED,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": NOT_SERVED,
   });
   await page.goto("/w/acme/access");
   await expect(page.getByText("Coming in a later release").first()).toBeVisible({ timeout: 15_000 });
@@ -390,7 +392,8 @@ test("a page read the server does not serve says it is coming in a later release
 
 test("an action that answers 404 keeps its own words, not the later-release text", async ({ page }) => {
   await stubApi(page, {
-    [`PUT /api/v1/w/acme/role-bindings/${WS_MEMBERS.items.find((x) => x.name === "data-eng")?.id}`]: NOT_SERVED,
+    [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${WS_MEMBERS.items.find((x) => x.name === "data-eng")?.id}`]:
+      NOT_SERVED,
   });
   await page.goto("/w/acme/access");
   await page.getByRole("combobox", { name: "Role of data-eng" }).selectOption("viewer", { timeout: 15_000 });
@@ -401,7 +404,7 @@ test("an action that answers 404 keeps its own words, not the later-release text
 test("Access, Settings and Queries render and ask the server for themselves when the capability read answers 404", async ({
   page,
 }) => {
-  await stubApi(page, { "GET /api/v1/w/acme/me/capabilities": NOT_SERVED });
+  await stubApi(page, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": NOT_SERVED });
   for (const path of ["access", "settings", "queries"]) {
     await page.goto(`/w/acme/${path}`);
     await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" })).toBeVisible({
@@ -410,4 +413,20 @@ test("Access, Settings and Queries render and ask the server for themselves when
     await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
     await expect(page.getByText("Coming in a later release")).toHaveCount(0);
   }
+});
+
+test("a workspace opened by its name is asked for by its id, the only form the server takes", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto("/w/acme/computes");
+  await stubs.settled();
+  const inWorkspace = stubs.sent.filter((s) => /^\/api\/v1\/w\//.test(s.path));
+  expect(inWorkspace.length).toBeGreaterThan(0);
+  expect(inWorkspace.filter((s) => !s.path.startsWith(`/api/v1/w/${WORKSPACE.id}/`)).map((s) => s.path)).toEqual([]);
+});
+
+test("a workspace opened by its id shows the workspace, not Not found", async ({ page }) => {
+  const stubs = await stubApi(page);
+  await page.goto(`/w/${WORKSPACE.id}/computes`);
+  await stubs.idle();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Computes");
 });

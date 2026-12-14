@@ -136,6 +136,9 @@ export const keys = {
   capabilities: (ws: string) => ["w", ws, "capabilities"] as const,
   search: (ws: string, q: string) => ["w", ws, "search", q] as const,
   onboarding: (ws: string) => ["w", ws, "onboarding"] as const,
+  /** The workspace's id for its plain links: a rename (`workspace.renamed`) reads it again. */
+  workspaceId: (ws: string) => ["w", ws, "workspace", "id"] as const,
+  operation: (ws: string, op: string) => ["w", ws, "operation", op] as const,
   // `compute` is the subject type of `compute.state`, so one event refreshes the list and the page.
   /** Every compute query of a workspace, for a change that touches the list and the pages. */
   computeAll: (ws: string) => ["w", ws, "compute"] as const,

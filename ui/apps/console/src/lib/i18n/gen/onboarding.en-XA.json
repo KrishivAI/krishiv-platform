@@ -25,6 +25,8 @@
   "sampleInstalling": "[Löádîñg thé šámplé dátá ········]",
   "sampleInstalled": "[Šámplé dátá löádéd îñ šámpléš.tpçh ············]",
   "sampleFailed": "[Löádîñg thé šámplé dátá fáîléd. ···········]",
+  "samplePresent": "[Thé šámplé dátá îš álréádý löádéd îñ šámpléš.tpçh. ··················]",
+  "sampleQuery": "[Rüñ thé šámplé qüérý îñ thé ŠQL édîtör: ··············]",
   "sampleRetry": "[Löád ágáîñ ··]",
   "ownData": "[Çöññéçt ýöür öwñ dátá ·······]",
   "ownDataNoRight": "[Çöññéçtîñg ýöür öwñ dátá ñéédš thé rîght tö çréáté á çöññéçtîöñ. Åšk á wörkšpáçé ádmîñ. ·································]",
@@ -38,5 +40,5 @@
   "dismissNote": "[Hömé štöpš öpéñîñg thîš págé. Hélp îñ thé töp bár štîll öpéñš ît. ························]",
   "dismissed": "[Thîš págé îš hîddéñ fröm Hömé. ··········]",
   "restore": "[Šhöw ît ágáîñ öñ fîršt vîšîtš ··········]",
-  "notAvailable": "[Thîš šérvér döéš ñöt öffér thé šétüp págé. ···············]"
+  "notAvailable": "[Thîš šérvér döéš ñöt öffér thé güîdéd šétüp. Yöü çáñ löád thé šámplé dátá héré áñd rüñ á fîršt qüérý. ·······································]"
 }

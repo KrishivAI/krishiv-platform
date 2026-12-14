@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv authors
 // The reads every signed-in page shares: `me` in the frame's layout, the workspaces for the switcher, and
 // `me/capabilities` once per workspace. Query options, so a `load` can prefetch the same entry a component reads.
-import { api, body } from "./api/client";
+import { api, body, workspaceIds } from "./api/client";
 import { keys } from "./query";
 
 export const meQuery = () => ({
@@ -20,6 +20,13 @@ export const capabilitiesQuery = (ws: string) => ({
   queryKey: keys.capabilities(ws),
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/me/capabilities", { params: { path: { ws } } })),
   staleTime: Infinity, // once per workspace; a sign-out or a workspace change drops it
+});
+
+/** The workspace's id, for a plain link to the API (a download): the client's requests put it in by themselves. */
+export const workspaceIdQuery = (ws: string) => ({
+  queryKey: keys.workspaceId(ws),
+  queryFn: () => workspaceIds.idOf(ws),
+  staleTime: Infinity,
 });
 
 export const versionQuery = () => ({

@@ -32,6 +32,8 @@ export const sampleNote = (): string => msg("onboarding", "sampleNote", "TPC-H a
 export const sampleInstalling = (): string => msg("onboarding", "sampleInstalling", "Loading the sample data");
 export const sampleInstalled = (): string => msg("onboarding", "sampleInstalled", "Sample data loaded in samples.tpch");
 export const sampleFailed = (): string => msg("onboarding", "sampleFailed", "Loading the sample data failed.");
+export const samplePresent = (): string => msg("onboarding", "samplePresent", "The sample data is already loaded in samples.tpch.");
+export const sampleQuery = (): string => msg("onboarding", "sampleQuery", "Run the sample query in the SQL editor:");
 export const sampleRetry = (): string => msg("onboarding", "sampleRetry", "Load again");
 export const ownData = (): string => msg("onboarding", "ownData", "Connect your own data");
 export const ownDataNoRight = (): string => msg("onboarding", "ownDataNoRight", "Connecting your own data needs the right to create a connection. Ask a workspace admin.");
@@ -45,4 +47,4 @@ export const dismiss = (): string => msg("onboarding", "dismiss", "Hide this pag
 export const dismissNote = (): string => msg("onboarding", "dismissNote", "Home stops opening this page. Help in the top bar still opens it.");
 export const dismissed = (): string => msg("onboarding", "dismissed", "This page is hidden from Home.");
 export const restore = (): string => msg("onboarding", "restore", "Show it again on first visits");
-export const notAvailable = (): string => msg("onboarding", "notAvailable", "This server does not offer the setup page.");
+export const notAvailable = (): string => msg("onboarding", "notAvailable", "This server does not offer the guided setup. You can load the sample data here and run a first query.");

@@ -20,13 +20,13 @@ export const ME = {
 
 export const WORKSPACES = {
   items: [
-    { id: "w-1", name: "acme" },
-    { id: "w-2", name: "beta" },
+    { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" },
+    { id: "ws_01jde6x3rgf8xsrbaebxn7q37c", name: "beta" },
   ],
 };
 
 export const WORKSPACE = {
-  id: "w-1",
+  id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
   endpoint_label: "acme-7f3k",
   state: "active",
@@ -392,7 +392,7 @@ export const TOKENS = {
       kind: "personal",
       scope: "run",
       prefix: "kpat_9a1c",
-      workspaces: ["w-1"],
+      workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37a"],
       created_at: "2026-09-01T09:00:00Z",
       last_used_at: "2026-11-28T02:00:00Z",
       last_used_client: "Airflow 3.1",
@@ -458,7 +458,7 @@ export const SERVICE_TOKENS = {
       kind: "service",
       scope: "run",
       prefix: "ksat_5be0",
-      workspaces: ["w-1"],
+      workspaces: ["ws_01jde6x3rgf8xsrbaebxn7q37a"],
       created_at: "2026-09-15T09:05:00Z",
       last_used_at: "2026-11-28T02:00:00Z",
       last_used_client: "krishiv CLI 0.3",
@@ -591,8 +591,18 @@ export const PEOPLE = {
  * workspace the switcher does not hold; nobody else owns anything. */
 export const OWNED = {
   items: [
-    { id: "job_01jde6x3rgf8xsrbaebxn7q38a", kind: "job", name: "nightly-stats", workspace: "w-1" },
-    { id: "cmp_01jde6x3rgf8xsrbaebxn7q38b", kind: "compute", name: "etl-m", workspace: "w-1" },
+    {
+      id: "job_01jde6x3rgf8xsrbaebxn7q38a",
+      kind: "job",
+      name: "nightly-stats",
+      workspace: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+    },
+    {
+      id: "cmp_01jde6x3rgf8xsrbaebxn7q38b",
+      kind: "compute",
+      name: "etl-m",
+      workspace: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+    },
     { id: "job_01jde6x3rgf8xsrbaebxn7q38c", kind: "job", name: "archive", workspace: "ws_01jde6x3rgf8xsrbaebxn7q39z" },
   ],
 };
@@ -676,7 +686,7 @@ export const TEAM_MEMBERS: Record<string, { items: TeamMember[] }> = {
   },
 };
 
-/** Who is in acme (`GET /api/v1/w/acme/members`): three people, two teams and a service principal. */
+/** Who is in acme (`GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members`): three people, two teams and a service principal. */
 export const WS_MEMBERS = {
   items: [
     teamMember(person("Asha Rao"), "2026-09-01T09:00:00Z"),
@@ -698,7 +708,7 @@ export const WS_MEMBERS = {
 
 /** A service principal that is not a member of acme. */
 export const NIGHTLY = { id: "sp_01jde6x3rgf8xsrbaebxn7q3ad", kind: "service_principal", name: "nightly-load" };
-/** The principal picker over the organization (`GET /api/v1/w/acme/principals`): the active people, the teams with an
+/** The principal picker over the organization (`GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals`): the active people, the teams with an
  * active person and the service principals whose name or address starts with `q`, at most 20. */
 function found(query: URLSearchParams): { items: { id: string; kind: string; name: string; email?: string }[] } {
   if (query.get("scope") !== "organization") return { items: [] };
@@ -736,7 +746,7 @@ export const WS_ROLES = {
   ],
 };
 
-/** `GET /api/v1/w/acme/grants?object=table/main.ops.readings`: a direct, an inherited and a role row, one warning. */
+/** `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants?object=table/main.ops.readings`: a direct, an inherited and a role row, one warning. */
 export const GRANTS = {
   owner: WS_MEMBERS.items[0]?.principal,
   items: [
@@ -952,7 +962,7 @@ export const QUERIES = [
 ];
 
 /**
- * What `GET /api/v1/w/acme/queries` answers for its parameters, as the API's list does: no `status` holds both phases,
+ * What `GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries` answers for its parameters, as the API's list does: no `status` holds both phases,
  * live first; `from` bounds a live row's `submitted_at` and an ended row's `ended_at`; `page_size` rows a page (50
  * by default) and a `next_page_token` while more are left. No `person`: every query the stub's caller may see (own
  * and etl-m's, with Monitor there). `rows` replaces the stub's records.
@@ -998,7 +1008,7 @@ const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "
 
 /** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default. */
 export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
-  workspace_id: "w-1",
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
   sample: { state: extra.sample ?? "absent", operation: null },
   dismissed: extra.dismissed ?? false,
@@ -1046,7 +1056,10 @@ export async function liveEvents(page: Page) {
 
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
-const WORKSPACE_READS = ["/api/v1/w/acme/me/capabilities", "/api/v1/w/acme/computes?usable=1"];
+const WORKSPACE_READS = [
+  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities",
+  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes?usable=1",
+];
 const PICKER_READ = WORKSPACE_READS[1];
 
 /** Stubs the signed-in API; `overrides` answers a path (`GET /api/v1/me`) with its own status and body. */
@@ -1128,7 +1141,10 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
-    if (method === "DELETE" && /^\/api\/v1\/w\/acme\/(members\/[^/]+|grants)$/.test(url.pathname)) {
+    if (
+      method === "DELETE" &&
+      /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/(members\/[^/]+|grants)$/.test(url.pathname)
+    ) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -1219,17 +1235,17 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return INVITATION;
       case "/api/v1/me/device-requests/WDJB-MJHT":
         return deviceRequest();
-      case "/api/v1/w/acme/me/capabilities":
-      case "/api/v1/w/beta/me/capabilities":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities":
         return CAPABILITIES;
-      case "/api/v1/w/acme/onboarding":
-      case "/api/v1/w/beta/onboarding":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
         return onboarding();
-      case "/api/v1/w/acme/search":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search":
         return url.searchParams.get("q") === "orders" ? SEARCH : { items: [] };
-      case "/api/v1/w/acme/computes":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
-      case "/api/v1/w/acme/compute-sizes":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
         return SIZES;
       case "/api/v1/me/tokens":
         return TOKENS;
@@ -1243,24 +1259,24 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return TEAMS;
       case "/api/v1/org/service-principals":
         return SERVICE_PRINCIPALS;
-      case "/api/v1/w/acme/catalogs":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs":
         return CATALOGS;
-      case "/api/v1/w/acme/objects/tbl_order":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":
         return OBJECT_ORDER;
-      case "/api/v1/w/acme/queries":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
-      case "/api/v1/w/acme/queries/q_7f3a91":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
         return QUERY_RECORD;
     }
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
-    const record = /^\/api\/v1\/w\/acme\/queries\/([^/:]+)$/.exec(path);
+    const record = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/queries\/([^/:]+)$/.exec(path);
     const found = record && QUERIES.find((r) => r.query_id === decodeURIComponent(record[1] ?? ""));
     if (found) return found;
-    const schemas = /^\/api\/v1\/w\/acme\/catalogs\/([^/]+)\/schemas$/.exec(path);
+    const schemas = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/catalogs\/([^/]+)\/schemas$/.exec(path);
     if (schemas) return SCHEMAS[schemas[1] ?? ""];
-    const objects = /^\/api\/v1\/w\/acme\/schemas\/([^/]+)\/objects$/.exec(path);
+    const objects = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/schemas\/([^/]+)\/objects$/.exec(path);
     if (objects) return OBJECTS[objects[1] ?? ""];
-    const one = /^\/api\/v1\/w\/acme\/computes\/([^/:]+)(\/[a-z]+)?$/.exec(path);
+    const one = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/([^/:]+)(\/[a-z]+)?$/.exec(path);
     const compute = one && COMPUTES.items.find((c) => c.name === one[1]);
     if (compute) {
       switch (one[2]) {
@@ -1281,7 +1297,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       }
     }
   }
-  if (method === "POST" && /^\/api\/v1\/w\/acme\/computes\/[^/]+(:start|:stop|\/sessions\/[^/]+:close)$/.test(path))
+  if (
+    method === "POST" &&
+    /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/[^/]+(:start|:stop|\/sessions\/[^/]+:close)$/.test(path)
+  )
     return { id: "op-1", kind: "compute.start", state: "pending", created_at: NOW, finished_at: null };
   if (method === "POST" && path === "/api/v1/me/tokens")
     return {
@@ -1363,7 +1382,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     const p = PEOPLE.items.find((x) => x.id === (request.postDataJSON() as { principal: string }).principal);
     return p ? teamMember(p, NOW) : undefined;
   }
-  if (path === "/api/v1/w/acme/members") {
+  if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members") {
     if (method === "GET") return WS_MEMBERS;
     const sent = (request.postDataJSON() as { principal: string }).principal;
     const p = PEOPLE.items.find((x) => x.id === sent);
@@ -1372,14 +1391,14 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     if (sent === NIGHTLY.id) return { id: sent, principal: { ...NIGHTLY }, name: NIGHTLY.name, added_at: NOW };
     return t && { id: t.id, principal: { id: t.id, kind: "team", name: t.name }, name: t.name, added_at: NOW };
   }
-  if (method === "GET" && path === "/api/v1/w/acme/principals") return found(url.searchParams);
-  if (method === "GET" && path === "/api/v1/w/acme/role-bindings") return WS_ROLES;
-  const binding = /^\/api\/v1\/w\/acme\/role-bindings\/([^/]+)$/.exec(path);
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals") return found(url.searchParams);
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings") return WS_ROLES;
+  const binding = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/role-bindings\/([^/]+)$/.exec(path);
   if (method === "PUT" && binding) {
     const { roles } = request.postDataJSON() as { roles: string[] };
     return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
   }
-  const setting = SETTINGS[/^\/api\/v1\/w\/acme\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
+  const setting = SETTINGS[/^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
   if (setting && method === "GET") return setting;
   if (setting && method === "PUT")
     return { ...setting, value: (request.postDataJSON() as { value: unknown }).value, version: setting.version + 1 };
@@ -1405,12 +1424,13 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
-  if (path === "/api/v1/org/workspaces/acme" && method === "GET") return WORKSPACE;
-  if (path === "/api/v1/org/workspaces/acme" && method === "PATCH")
+  if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
+  if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };
-  if (path === "/api/v1/w/acme/grants")
+  if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" || url.searchParams.get("object") === "table/main.ops.readings" ? GRANTS : undefined;
-  if (method === "POST" && path === "/api/v1/w/acme/access:explain") return explained(request.postDataJSON());
+  if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")
+    return explained(request.postDataJSON());
   if (method === "PATCH" && path === "/api/v1/me") return { ...ME, ...request.postDataJSON(), version: 2 };
   if (method === "POST" && path === "/api/v1/me/credentials/totp:begin")
     return {
@@ -1422,7 +1442,7 @@ function answerFor(method: string, url: URL, request: Request): unknown {
     return { credential: { id: "cred_01jde6x3rgf8xsrbaebxn7q34f", kind: "totp", created_at: NOW }, recovery_codes: [] };
 
   // The SQL editor's completion and parse-error call (a page test answers it itself): nothing to offer, no error.
-  if (method === "POST" && path === "/api/v1/w/acme/statements:complete")
+  if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:complete")
     return { from: 0, items: [], parse_error: null };
   if (method === "POST" && (path === "/api/v1/auth/sign-out" || path === "/api/v1/me/sessions:revoke-all")) return {};
   return undefined;

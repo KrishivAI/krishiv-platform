@@ -68,7 +68,7 @@ test("a person is added as viewer: the membership, then the role", async ({ page
   await expect(priya).not.toBeChecked();
   await add(page);
   await expect(page.getByText("Choose who to add.")).toBeVisible();
-  expect(sentTo(stubs, "POST", "/api/v1/w/acme/members")).toEqual([]);
+  expect(sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members")).toEqual([]);
   await priya.check();
   await expect(page.getByText("Choose who to add.")).toHaveCount(0);
   await add(page);
@@ -76,10 +76,10 @@ test("a person is added as viewer: the membership, then the role", async ({ page
   // The form is ready for the next one.
   await expect(who).toHaveValue("");
   await expect(who).toBeFocused();
-  const added = sentTo(stubs, "POST", "/api/v1/w/acme/members");
+  const added = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members");
   expect(added.map((s) => s.request.postDataJSON())).toEqual([{ principal: PRIYA?.id }]);
   expect(await added[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
-  const bound = sentTo(stubs, "PUT", `/api/v1/w/acme/role-bindings/${PRIYA?.id}`);
+  const bound = sentTo(stubs, "PUT", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${PRIYA?.id}`);
   expect(bound.map((s) => s.request.postDataJSON())).toEqual([{ roles: ["viewer"] }]);
   expect(sentTo(stubs, "GET", "/api/v1/org/people")).toHaveLength(0);
   expect(sentTo(stubs, "GET", "/api/v1/org/teams")).toHaveLength(0);
@@ -101,35 +101,40 @@ test("a service principal is found and added; a member, an invited person and an
   await page.getByRole("radio", { name: "nightly-load Service principal" }).check();
   await add(page);
   await expect(page.getByRole("status").getByText("nightly-load is a member now.")).toBeVisible();
-  const added = sentTo(stubs, "POST", "/api/v1/w/acme/members");
+  const added = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members");
   expect(added.map((s) => s.request.postDataJSON())).toEqual([{ principal: NIGHTLY.id }]);
 });
 
 test("a full answer says it is cut off, and a search that fails can be tried again", async ({ page }) => {
   const many = Array.from({ length: 20 }, (_, i) => ({ id: `team_many${i}`, kind: "team", name: `many-${i}` }));
-  const overrides: Overrides = { "GET /api/v1/w/acme/principals": { json: { items: many } } };
+  const overrides: Overrides = { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals": { json: { items: many } } };
   await open(page, "", overrides);
   await page.getByRole("button", { name: "Add members" }).click();
   const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
   await who.fill("many");
   await expect(page.getByText("20 found among the first 20 matches; type more to narrow them.")).toBeVisible();
-  overrides["GET /api/v1/w/acme/principals"] = { status: 403, json: ERROR("admin_only") };
+  overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals"] = { status: 403, json: ERROR("admin_only") };
   await who.fill("other");
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
-  delete overrides["GET /api/v1/w/acme/principals"];
+  delete overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals"];
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("No match that is not already a member here.")).toBeVisible();
 });
 
 test("a role that was not set after the membership is said, and so is a person already in", async ({ page }) => {
   await open(page, "", {
-    [`PUT /api/v1/w/acme/role-bindings/${PLATFORM?.id}`]: { status: 400, json: ERROR("refused") },
+    [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${PLATFORM?.id}`]: {
+      status: 400,
+      json: ERROR("refused"),
+    },
   });
   await find(page, "platform", "platform Team");
   await add(page);
   await expect(page.getByText(/platform is a member, but the role was not set/)).toBeVisible();
   await page.unrouteAll();
-  await open(page, "", { "POST /api/v1/w/acme/members": { status: 409, json: ERROR("conflict") } });
+  await open(page, "", {
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": { status: 409, json: ERROR("conflict") },
+  });
   await find(page, "platform", "platform Team");
   await add(page);
   await expect(page.getByText("platform is already a member.")).toBeVisible();
@@ -139,7 +144,7 @@ test("a role is changed at once, one's own only after asking", async ({ page }) 
   const stubs = await open(page);
   await page.getByRole("combobox", { name: "Role of data-eng" }).selectOption("admin");
   await expect(page.getByRole("status").getByText("data-eng: Admin.")).toBeVisible();
-  const bound = sentTo(stubs, "PUT", `/api/v1/w/acme/role-bindings/${id("data-eng")}`);
+  const bound = sentTo(stubs, "PUT", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("data-eng")}`);
   expect(bound.map((s) => s.request.postDataJSON())).toEqual([{ roles: ["admin"] }]);
 
   const own = page.getByRole("combobox", { name: "Role of Asha Rao" });
@@ -149,17 +154,22 @@ test("a role is changed at once, one's own only after asking", async ({ page }) 
   await expect(own).toHaveValue("admin");
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden(); // the first dialog is gone before the next change opens another
-  expect(sentTo(stubs, "PUT", `/api/v1/w/acme/role-bindings/${id("Asha Rao")}`)).toHaveLength(0);
+  expect(sentTo(stubs, "PUT", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("Asha Rao")}`)).toHaveLength(
+    0,
+  );
   await own.selectOption("");
   await dialog.getByRole("button", { name: "Change my role" }).click();
   await expect(page.getByRole("status").getByText("Asha Rao: Member, no role.")).toBeVisible();
-  const mine = sentTo(stubs, "PUT", `/api/v1/w/acme/role-bindings/${id("Asha Rao")}`);
+  const mine = sentTo(stubs, "PUT", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("Asha Rao")}`);
   expect(mine.map((s) => s.request.postDataJSON())).toEqual([{ roles: [] }]);
 });
 
 test("a role the server refuses stays as it was and says why", async ({ page }) => {
   await open(page, "", {
-    [`PUT /api/v1/w/acme/role-bindings/${id("data-eng")}`]: { status: 409, json: ERROR("conflict") },
+    [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("data-eng")}`]: {
+      status: 409,
+      json: ERROR("conflict"),
+    },
   });
   const role = page.getByRole("combobox", { name: "Role of data-eng" });
   await role.selectOption("viewer");
@@ -172,10 +182,15 @@ test("Remove asks, then ends the membership; a refusal says why", async ({ page 
   await page.getByRole("button", { name: "Remove Lena Fischer from acme" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status").getByText("Lena Fischer is no longer a member.")).toBeVisible();
-  expect(sentTo(stubs, "DELETE", `/api/v1/w/acme/members/${id("Lena Fischer")}`)).toHaveLength(1);
+  expect(sentTo(stubs, "DELETE", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members/${id("Lena Fischer")}`)).toHaveLength(
+    1,
+  );
   await page.unrouteAll();
   await open(page, "", {
-    [`DELETE /api/v1/w/acme/members/${id("Lena Fischer")}`]: { status: 409, json: ERROR("conflict") },
+    [`DELETE /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members/${id("Lena Fischer")}`]: {
+      status: 409,
+      json: ERROR("conflict"),
+    },
   });
   await page.getByRole("button", { name: "Remove Lena Fischer from acme" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
@@ -206,14 +221,16 @@ test("Grants shows an object's rows with their source, the owner and the warning
   await page.getByRole("combobox", { name: "Held by" }).selectOption(id("analytics"));
   await expect
     .poll(() =>
-      sentTo(stubs, "GET", "/api/v1/w/acme/grants").map((s) => new URL(s.request.url()).searchParams.get("grantee")),
+      sentTo(stubs, "GET", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants").map((s) =>
+        new URL(s.request.url()).searchParams.get("grantee"),
+      ),
     )
     .toEqual([null, id("analytics")]);
 
   await page.getByRole("button", { name: "Remove WRITE from data-eng" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status").getByText("Removed WRITE from data-eng.")).toBeVisible();
-  const gone = sentTo(stubs, "DELETE", "/api/v1/w/acme/grants");
+  const gone = sentTo(stubs, "DELETE", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants");
   expect(gone.map((s) => s.request.postDataJSON())).toEqual([
     { object: OBJECT, grantee: id("data-eng"), verbs: ["WRITE"] },
   ]);
@@ -230,7 +247,7 @@ test("a verb is granted to a member; CREATE asks for the kind it creates", async
   await page.getByRole("textbox", { name: "What it creates" }).fill("table");
   await page.getByRole("button", { name: "Grant", exact: true }).click();
   await expect(page.getByRole("status").getByText("Granted CREATE table to Meera Kapoor.")).toBeVisible();
-  const sent = sentTo(stubs, "POST", "/api/v1/w/acme/grants");
+  const sent = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants");
   expect(sent.map((s) => s.request.postDataJSON())).toEqual([
     { object: OBJECT, grantee: id("Meera Kapoor"), verbs: ["CREATE"], kind: "table" },
   ]);
@@ -255,7 +272,7 @@ test("Explain says why a viewer cannot write a table, and hands the grant to Gra
     "READ on schema/main.ops, through team analytics",
     `WRITE on ${OBJECT} is missing`,
   ]);
-  const asked = sentTo(stubs, "POST", "/api/v1/w/acme/access:explain");
+  const asked = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain");
   expect(asked.map((s) => s.request.postDataJSON())).toEqual([
     { principal: id("Meera Kapoor"), verb: "WRITE", object: OBJECT },
   ]);
@@ -267,7 +284,7 @@ test("Explain says why a viewer cannot write a table, and hands the grant to Gra
 
 test("a missing USE on the parent is what Explain names and grants", async ({ page }) => {
   await open(page, "?tab=explain", {
-    "POST /api/v1/w/acme/access:explain": {
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": {
       json: {
         allowed: false,
         chain: [
@@ -276,7 +293,7 @@ test("a missing USE on the parent is what Explain names and grants", async ({ pa
         ],
       },
     },
-    "GET /api/v1/w/acme/grants": { json: GRANTS },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants": { json: GRANTS },
   });
   await page.getByRole("combobox", { name: "Who" }).selectOption(id("Meera Kapoor"));
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
@@ -321,7 +338,9 @@ test("Explain says yes with the chain, and a deactivated principal's state witho
   await expect(page.getByText(`Yes: Meera Kapoor may READ on ${OBJECT}.`)).toBeVisible();
   await page.unrouteAll();
   await open(page, "?tab=explain", {
-    "POST /api/v1/w/acme/access:explain": { json: { allowed: false, chain: [], state: "deactivated" } },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": {
+      json: { allowed: false, chain: [], state: "deactivated" },
+    },
   });
   await page.getByRole("combobox", { name: "Who" }).selectOption(id("Lena Fischer"));
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
@@ -332,12 +351,12 @@ test("Explain says yes with the chain, and a deactivated principal's state witho
 
 test("anyone whose capability report has no access entry reads not found, and nothing is asked", async ({ page }) => {
   const stubs = await open(page, "", {
-    "GET /api/v1/w/acme/me/capabilities": {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
       json: { ...CAPABILITIES, menu: CAPABILITIES.menu.filter((e) => e !== "access") },
     },
   });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
-  expect(sentTo(stubs, "GET", "/api/v1/w/acme/members")).toHaveLength(0);
+  expect(sentTo(stubs, "GET", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members")).toHaveLength(0);
 });
 
 test("people added to acme from People show here when the page is next open, without waiting for it to go stale", async ({
@@ -351,7 +370,7 @@ test("people added to acme from People show here when the page is next open, wit
   const stubs = await open(page, "", overrides);
   await expect(members(page).getByRole("row").nth(1)).toBeVisible();
   await expect(members(page).getByRole("row", { name: /ana@example\.com/ })).toHaveCount(0);
-  const reads = () => sentTo(stubs, "GET", "/api/v1/w/acme/members").length;
+  const reads = () => sentTo(stubs, "GET", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members").length;
   const before = reads();
   await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
   await page.getByRole("menuitemradio", { name: "Organization" }).click();
@@ -363,7 +382,9 @@ test("people added to acme from People show here when the page is next open, wit
   await expect(page.getByLabel("Invitation link for ana")).toBeVisible();
   const ana = { id: "usr_anaexamplecom", name: "ana", email: "ana@example.com" };
   const row = { ...ana, principal: { id: ana.id, kind: "person", name: ana.name }, added_at: NOW };
-  overrides["GET /api/v1/w/acme/members"] = { json: { ...WS_MEMBERS, items: [...WS_MEMBERS.items, row] } };
+  overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members"] = {
+    json: { ...WS_MEMBERS, items: [...WS_MEMBERS.items, row] },
+  };
   await page.goBack();
   await expect(page).toHaveURL(/\/w\/acme\/access$/);
   await expect.poll(reads).toBeGreaterThan(before);
