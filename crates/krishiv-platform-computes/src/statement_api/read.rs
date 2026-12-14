@@ -264,6 +264,14 @@ pub(super) async fn reattach(api: &StatementApi, owner: &Owner, s: &Statement, m
     }
 }
 
+/// The engine's message of a `failed` row it refused at the submit, while this process remembers it.
+pub(super) fn refusal_text(api: &StatementApi, s: &Statement) -> Option<String> {
+    if s.state != StatementState::Failed {
+        return None;
+    }
+    api.refusals.message(s.id, s.error_class.as_deref()?)
+}
+
 /// The engine's message of a `failed` row's engine error, while its member holds the result.
 async fn engine_message(api: &StatementApi, owner: &Owner, s: &Statement) -> Option<String> {
     let engine_error = s.error.as_ref().is_some_and(|e| e.get("message").is_none());
@@ -298,6 +306,9 @@ pub(super) async fn state(
     let wait = wait(query.wait_timeout, 0)?;
     let row = console_row(&api, &owner, id).await?;
     let (row, mut live) = follow(&api, &owner, row, wait).await?;
+    if live.message.is_none() {
+        live.message = refusal_text(&api, &row);
+    }
     if live.message.is_none() {
         live.message = engine_message(&api, &owner, &row).await;
     }

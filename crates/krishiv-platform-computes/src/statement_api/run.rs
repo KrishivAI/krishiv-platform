@@ -3,8 +3,6 @@
 //! `POST /statements` and the task that submits: the row first, then the gate, then the submit to the
 //! serving member, or a wait on the start that gives up `NOT_RUN` before the resubmit window closes.
 
-use std::sync::{Arc, Mutex, PoisonError};
-
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
@@ -16,8 +14,8 @@ use krishiv_platform_types::{ApiError, ErrorCode, SupportId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::engine::{CANCEL_CALL, EngineFailure, SUBMIT_CALL, Submission, Submitted, Target};
-use super::read::{console_row, follow, reattach, release};
+use super::engine::{CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
+use super::read::{console_row, follow, reattach, refusal_text, release};
 use super::{
     Caught, DEFAULT_RUN_WAIT_SECONDS, RunDecision, RunRequest, StatementApi, StatementBody, body,
     caller, internal, invalid, store_internal, wait, workspace,
@@ -108,7 +106,6 @@ pub(super) async fn run(
         Err(StatementError::Store(e)) => return Err(store_internal(e)),
     };
 
-    let refused = Arc::new(Mutex::new(None));
     // A repeat submits only while the window has more left than a submit's bound: past that edge it neither
     // asks the gate (which may write a start) nor submits; it answers the row.
     if row.may_submit(now) && submit_edge(row.created_at).is_some_and(|edge| now < edge) {
@@ -120,7 +117,6 @@ pub(super) async fn run(
         match statements::start_for_statement(&api.store, &compute, &outside).await {
             Ok(_) => {
                 let task = Task {
-                    refused: Arc::clone(&refused),
                     api: api.clone(),
                     owner,
                     compute,
@@ -169,14 +165,8 @@ pub(super) async fn run(
     }
 
     let (row, mut live) = follow(&api, &owner, row, wait).await?;
-    // The engine keeps nothing of a statement it refused: its message is this call's to answer, or nobody's.
-    if live.message.is_none() && row.state == StatementState::Failed {
-        live.message = refused
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .filter(|f: &EngineFailure| Some(&f.class) == row.error_class.as_ref())
-            .map(|f| f.message);
+    if live.message.is_none() {
+        live.message = refusal_text(&api, &row);
     }
     Ok(ApiJson(body(&row, &compute_name, live)))
 }
@@ -255,8 +245,6 @@ fn submit_edge(created_at: Timestamp) -> Option<Timestamp> {
 
 /// One statement's submit, outliving its request.
 struct Task {
-    /// The engine's refusal, for the call that waits (answered, never stored).
-    refused: Arc<Mutex<Option<EngineFailure>>>,
     api: StatementApi,
     owner: Owner,
     compute: ComputeKey,
@@ -388,8 +376,8 @@ impl Task {
                     error: Some(failure.detail()),
                     class: failure.class.clone(),
                 };
-                // Before the row's end, which the waiting call reads.
-                *self.refused.lock().unwrap_or_else(PoisonError::into_inner) = Some(failure);
+                // Before the row's end, which a waiting call or a state read answers with it.
+                api.refusals.remember(id, &failure);
                 let ended =
                     statements::end_pending(&api.store, owner, id, &end, now, Unsubmitted::Any)
                         .await;
