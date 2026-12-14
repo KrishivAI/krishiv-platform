@@ -64,7 +64,10 @@ pub struct KrishivComputeSpec {
     pub managed_by: Option<String>,
     /// Requests, equal to limits (K3).
     pub size: Size,
-    /// The ConfigMap with the engine's configuration.
+    /// The ConfigMap with the engine's settings. It holds one `data` key, `engine.conf`, whose value is the
+    /// settings, one `KEY=VALUE` per line: a setting is never a ConfigMap key of its own, since the API server
+    /// allows only letters, digits, `-`, `_` and `.` there and the trust settings name `spiffe://` principals
+    /// (review 92643b700 finding 2). No secret: settings name the paths of the mounted Secrets.
     pub engine_config_ref: String,
     /// The Secrets of the member's trust material, by container (§6.8; review F3).
     pub trust: TrustRefs,
@@ -271,6 +274,13 @@ pub mod reason {
     pub const SUSPENDED: &str = "Suspended";
     /// The fetched environment archive did not match `archiveSha256` (delta D4).
     pub const ENVIRONMENT_MISMATCH: &str = "EnvironmentMismatch";
+    /// The environment unpacked past `unpackedBytes` or the fetch's entry count (delta 03272f025 P2 2).
+    pub const ENVIRONMENT_OVER_SIZE: &str = "EnvironmentOverSize";
+    /// The environment archive holds an entry the fetch refuses (a hard link, a device, a path outside its
+    /// directory; delta 03272f025 P2 2).
+    pub const ENVIRONMENT_INVALID: &str = "EnvironmentInvalid";
+    /// The fetch init container failed for another cause (the read URL, the network, the volume).
+    pub const ENVIRONMENT_FETCH_FAILED: &str = "EnvironmentFetchFailed";
     /// The size is under twice the collector's share in some dimension (a hand-written or stale object).
     pub const SIZE_TOO_SMALL: &str = "SizeTooSmall";
     /// The environment leaves less than half of `ephemeralStorageBytes` for spill.

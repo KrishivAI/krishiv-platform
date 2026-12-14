@@ -57,7 +57,7 @@
                     "type": "integer"
                   },
                   "engineConfigRef": {
-                    "description": "The ConfigMap with the engine's configuration.",
+                    "description": "The ConfigMap with the engine's settings. It holds one `data` key, `engine.conf`, whose value is the\nsettings, one `KEY=VALUE` per line: a setting is never a ConfigMap key of its own, since the API server\nallows only letters, digits, `-`, `_` and `.` there and the trust settings name `spiffe://` principals\n(review 92643b700 finding 2). No secret: settings name the paths of the mounted Secrets.",
                     "type": "string"
                   },
                   "environmentRef": {

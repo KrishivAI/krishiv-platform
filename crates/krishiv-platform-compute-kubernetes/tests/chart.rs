@@ -203,20 +203,35 @@ fn platformd_runs_as_the_image_user_and_never_regroups_its_volume_after_the_firs
                 .to_owned(),
         );
     }
-    for want in [
-        "runAsUser: 65532",
-        "runAsGroup: 65532",
-        "fsGroup: 65532",
+    // Each line inside the block it belongs to (review 92643b700 nit 5): the Pod's `securityContext` (6 spaces
+    // in, under `template.spec`) or the container's (10 spaces in). `fsGroup` under a container's block is refused
+    // or ignored by the API server.
+    let pod = block(&deployment, "      securityContext:");
+    let container = block(&deployment, "          securityContext:");
+    for (in_block, name, want) in [
+        (&pod, "Pod", "runAsUser: 65532"),
+        (&pod, "Pod", "runAsGroup: 65532"),
+        (&pod, "Pod", "fsGroup: 65532"),
         // `Always` (the default) adds group bits to every file at every mount, and platformd refuses an authority
         // directory with group bits: its second start would stop.
-        "fsGroupChangePolicy: OnRootMismatch",
-        "readOnlyRootFilesystem: true",
+        (&pod, "Pod", "fsGroupChangePolicy: OnRootMismatch"),
+        (&container, "container", "readOnlyRootFilesystem: true"),
     ] {
-        if !deployment.lines().any(|l| l.trim() == want) {
-            return Err(format!("platformd's Deployment lacks `{want}`"));
+        if !in_block.iter().any(|l| l.trim() == want) {
+            return Err(format!("platformd's {name} securityContext lacks `{want}`"));
         }
     }
     Ok(())
+}
+
+/// The lines indented under the first line that is exactly `header`.
+fn block<'a>(text: &'a str, header: &str) -> Vec<&'a str> {
+    let indent = header.len() - header.trim_start().len();
+    text.lines()
+        .skip_while(|l| *l != header)
+        .skip(1)
+        .take_while(|l| l.trim().is_empty() || l.len() - l.trim_start().len() > indent)
+        .collect()
 }
 
 #[test]

@@ -64,6 +64,13 @@ pub struct PodFacts {
     pub disruption: Option<String>,
     /// A node is assigned (`spec.nodeName`): the scheduler, and so Kueue, let it through.
     pub scheduled: bool,
+    /// `status.phase` is `Failed` or `Succeeded`: with restart `Never` the Pod is over, whatever its containers
+    /// show (review 92643b700 finding 3).
+    pub pod_over: bool,
+    /// `status.message` (the kubelet's words for a refused or evicted Pod).
+    pub pod_message: Option<String>,
+    /// The fetch init container ended with this non-zero exit code.
+    pub fetch_failed: Option<i32>,
 }
 
 impl PodFacts {
@@ -97,7 +104,20 @@ impl PodFacts {
             .and_then(|c| c.state.as_ref())
             .and_then(|s| s.terminated.as_ref())
             .map(|t| (t.exit_code, t.finished_at.clone()));
+        let fetch_failed = status
+            .and_then(|s| s.init_container_statuses.as_ref())
+            .and_then(|c| c.iter().find(|c| c.name == pod::FETCH_CONTAINER))
+            .and_then(|c| c.state.as_ref())
+            .and_then(|s| s.terminated.as_ref())
+            .map(|t| t.exit_code)
+            .filter(|code| *code != 0);
         Self {
+            pod_over: matches!(
+                status.and_then(|s| s.phase.as_deref()),
+                Some("Failed" | "Succeeded")
+            ),
+            pod_message: status.and_then(|s| s.message.clone()),
+            fetch_failed,
             owner_uid,
             deleting: pod.metadata.deletion_timestamp.is_some(),
             gated,
@@ -281,7 +301,13 @@ fn start(
 ) -> Step {
     if obj.spec.suspend {
         s.exit(reason::SUSPENDED, None, now);
-        return s.step(Action::None);
+        // A Pod of ours here means `PodCreated` was lost: delete it now, not on the next pass (review 92643b700
+        // nit 4).
+        let action = match pod {
+            PodView::Present(f) if ours(obj, f) => delete_ours(obj, f),
+            _ => Action::None,
+        };
+        return s.step(action);
     }
     if let PodView::Present(f) = pod
         && !ours(obj, f)
@@ -460,9 +486,17 @@ impl Status {
         }
     }
 
+    /// A refusal can come after the member ran (a narrower allow-list, a changed label): `Ready` is never left
+    /// true and a member that had a Pod gets its `finishedAt` (review 92643b700 finding 4).
     fn refuse(&mut self, why: &'static str, message: &str, now: &Time) {
         self.set(condition::SPEC_ACCEPTED, false, why, message, now);
         self.set_phase(Phase::Refused, Some(why));
+        if self.cond(condition::READY).is_some() {
+            self.set(condition::READY, false, why, message, now);
+        }
+        if self.pod_created() && self.new.finished_at.is_none() {
+            self.new.finished_at = Some(now.clone());
+        }
     }
 
     fn exit(&mut self, why: &str, message: Option<&str>, now: &Time) {
@@ -482,27 +516,63 @@ impl Status {
     ///    `PreemptionByScheduler`, `DeletionByTaintManager`, ...) is `Evicted`; so is a kubelet eviction;
     /// 3. a deletion the operator did not ask for (it asks only once `suspend` is set): `PodDeleted`;
     /// 4. otherwise `EngineExited`.
+    ///
+    /// A Pod that is over (`Failed` or `Succeeded`) while the engine never ended is `Exited` too (review 92643b700
+    /// finding 3), after 1 and 2: a failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet
+    /// eviction `Evicted`, anything else (`OutOfcpu`, `NodeAffinity`, ...) `PodRejected` with the kubelet's
+    /// words. None of these is `EngineExited`, so none counts toward the crash loop.
     fn observe_pod(&mut self, f: &PodFacts, spec: &KrishivComputeSpec, now: &Time) {
         let queued = spec.queue_name.is_some();
-        if let Some((code, at)) = &f.engine_ended {
-            let why = if spec.suspend {
-                reason::SUSPENDED
+        let before = || {
+            if spec.suspend {
+                Some(reason::SUSPENDED)
             } else if let Some(d) = &f.disruption {
-                if d.contains("Kueue") {
+                Some(if d.contains("Kueue") {
                     reason::QUEUE_EVICTION
                 } else {
                     reason::EVICTED
-                }
+                })
             } else if f.pod_reason.as_deref() == Some("Evicted") {
-                reason::EVICTED
-            } else if f.deleting {
+                Some(reason::EVICTED)
+            } else {
+                None
+            }
+        };
+        if let Some((code, at)) = &f.engine_ended {
+            let why = before().unwrap_or(if f.deleting {
                 reason::POD_DELETED
             } else {
                 reason::ENGINE_EXITED
-            };
+            });
             self.new.exit_code = Some(*code);
             self.new.finished_at = at.clone().or_else(|| Some(now.clone()));
             self.exit(why, None, now);
+            return;
+        }
+        if f.pod_over {
+            let (why, message) = match (before(), f.fetch_failed) {
+                (Some(why), _) => (why, String::new()),
+                (None, Some(code)) => (
+                    match code {
+                        pod::fetch_exit::MISMATCH => reason::ENVIRONMENT_MISMATCH,
+                        pod::fetch_exit::OVER_SIZE => reason::ENVIRONMENT_OVER_SIZE,
+                        pod::fetch_exit::INVALID => reason::ENVIRONMENT_INVALID,
+                        _ => reason::ENVIRONMENT_FETCH_FAILED,
+                    },
+                    format!("the environment fetch exited with {code}"),
+                ),
+                (None, None) => (
+                    reason::POD_REJECTED,
+                    format!(
+                        "the kubelet ended the Pod before the engine ran: {} {}",
+                        f.pod_reason.as_deref().unwrap_or("(no reason)"),
+                        f.pod_message.as_deref().unwrap_or("")
+                    )
+                    .trim_end()
+                    .to_owned(),
+                ),
+            };
+            self.exit(why, Some(&message), now);
             return;
         }
         if queued && f.gated {
@@ -600,16 +670,13 @@ engine_min_version = "0.4.0"
 
     /// The trust settings `platformd` writes for every member.
     fn good() -> Settings {
-        Settings::Found(BTreeMap::from([
-            (
-                "krishiv.auth.clientCertificates".to_owned(),
-                "required".to_owned(),
+        Settings::Found(BTreeMap::from([(
+            settings::ENGINE_CONF_KEY.to_owned(),
+            format!(
+                "krishiv.auth.clientCertificates=required\nkrishiv.auth.clientCa=file:{}\n",
+                krishiv_platform_compute_backend::CLIENT_CA_PATH
             ),
-            (
-                "krishiv.auth.clientCa".to_owned(),
-                format!("file:{}", krishiv_platform_compute_backend::CLIENT_CA_PATH),
-            ),
-        ]))
+        )]))
     }
 
     #[expect(
@@ -1315,5 +1382,154 @@ engine_min_version = "0.4.0"
                 action: Action::None
             }
         );
+    }
+
+    /// Review 92643b700 finding 3: a Pod that is over while the engine never ran is `Exited` with its cause, and
+    /// none of those causes is `EngineExited`.
+    #[test]
+    fn a_failed_pod_whose_engine_never_ran_is_exited_with_its_cause() {
+        let over = |pod_reason: Option<&str>, fetch: Option<i32>| PodFacts {
+            pod_over: true,
+            pod_reason: pod_reason.map(str::to_owned),
+            pod_message: Some("Node didn't have enough resource: cpu".to_owned()),
+            fetch_failed: fetch,
+            ..ours()
+        };
+        for (facts, want) in [
+            (
+                over(None, Some(pod::fetch_exit::MISMATCH)),
+                reason::ENVIRONMENT_MISMATCH,
+            ),
+            (
+                over(None, Some(pod::fetch_exit::OVER_SIZE)),
+                reason::ENVIRONMENT_OVER_SIZE,
+            ),
+            (
+                over(None, Some(pod::fetch_exit::INVALID)),
+                reason::ENVIRONMENT_INVALID,
+            ),
+            (over(None, Some(1)), reason::ENVIRONMENT_FETCH_FAILED),
+            (over(Some("Evicted"), None), reason::EVICTED),
+            (over(Some("OutOfcpu"), None), reason::POD_REJECTED),
+        ] {
+            let obj = exited_with(facts.clone(), false);
+            assert_eq!(phase(&obj), (Phase::Exited, Some(want.into())), "{facts:?}");
+            let st = obj.status.clone().unwrap_or_default();
+            assert!(st.finished_at.is_some());
+            assert_eq!(st.exit_code, None);
+            assert_eq!(
+                cond(&obj, condition::READY).map(|c| c.0),
+                Some("False".into())
+            );
+        }
+        let obj = exited_with(over(Some("OutOfcpu"), None), false);
+        let message = obj
+            .status
+            .and_then(|s| {
+                s.conditions
+                    .into_iter()
+                    .find(|c| c.type_ == condition::READY)
+            })
+            .map(|c| c.message)
+            .unwrap_or_default();
+        assert!(message.contains("OutOfcpu"), "{message}");
+        // Without `pod_over` a waiting engine is still starting.
+        let obj = exited_with(
+            PodFacts {
+                fetch_failed: Some(pod::fetch_exit::MISMATCH),
+                ..ours()
+            },
+            false,
+        );
+        assert_eq!(phase(&obj).0, Phase::Starting);
+    }
+
+    #[test]
+    fn pod_facts_read_a_failed_pod_and_its_fetch() {
+        let pod = pod_from(serde_json::json!({
+            "metadata": {"name": "m-abc"},
+            "spec": {"containers": [{"name": "engine"}]},
+            "status": {
+                "phase": "Failed",
+                "reason": "OutOfcpu",
+                "message": "no cpu",
+                "initContainerStatuses": [{"name": "fetch", "image": "i", "imageID": "", "ready": false,
+                    "restartCount": 0, "state": {"terminated": {"exitCode": 3}}}],
+                "containerStatuses": [{"name": "engine", "image": "i", "imageID": "", "ready": false,
+                    "restartCount": 0, "state": {"waiting": {"reason": "PodInitializing"}}}]
+            }
+        }));
+        let f = PodFacts::of(&pod);
+        assert!(f.pod_over);
+        assert_eq!(f.fetch_failed, Some(pod::fetch_exit::MISMATCH));
+        assert_eq!(f.engine_ended, None);
+        assert_eq!(f.pod_message.as_deref(), Some("no cpu"));
+        let running = pod_from(serde_json::json!({
+            "metadata": {"name": "m-abc"},
+            "status": {"phase": "Running", "initContainerStatuses": [{"name": "fetch", "image": "i",
+                "imageID": "", "ready": false, "restartCount": 0, "state": {"terminated": {"exitCode": 0}}}]}
+        }));
+        let f = PodFacts::of(&running);
+        assert!(!f.pod_over);
+        assert_eq!(f.fetch_failed, None);
+    }
+
+    /// Review 92643b700 finding 4: a member refused after it ran is not left `Ready`, and it gets its end time.
+    #[test]
+    fn a_running_member_refused_later_is_not_ready_and_has_ended() {
+        let mut obj = started(None);
+        let st = after_create(&obj, &CreateOutcome::Created(ours()), &config(), &at(2));
+        apply(&mut obj, &st);
+        let ready = PodFacts {
+            ready: true,
+            ..ours()
+        };
+        let s = next(
+            &obj,
+            &PodView::Present(ready.clone()),
+            &good(),
+            &config(),
+            &at(3),
+        );
+        apply(&mut obj, &s);
+        assert_eq!(phase(&obj).0, Phase::Running);
+        obj.spec.image = "docker.io/evil:1".to_owned();
+        let s = next(&obj, &PodView::Present(ready), &good(), &config(), &at(4));
+        apply(&mut obj, &s);
+        assert_eq!(
+            phase(&obj),
+            (Phase::Refused, Some(reason::IMAGE_NOT_ALLOWED.into()))
+        );
+        assert_eq!(
+            cond(&obj, condition::READY),
+            Some(("False".into(), reason::IMAGE_NOT_ALLOWED.into()))
+        );
+        assert_eq!(obj.status.and_then(|s| s.finished_at), Some(at(4)));
+    }
+
+    /// A refusal before any Pod writes no `Ready` and no end time.
+    #[test]
+    fn a_refusal_before_any_pod_writes_no_ready_and_no_end() {
+        let mut obj = object(None);
+        obj.spec.image = "docker.io/evil:1".to_owned();
+        let s = next(&obj, &PodView::Absent, &good(), &config(), &at(1));
+        apply(&mut obj, &s);
+        assert_eq!(cond(&obj, condition::READY), None);
+        assert_eq!(obj.status.and_then(|s| s.finished_at), None);
+    }
+
+    /// Review 92643b700 nit 4: a suspended object without `PodCreated` that finds a Pod of ours deletes it now.
+    #[test]
+    fn a_suspended_object_deletes_a_pod_of_ours_found_before_pod_created() {
+        let mut obj = object(None);
+        obj.spec.suspend = true;
+        let s = next(&obj, &PodView::Present(ours()), &good(), &config(), &at(1));
+        assert_eq!(s.action, Action::DeletePod { grace_seconds: 300 });
+        let theirs = PodFacts {
+            owner_uid: Some("other".to_owned()),
+            ..PodFacts::default()
+        };
+        let s = next(&obj, &PodView::Present(theirs), &good(), &config(), &at(1));
+        assert_eq!(s.action, Action::None);
     }
 }

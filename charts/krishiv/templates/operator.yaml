@@ -102,7 +102,8 @@ spec:
         {{- include "krishiv.labels" . | nindent 8 }}
         app.kubernetes.io/component: operator
       annotations:
-        checksum/config: {{ .Values.operator | toJson | sha256sum }}
+        # Everything operator.toml is made of, so a change of any of it restarts the operator.
+        checksum/config: {{ list .Values.operator (include "krishiv.installId" .) (include "krishiv.computeNamespace" .) | toJson | sha256sum }}
     spec:
       serviceAccountName: {{ .Release.Name }}-operator
       securityContext:

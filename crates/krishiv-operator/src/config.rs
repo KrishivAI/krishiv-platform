@@ -55,13 +55,44 @@ pub struct OperatorConfig {
 }
 
 /// An engine release version `MAJOR.MINOR.PATCH`, with an optional pre-release (`-rc1`), which orders before the
-/// release of the same three numbers. Pre-releases of one release order by their text.
+/// release of the same three numbers. Pre-releases of one release compare their runs of digits as numbers and
+/// the rest as text, so `-rc10` is after `-rc2` (review 92643b700 nit 6).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EngineVersion {
     numbers: (u64, u64, u64),
     /// `true` for a release: it orders after every pre-release of its numbers.
     release: bool,
+    /// The pre-release cut into runs of digits and of other characters.
+    pre_key: Vec<PrePart>,
     pre: String,
+}
+
+/// A run of a pre-release: a number orders before text, as in semantic versioning.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum PrePart {
+    Number(u64),
+    Text(String),
+}
+
+fn pre_key(pre: &str) -> Vec<PrePart> {
+    let mut parts = Vec::new();
+    let mut run = String::new();
+    for c in pre.chars() {
+        if !run.is_empty() && run.starts_with(|r: char| r.is_ascii_digit()) != c.is_ascii_digit() {
+            parts.push(pre_part(&run));
+            run.clear();
+        }
+        run.push(c);
+    }
+    if !run.is_empty() {
+        parts.push(pre_part(&run));
+    }
+    parts
+}
+
+fn pre_part(run: &str) -> PrePart {
+    run.parse::<u64>()
+        .map_or_else(|_| PrePart::Text(run.to_owned()), PrePart::Number)
 }
 
 impl EngineVersion {
@@ -89,6 +120,7 @@ impl EngineVersion {
         Some(Self {
             numbers,
             release: pre.is_none(),
+            pre_key: pre_key(pre.unwrap_or_default()),
             pre: pre.unwrap_or_default().to_owned(),
         })
     }
@@ -332,6 +364,9 @@ engine_min_version = "0.4.0"
         assert!(v("0.10.0") > v("0.9.9"));
         assert!(v("0.4.0") > v("0.4.0-rc2"));
         assert!(v("0.4.0-rc2") > v("0.4.0-rc1"));
+        assert!(v("0.4.0-rc10") > v("0.4.0-rc2"));
+        assert!(v("0.4.0-rc.10") > v("0.4.0-rc.9"));
+        assert!(v("0.4.0-beta1") > v("0.4.0-alpha2"));
         assert!(v("0.4.0-rc1") > v("0.3.1"));
         assert_eq!(
             v("1.2.3-rc.1").map(|v| v.to_string()).as_deref(),

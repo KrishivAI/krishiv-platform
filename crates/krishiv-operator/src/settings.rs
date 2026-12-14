@@ -5,14 +5,23 @@
 //! `--conf KEY=VALUE` arguments or a refusal out.
 //!
 //! The engine's `server` reads no settings file yet (engine row KB-E1), so the operator reads the ConfigMap (it holds
-//! no secret: the settings name the paths of the mounted Secrets) and passes each key as one `--conf` argument. No
-//! Pod is made, and the object is `Refused`, when:
+//! no secret: the settings name the paths of the mounted Secrets) and passes each setting as one `--conf` argument.
+//!
+//! **The ConfigMap's shape.** One `data` key, [`ENGINE_CONF_KEY`], whose value is the settings, one `KEY=VALUE` per
+//! line (blank lines and lines starting with `#` are skipped; the first `=` ends the key). A setting is not a
+//! ConfigMap key of its own: the API server allows only letters, digits, `-`, `_` and `.` there, and the trust
+//! settings name `spiffe://` principals (checked on SK8). This is the form the engine's settings file will read
+//! (KB-E1), so mounting the ConfigMap can take over without a second format.
+//!
+//! No Pod is made, and the object is `Refused`, when:
 //! - the image's engine version is below `engine_min_version`, or its tag is not a version
 //!   ([`reason::ENGINE_TOO_OLD`]): an older `server` would refuse or drop settings `platformd` writes;
 //! - the ConfigMap is missing or cannot be read ([`reason::ENGINE_CONFIG_MISSING`]); a missing one is looked for
 //!   once more first, since `platformd` may write it just after the object;
-//! - a key or value cannot travel as one argument, a key is one the operator sets itself, a placeholder has no
-//!   value here, or a trust key `platformd` always writes is absent or changed ([`reason::ENGINE_CONFIG_INVALID`]).
+//! - the ConfigMap holds another key, a line has no `=`, a key is set twice, a key or value cannot travel as one
+//!   argument (a key must start with a letter, so it is never read as an option), a key is one the operator sets
+//!   itself, a placeholder has no value here, or a trust key `platformd` always writes is absent or changed
+//!   ([`reason::ENGINE_CONFIG_INVALID`]).
 //!
 //! An engine started without its trust settings would serve with its defaults behind the member's Service, so each
 //! of these ends the member before a Pod exists.
@@ -24,6 +33,9 @@ use krishiv_platform_compute_kubernetes::crd::reason;
 
 use crate::config::{EngineVersion, OperatorConfig};
 use crate::pod::paths;
+
+/// The one `data` key of the settings ConfigMap: its value is the settings, one `KEY=VALUE` per line.
+pub const ENGINE_CONF_KEY: &str = "engine.conf";
 
 /// The longest key or value passed as one argument.
 pub const MAX_ARG_BYTES: usize = 4096;
@@ -50,7 +62,7 @@ fn required() -> [(&'static str, String); 2] {
 /// What the API server answered to a GET of the object's `engineConfigRef`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Settings {
-    /// The ConfigMap's `data`.
+    /// The ConfigMap's `data` (see the module documentation for its one key).
     Found(BTreeMap<String, String>),
     /// `404`. `again` is `false` on the first pass that saw it: that pass waits for one more look (the loop
     /// requeues and reads again), the next one refuses.
@@ -127,18 +139,21 @@ pub fn conf_args(
         }
     };
     let invalid = |message: String| refuse(reason::ENGINE_CONFIG_INVALID, message);
+    let data = parse_conf(data).map_err(invalid)?;
+    let data = &data;
     let client_ca = format!("{}/{}", paths::IDENTITY, paths::CLIENT_CA_FILE);
     let token = format!("{}/{}", paths::MEMBER_TOKEN, paths::TOKEN_FILE);
     let mut args = Vec::with_capacity(data.len() * 2);
     for (key, value) in data {
-        if key.is_empty()
-            || key.len() > MAX_ARG_BYTES
+        if key.len() > MAX_ARG_BYTES
+            || !key.starts_with(|c: char| c.is_ascii_alphabetic())
             || !key
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".-_{}:/".contains(&b))
         {
             return Err(invalid(format!(
-                "setting key {:?} is empty, too long or holds a character other than letters, digits and .-_{{}}:/",
+                "setting key {:?} does not start with a letter, is too long or holds a character other than \
+                 letters, digits and .-_{{}}:/",
                 truncate(key)
             )));
         }
@@ -176,6 +191,36 @@ pub fn conf_args(
         }
     }
     Ok(args)
+}
+
+/// The settings in the ConfigMap's `data`: its one key [`ENGINE_CONF_KEY`], read as `KEY=VALUE` lines.
+fn parse_conf(data: &BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
+    if let Some(other) = data.keys().find(|k| *k != ENGINE_CONF_KEY) {
+        return Err(format!(
+            "the settings ConfigMap holds key {:?}; it may hold only {ENGINE_CONF_KEY}",
+            truncate(other)
+        ));
+    }
+    let text = data
+        .get(ENGINE_CONF_KEY)
+        .ok_or_else(|| format!("the settings ConfigMap has no {ENGINE_CONF_KEY}"))?;
+    let mut settings = BTreeMap::new();
+    for (n, line) in text.split('\n').enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, value) = line
+            .split_once('=')
+            .ok_or_else(|| format!("{ENGINE_CONF_KEY} line {} has no '='", n + 1))?;
+        if settings.insert(key.to_owned(), value.to_owned()).is_some() {
+            return Err(format!(
+                "{ENGINE_CONF_KEY} sets {:?} twice (line {})",
+                truncate(key),
+                n + 1
+            ));
+        }
+    }
+    Ok(settings)
 }
 
 /// The version in an image reference's tag (`…/krishiv:0.4.0`, `…/krishiv:v0.4.0-rc1@sha256:…`), if it is one.
@@ -227,6 +272,20 @@ mod tests {
         .collect()
     }
 
+    /// The ConfigMap `platformd` writes for `settings`: one `engine.conf` of `KEY=VALUE` lines.
+    fn found(settings: &BTreeMap<String, String>) -> Settings {
+        let text: String = settings.iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        Settings::Found([(ENGINE_CONF_KEY.to_owned(), text)].into_iter().collect())
+    }
+
+    fn raw(text: &str) -> Settings {
+        Settings::Found(
+            [(ENGINE_CONF_KEY.to_owned(), text.to_owned())]
+                .into_iter()
+                .collect(),
+        )
+    }
+
     fn reason_of(r: Result<Vec<String>, Refusal>) -> Result<(&'static str, String), String> {
         match r {
             Err(Refusal::Refuse { reason, message }) => Ok((reason, message)),
@@ -236,8 +295,7 @@ mod tests {
 
     #[test]
     fn good_settings_become_one_conf_each_with_the_pod_paths() -> Result<(), String> {
-        let args =
-            conf_args(IMAGE, &Settings::Found(good()), &config()?).map_err(|r| format!("{r:?}"))?;
+        let args = conf_args(IMAGE, &found(&good()), &config()?).map_err(|r| format!("{r:?}"))?;
         assert_eq!(
             args,
             [
@@ -264,7 +322,7 @@ mod tests {
             "registry.example/krishiv:latest",
             "registry.example:5000/krishiv",
         ] {
-            let (reason, message) = reason_of(conf_args(image, &Settings::Found(good()), &c))?;
+            let (reason, message) = reason_of(conf_args(image, &found(&good()), &c))?;
             assert_eq!(reason, reason::ENGINE_TOO_OLD, "{image}: {message}");
         }
         for image in [
@@ -272,10 +330,7 @@ mod tests {
             "registry.example/krishiv:v0.4.1@sha256:00",
             "registry.example:5000/krishiv:1.0.0",
         ] {
-            assert!(
-                conf_args(image, &Settings::Found(good()), &c).is_ok(),
-                "{image}"
-            );
+            assert!(conf_args(image, &found(&good()), &c).is_ok(), "{image}");
         }
         Ok(())
     }
@@ -322,12 +377,6 @@ mod tests {
                 "long value",
                 Box::new(|d| {
                     d.insert("krishiv.a".into(), "x".repeat(MAX_ARG_BYTES + 1));
-                }),
-            ),
-            (
-                "key with =",
-                Box::new(|d| {
-                    d.insert("krishiv.a=b".into(), "x".into());
                 }),
             ),
             (
@@ -382,8 +431,68 @@ mod tests {
         for (name, change) in cases {
             let mut data = good();
             change(&mut data);
-            let (reason, message) = reason_of(conf_args(IMAGE, &Settings::Found(data), &c))?;
+            let (reason, message) = reason_of(conf_args(IMAGE, &found(&data), &c))?;
             assert_eq!(reason, reason::ENGINE_CONFIG_INVALID, "{name}: {message}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn the_configmap_is_one_engine_conf_of_lines() -> Result<(), String> {
+        let c = config()?;
+        let base: String = good().iter().map(|(k, v)| format!("{k}={v}\n")).collect();
+        let args = conf_args(IMAGE, &raw(&format!("# from platformd\n\n{base}\n")), &c)
+            .map_err(|r| format!("{r:?}"))?;
+        assert_eq!(args.len(), 8);
+        let value_with_eq = conf_args(IMAGE, &raw(&format!("{base}krishiv.a=b=c\n")), &c)
+            .map_err(|r| format!("{r:?}"))?;
+        assert!(value_with_eq.contains(&"krishiv.a=b=c".to_owned()));
+        let mut two_keys = BTreeMap::new();
+        two_keys.insert(ENGINE_CONF_KEY.to_owned(), base.clone());
+        two_keys.insert("krishiv.a".to_owned(), "x".to_owned());
+        for (name, settings) in [
+            ("no engine.conf", Settings::Found(BTreeMap::new())),
+            ("another key", Settings::Found(two_keys)),
+            ("no =", raw(&format!("{base}krishiv.a\n"))),
+            (
+                "set twice",
+                raw(&format!("{base}krishiv.server.memberId=m2\n")),
+            ),
+            ("option-like key", raw(&format!("{base}-x=1\n"))),
+            ("digit first", raw(&format!("{base}1x=1\n"))),
+            ("CRLF", raw(&base.replace('\n', "\r\n"))),
+        ] {
+            let (reason, message) = reason_of(conf_args(IMAGE, &settings, &c))?;
+            assert_eq!(reason, reason::ENGINE_CONFIG_INVALID, "{name}: {message}");
+        }
+        Ok(())
+    }
+
+    /// The exact settings `platformd` gives every member (`Authority::member_trust`), `spiffe://` keys included,
+    /// pass through `engine.conf` as one `--conf` each.
+    #[test]
+    fn the_member_trust_platformd_writes_passes() -> Result<(), String> {
+        let authority = krishiv_platform_identity::authority::Authority::create(
+            "inst-1",
+            std::time::SystemTime::now(),
+        )
+        .map_err(|e| e.to_string())?;
+        let trust = authority
+            .member_trust("statements")
+            .map_err(|e| e.to_string())?;
+        assert!(trust.settings.iter().any(|(k, _)| k.contains("spiffe://")));
+        let text: String = trust
+            .settings
+            .iter()
+            .map(|(k, v)| format!("{k}={v}\n"))
+            .collect();
+        let args = conf_args(IMAGE, &raw(&text), &config()?).map_err(|r| format!("{r:?}"))?;
+        assert_eq!(args.len(), trust.settings.len() * 2);
+        for (k, _) in &trust.settings {
+            assert!(
+                args.iter().any(|a| a.starts_with(&format!("{k}="))),
+                "{k} missing"
+            );
         }
         Ok(())
     }

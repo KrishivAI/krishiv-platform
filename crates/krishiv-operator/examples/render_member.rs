@@ -1,20 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! Prints a sample `KrishivCompute` object, then the Pod and Service [`krishiv_operator::pod::build`] makes for it,
-//! as one JSON `List`: the cluster smoke test applies the object and server-side dry-runs the other two
+//! Prints a sample `KrishivCompute` object, then its settings ConfigMap and the Pod and Service [`krishiv_operator::pod::build`] makes for it,
+//! as one JSON `List`: the cluster smoke test applies the object and server-side dry-runs the other three
 //! (`kubectl apply -f - --dry-run=server`) in a namespace enforcing Pod Security `restricted`.
 //!
 //! `cargo run -p krishiv-operator --example render_member -- <namespace> [<unpacked env bytes>]`
 
 use std::collections::BTreeMap;
+use std::time::SystemTime;
 
 use krishiv_operator::config::OperatorConfig;
 use krishiv_operator::pod::{MEMBER_LABEL, build};
-use krishiv_operator::settings::{Settings, conf_args};
-use krishiv_platform_compute_backend::CLIENT_CA_PATH;
+use krishiv_operator::settings::{ENGINE_CONF_KEY, Settings, conf_args};
 use krishiv_platform_compute_kubernetes::crd::{
     EnvironmentRef, INSTALL_LABEL, KrishivCompute, KrishivComputeSpec, Size, TrustRefs,
 };
+use krishiv_platform_identity::authority::Authority;
 
 /// The operator's configuration for namespace `{ns}`.
 fn config(ns: &str) -> String {
@@ -78,17 +79,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::var("KRISHIV_SMOKE_UID")
             .unwrap_or_else(|_| "00000000-0000-0000-0000-000000000000".to_owned()),
     );
-    // The trust settings `platformd` writes for every member, as the ConfigMap would hold them.
-    let settings = Settings::Found(BTreeMap::from([
-        (
-            "krishiv.auth.clientCertificates".to_owned(),
-            "required".to_owned(),
-        ),
-        (
-            "krishiv.auth.clientCa".to_owned(),
-            format!("file:{CLIENT_CA_PATH}"),
-        ),
-    ]));
+    // The ConfigMap `platformd` writes for every member: its trust settings (`Authority::member_trust`, the
+    // `spiffe://` principal keys included) as one `engine.conf`. The smoke test dry-runs it with the Pod, so the
+    // API server checks its key (review 92643b700 finding 2).
+    let trust = Authority::create("sk8", SystemTime::now())?.member_trust("statements")?;
+    let text: String = trust
+        .settings
+        .iter()
+        .map(|(k, v)| format!("{k}={v}\n"))
+        .collect();
+    let data = BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), text)]);
+    let configmap = serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "metadata": {"name": obj.spec.engine_config_ref, "namespace": obj.metadata.namespace},
+        "data": data,
+    });
+    let settings = Settings::Found(data);
     let conf = conf_args(&obj.spec.image, &settings, &config)
         .map_err(|r| format!("settings refused: {r:?}"))?;
     let member = build(&obj, &config, &conf)?;
@@ -96,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let list = serde_json::json!({
         "apiVersion": "v1",
         "kind": "List",
-        "items": [obj, member.pod, member.service],
+        "items": [obj, configmap, member.pod, member.service],
     });
     println!("{}", serde_json::to_string_pretty(&list)?);
     Ok(())

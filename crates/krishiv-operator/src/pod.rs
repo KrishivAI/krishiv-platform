@@ -70,6 +70,20 @@ pub const MEMBER_LABEL: &str = "krishiv.ai/member";
 /// The uid and gid every container runs as (`restricted`: never root).
 pub const RUN_AS: i64 = 65_532;
 
+/// The fetch init container's name (only with an environment).
+pub const FETCH_CONTAINER: &str = "fetch";
+
+/// The exit codes of `krishiv-operator fetch`, each read back as a reason word (review 92643b700 finding 3). Any
+/// other non-zero code is `EnvironmentFetchFailed`.
+pub mod fetch_exit {
+    /// The archive's hash is not `archiveSha256`: `EnvironmentMismatch`.
+    pub const MISMATCH: i32 = 3;
+    /// Unpacked past `unpackedBytes` or the entry count: `EnvironmentOverSize`.
+    pub const OVER_SIZE: i32 = 4;
+    /// An entry the fetch refuses: `EnvironmentInvalid`.
+    pub const INVALID: i32 = 5;
+}
+
 /// Mount paths inside the Pod.
 pub mod paths {
     /// `materialRef`: certificate, key, verification keys and `client-ca.pem` (engine).
@@ -232,7 +246,7 @@ pub fn build(
         volumes.push(empty_dir("env", bytes));
         engine_mounts.push(mount("env", paths::ENV, true));
         init_containers.push(Container {
-            name: "fetch".to_owned(),
+            name: FETCH_CONTAINER.to_owned(),
             image: Some(config.operator_image().to_owned()),
             args: Some(vec!["fetch".to_owned()]),
             env: Some(vec![
