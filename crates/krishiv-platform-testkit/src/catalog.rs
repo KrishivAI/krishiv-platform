@@ -427,6 +427,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     },
     XorgGrant {
         table: "compute_claims",
+        privilege: "UPDATE (queued_cause)",
+        why: "the pass keeps the cause of the start it queued (computes.md sections 6.1, 6.5, T8 K2.2)",
+    },
+    XorgGrant {
+        table: "compute_claims",
         privilege: "UPDATE (start_cause)",
         why: "the pass that inserts the asked member clears the asked cause (computes.md sections 6.1, 6.2)",
     },

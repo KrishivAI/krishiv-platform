@@ -186,6 +186,9 @@ pub struct Plan {
     pub actions: Vec<Action>,
     /// When the next pass runs (the loop's timer at most).
     pub next_due: Timestamp,
+    /// When it runs instead if the plan's [`Action::Insert`] waits for a start slot: what the other actions ask for.
+    /// The pass that frees the slot makes the compute due.
+    pub queued_due: Timestamp,
 }
 
 /// Whether the member failed waiting for a user of `compute.local_users`: a timed-out wait, or a start that
@@ -425,7 +428,13 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     // A resize (and a restart) starts its member only once the old one ended (stop, then start).
     let resizing = !live.is_empty()
         && (s.asked == Some(StartCause::Resize) || live.iter().any(|m| resized_out(m)));
+    let mut queued_due = next_due;
     if let Some(op) = s.operation {
+        if s.waits()
+            && let Some(at) = op.deadline
+        {
+            queued_due = queued_due.min(at.max(now));
+        }
         // The person's operation ends on the pass that sees its end, so a pass soon after.
         next_due = next_due.min(in_motion);
         if let Some(end) = operation_end(s, op, now, run, &live, takes_new) {
@@ -455,7 +464,16 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     {
         actions.push(Action::Insert { cause });
     }
-    if run && !serving && !resizing {
+    let queued = s.start_turn.and(s.queued_cause);
+    if run
+        && !serving
+        && !resizing
+        && s.asked.is_none()
+        && let Some(cause) = queued
+    {
+        // Decided by the pass that queued it, from members that may be too old to be read now.
+        actions.push(Action::Insert { cause });
+    } else if run && !serving && !resizing {
         match (
             s.asked,
             user_waits(&s.members, now),
@@ -510,7 +528,17 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
     }) {
         next_due = next_due.min(in_motion);
     }
-    Plan { actions, next_due }
+    if actions
+        .iter()
+        .any(|a| matches!(a, Action::Launch(_) | Action::Stop { .. }))
+    {
+        queued_due = queued_due.min(in_motion);
+    }
+    Plan {
+        actions,
+        next_due,
+        queued_due,
+    }
 }
 
 /// How the person's operation of `kind` ends on this snapshot, if it ends now (see [`crate::operations`]). A start
@@ -616,6 +644,7 @@ mod tests {
             asked,
             operation: None,
             start_turn: None,
+            queued_cause: None,
         }
     }
 
@@ -1646,5 +1675,38 @@ mod tests {
             deadline: None,
         });
         assert_eq!(op_end(&s), Some(OperationEnd::Cancelled));
+    }
+
+    #[test]
+    fn a_queued_start_leaves_the_other_actions_their_time_and_keeps_its_cause() {
+        // Nothing else to do: the timer, not the insert's second.
+        let mut s = snap(RUN, vec![], None);
+        let p = plan(&s, at(100), &Policy::default());
+        assert_eq!((p.next_due, p.queued_due), (at(101), at(110)));
+
+        // An ended member's object is still to be removed: soon, the queued start or not.
+        let ended = with_object(member(1, MemberState::Stopped, StartCause::Start, 95));
+        let p = plan(&snap(RUN, vec![ended], None), at(100), &Policy::default());
+        assert_eq!((p.next_due, p.queued_due), (at(101), at(101)));
+
+        // No member is left in the window the causes are read from: the cause it was queued with.
+        s.start_turn = Some(1);
+        s.queued_cause = Some(StartCause::CrashRestart);
+        let p = plan(&s, at(100), &Policy::default());
+        assert_eq!(
+            p.actions,
+            [Action::Insert {
+                cause: StartCause::CrashRestart
+            }]
+        );
+        // A start asked since is the one that counts.
+        s.asked = Some(StartCause::Start);
+        let p = plan(&s, at(100), &Policy::default());
+        assert_eq!(
+            p.actions,
+            [Action::Insert {
+                cause: StartCause::Start
+            }]
+        );
     }
 }

@@ -298,8 +298,12 @@ pub struct Snapshot {
     /// A person's operation in flight (`compute_claims.operation_id`, [`crate::operations`]).
     pub operation: Option<PendingOperation>,
     /// The turn of the compute's entry in the start queue, while it may have one (`compute_claims.start_turn`,
-    /// [`crate::start_queue`]).
+    /// [`crate::start_queue`]). **Whoever queues an entry writes its turn here in the same transaction** (the pass in
+    /// [`Fenced::take_slot`], a start path in [`crate::start::start_in`]): only a compute with a turn gives its entry up.
     pub start_turn: Option<i64>,
+    /// The cause a pass queued the waiting start with ([`Fenced::take_slot`]), since what it was decided from may be
+    /// older than [`RECENT`] when the slot comes.
+    pub queued_cause: Option<StartCause>,
 }
 
 impl Snapshot {
@@ -786,7 +790,7 @@ impl Fenced {
             })
             .collect::<Result<Vec<_>, StoreError>>()?;
         let claim = sqlx::query!(
-            "SELECT c.start_cause, c.operation_id, c.start_turn, o.kind AS \"kind?\", \
+            "SELECT c.start_cause, c.operation_id, c.start_turn, c.queued_cause, o.kind AS \"kind?\", \
                  (extract(epoch FROM c.operation_deadline) * 1000000)::bigint AS deadline_us \
              FROM compute_claims c \
              LEFT JOIN operations o \
@@ -798,7 +802,7 @@ impl Fenced {
         )
         .fetch_optional(&mut *self.tx)
         .await?;
-        let (asked, operation, start_turn) = match claim {
+        let (asked, operation, start_turn, queued_cause) = match claim {
             Some(c) => (
                 c.start_cause.as_deref().map(parsed).transpose()?,
                 match c.operation_id {
@@ -810,8 +814,9 @@ impl Fenced {
                     None => None,
                 },
                 c.start_turn,
+                c.queued_cause.as_deref().map(parsed).transpose()?,
             ),
-            None => (None, None, None),
+            None => (None, None, None, None),
         };
         Ok(Some(Snapshot {
             compute,
@@ -819,6 +824,7 @@ impl Fenced {
             asked,
             operation,
             start_turn,
+            queued_cause,
         }))
     }
 
@@ -854,9 +860,9 @@ impl Fenced {
         .execute(&mut *self.tx)
         .await?;
         sqlx::query!(
-            "UPDATE compute_claims SET start_cause = NULL \
-             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
-               AND start_cause IS NOT DISTINCT FROM $4",
+            "UPDATE compute_claims SET queued_cause = NULL, \
+                 start_cause = CASE WHEN start_cause IS DISTINCT FROM $4 THEN start_cause END \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
             k.org_id,
             k.workspace_id,
             k.compute_id,
@@ -1014,15 +1020,19 @@ impl Fenced {
         Ok(done.rows_affected() == 1)
     }
 
-    /// Asks a start slot for the member this transaction is about to insert, and keeps the entry's turn on the claim
-    /// row: `false` when the compute waits in the queue, and the member is then not inserted. The slot is held until
+    /// Asks a start slot for the member this transaction is about to insert with `cause`, and keeps the entry's turn
+    /// on the claim row, with the cause while it waits: `false` when the compute waits in the queue, and the member is then not inserted. The slot is held until
     /// [`Fenced::release_slot`].
     ///
     /// Takes the admission row, which is one for the whole install: the caller commits soon after.
     ///
     /// # Errors
     /// The database.
-    pub async fn take_slot(&mut self, at: Timestamp) -> Result<bool, StoreError> {
+    pub async fn take_slot(
+        &mut self,
+        cause: StartCause,
+        at: Timestamp,
+    ) -> Result<bool, StoreError> {
         let k = self.claim.key;
         let queued = start_queue::restore(&mut self.tx, k.compute_id, at).await?;
         let admitted = queued.admitted
@@ -1031,12 +1041,13 @@ impl Fenced {
                 Some((Standing::Admitted, _))
             );
         sqlx::query!(
-            "UPDATE compute_claims SET start_turn = $4 \
+            "UPDATE compute_claims SET start_turn = $4, queued_cause = $5 \
              WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
             k.org_id,
             k.workspace_id,
             k.compute_id,
             queued.turn,
+            (!admitted).then_some(cause.as_str()),
         )
         .execute(&mut *self.tx)
         .await?;
@@ -1100,7 +1111,7 @@ impl Fenced {
     pub async fn end_asked(&mut self, turn: Option<i64>) -> Result<(), StoreError> {
         let k = self.claim.key;
         let done = sqlx::query!(
-            "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL \
+            "UPDATE compute_claims SET start_cause = NULL, start_turn = NULL, queued_cause = NULL \
              WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND ($4::bigint IS NULL OR start_turn = $4)",
             k.org_id,
             k.workspace_id,
@@ -1140,7 +1151,7 @@ impl Fenced {
             return Ok(false);
         };
         sqlx::query!(
-            "UPDATE compute_claims SET start_turn = NULL \
+            "UPDATE compute_claims SET start_turn = NULL, queued_cause = NULL \
              WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
             k.org_id,
             k.workspace_id,

@@ -31,7 +31,7 @@ use crate::member::{
     ComputeEffect, IntervalEffect, MemberEvent, MemberState, StateReason, Transition, transition,
 };
 use crate::operations::{self, OperationEnd, OperationKind};
-use crate::reconcile::{self, Action, Policy};
+use crate::reconcile::{self, Action, Plan, Policy};
 use crate::refusal::{RefusalCauses, start_refusal};
 use crate::start_queue::EndedAs;
 use krishiv_platform_api::operation::Outcome as OpOutcome;
@@ -206,6 +206,17 @@ fn users_message(range: &UserRange, why: &str) -> String {
     format!("compute.local_users ({first} to {last}): {why}")
 }
 
+/// When the pass of `plan` runs again: at the time the plan has without its insert when that one is `queued`, and at
+/// once when a step found the compute changed (`due_now`), whichever step came last.
+fn next_pass(plan: &Plan, queued: bool, due_now: bool, now: Timestamp) -> Timestamp {
+    let planned = if queued {
+        plan.queued_due
+    } else {
+        plan.next_due
+    };
+    if due_now { planned.min(now) } else { planned }
+}
+
 fn after(at: Timestamp, by: SignedDuration) -> Timestamp {
     at.checked_add(by).unwrap_or(Timestamp::MAX)
 }
@@ -331,7 +342,7 @@ where
         if freed {
             self.wake_next(&key).await?;
         }
-        let mut next_due = plan.next_due;
+        let (mut queued, mut due_now) = (false, false);
         // A draining member's step goes last, so a start asked during the drain is inserted first.
         let draining = |a: &&Action| match a {
             Action::Stop { drain, .. } => *drain,
@@ -351,19 +362,15 @@ where
             match self.act(&claim, &snap, *a).await? {
                 Step::Next => {}
                 Step::NotIdle => idle_confirmed = false,
-                // The plan's second is for a member that moves; with none, a queued start waits for its turn.
-                Step::Queued if !snap.members.iter().any(|m| m.state.is_live()) => {
-                    next_due = after(now, TIMER);
-                }
-                Step::Queued => {}
-                Step::DueNow => next_due = next_due.min(now),
+                Step::Queued => queued = true,
+                Step::DueNow => due_now = true,
                 Step::Lost => return Ok(Outcome::Lost(key)),
             }
         }
         let Some(f) = self.fence(&claim).await? else {
             return Ok(Outcome::Lost(key));
         };
-        f.finish(next_due).await?;
+        f.finish(next_pass(&plan, queued, due_now, now)).await?;
         Ok(Outcome::Done(key))
     }
 
@@ -552,7 +559,7 @@ where
         let now = (self.clock)();
         let turn = if snap.waits() {
             f.admit_asked(now).await?
-        } else if f.take_slot(now).await? {
+        } else if f.take_slot(cause, now).await? {
             Turn::Admitted
         } else {
             Turn::Waits
@@ -1448,9 +1455,6 @@ where
             && transition(m.state, event).is_ok_and(|t| t.changed && !t.to.is_starting());
         let freed = over && f.release_slot().await?;
         f.commit().await?;
-        if freed {
-            self.wake_next(&claim.key).await?;
-        }
         if let Ok(t) = transition(m.state, event)
             && t.changed
             && t.to == MemberState::Failed
@@ -1462,6 +1466,9 @@ where
                 reason: t.reason.map_or("", StateReason::as_str),
                 message,
             });
+        }
+        if freed {
+            self.wake_next(&claim.key).await?;
         }
         Ok(step)
     }
@@ -1706,5 +1713,19 @@ mod tests {
             event_word(MemberEvent::StartFailed, MemberState::Failed),
             "MemberFailed"
         );
+    }
+
+    #[test]
+    fn a_queued_insert_lifts_only_its_own_second_and_a_changed_compute_is_due_at_once() {
+        let at =
+            |s: i64| Timestamp::from_second(1_800_000_000 + s).unwrap_or(Timestamp::UNIX_EPOCH);
+        let plan = Plan {
+            actions: Vec::new(),
+            next_due: at(1),
+            queued_due: at(10),
+        };
+        assert_eq!(next_pass(&plan, false, false, at(0)), at(1));
+        assert_eq!(next_pass(&plan, true, false, at(0)), at(10));
+        assert_eq!(next_pass(&plan, true, true, at(0)), at(0));
     }
 }

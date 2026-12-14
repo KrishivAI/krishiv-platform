@@ -19,7 +19,7 @@ use krishiv_platform_computes::backend::{
     InstallId, MemberId, MemberSize, MemberSpec, MemberToken, Observed, ObservedState,
     TrustMaterial, WriterLost,
 };
-use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
+use krishiv_platform_computes::claims::{self, ComputeKey, ComputeRow, MemberRow, StartCause};
 use krishiv_platform_computes::local::users::UserRange;
 use krishiv_platform_computes::pass::{Activity, Executor, Outcome, Specs};
 use krishiv_platform_computes::reconcile::Policy;
@@ -3404,4 +3404,182 @@ async fn a_stop_of_a_waiting_start_voids_it() -> TestResult {
     assert_eq!(entry(&db, second).await?, (None, None));
     assert_eq!(asked_intent(&db, second).await?, spec);
     Ok(())
+}
+
+async fn member_causes(db: &TestDb, key: ComputeKey) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    Ok(sqlx::query_scalar(
+        "SELECT start_cause FROM compute_members WHERE compute_id = $1 ORDER BY created_at, id",
+    )
+    .bind(key.compute_id)
+    .fetch_all(&mut admin)
+    .await?)
+}
+
+/// The slots in use, over every compute.
+async fn slots_in_use(db: &TestDb) -> Result<i64, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    Ok(
+        sqlx::query_scalar("SELECT count(*) FROM compute_start_queue WHERE state = 'admitted'")
+            .fetch_one(&mut admin)
+            .await?,
+    )
+}
+
+#[tokio::test]
+async fn a_crash_restart_queued_past_the_recent_window_stays_a_crash_restart() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let key = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    let first = one(&members(&db, key).await?)?.0;
+    fake.set(first, ObservedState::Running).await;
+    pass(&exec, &clock, key, 2).await?;
+
+    // Another compute takes the slot and keeps it.
+    let holder = compute(&db, "q2", true).await?;
+    pass(&exec, &clock, holder, 0).await?;
+    fake.set(first, ObservedState::Exited { code: Some(137) })
+        .await;
+    for secs in [11, 2, 11] {
+        pass_over(&exec, &clock, key, secs).await?;
+    }
+    assert_eq!(entry(&db, key).await?.0, Some(("queued".to_owned(), 1)));
+    assert_eq!(member_causes(&db, key).await?, ["start"]);
+
+    start::ask_stop(&db.store, &holder, &CLEAR).await?;
+    pass_over(&exec, &clock, holder, 0).await?;
+    // Its turn comes only after the crash has left the window the causes are read from.
+    pass_over(&exec, &clock, key, 11 * 60).await?;
+    assert_eq!(member_causes(&db, key).await?, ["start", "crash_restart"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_queued_start_that_is_deleted_leaves_the_queue() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let first = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, first, 1).await?;
+    let second = compute(&db, "q2", false).await?;
+    start::ask_start(&db.store, &second, AskedStart::Start, &CLEAR).await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE id = $1")
+        .bind(second.compute_id)
+        .execute(&mut admin)
+        .await?;
+    pass_over(&exec, &clock, second, 0).await?;
+    assert_eq!(entry(&db, second).await?, (None, None));
+    assert_eq!(members(&db, second).await?, vec![]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_times_out_gives_its_slot_back() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let key = compute(&db, "q1", true).await?;
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(slots_in_use(&db).await?, 1);
+    pass(&exec, &clock, key, 121).await?;
+    assert_eq!(
+        one(&members(&db, key).await?)?.2.as_deref(),
+        Some("start_timeout")
+    );
+    assert_eq!(entry(&db, key).await?, (None, None));
+    Ok(())
+}
+
+/// The replica died after the commit that admitted its compute: the claim lapses, and another replica ends the start.
+#[tokio::test]
+async fn a_pass_that_dies_after_the_admission_leaks_no_slot() -> TestResult {
+    let db = TestDb::new().await?;
+    one_slot(&db).await?;
+    let key = compute(&db, "q1", true).await?;
+    let clock = Clock::default();
+    let claim = claims::claim(&db.store, Uuid::new_v4(), clock.now(), claims::LEASE)
+        .await?
+        .ok_or("the compute is due")?;
+    let mut f = claims::fence(&db.store, &claim, clock.now(), claims::LEASE)
+        .await?
+        .ok_or("the claim is held")?;
+    assert!(f.take_slot(StartCause::Start, clock.now()).await?);
+    f.commit().await?;
+    assert_eq!(slots_in_use(&db).await?, 1);
+
+    let fake = Fake::default();
+    let exec = executor(&db, &fake, &clock, Policy::default());
+    assert_eq!(exec.run().await?, Outcome::Idle, "the dead replica's lease");
+    pass(&exec, &clock, key, claims::LEASE.as_secs() + 1).await?;
+    assert_eq!(
+        slots_in_use(&db).await?,
+        1,
+        "the same slot, not a second one"
+    );
+    pass(&exec, &clock, key, 2).await?;
+    fake.set(one(&members(&db, key).await?)?.0, ObservedState::Running)
+        .await;
+    pass(&exec, &clock, key, 2).await?;
+    assert_eq!(slots_in_use(&db).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn three_replicas_never_start_more_computes_at_once_than_the_slots() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut keys = Vec::new();
+    for n in 0..40 {
+        keys.push(compute(&db, &format!("r{n}"), true).await?);
+    }
+    let fake = Fake::default();
+    let clock = Clock::default();
+    let (a, b, c) = (
+        executor(&db, &fake, &clock, Policy::default()),
+        executor(&db, &fake, &clock, Policy::default()),
+        executor(&db, &fake, &clock, Policy::default()),
+    );
+    let mut admin = db.connect_admin().await?;
+    for _ in 0..400 {
+        for _ in 0..4 {
+            let (x, y, z) = tokio::join!(a.run(), b.run(), c.run());
+            x?;
+            y?;
+            z?;
+            let starting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM compute_members WHERE state IN ('pending', 'queued', 'starting')",
+            )
+            .fetch_one(&mut admin)
+            .await?;
+            assert!(starting <= 4, "{starting} computes start at once");
+            assert!(slots_in_use(&db).await? <= 4);
+        }
+        let started: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM compute_members WHERE state = 'starting'")
+                .fetch_all(&mut admin)
+                .await?;
+        for id in started {
+            fake.set(id, ObservedState::Running).await;
+        }
+        let running: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM compute_members WHERE state = 'running'")
+                .fetch_one(&mut admin)
+                .await?;
+        if running == 40 {
+            assert_eq!(slots_in_use(&db).await?, 0);
+            return Ok(());
+        }
+        clock.advance(1);
+    }
+    Err("the 40 computes did not all start".into())
 }

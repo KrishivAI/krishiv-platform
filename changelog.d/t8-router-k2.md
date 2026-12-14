@@ -32,5 +32,5 @@
   `KRISHIV_COMPUTE_START_QUEUE_TIMEOUT`. At most 32 starts of a workspace, 128 of an organization and 256 of the install
   wait: a further one answers `429 KRISHIV_COMPUTE_START_QUEUE_FULL`, or takes the place of a start of the workspace or
   organization that has more than its part of a full queue.
-- Upgrade: migrations add `compute_admission`, `compute_start_queue`, `compute_claims.start_turn` and
-  `compute_claims.operation_deadline`; nothing to do before or after them.
+- Upgrade: migrations add `compute_admission`, `compute_start_queue`, `compute_claims.start_turn`,
+  `compute_claims.queued_cause` and `compute_claims.operation_deadline`; nothing to do before or after them.
