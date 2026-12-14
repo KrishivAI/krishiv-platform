@@ -750,7 +750,7 @@ async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> Te
              SELECT c.org_id, c.workspace_id, gen_random_uuid(), 'o' || n, 'o' || n, \
                     repeat('a', 24) || chr(97 + n % 26) || chr(97 + n / 26), c.kind, c.size, \
                     c.profile, c.backend, c.spark_version, c.owner_principal, c.created_by, 'stopped' \
-             FROM computes c, generate_series(1, 32) n WHERE c.id = $1 \
+             FROM computes c, generate_series(1, 2) n WHERE c.id = $1 \
              RETURNING org_id, workspace_id, id) \
          INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, deadline, org_served, \
                                           workspace_served, queued_at) \
@@ -759,10 +759,9 @@ async fn a_full_start_queue_answers_429_and_is_not_counted_or_remembered() -> Te
     .bind(key.compute_id)
     .execute(&mut admin)
     .await?;
-    let router = router(WakeApi::new(
-        db.store.clone(),
-        Arc::new(Causes::default()) as _,
-    ))?;
+    let mut api = WakeApi::new(db.store.clone(), Arc::new(Causes::default()) as _);
+    api.admission.queue_max_per_workspace = 2;
+    let router = router(api)?;
     let id = key.compute_id.to_string();
     let name = body(&format!("{COMPUTE_LABEL}.wsq.local.krishiv.test"));
     let (status, answer) = call(&router, Some("krishiv-router"), &id, &name).await?;

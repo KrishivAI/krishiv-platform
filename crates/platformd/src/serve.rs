@@ -79,6 +79,7 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
     frame_error,
 };
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
@@ -119,6 +120,7 @@ use crate::log_text::log_error;
 use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::ProgramEngine;
+use crate::settings_file::Settings;
 
 /// The file holding the application role's database URL.
 pub const APP_URL_FILE: &str = "KRISHIV_DATABASE_APP_URL_FILE";
@@ -351,6 +353,8 @@ pub struct ServeConfig {
     pub storage_root: Option<StorageRoot>,
     /// The sample bundle's folder ([`SAMPLES_DIR`]); `None`: no bundle.
     pub samples_dir: Option<PathBuf>,
+    /// `[admission]` of the settings file ([`crate::settings_file::SETTINGS_FILE`]).
+    pub admission: Admission,
 }
 
 impl fmt::Debug for ServeConfig {
@@ -369,6 +373,7 @@ impl fmt::Debug for ServeConfig {
             .field("computes", &self.computes)
             .field("storage_root", &self.storage_root)
             .field("samples_dir", &self.samples_dir)
+            .field("admission", &self.admission)
             .finish_non_exhaustive()
     }
 }
@@ -434,6 +439,7 @@ impl ServeConfig {
             samples_dir: var(SAMPLES_DIR)
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
+            admission: Settings::from_vars(&var)?.admission,
         })
     }
 }
@@ -723,7 +729,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
     // which the housekeeping loop's runner ends (see `Started::run`).
     let operations = Operations::new(store.clone()).listen().await;
-    let rules = computes_mount::install_rules()
+    let rules = computes_mount::install_rules(config.admission)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
     let computes = ComputeApi::new(
         store.clone(),

@@ -8,6 +8,7 @@
 use std::error::Error;
 use std::time::Duration;
 
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{CHANNEL, ComputeKey};
 use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::start::{
@@ -149,7 +150,7 @@ async fn a_persons_stop_refuses_an_on_demand_start_and_only_start_lifts_it() -> 
         AskedStart::Wake,
         AskedStart::Scheduled,
     ] {
-        let r = ask_start(&db.store, &key, asked, &CLEAR).await;
+        let r = ask_start(&db.store, &key, asked, &CLEAR, &Admission::default()).await;
         assert_eq!(
             refused(r),
             Some(GateRefusal::Stopped(StartRefusal::StoppedByUser)),
@@ -163,7 +164,14 @@ async fn a_persons_stop_refuses_an_on_demand_start_and_only_start_lifts_it() -> 
     );
 
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Start,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     let (desired, reason, refusal, generation, cause, due, _) = row(&db, key).await?;
@@ -180,7 +188,14 @@ async fn an_idle_stop_is_woken_on_demand_and_its_reason_cleared() -> TestResult 
     let db = TestDb::new().await?;
     let key = compute(&db, "s2", Some("IdleStop")).await?;
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Wake, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Wake,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     let (desired, reason, _, _, cause, due, _) = row(&db, key).await?;
@@ -200,12 +215,26 @@ async fn an_admin_cause_refuses_even_a_persons_start() -> TestResult {
         plan: true,
         ..CLEAR
     };
-    let r = ask_start(&db.store, &key, AskedStart::Start, &plan).await;
+    let r = ask_start(
+        &db.store,
+        &key,
+        AskedStart::Start,
+        &plan,
+        &Admission::default(),
+    )
+    .await;
     assert_eq!(refused(r), Some(GateRefusal::Stopped(StartRefusal::Plan)));
     assert_eq!(row(&db, key).await?, before);
     // The crash loop is a person's to lift: `:start` passes once the plan allows it.
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Start,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     assert_eq!(row(&db, key).await?.1, None);
@@ -222,14 +251,28 @@ async fn the_workload_rule_runs_at_every_start() -> TestResult {
         "UPDATE computes SET workload = 'storage-meter' WHERE id = $1",
     )
     .await?;
-    let r = ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await;
+    let r = ask_start(
+        &db.store,
+        &key,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await;
     assert_eq!(refused(r), Some(GateRefusal::WorkloadNotAllowed));
     let ops = Outside {
         in_operations_workspace: true,
         ..CLEAR
     };
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Statement, &ops).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Statement,
+            &ops,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     Ok(())
@@ -249,7 +292,14 @@ async fn a_start_while_a_pass_holds_the_claim_moves_due_at_past_the_claimed_one(
     )
     .await?;
     let claimed = row(&db, key).await?.6;
-    ask_start(&db.store, &key, AskedStart::Statement, &CLEAR).await?;
+    ask_start(
+        &db.store,
+        &key,
+        AskedStart::Statement,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
     assert_eq!(row(&db, key).await?.6, claimed + 1);
     Ok(())
 }
@@ -262,7 +312,14 @@ async fn a_persons_stop_voids_an_untaken_start_and_both_paths_notify() -> TestRe
     let mut listener = PgListener::connect_with(&pool).await?;
     listener.listen(CHANNEL).await?;
 
-    ask_start(&db.store, &key, AskedStart::Statement, &CLEAR).await?;
+    ask_start(
+        &db.store,
+        &key,
+        AskedStart::Statement,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
     let n = tokio::time::timeout(HANG, listener.recv()).await??;
     assert_eq!(n.payload(), key.compute_id.to_string());
 
@@ -299,7 +356,14 @@ async fn a_missing_or_deleted_compute_is_not_found() -> TestResult {
         ..key
     };
     assert!(matches!(
-        ask_start(&db.store, &other, AskedStart::Start, &CLEAR).await,
+        ask_start(
+            &db.store,
+            &other,
+            AskedStart::Start,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await,
         Err(AskError::NotFound)
     ));
     set(
@@ -312,7 +376,14 @@ async fn a_missing_or_deleted_compute_is_not_found() -> TestResult {
         ask_stop(&db.store, &key, &CLEAR).await,
         Err(AskError::NotFound)
     ));
-    let r = ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await;
+    let r = ask_start(
+        &db.store,
+        &key,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await;
     assert_eq!(
         refused(r),
         Some(GateRefusal::Stopped(StartRefusal::Deleted))
@@ -334,7 +405,14 @@ async fn a_start_on_a_compute_that_should_run_leaves_its_cause_and_wakes() -> Te
     let before = row(&db, key).await?;
     assert_eq!((before.4.as_deref(), before.5), (None, false));
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Start,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::CauseLeft
     );
     let after = row(&db, key).await?;
@@ -348,7 +426,14 @@ async fn a_start_on_a_compute_that_should_run_leaves_its_cause_and_wakes() -> Te
         quota: true,
         ..CLEAR
     };
-    let r = ask_start(&db.store, &key, AskedStart::Statement, &quota).await;
+    let r = ask_start(
+        &db.store,
+        &key,
+        AskedStart::Statement,
+        &quota,
+        &Admission::default(),
+    )
+    .await;
     assert_eq!(refused(r), Some(GateRefusal::Stopped(StartRefusal::Quota)));
     assert_eq!(row(&db, key).await?, after);
     Ok(())
@@ -371,7 +456,14 @@ async fn a_persons_stop_keeps_the_certificate_cause_while_the_issue_is_in_backof
     let before = row(&db, key).await?;
     assert_eq!(ask_stop(&db.store, &key, &backoff).await?, Asked::Unchanged);
     assert_eq!(row(&db, key).await?, before);
-    let r = ask_start(&db.store, &key, AskedStart::Start, &backoff).await;
+    let r = ask_start(
+        &db.store,
+        &key,
+        AskedStart::Start,
+        &backoff,
+        &Admission::default(),
+    )
+    .await;
     assert_eq!(
         refused(r),
         Some(GateRefusal::Stopped(StartRefusal::CertificateUnavailable))
@@ -503,7 +595,14 @@ async fn a_resize_of_a_running_compute_runs_the_gate_first_and_leaves_its_cause(
 
     // A start asked while the old member drains keeps the resize's cause; a person's stop voids it.
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Statement, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Statement,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::CauseLeft
     );
     assert_eq!(row(&db, key).await?.4.as_deref(), Some("resize"));
@@ -569,7 +668,7 @@ async fn a_wake_or_statement_within_60_s_of_a_timed_out_wait_for_a_user_fails_at
     let waited = ended_member(&db, key, "failed", "local_users_exhausted", 10).await?;
     let before = row(&db, key).await?;
     for asked in [AskedStart::Wake, AskedStart::Statement] {
-        let r = ask_start(&db.store, &key, asked, &CLEAR).await;
+        let r = ask_start(&db.store, &key, asked, &CLEAR, &Admission::default()).await;
         assert_eq!(
             refused(r),
             Some(GateRefusal::LocalUsersExhausted),
@@ -592,7 +691,14 @@ async fn a_wake_or_statement_within_60_s_of_a_timed_out_wait_for_a_user_fails_at
     .await?;
     tx.commit().await?;
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Wake, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Wake,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     Ok(())
@@ -604,11 +710,25 @@ async fn a_persons_start_and_a_scheduled_start_are_never_held_back() -> TestResu
     let key = compute(&db, "s10", None).await?;
     ended_member(&db, key, "failed", "local_users_exhausted", 5).await?;
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Scheduled, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Scheduled,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Start,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     Ok(())
@@ -622,15 +742,79 @@ async fn only_the_newest_member_holds_a_wake_back() -> TestResult {
     // A start made since (a person's), still pending: a wake is not held back by the older wait.
     ended_member(&db, key, "pending", "local_user_freeing", 0).await?;
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Wake, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Wake,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Changed
     );
     // Another failure than a wait for a user holds nothing back either.
     let other = compute(&db, "s12", None).await?;
     ended_member(&db, other, "failed", "start_timeout", 5).await?;
     assert_eq!(
-        ask_start(&db.store, &other, AskedStart::Statement, &CLEAR).await?,
+        ask_start(
+            &db.store,
+            &other,
+            AskedStart::Statement,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_takes_its_bounds_and_waits_from_the_settings() -> TestResult {
+    let db = TestDb::new().await?;
+    let settings = Admission {
+        queue_max: 2,
+        queue_max_wait_s: 20,
+        queue_park_s: 5,
+        ..Admission::default()
+    };
+    let waits = async |key: ComputeKey| -> Result<(f64, Option<f64>), Box<dyn Error>> {
+        let mut admin = db.connect_admin().await?;
+        Ok(sqlx::query_as(
+            "SELECT extract(epoch FROM deadline - queued_at)::float8, \
+                    extract(epoch FROM parked_until - queued_at)::float8 \
+             FROM compute_start_queue WHERE compute_id = $1",
+        )
+        .bind(key.compute_id)
+        .fetch_one(&mut admin)
+        .await?)
+    };
+    let near = |got: f64, want: f64| (got - want).abs() < 1.0;
+
+    let scheduled = compute(&db, "a1", None).await?;
+    ask_start(
+        &db.store,
+        &scheduled,
+        AskedStart::Scheduled,
+        &CLEAR,
+        &settings,
+    )
+    .await?;
+    let (deadline, parked) = waits(scheduled).await?;
+    assert!(near(deadline, 20.0) && parked.is_none(), "{deadline}");
+
+    // The router's hold of 100 s, less 30 s to start; then 5 s past the hold.
+    let woken = compute(&db, "a2", None).await?;
+    ask_start(&db.store, &woken, AskedStart::Wake, &CLEAR, &settings).await?;
+    let (deadline, parked) = waits(woken).await?;
+    assert!(near(deadline, 70.0), "{deadline}");
+    assert!(parked.is_some_and(|p| near(p, 105.0)), "{parked:?}");
+
+    // The queue of two is full, and this organization has none of it: under its part, it takes another's place.
+    let third = compute(&db, "a3", None).await?;
+    assert_eq!(
+        ask_start(&db.store, &third, AskedStart::Start, &CLEAR, &settings).await?,
+        Asked::Queued { displaced: true }
     );
     Ok(())
 }

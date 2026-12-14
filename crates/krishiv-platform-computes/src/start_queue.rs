@@ -71,16 +71,6 @@ pub struct Bounds {
     pub workspace: i32,
 }
 
-impl Bounds {
-    /// The bounds until `[admission]` of `platformd.toml` sets them: the open edition's, whose one organization has no
-    /// bound of its own (it would keep the install's from ever being reached).
-    pub const DEFAULT: Self = Self {
-        install: 256,
-        organization: None,
-        workspace: 32,
-    };
-}
-
 /// Why a request that waited on an earlier turn of the entry has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EndedAs {

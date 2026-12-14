@@ -29,6 +29,21 @@ The setup makes one compute, `default`, and starts it. A compute is a `krishiv s
 downloaded and the install needs no access to the Docker socket. Up to ten computes can run at a time. Their ports and
 the listener they read the catalogs over are on the container's loopback and are not published.
 
+At most four computes start at once; the start of a further one waits for its turn. How many starts may wait, and for how
+long, is set in a settings file, `platformd.toml`. The install has none, so it uses the defaults. To change one, mount
+a file into the `platformd` container, set `KRISHIV_PLATFORMD_CONFIG` to its path there and restart the container:
+
+```toml
+[admission]
+queue_max = 256               # starts that wait, in the whole install
+queue_max_per_workspace = 32  # the same, in one workspace
+queue_max_wait_s = 300        # how long a start waits for its turn, in seconds (1 to 3600)
+queue_park_s = 60             # how long a client that connected keeps its place after its call timed out (0 to 3600)
+```
+
+Every key is optional. `platformd` does not start with a file it cannot read, a key it does not know or a value out of
+range, and its log says which.
+
 Tables and the sample data are in the Docker volume `krishiv_krishiv-platformd`, under `lake/`.
 
 ## Signing in

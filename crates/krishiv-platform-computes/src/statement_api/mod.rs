@@ -84,6 +84,7 @@ pub use wire::{
     StatementFailure, StatementPosition, WireState,
 };
 
+use crate::admission::Admission;
 use crate::start::Outside;
 use crate::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, ROW_TOO_LARGE, Statement, StatementState,
@@ -162,6 +163,8 @@ pub struct StatementApi {
     pub row_poll: Duration,
     /// The messages of the statements the engine refused; shared by the clones.
     refusals: Arc<refusals::Refusals>,
+    /// The install's bounds and waits of the queue of starts; the defaults unless the mount sets them.
+    pub admission: Admission,
 }
 
 impl std::fmt::Debug for StatementApi {
@@ -192,6 +195,7 @@ impl StatementApi {
             start_poll: START_POLL,
             row_poll: ROW_POLL,
             refusals: Arc::default(),
+            admission: Admission::default(),
         }
     }
 }

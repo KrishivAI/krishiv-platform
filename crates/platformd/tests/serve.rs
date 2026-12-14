@@ -19,6 +19,7 @@ use krishiv_platform_catalog::iceberg::ENDPOINTS as ICEBERG_ENDPOINTS;
 use krishiv_platform_catalog::iceberg::routes::ROOT as ICEBERG_ROOT;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_catalog::samples::tpch;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::setup::{DEFAULT_WORKSPACE, SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
@@ -69,6 +70,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
     })
 }
 

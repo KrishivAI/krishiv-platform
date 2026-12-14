@@ -14,6 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use krishiv_platform_api::serve::bind_unix;
 use krishiv_platform_catalog::names;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::READ_ONLY_UNAVAILABLE;
 use krishiv_platform_mcp::errors::{NO_COMPUTE, TOKEN_NOT_LIVE};
@@ -514,6 +515,7 @@ async fn serve_refuses_a_program_socket_it_cannot_bind() -> TestResult {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
     };
     let refused = start(&config).await;
     assert!(
@@ -548,6 +550,7 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
         computes: None,
         storage_root: None,
         samples_dir: None,
+        admission: Admission::default(),
     };
     let started = start(&config).await?;
     assert!(started.serves_programs());

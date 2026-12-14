@@ -25,6 +25,7 @@ pub mod object_store;
 pub mod probe;
 pub mod program_engine;
 pub mod serve;
+pub mod settings_file;
 pub mod setup;
 mod statement_access;
 pub mod status;

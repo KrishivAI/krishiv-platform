@@ -57,6 +57,7 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
+use crate::admission::Admission;
 use crate::engine::EngineCatalog;
 use crate::settings::{IdleRange, WorkspaceDefaults};
 use crate::sizes::SizeList;
@@ -139,6 +140,8 @@ pub struct ComputeRules {
     /// A new `endpoint_label` (lower-case base 32, 26 characters; the tenancy crate's `new_label`, which this
     /// crate does not depend on).
     pub label: fn() -> String,
+    /// The bounds and waits of the queue of starts.
+    pub admission: Admission,
 }
 
 /// What the routes share.

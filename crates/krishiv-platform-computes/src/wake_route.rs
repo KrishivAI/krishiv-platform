@@ -53,6 +53,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use crate::admission::Admission;
 use crate::claims::{self, ComputeKey};
 use crate::refusal::GateRefusal;
 use crate::start::{AskError, Asked, AskedStart, Outside, start_in, wake_displaced};
@@ -167,6 +168,8 @@ pub struct WakeApi {
     pub access: Arc<dyn WakeAccess>,
     /// How long an answer repeats: [`IDEMPOTENT_FOR`]; shorter in tests.
     pub window: Duration,
+    /// The install's bounds and waits of the queue of starts; the defaults unless the mount sets them.
+    pub admission: Admission,
     /// Per compute, its last `202` or per-compute `429`; the async lock makes concurrent calls for one compute wait for the first.
     recent: Arc<Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<Last>>>>>,
 }
@@ -188,6 +191,7 @@ impl WakeApi {
             store,
             access,
             window: IDEMPOTENT_FOR,
+            admission: Admission::default(),
             recent: Arc::default(),
         }
     }
@@ -450,7 +454,7 @@ async fn wake_once(
         // A refusal is not that wake: it takes guard 2's counters and its own failed record below, as every
         // other refused call does.
         savepoint(&mut tx, "SAVEPOINT wake_repeat").await?;
-        match start_in(&mut tx, key, AskedStart::Wake, outside).await {
+        match start_in(&mut tx, key, AskedStart::Wake, outside, &api.admission).await {
             Ok(asked) => {
                 tx.commit().await.map_err(internal)?;
                 wake_displaced(&api.store, key, asked).await;
@@ -494,7 +498,7 @@ async fn wake_once(
     };
     savepoint(&mut tx, "SAVEPOINT wake_start").await?;
     let mut made = None;
-    let answer = match start_in(&mut tx, key, AskedStart::Wake, outside).await {
+    let answer = match start_in(&mut tx, key, AskedStart::Wake, outside, &api.admission).await {
         Ok(asked) => {
             made = Some(asked);
             audit::write_record(&mut tx, &record(Outcome::Allowed))

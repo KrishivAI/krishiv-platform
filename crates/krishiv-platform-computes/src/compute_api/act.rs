@@ -225,7 +225,16 @@ async fn ask(
         .await
         .map_err(server)?;
     let asked = match act {
-        Act::Start => start::start_in(&mut tx, key, AskedStart::Start, outside).await,
+        Act::Start => {
+            start::start_in(
+                &mut tx,
+                key,
+                AskedStart::Start,
+                outside,
+                &api.rules.admission,
+            )
+            .await
+        }
         Act::Stop => start::ask_stop_in(&mut tx, key, outside).await,
         Act::Restart => start::ask_restart_in(&mut tx, key, outside).await,
     };
@@ -266,7 +275,7 @@ async fn ask(
                 operations::clear(&mut tx, key).await.map_err(server)?;
                 operation::finish(&mut tx, scope, made.id, &Outcome::Succeeded(None)).await?
             } else {
-                let wait = matches!(act, Act::Start).then_some(start::QUEUE_WAIT);
+                let wait = matches!(act, Act::Start).then(|| api.rules.admission.queue_wait());
                 hold(&mut tx, key, made.id, wait).await?;
                 operation::start(&mut tx, scope, made.id).await?
             }

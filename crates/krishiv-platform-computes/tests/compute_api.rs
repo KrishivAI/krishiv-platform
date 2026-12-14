@@ -21,6 +21,7 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::Outcome;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::{self, ComputeKey};
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege, SetupCompute,
@@ -150,6 +151,7 @@ fn rules() -> Result<ComputeRules, Box<dyn Error>> {
         backends: vec!["local".to_owned(), "registered".to_owned()],
         spark_version: "4.1".to_owned(),
         label,
+        admission: Admission::default(),
     })
 }
 
@@ -184,6 +186,10 @@ async fn authenticate(mut request: Request, next: Next) -> Response {
 
 impl World {
     async fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with(rules()?).await
+    }
+
+    async fn with(rules: ComputeRules) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
         let mut tx = db.store.organization(org).await?;
@@ -204,7 +210,7 @@ impl World {
         .await?;
         tx.commit().await?;
         let access = Arc::new(Access::default());
-        let api = ComputeApi::new(db.store.clone(), access.clone(), rules()?);
+        let api = ComputeApi::new(db.store.clone(), access.clone(), rules);
         let table = RouteTable::new(compute_api::entries())
             .map_err(|p| format!("the table is valid: {p:?}"))?;
         let app = compute_api::mount(
@@ -1981,5 +1987,39 @@ async fn the_sizes_are_the_installs_list_in_order_with_availability() -> TestRes
     assert!(xs.get("cost_per_hour").is_none(), "{xs}");
     let (status, _, _) = w.get(&uri, None, None).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_installs_admission_settings_bound_a_start() -> TestResult {
+    let mut rules = rules()?;
+    rules.admission.queue_max_per_workspace = 1;
+    rules.admission.queue_max_wait_s = 20;
+    let w = World::with(rules).await?;
+    let first = w.compute("one", "shared", 'e').await?;
+    w.compute("two", "shared", 'f').await?;
+
+    let (status, _, body) = w.post(&format!("{}/one:start", w.base())).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let mut admin = w.db.connect_admin().await?;
+    let (entry, operation): (f64, f64) = sqlx::query_as(
+        "SELECT extract(epoch FROM q.deadline - q.queued_at)::float8, \
+                extract(epoch FROM c.operation_deadline - q.queued_at)::float8 \
+         FROM compute_start_queue q JOIN compute_claims c USING (org_id, workspace_id, compute_id) \
+         WHERE q.compute_id = $1",
+    )
+    .bind(first)
+    .fetch_one(&mut admin)
+    .await?;
+    assert!((entry - 20.0).abs() < 1.0, "the entry waits {entry} s");
+    assert!(
+        operation < 300.0,
+        "the operation follows the setting: {operation} s"
+    );
+
+    let (status, _, body) = w.post(&format!("{}/two:start", w.base())).await?;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_START_QUEUE_FULL");
+    assert_eq!(body["error"]["details"]["reason"], "over_share", "{body}");
     Ok(())
 }

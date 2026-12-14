@@ -114,7 +114,8 @@ pub(super) async fn run(
             workspace_id,
             compute_id,
         };
-        match statements::start_for_statement(&api.store, &compute, &outside).await {
+        match statements::start_for_statement(&api.store, &compute, &outside, &api.admission).await
+        {
             Ok(_) => {
                 let task = Task {
                     api: api.clone(),

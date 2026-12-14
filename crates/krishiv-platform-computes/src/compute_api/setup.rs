@@ -137,7 +137,7 @@ impl ComputeApi {
             workspace_id,
             compute_id: id,
         };
-        start::start_in(tx, &key, AskedStart::Start, &outside)
+        start::start_in(tx, &key, AskedStart::Start, &outside, &self.rules.admission)
             .await
             .map_err(|e| failed(super::during("the setup compute's start: ", &e)))?;
         let compute = id.to_string();

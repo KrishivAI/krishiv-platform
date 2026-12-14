@@ -37,3 +37,7 @@
 - Upgrade: migrations add `compute_admission`, `compute_start_queue`, `compute_claims.start_turn`,
   `compute_claims.queued_cause`, `compute_claims.operation_deadline` and `compute_claims.start_ended_as`; nothing to do
   before or after them.
+- Added: `platformd serve` reads a settings file, `platformd.toml`, from the path in `KRISHIV_PLATFORMD_CONFIG` (optional;
+  without it every setting has its default). Its section `[admission]` sets how many starts wait and for how long: `queue_max`
+  (256), `queue_max_per_workspace` (32), `queue_max_per_org` (none), `queue_max_wait_s` (300) and `queue_park_s` (60).
+  A file that cannot be read, a key it does not know or a value out of range stops the start.

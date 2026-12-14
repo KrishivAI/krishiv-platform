@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::{
     BackendCaps, BackendError, BackendRef, ClientEndpoints, ComputeBackend, EngineArtifact,
     InstallId, MemberId, MemberSize, MemberSpec, MemberToken, Observed, ObservedState,
@@ -2087,7 +2088,14 @@ async fn a_resize_drains_the_old_member_then_starts_one_of_the_new_size() -> Tes
     assert_eq!(fake.state.lock().await.signals, vec![old]);
     // A statement while it drains changes the cause of nothing.
     assert_eq!(
-        ask_start(&db.store, &key, AskedStart::Statement, &clear).await?,
+        ask_start(
+            &db.store,
+            &key,
+            AskedStart::Statement,
+            &clear,
+            &Admission::default()
+        )
+        .await?,
         Asked::CauseLeft
     );
     // Its end is seen on the timer; the pass after that starts the new member.
@@ -3254,7 +3262,14 @@ async fn asked_intent(
 
 /// A `:start` of the stopped `key` with its operation, as the route writes them.
 async fn start_with_operation(db: &TestDb, key: ComputeKey) -> Result<Uuid, Box<dyn Error>> {
-    start::ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?;
+    start::ask_start(
+        &db.store,
+        &key,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
     let op = hold_operation(db, key, "compute.start").await?;
     let mut admin = db.connect_admin().await?;
     sqlx::query(
@@ -3292,7 +3307,14 @@ async fn a_stopped_compute_runs_only_once_its_start_is_admitted() -> TestResult 
 
     let second = compute(&db, "q2", false).await?;
     assert_eq!(
-        start::ask_start(&db.store, &second, AskedStart::Wake, &CLEAR).await?,
+        start::ask_start(
+            &db.store,
+            &second,
+            AskedStart::Wake,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     on_the_tests_clock(&db, second).await?;
@@ -3306,7 +3328,14 @@ async fn a_stopped_compute_runs_only_once_its_start_is_admitted() -> TestResult 
     );
     // Another request joins the entry.
     assert_eq!(
-        start::ask_start(&db.store, &second, AskedStart::Statement, &CLEAR).await?,
+        start::ask_start(
+            &db.store,
+            &second,
+            AskedStart::Statement,
+            &CLEAR,
+            &Admission::default()
+        )
+        .await?,
         Asked::Queued { displaced: false }
     );
     assert_eq!(entry(&db, second).await?.0, Some(("queued".to_owned(), 1)));
@@ -3363,7 +3392,14 @@ async fn a_start_past_its_deadline_ends_with_the_queue_timeout_and_the_compute_s
     );
 
     // The next start says nothing of the last one: a stop of it is a plain end.
-    start::ask_start(&db.store, &second, AskedStart::Start, &CLEAR).await?;
+    start::ask_start(
+        &db.store,
+        &second,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
     assert_eq!(
         statements::waiting_for_start(&db.store, &second, &CLEAR).await?,
         Waiting::Queued
@@ -3429,7 +3465,14 @@ async fn a_displaced_start_ends_as_over_share_also_when_a_new_one_came_before_it
             .execute(&mut admin)
             .await?;
         if again {
-            start::ask_start(&db.store, &key, AskedStart::Wake, &CLEAR).await?;
+            start::ask_start(
+                &db.store,
+                &key,
+                AskedStart::Wake,
+                &CLEAR,
+                &Admission::default(),
+            )
+            .await?;
             assert_eq!(
                 entry(&db, key).await?,
                 (Some(("queued".to_owned(), 2)), Some(2))
@@ -3467,7 +3510,14 @@ async fn a_stop_of_a_waiting_start_voids_it() -> TestResult {
     pass(&exec, &clock, first, 1).await?;
 
     let second = compute(&db, "q2", false).await?;
-    start::ask_start(&db.store, &second, AskedStart::Start, &CLEAR).await?;
+    start::ask_start(
+        &db.store,
+        &second,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
     start::ask_stop(&db.store, &second, &CLEAR).await?;
     let spec = ("stopped".to_owned(), Some("Spec".to_owned()), None);
     assert_eq!(asked_intent(&db, second).await?, spec);
@@ -3611,7 +3661,14 @@ async fn a_queued_start_that_is_deleted_leaves_the_queue() -> TestResult {
     let exec = executor(&db, &fake, &clock, Policy::default());
     pass(&exec, &clock, first, 1).await?;
     let second = compute(&db, "q2", false).await?;
-    start::ask_start(&db.store, &second, AskedStart::Start, &CLEAR).await?;
+    start::ask_start(
+        &db.store,
+        &second,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
     let mut admin = db.connect_admin().await?;
     sqlx::query("UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE id = $1")
         .bind(second.compute_id)
@@ -3731,7 +3788,14 @@ async fn three_replicas_never_start_more_computes_at_once_than_the_slots() -> Te
 async fn a_request_that_attaches_after_a_turn_was_found_dead_keeps_the_entry() -> TestResult {
     let db = TestDb::new().await?;
     let key = compute(&db, "q1", false).await?;
-    start::ask_start(&db.store, &key, AskedStart::Start, &CLEAR).await?;
+    start::ask_start(
+        &db.store,
+        &key,
+        AskedStart::Start,
+        &CLEAR,
+        &Admission::default(),
+    )
+    .await?;
     let late = Timestamp::now().checked_add(SignedDuration::from_secs(400))?;
     let lease = SignedDuration::from_secs(60);
     let claim = claims::claim(&db.store, Uuid::now_v7(), late, lease)

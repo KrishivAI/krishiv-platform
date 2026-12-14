@@ -29,6 +29,7 @@
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 
+use crate::admission::Admission;
 use crate::claims::{self, CHANNEL, ComputeKey, StartCause};
 use crate::compute_state::{DesiredState, StopReason};
 use crate::operations::{self, OperationKind};
@@ -36,7 +37,7 @@ use crate::refusal::{
     GateRefusal, RefusalCauses, StartPath, WorkloadCheck, start_gate, start_refusal,
 };
 use crate::router_table;
-use crate::start_queue::{self, Bounds, Class, Full};
+use crate::start_queue::{self, Class, Full};
 use crate::statements::RESUBMIT_WINDOW;
 
 /// A start path's cause (`compute_claims.start_cause`), which also names the path.
@@ -151,13 +152,6 @@ struct Locked {
     deleted: bool,
     has_workload: bool,
 }
-
-/// How long a `:start` and a scheduled start wait for a start slot.
-pub const QUEUE_WAIT: SignedDuration = SignedDuration::from_mins(5);
-/// How long a wake waits for one: the router holds its client for 100 s, less 30 s for the start itself.
-pub const WAKE_QUEUE_WAIT: SignedDuration = SignedDuration::from_secs(70);
-/// How long after a wake its entry keeps its place for the client's retry: the router's 100 s and 60 s of grace.
-pub const WAKE_PARK: SignedDuration = SignedDuration::from_secs(160);
 
 /// Makes the computes due whose turn in the queue of starts has come, or whose entry is dead, all but `own`. After the
 /// commit that gave a slot back or displaced an entry: no claim row is locked under the admission row. One transaction
@@ -381,9 +375,10 @@ pub async fn ask_start(
     key: &ComputeKey,
     asked: AskedStart,
     outside: &Outside,
+    admission: &Admission,
 ) -> Result<Asked, AskError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let done = start_in(&mut tx, key, asked, outside).await?;
+    let done = start_in(&mut tx, key, asked, outside, admission).await?;
     tx.commit().await?;
     wake_displaced(store, key, done).await;
     Ok(done)
@@ -411,6 +406,7 @@ pub async fn start_in(
     key: &ComputeKey,
     asked: AskedStart,
     outside: &Outside,
+    admission: &Admission,
 ) -> Result<Asked, AskError> {
     let Some(row) = lock(&mut *tx, key).await? else {
         return Err(AskError::NotFound);
@@ -431,7 +427,7 @@ pub async fn start_in(
         set_running(&mut *tx, key, &causes).await?;
         Asked::Changed
     } else {
-        queue_start(tx, key, asked, &causes).await?
+        queue_start(tx, key, asked, &causes, admission).await?
     };
     forget_ended_turn(&mut *tx, key).await?;
     leave_cause(&mut *tx, key, asked.cause()).await?;
@@ -462,6 +458,7 @@ async fn queue_start(
     k: &ComputeKey,
     asked: AskedStart,
     causes: &RefusalCauses,
+    admission: &Admission,
 ) -> Result<Asked, AskError> {
     let held = sqlx::query!(
         "SELECT c.start_turn, c.operation_id, o.kind AS \"kind?\", \
@@ -479,18 +476,28 @@ async fn queue_start(
     let now = claims::time(held.now_us, "now()")?;
     let after = |by| now.checked_add(by).unwrap_or(Timestamp::MAX);
     let (class, times) = match asked {
-        AskedStart::Start => (Class::Interactive, (after(QUEUE_WAIT), None)),
+        AskedStart::Start => (Class::Interactive, (after(admission.queue_wait()), None)),
         AskedStart::Wake => (
             Class::Interactive,
-            (after(WAKE_QUEUE_WAIT), Some(after(WAKE_PARK))),
+            (
+                after(admission.wake_wait()),
+                Some(after(admission.wake_park())),
+            ),
         ),
         // Past it the statement is not submitted any more.
         AskedStart::Statement => (Class::Interactive, (after(RESUBMIT_WINDOW), None)),
-        AskedStart::Scheduled => (Class::Job, (after(QUEUE_WAIT), None)),
+        AskedStart::Scheduled => (Class::Job, (after(admission.queue_wait()), None)),
     };
-    let queued = start_queue::enqueue(&mut *tx, k.compute_id, class, times, now, &Bounds::DEFAULT)
-        .await?
-        .map_err(AskError::Full)?;
+    let queued = start_queue::enqueue(
+        &mut *tx,
+        k.compute_id,
+        class,
+        times,
+        now,
+        &admission.bounds(),
+    )
+    .await?
+    .map_err(AskError::Full)?;
     if let Some(why) = queued.ended
         && let Some(id) = held.operation_id
         && held.kind.as_deref() == Some(OperationKind::Start.as_str())

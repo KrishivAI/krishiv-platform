@@ -31,6 +31,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::ParseError;
+use crate::admission::Admission;
 use crate::claims::{ComputeKey, opt_time, time};
 use crate::refusal::{KRISHIV_COMPUTE_START_QUEUE_FULL, KRISHIV_COMPUTE_START_QUEUE_TIMEOUT};
 use crate::start::{AskError, Asked, AskedStart, Gate, Outside, ask_start, gate_unlocked};
@@ -1004,12 +1005,13 @@ pub async fn start_for_statement(
     store: &Store,
     key: &ComputeKey,
     outside: &Outside,
+    admission: &Admission,
 ) -> Result<ForStatement, AskError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
     if gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? != Gate::Open {
         tx.commit().await?;
         return Ok(ForStatement::Starting(
-            ask_start(store, key, AskedStart::Statement, outside).await?,
+            ask_start(store, key, AskedStart::Statement, outside, admission).await?,
         ));
     }
     let serving = serving_member(&mut tx, key).await?;
@@ -1018,7 +1020,7 @@ pub async fn start_for_statement(
         return Ok(ForStatement::Serving { member_id, address });
     }
     Ok(ForStatement::Starting(
-        ask_start(store, key, AskedStart::Statement, outside).await?,
+        ask_start(store, key, AskedStart::Statement, outside, admission).await?,
     ))
 }
 

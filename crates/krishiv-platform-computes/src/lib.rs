@@ -14,6 +14,7 @@
 //! limits, profiles and the workspace's idle defaults, engine channels and pins, and the billing intervals'
 //! rules with the open edition's Usage feed.
 
+pub mod admission;
 pub mod adopt;
 pub mod billing;
 pub mod catalog_settings;

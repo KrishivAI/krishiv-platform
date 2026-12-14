@@ -146,6 +146,8 @@ another layer-3 crate. Tasks: CM-T1 (data model), CM-T2 (state machine, reconcil
   is not issued (that reason is the cause). Both make the compute due at once (no holder:
   `least(due_at, now())`; a held claim: `greatest(now(), due_at + 1 µs)`, so `finish` keeps it) and notify
   `claims::CHANNEL` with the compute id. `tests/start.rs` needs the test Postgres.
+- `src/admission.rs`: `[admission]` of `platformd.toml` (the queue's bounds and waits, their ranges); the route states
+  carry it (`ComputeRules::admission`, `StatementApi::admission`, `WakeApi::admission`) into `start::start_in`.
 - `src/start_queue.rs` (K2.2): the typed calls of the `compute_start_*` definer functions (migration
   `20261213225000`), which hold all the rules: one entry per compute, bounds, displacement, turns, the fair order
   (class, then round robin over organizations, then workspaces). Both tables are install-wide with no grant to any

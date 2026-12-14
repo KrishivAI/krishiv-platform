@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{self, Asked, AskedStart, Outside};
 use krishiv_platform_computes::start_queue::{
@@ -779,7 +780,14 @@ async fn the_default_bounds_reach_the_installs_and_a_lost_wake_fails_no_start() 
         org_certificate_issued: true,
         in_operations_workspace: false,
     };
-    let asked = start::ask_start(&db.store, &key, AskedStart::Statement, &outside).await?;
+    let asked = start::ask_start(
+        &db.store,
+        &key,
+        AskedStart::Statement,
+        &outside,
+        &Admission::default(),
+    )
+    .await?;
     assert_eq!(asked, Asked::Queued { displaced: true });
     assert_eq!(displaced(&db).await?.len(), 1);
     Ok(())
