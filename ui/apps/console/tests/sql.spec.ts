@@ -759,7 +759,11 @@ test("a failed Show more keeps the tree's rows and Retry reads only the next pag
       const token = new URL(route.request().url()).searchParams.get("page_token");
       reads.push(token);
       if (token === null) return route.fulfill({ json: { items: [CATALOGS.items[0]], next_page_token: "c2" } });
-      if (failNext) return route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "busy" } } });
+      if (failNext)
+        return route.fulfill({
+          status: 503,
+          json: { error: { code: "unavailable", message: "busy", support_id: "sup-tree-1" } },
+        });
       return route.fulfill({ json: { items: [CATALOGS.items[1]] } });
     },
   );
@@ -769,6 +773,8 @@ test("a failed Show more keeps the tree's rows and Retry reads only the next pag
   await expect(tree.getByRole("treeitem")).toHaveText([/main/]);
   await tree.getByRole("button", { name: "Show more" }).click();
   await expect(tree.getByText("Could not read this level.")).toBeVisible();
+  // The error line names its support id (rc.1 audit).
+  await expect(tree.getByText("sup-tree-1")).toBeVisible();
   await expect(tree.getByRole("treeitem")).toHaveText([/main/]);
   failNext = false;
   await tree.getByRole("button", { name: "Retry" }).click();

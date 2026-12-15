@@ -16,7 +16,9 @@ export type LiveEvent = {
   data?: unknown;
 };
 
-export type StreamState = "connecting" | "live" | "reconnecting" | "polling" | "closed";
+/** `unserved`: the server answered the stream `404` or `405` (it does not serve events yet, as 0.1): no retry, no
+ * "Reconnecting" strip; pages read on their own. */
+export type StreamState = "connecting" | "live" | "reconnecting" | "polling" | "closed" | "unserved";
 
 type Message = { id?: string; event?: string; data: string };
 
@@ -158,6 +160,13 @@ export class EventStream {
       if (error instanceof ApiError && error.status === 401) {
         this.stop();
         this.#options.onUnauthenticated();
+        return;
+      }
+      if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+        this.#stopped = true;
+        this.#closedHidden = false;
+        this.#close();
+        this.#options.onState("unserved");
         return;
       }
     }

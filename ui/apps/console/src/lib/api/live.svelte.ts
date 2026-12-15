@@ -53,6 +53,8 @@ export class Live {
     this.#pending = true;
     queueMicrotask(() => {
       this.#pending = false;
+      // The server does not serve this root's stream: a page's other topics would get the same 404.
+      if (this.state === "unserved") return;
       this.#stream?.stop();
       this.#stream = undefined;
       if (this.#topics.size === 0) return;

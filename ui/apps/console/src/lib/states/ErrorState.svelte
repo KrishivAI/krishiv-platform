@@ -24,14 +24,15 @@
     retryLabel?: string;
     /** For pages before sign-in: no error class or SQLSTATE, only the sentence and the support id. */
     plain?: boolean;
-    /** A page's or panel's own read inside a workspace: a 404 there is a route the server does not serve yet. */
+    /** A page's or panel's own read (inside a workspace, or a list or settings read of /org and /me): a 404 there is
+     * a route the server does not serve yet. */
     read?: boolean;
   } = $props();
 
   const api = $derived(error instanceof ApiError ? error : undefined);
-  // A 404 on a page's or panel's own read inside a workspace: the server's router answers the same `not_found` for
-  // a route it does not serve. Opt-in (`read`); an action error, a titled error and /org, /me, /device keep the
-  // server's own words.
+  // A 404 on a page's or panel's own read: the server's router answers the same `not_found` for a route it does not
+  // serve. Opt-in (`read`): a workspace page's reads, and the list and settings reads of /org and /me (a list is
+  // never "not found"); an action error, a titled error, an /org detail read and /device keep the server's own words.
   const later = $derived(read && !plain && !title && api?.status === 404);
   const changed = $derived(api?.code === "conflict" && api.status === 412);
   const retryAfter = $derived(api?.retryAfterSeconds);

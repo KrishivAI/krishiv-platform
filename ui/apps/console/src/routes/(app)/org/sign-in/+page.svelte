@@ -209,7 +209,7 @@
   {:else if forbidden}
     <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if settings.isError}
-    <ErrorState error={settings.error} onRetry={() => settings.refetch()} />
+    <ErrorState read error={settings.error} onRetry={() => settings.refetch()} />
   {:else}
     <div class="si-page stack">
       <Providers />

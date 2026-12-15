@@ -4,7 +4,9 @@
 . Read with the object the first time the table opens. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
+  import SupportId from "#lib/states/SupportId.svelte";
   import { quotePart } from "./names.ts";
   import { objectQuery } from "./queries.ts";
   import TreeRow from "./TreeRow.svelte";
@@ -13,6 +15,7 @@
 
   const object = createQuery(() => objectQuery(ws, id));
   const columns = $derived(object.data?.columns ?? []);
+  const supportId = $derived(object.error instanceof ApiError ? object.error.supportId : undefined);
 </script>
 
 {#if object.isPending}
@@ -21,6 +24,7 @@
   <li class="k-tree-note err" role="none">
     {m.treeError()}
     <button type="button" class="k-btn k-btn--sm k-btn--ghost" onclick={() => object.refetch()}>{m.treeRetry()}</button>
+    {#if supportId}<SupportId id={supportId} />{/if}
   </li>
 {:else if columns.length === 0}
   <li class="k-tree-note" role="none">{m.treeEmpty()}</li>

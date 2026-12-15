@@ -390,6 +390,42 @@ test("a page read the server does not serve says it is coming in a later release
   await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
 });
 
+test("organization and /me reads the server does not serve say coming in a later release (rc.1 audit)", async ({
+  page,
+}) => {
+  await stubApi(page, {
+    "GET /api/v1/org/people": NOT_SERVED,
+    "GET /api/v1/org/teams": NOT_SERVED,
+    "GET /api/v1/org/service-principals": NOT_SERVED,
+    "GET /api/v1/me/credentials": NOT_SERVED,
+    "GET /api/v1/me/sessions": NOT_SERVED,
+  });
+  await page.route(/\/api\/v1\/org\/settings\//, (route) => route.fulfill(NOT_SERVED));
+  for (const path of ["/org/people", "/org/teams", "/org/service-principals", "/org/sign-in", "/me"]) {
+    await page.goto(path);
+    await expect(page.getByText("Coming in a later release").first(), path).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Something went wrong"), path).toHaveCount(0);
+  }
+});
+
+test("an events stream the server does not serve is not retried and shows no Reconnecting strip (rc.1 audit)", async ({
+  page,
+}) => {
+  await stubApi(page);
+  let asked = 0;
+  await page.route(/\/api\/v1\/(w\/[^/]+|org|me)\/events(\?|$)/, (route) => {
+    asked++;
+    return route.fulfill(NOT_SERVED);
+  });
+  await page.goto("/w/acme/computes");
+  await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" })).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.waitForTimeout(5_000);
+  await expect(page.getByText(/Reconnecting/)).toHaveCount(0);
+  expect(asked).toBe(1);
+});
+
 test("an action that answers 404 keeps its own words, not the later-release text", async ({ page }) => {
   await stubApi(page, {
     [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${WS_MEMBERS.items.find((x) => x.name === "data-eng")?.id}`]:

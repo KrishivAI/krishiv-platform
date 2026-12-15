@@ -394,7 +394,7 @@
     {#if me.isPending}
       <Loading lines={2} />
     {:else if me.isError}
-      <ErrorState error={me.error} onRetry={() => me.refetch()} />
+      <ErrorState read error={me.error} onRetry={() => me.refetch()} />
     {:else}
       <dl class="p-facts">
         <dt>{m.name()}</dt>
@@ -418,7 +418,7 @@
     {#if credentials.isPending}
       <Loading lines={3} />
     {:else if credentials.isError}
-      <ErrorState error={credentials.error} onRetry={() => credentials.refetch()} />
+      <ErrorState read error={credentials.error} onRetry={() => credentials.refetch()} />
     {:else}
       <dl class="p-facts">
         <dt>{m.password()}</dt>
@@ -552,7 +552,7 @@
     {#if sessions.isPending}
       <Loading lines={3} />
     {:else if sessions.isError}
-      <ErrorState error={sessions.error} onRetry={() => sessions.refetch()} />
+      <ErrorState read error={sessions.error} onRetry={() => sessions.refetch()} />
     {:else}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.sessionsLabel()}>

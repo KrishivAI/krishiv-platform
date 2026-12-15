@@ -49,6 +49,22 @@ const SOURCES: readonly string[] = ["sql_editor", "notebook", "job_run", "bi_too
 const ms = (ns: number | null | undefined) => (ns == null ? null : Math.round(ns / 1_000_000));
 
 /**
+ * The compute a record ran on, of the workspace's computes. A record names its compute by the stored UUID while the
+ * computes list gives the public id (`ComputeId`), so the two ids differ for the same compute in 0.1: the record's
+ * stored compute name finds it then. Undefined when neither matches (the compute is gone or renamed).
+ */
+export function ranOn<C extends { id: string; name: string }>(
+  computes: readonly C[],
+  r: QueryRecord | undefined,
+): C | undefined {
+  if (!r) return undefined;
+  return (
+    computes.find((c) => c.id === r.compute_id) ??
+    (r.compute_name ? computes.find((c) => c.name === r.compute_name) : undefined)
+  );
+}
+
+/**
  * The served record as the page's view; `computeName` names the compute while it exists, and `computePresent` is
  * false once the workspace's computes are read and the record's compute is not among them.
  */

@@ -44,10 +44,32 @@ export const NEW_MENU: readonly NewEntry[] = [
   { create: "connection", path: "/catalog?new=connection" },
 ];
 
+/**
+ * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
+ * an area whose page ships in a later release (catalog, files, jobs, pipelines, audit, usage in 0.1): its entry
+ * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
+ */
+export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
+  "home",
+  "sql",
+  "computes",
+  "queries",
+  "access",
+  "settings",
+]);
+
+/** The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). */
+export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "compute"]);
+
 /** The entries a capability report allows, in menu order; an id this console does not know is skipped. */
 export function allowed<T>(entries: readonly T[], ids: readonly string[] | undefined, id: (e: T) => string): T[] {
   const set = new Set(ids ?? []);
   return entries.filter((e) => set.has(id(e)));
+}
+
+/** The entries that have a page in this console build. */
+export function withPages<T>(entries: readonly T[], pages: ReadonlySet<string>, id: (e: T) => string): T[] {
+  return entries.filter((e) => pages.has(id(e)));
 }
 
 /** The organization menu (open edition). Org audit joins with UI1-10. */
