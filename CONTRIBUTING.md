@@ -85,8 +85,8 @@ npx --yes markdownlint-cli2@0.24.2
 "$(.github/scripts/ci-tool.sh cargo-machete)"  # unused dependencies
 ```
 
-The `ci-tool.sh` lines fetch pinned Linux x86_64 releases (`taplo` is built from source, which takes a while); on
-other systems install the same tools yourself.
+The `ci-tool.sh` lines fetch pinned Linux x86_64 releases; on other systems install the same tools
+yourself.
 
 - **Layers** (`cargo xtask layering`, `xtask/layers.toml`): a crate depends only on crates in its own or a lower
   layer, and module crates never depend on each other.

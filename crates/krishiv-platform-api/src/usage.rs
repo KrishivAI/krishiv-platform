@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use axum::Extension;
 use axum::extract::Path;
-use jiff::{SignedDuration, Timestamp};
+use jiff::{RoundMode, SignedDuration, Timestamp, TimestampRound, Unit};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::clock::Clock;
 use krishiv_platform_store::records::usage::{self, Grouping, UsageFigures, UsageGroup};
@@ -282,13 +282,27 @@ fn grouping_of(text: Option<&str>) -> Result<(Grouping, Vec<String>), ApiError> 
     Ok((g, names))
 }
 
+/// A bound of the range, up to the next whole microsecond. The store holds whole microseconds and cuts the rest of
+/// a bound off, which would count a record just before `from` and leave out one just before `to`.
 fn time_of(field: &str, text: &str) -> Result<Timestamp, ApiError> {
     text.parse::<Timestamp>()
+        .and_then(micro_up)
         .map_err(|_| bad(field, "is not an RFC 3339 time with an offset"))
+}
+
+/// `t` up to the next whole microsecond (unchanged when it is one).
+fn micro_up(t: Timestamp) -> Result<Timestamp, jiff::Error> {
+    t.round(
+        TimestampRound::new()
+            .smallest(Unit::Microsecond)
+            .mode(RoundMode::Ceil),
+    )
 }
 
 /// `[from, to)`: the defaults, and the refusals of an empty, reversed or too long range.
 fn range_of(query: &UsageQuery, now: Timestamp) -> Result<(Timestamp, Timestamp), ApiError> {
+    // Rounded like a given bound, so the defaults are not cut off by the store either.
+    let now = micro_up(now).map_err(|_| bad("to", "is too late"))?;
     let to = query
         .to
         .as_deref()
@@ -494,6 +508,20 @@ mod tests {
     }
 
     #[test]
+    fn the_default_range_is_rounded_up_to_whole_microseconds() -> Result<(), ApiError> {
+        let now = at("2026-12-04T00:00:00.000000001Z");
+        let (from, to) = range_of(&q(None, None, None), now)?;
+        assert_eq!(
+            (from, to),
+            (
+                at("2026-11-04T00:00:00.000001Z"),
+                at("2026-12-04T00:00:00.000001Z")
+            )
+        );
+        Ok(())
+    }
+
+    #[test]
     fn the_range_defaults_to_the_last_thirty_days() -> Result<(), ApiError> {
         let now = at("2026-12-04T00:00:00Z");
         let (from, to) = range_of(&q(None, None, None), now)?;
@@ -503,6 +531,41 @@ mod tests {
             (from, to),
             (at("2026-01-01T23:00:00Z"), at("2026-01-31T23:00:00Z"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_bound_between_two_microseconds_goes_up() -> Result<(), ApiError> {
+        let now = at("2026-12-04T00:00:00Z");
+        let range = |from, to| range_of(&q(None, Some(from), Some(to)), now);
+        assert_eq!(
+            range(
+                "2026-12-01T00:00:00.000000001Z",
+                "2026-12-02T00:00:00.000001999Z"
+            )?,
+            (
+                at("2026-12-01T00:00:00.000001Z"),
+                at("2026-12-02T00:00:00.000002Z")
+            )
+        );
+        // Before 1970 too; a whole microsecond stays.
+        assert_eq!(
+            range(
+                "1969-12-30T23:59:59.999998001Z",
+                "1969-12-31T23:59:59.999999Z"
+            )?,
+            (
+                at("1969-12-30T23:59:59.999999Z"),
+                at("1969-12-31T23:59:59.999999Z")
+            )
+        );
+        // Two bounds inside one microsecond hold no record.
+        let e = range(
+            "2026-12-01T00:00:00.000000001Z",
+            "2026-12-01T00:00:00.000000002Z",
+        )
+        .err();
+        assert_eq!(e.map(|e| e.code()), Some(ErrorCode::InvalidRequest));
         Ok(())
     }
 

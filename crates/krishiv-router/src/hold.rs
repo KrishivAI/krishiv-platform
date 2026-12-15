@@ -12,7 +12,7 @@
 //! - `202` holds. A `409` closes every connection held for the name, those held on a start the router did not
 //!   ask for and those of an older wake included; a name's connections closing take no new ones. A `429` or a
 //!   failed call closes only the connections waiting on that call's answer: others may be held on a start
-//!   already under way.
+//!   already under way. A wake answered other than `202` is not joined by a later connection: it asks again.
 //! - A router with no `router_id` wakes nothing ([`HoldEnd::NoWake`]) but still holds a `starting` compute.
 //! - The router learns "ready" from the table, never from the engine. A row that gains a `start_refusal`, or
 //!   is deleted or removed, closes the held connections.
