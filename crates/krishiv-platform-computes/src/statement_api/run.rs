@@ -160,7 +160,7 @@ pub(super) async fn run(
             }
             Err(AskError::Store(e)) => return Err(store_internal(e)),
             // Only a `:restart` answers it.
-            Err(AskError::NotRunning) => return Err(internal("the compute is stopped")),
+            Err(AskError::NotRunning) => return Err(internal(crate::start::STOPPED)),
         }
     }
 
