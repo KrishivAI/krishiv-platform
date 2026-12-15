@@ -9,7 +9,7 @@
 # What this does not do: a PR job on vps2 runs as the same user as every other job and can still change the runner install itself, or a later
 # job's files while it runs. That is the trust boundary accepts for the private phase (only the two authors' PRs run on vps2); the check stops a
 # poisoned cache, not a hostile job. Usage: ci-tool.sh
-# <gitleaks|typos|osv-scanner|scorecard|trivy|hadolint|kube-linter|syft|cosign|crane|cargo-machete|shellcheck|taplo|tpchgen-cli>
+# <gitleaks|typos|osv-scanner|scorecard|trivy|hadolint|kube-linter|syft|cosign|crane|cargo-machete|cargo-nextest|uv|shellcheck|taplo|tpchgen-cli>
 set -euo pipefail
 
 tool="${1:?usage: ci-tool.sh <tool>}"
@@ -73,6 +73,14 @@ release() {
       # renovate: datasource=github-releases depName=koalaman/shellcheck
       v=0.11.0
       echo "$v https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.gz b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6" ;;
+    cargo-nextest)
+      # renovate: datasource=crate depName=cargo-nextest
+      v=0.9.148
+      echo "$v https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$v/cargo-nextest-$v-x86_64-unknown-linux-gnu.tar.gz 223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc" ;;
+    uv)
+      # renovate: datasource=github-releases depName=astral-sh/uv
+      v=0.13.1
+      echo "$v https://github.com/astral-sh/uv/releases/download/$v/uv-x86_64-unknown-linux-gnu.tar.gz eadd9d27c134ab5ac1ffd4473b97a741407f3ea238288f03121fc4deddf90220" ;;
     cargo-machete)
       # renovate: datasource=github-releases depName=bnjbvr/cargo-machete
       v=0.10.1

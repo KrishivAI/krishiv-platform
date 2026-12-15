@@ -21,6 +21,16 @@ runs:
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+          # The image has rustup, Node and Docker but not cargo-nextest or uv, which vps2's runner user has
+          # (`rust` runs nextest; `workflow-lint` and `semgrep` run uvx). Both are pinned by digest in ci-tool.sh;
+          # `uvx` is `uv tool run` (ci-tool.sh unpacks `uv` alone).
+          scripts="$GITHUB_ACTION_PATH/../../scripts"
+          nextest=$("$scripts/ci-tool.sh" cargo-nextest)
+          uv=$("$scripts/ci-tool.sh" uv)
+          printf '#!/bin/sh\nexec "%s" tool run "$@"\n' "$uv" > "$(dirname "$uv")/uvx"
+          chmod 755 "$(dirname "$uv")/uvx"
+          dirname "$nextest" >> "$GITHUB_PATH"
+          dirname "$uv" >> "$GITHUB_PATH"
           exit 0
         fi
         if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
