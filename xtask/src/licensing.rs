@@ -325,11 +325,9 @@ mod tests {
         let svelte = "<!-- SPDX-License-Identifier: AGPL-3.0-only -->\n\
                       <!-- Copyright 2026 Krishiv AI -->\n<script></script>\n";
         assert_eq!(p.check_text("ui/src/App.svelte", svelte), None);
-        let css =
-            "/* SPDX-License-Identifier: AGPL-3.0-only */\n/* Copyright 2026 Krishiv AI */\n";
+        let css = "/* SPDX-License-Identifier: AGPL-3.0-only */\n/* Copyright 2026 Krishiv AI */\n";
         assert_eq!(p.check_text("crates/a/src/lib.rs", css), None);
-        let wrong =
-            "<!-- SPDX-License-Identifier: MIT -->\n<!-- Copyright 2026 Krishiv AI -->\n";
+        let wrong = "<!-- SPDX-License-Identifier: MIT -->\n<!-- Copyright 2026 Krishiv AI -->\n";
         assert!(p.check_text("ui/src/App.svelte", wrong).is_some());
     }
 
@@ -390,8 +388,7 @@ mod tests {
 
     #[test]
     fn a_copyright_line_with_a_wide_character_is_reported_not_a_panic() {
-        let text =
-            "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026\u{a0}Krishiv AI\n";
+        let text = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026\u{a0}Krishiv AI\n";
         assert!(
             policy()
                 .check_text("crates/platformd/src/main.rs", text)
@@ -401,9 +398,8 @@ mod tests {
 
     #[test]
     fn a_former_holder_passes_only_under_its_path() {
-        let p = with(
-            "[[former_holder]]\npath = \"m/\"\ncopyright = \"Old\"\nreason = \"frozen\"\n",
-        );
+        let p =
+            with("[[former_holder]]\npath = \"m/\"\ncopyright = \"Old\"\nreason = \"frozen\"\n");
         let old = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026 Old\n";
         let new = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026 Krishiv AI\n";
         assert!(p.check_text("m/a.rs", old).is_none());

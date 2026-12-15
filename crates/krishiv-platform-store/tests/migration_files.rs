@@ -60,14 +60,12 @@ fn text_ok(text: &str) -> Result<(), &'static str> {
         return Err("SPDX line");
     }
     let copyright = lines.next().unwrap_or_default();
-    let year = copyright
-        .strip_prefix("-- Copyright ")
-        .and_then(|r| {
-            // New files name Krishiv AI; older ones keep "Krishiv authors", because sqlx's checksum of an applied
-            // migration covers its comments (licensing.toml, `former_holder`).
-            r.strip_suffix(" Krishiv AI")
-                .or_else(|| r.strip_suffix(" Krishiv authors"))
-        });
+    let year = copyright.strip_prefix("-- Copyright ").and_then(|r| {
+        // New files name Krishiv AI; older ones keep "Krishiv authors", because sqlx's checksum of an applied
+        // migration covers its comments (licensing.toml, `former_holder`).
+        r.strip_suffix(" Krishiv AI")
+            .or_else(|| r.strip_suffix(" Krishiv authors"))
+    });
     if !year.is_some_and(|y| y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit())) {
         return Err("copyright line");
     }
@@ -164,9 +162,7 @@ fn the_rules_refuse_what_they_should() {
     for text in [
         format!("{SPDX}\n{LOCK_TIMEOUT}\n"),
         format!("{SPDX} extra\n-- Copyright 2026 Krishiv AI\n{LOCK_TIMEOUT}\n"),
-        format!(
-            "{SPDX}\n-- Copyright 2026 Krishiv AI\n-- {LOCK_TIMEOUT}\nCREATE TABLE t ();\n"
-        ),
+        format!("{SPDX}\n-- Copyright 2026 Krishiv AI\n-- {LOCK_TIMEOUT}\nCREATE TABLE t ();\n"),
         format!("{SPDX}\n-- Copyright 2026 Krishiv AI\nCREATE TABLE t ();\n{LOCK_TIMEOUT}\n"),
     ] {
         assert!(check(name, &text).is_err(), "{text:?} passed");
