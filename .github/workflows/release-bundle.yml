@@ -112,6 +112,7 @@ jobs:
           NODE_IMAGE: node:26.13.1-bookworm-slim@sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9
         run: |
           docker run --rm --pull=missing -v "$GITHUB_WORKSPACE/ui:/ui" -w /ui/apps/console -e CI=true "$NODE_IMAGE" sh -euc '
+            trap '\''chown -R "$(stat -c %u:%g /ui)" /ui'\'' EXIT
             [ "$(node --version)" = "v$(cat /ui/.node-version)" ] || { echo "::error::image Node $(node --version), ui/.node-version $(cat /ui/.node-version)"; exit 1; }
             npm install --global --no-fund --no-audit --loglevel=error "$(node -p "require(\"/ui/package.json\").packageManager")"
             pnpm install --frozen-lockfile
@@ -124,7 +125,8 @@ jobs:
           ARCH: ${{ matrix.arch }}
           # Debian bookworm: glibc 2.36, the release floor (RELEASING.md "glibc floor"); the check below holds it.
           IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
-        # The workspace is mounted read-only (rootless Docker maps the container's root to the runner user); CARGO_HOME
+        # The workspace is mounted read-only (each container's EXIT trap gives what it wrote back to the runner user,
+        # under a rootless or a rootful daemon, as in release.yml's `runner set-up`); CARGO_HOME
         # and the target folder are in the job's temp folder. aarch64: Debian's cross gcc and libc and the Rust
         # target, inside the container. Those packages come from Debian at run time (apt checks their signatures):
         # the image digest alone does not pin them, so the aarch64 build is not reproducible from the digest.
@@ -132,6 +134,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/rel"
           docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/rel:/rel" -w /src -e ARCH -e KRISHIV_CONSOLE_REQUIRE \
             -e CARGO_HOME=/rel/cargo -e CARGO_TARGET_DIR=/rel/target "$IMAGE" bash -euo pipefail -c '
+              trap '\''chown -R "$(stat -c %u:%g /rel)" /rel'\'' EXIT
               if [ "$ARCH" = aarch64 ]; then
                 apt-get update -qq
                 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \

@@ -125,7 +125,7 @@ t="$dir/h/target"
 fill "$t" 3
 mkdir -p "$dir/stub"
 # shellcheck disable=SC2016 # the stub's own $2, expanded when it runs
-printf '#!/usr/bin/env bash\necho "du: cannot access x: No such file or directory" >&2\nprintf "3\\t%%s\\n" "$2"\nexit 1\n' >"$dir/stub/du"
+printf '#!/usr/bin/env bash\necho "du: cannot access x: No such file or directory" >&2\nprintf "3072\\t%%s\\n" "$2"\nexit 1\n' >"$dir/stub/du"
 chmod +x "$dir/stub/du"
 out=$(PATH="$dir/stub:$PATH" run "$t" 2 2>&1) && rc=0 || rc=$?
 end_holders
