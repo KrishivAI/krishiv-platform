@@ -8,7 +8,7 @@ set -euo pipefail
 f="${1:?usage: scorecard-result.sh <file.json|file.sarif>}"
 [ -s "$f" ] || { echo "::error::the Scorecard result $f is missing or empty" >&2; exit 1; }
 case "$f" in
-  *.json) n=$(jq -er '[.checks[]? | select(.score != null)] | length' "$f") ;;
+  *.json) n=$(jq -er '[.checks[]? | select(.score != null and .score >= 0)] | length' "$f") ;;
   *.sarif) n=$(jq -er '[.runs[0].tool.driver.rules[]?] | length' "$f") ;;
   *) echo "::error::$f is neither .json nor .sarif" >&2; exit 1 ;;
 esac || { echo "::error::the Scorecard result $f is not valid" >&2; exit 1; }

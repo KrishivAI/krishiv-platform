@@ -320,7 +320,12 @@ jobs:
           "$tool" --repo "github.com/$REPO" --commit "$SHA" --format json --output scorecard.json
       - name: the result file exists and holds checks (an empty, failed or missing result fails the job and the gate)
         id: result
-        run: echo "checks=$(.github/scripts/scorecard-result.sh "scorecard.$([ "$GITHUB_REF_TYPE" = tag ] && echo json || echo sarif)")" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          # Assign first: an assignment carries the script's exit status, an `echo "$(...)"` does not.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then ext=json; else ext=sarif; fi
+          n="$(.github/scripts/scorecard-result.sh "scorecard.$ext")"
+          echo "checks=$n" >> "$GITHUB_OUTPUT"
 
   gate:
     # The one result: a failed job fails; under `require` a job that did not run fails too.
