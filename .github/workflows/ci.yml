@@ -138,6 +138,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          tools: nextest
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -480,6 +482,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          tools: uv
       - name: our rules (refused trigger, pins, vps2)
         run: .github/scripts/xtask.sh workflow-lint
       - name: zizmor
@@ -500,6 +504,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          tools: uv
       - name: semgrep (OSS rules, Rust + TS/JS)
         # Fails on any finding; an accepted one gets `# nosemgrep: <rule-id>` with a reason on the line above. The
         # rules are p/rust, p/typescript and p/javascript at the semgrep-rules commit pinned, file by file with its
