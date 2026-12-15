@@ -63,7 +63,9 @@ async fn engine() -> Result<Option<BollardEngine>, Box<dyn std::error::Error>> {
     // engine refuses one (`AlreadyExists`). One build per nextest run: the first test to take the lock builds and
     // writes the run's id beside the lock; the others find it and go on. Six builds one after another (each test
     // waiting out the ones before it) took a test past its 60 seconds on a loaded runner (vps2, nightly 2026-12-06).
-    // The names carry the user id: two CI users on one machine share `/tmp` but not each other's files.
+    // The names carry the user id: two CI users on one machine share `/tmp` but not each other's files, and each has
+    // a Docker engine of its own (rootless), so neither needs the other's lock or image. The id is the owner of
+    // `/proc/self`: the standard library has no call for it, and one test is no reason for a dependency.
     let tmp = std::env::temp_dir();
     let uid = std::fs::metadata("/proc/self")?.uid();
     let lock_path = tmp.join(format!("krishiv-test-engine-cm-t13-{uid}.lock"));
@@ -167,6 +169,10 @@ impl ReadyProbe for Probe {
     }
 }
 
+/// What [`Cleanup`] prints of each container.
+const STATE: &str =
+    "note: container {{.Name}}: state {{json .State}}, ports {{json .NetworkSettings.Ports}}";
+
 /// Removes every container of the test's install when the test ends, passed or not.
 struct Cleanup(InstallId);
 
@@ -178,7 +184,15 @@ impl Drop for Cleanup {
             .output()
         {
             for id in String::from_utf8_lossy(&o.stdout).split_whitespace() {
-                // The member's last lines, shown with a failed test's output: why a member never ran.
+                // The container's state and host ports, then the member's last lines, shown with a failed test's
+                // output: why a member never ran. Running with no ports is a start that met a taken host port.
+                if let Ok(i) = Command::new("docker")
+                    .args(["inspect", "-f", STATE, id])
+                    .output()
+                {
+                    eprint!("{}", String::from_utf8_lossy(&i.stdout));
+                    eprint!("{}", String::from_utf8_lossy(&i.stderr));
+                }
                 if let Ok(l) = Command::new("docker")
                     .args(["logs", "--tail", "5", id])
                     .output()
@@ -235,13 +249,16 @@ fn container_of(r: &BackendRef) -> Result<String, Box<dyn std::error::Error>> {
 
 /// Wait until the member is seen running (the stand-in answers its admin port).
 async fn running<E: Engine, P: ReadyProbe>(b: &DockerBackend<E, P>, r: &BackendRef) -> TestResult {
+    let mut seen = None;
     for _ in 0..300 {
-        if b.observe(r).await?.state == ObservedState::Running {
+        let state = b.observe(r).await?.state;
+        if state == ObservedState::Running {
             return Ok(());
         }
+        seen = Some(state);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    Err("the member never ran".into())
+    Err(format!("the member never ran: last seen {seen:?}").into())
 }
 
 #[tokio::test(flavor = "multi_thread")]

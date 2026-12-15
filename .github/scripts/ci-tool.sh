@@ -3,13 +3,14 @@
 # Copyright 2026 Krishiv AI
 # Puts one pinned CI tool on vps2 and prints its path. A release archive is downloaded once per version into the runner user's cache, but the
 # cache is not trusted: every job on vps2 runs PR code as the same user and could swap a cached file. So on every use the archive is copied into
-# the job's own temporary folder, checked there against the SHA-256 below (the digest GitHub shows for the release asset), and unpacked there. A
-# tool with no published digest is built with `cargo install --locked` at an exact version into the job's temporary folder with its own
-# CARGO_HOME, so no cached build or registry source is reused. Renovate moves the versions; a new version needs its digest here in the same PR.
+# the job's own temporary folder, checked there against the SHA-256 below (the digest GitHub shows for the release asset, or, where the release
+# shows none, a second source named at the tool: taiki-e/install-action's manifest for taplo), and unpacked there. A tool with no release
+# binary is built with `cargo install --locked` at an exact version into the job's temporary folder with its own CARGO_HOME, so no cached
+# build or registry source is reused. Renovate moves the versions; a new version needs its digest here in the same PR.
 # What this does not do: a PR job on vps2 runs as the same user as every other job and can still change the runner install itself, or a later
-# job's files while it runs. That is the trust boundary accepts for the private phase (only the two authors' PRs run on vps2); the check stops a
+# job's files while it runs. That is the trust boundary accepted for the private phase (only the two authors' PRs run on vps2); the check stops a
 # poisoned cache, not a hostile job. Usage: ci-tool.sh
-# <gitleaks|typos|osv-scanner|scorecard|trivy|hadolint|kube-linter|syft|cosign|crane|cargo-machete|shellcheck|taplo|tpchgen-cli>
+# <gitleaks|typos|osv-scanner|scorecard|trivy|hadolint|kube-linter|syft|cosign|crane|cargo-machete|cargo-nextest|uv|shellcheck|taplo|tpchgen-cli>
 set -euo pipefail
 
 tool="${1:?usage: ci-tool.sh <tool>}"
@@ -73,20 +74,32 @@ release() {
       # renovate: datasource=github-releases depName=koalaman/shellcheck
       v=0.11.0
       echo "$v https://github.com/koalaman/shellcheck/releases/download/v$v/shellcheck-v$v.linux.x86_64.tar.gz b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6" ;;
+    cargo-nextest)
+      # renovate: datasource=crate depName=cargo-nextest
+      v=0.9.148
+      echo "$v https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$v/cargo-nextest-$v-x86_64-unknown-linux-gnu.tar.gz 223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc" ;;
+    uv)
+      # renovate: datasource=github-releases depName=astral-sh/uv
+      v=0.13.1
+      echo "$v https://github.com/astral-sh/uv/releases/download/$v/uv-x86_64-unknown-linux-gnu.tar.gz eadd9d27c134ab5ac1ffd4473b97a741407f3ea238288f03121fc4deddf90220" ;;
     cargo-machete)
       # renovate: datasource=github-releases depName=bnjbvr/cargo-machete
       v=0.10.1
       echo "$v https://github.com/bnjbvr/cargo-machete/releases/download/v$v/cargo-machete-v$v-x86_64-unknown-linux-musl.tar.gz 785d381985140ffa172246d82089adeb7f2eb9c774d961c48f77a4494023afb5" ;;
+    taplo)
+      # A binary, not `cargo install`: the build waited for the machine's build slots until text-lint's time limit. The
+      # release shows no digest for its files: this one is of the downloaded file, and equals the one that
+      # taiki-e/install-action lists (manifests/taplo.json). Check a new version against that list too.
+      # renovate: datasource=github-releases depName=tamasfe/taplo
+      v=0.10.0
+      echo "$v https://github.com/tamasfe/taplo/releases/download/$v/taplo-linux-x86_64.gz 8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156" ;;
     *) return 1 ;;
   esac
 }
 
-# crate version (no release digest published, so built from crates.io with the lock file, per job)
+# crate version (no release binary used, so built from crates.io with the lock file, per job)
 crate() {
   case "$1" in
-    taplo)
-      # renovate: datasource=crate depName=taplo-cli
-      echo "taplo-cli 0.10.0" ;;
     tpchgen-cli)
       # The release's sample bundle: only the pin is read here, by sample-bundle.sh, which builds it in the pinned
       # Rust container (deploy/samples/build.sh, A6). Deterministic output, so a version bump changes the bundle's
@@ -118,6 +131,7 @@ if spec=$(release "$tool"); then
       [ -n "$found" ] || { echo "ci-tool.sh: no $tool in the archive" >&2; exit 1; }
       mv "$found" "$out/$tool"
       rm -rf "$out/x" ;;
+    *.gz) gzip -dc "$out/download" >"$out/$tool" ;;
     *) mv "$out/download" "$out/$tool" ;;
   esac
   rm -f "$out/download"
