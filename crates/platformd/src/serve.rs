@@ -99,8 +99,7 @@ use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
 use crate::compute_internal;
-use crate::config::{CONSOLE_URL, check_console};
-use crate::init::DEFAULT_CONSOLE_URL;
+use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
@@ -323,7 +322,7 @@ pub struct ServeConfig {
     pub console_dir: Option<PathBuf>,
     /// The public listener's forwarded-address rule; `None`: the TCP peer is the caller's address.
     pub forwarded: Option<Forwarded>,
-    /// The console's origin ([`CONSOLE_URL`], default [`DEFAULT_CONSOLE_URL`]): the one origin a cookie session's
+    /// The console's origin ([`CONSOLE_URL`], read by [`console_url`]): the one origin a cookie session's
     /// state-changing request is admitted from, and the sign-in routes' host.
     pub console_url: String,
     /// The program-internal socket's path ([`LISTEN_PROGRAMS`]); `None`: no program-internal listener.
@@ -404,10 +403,7 @@ impl ServeConfig {
                 .filter(|dir| !dir.is_empty())
                 .map(PathBuf::from),
             forwarded: forwarded(&var)?,
-            console_url: match var(CONSOLE_URL).filter(|url| !url.is_empty()) {
-                Some(url) => check_console(&url).map_err(|e| ServeError::Config(e.to_string()))?,
-                None => DEFAULT_CONSOLE_URL.to_owned(),
-            },
+            console_url: console_url(&var).map_err(|e| ServeError::Config(e.to_string()))?,
             programs_socket: var(LISTEN_PROGRAMS)
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from),
