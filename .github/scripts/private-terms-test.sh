@@ -125,5 +125,26 @@ fresh
 g commit -q --allow-empty -m "message names $term"
 result fail "the term in a commit message"
 
+# The hosted runner's home may be named where it starts a path; every other home folder is a finding. The paths are
+# written through variables so this file's own commit names none for the script to find.
+H=/home U=/Users N=home
+home_case() {
+  local want=$1 label=$2 line=$3
+  fresh
+  printf '%s\n' "$line" >h.txt
+  g add h.txt
+  g commit -q -m "home case"
+  result "$want" "$label"
+}
+home_case pass "the hosted runner's temp folder" "Read(/$H/runner/work/_temp/**)"
+home_case pass "a quoted runner path" "\"$H/runner/x\""
+home_case fail "a user's home" "$H/alice/x"
+home_case fail "a macOS home" "$U/alice/x"
+home_case fail "a longer user name than runner" "$H/runnerx/y"
+home_case fail "the runner's home and a user's home on one line" "a $H/runner/ b $H/bob/c"
+home_case fail "a user's home right after the runner's" "$H/runner/$H/alice/"
+home_case fail "the runner's home inside a macOS home" "${U}$H/runner/x"
+home_case fail "a user's home inside the runner's" "$H/runner/$N/alice/x"
+
 [ "$fails" -eq 0 ] || exit 1
 echo "private-terms: all cases pass"

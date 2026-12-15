@@ -5,7 +5,7 @@
 # term. The repository is published with its history, so the search runs from the first commit. The exact terms are
 # never written here (this file is public on the day of publishing): they come from KRISHIV_PRIVATE_TERMS (one per
 # line; the CI secret PRIVATE_TERMS) or the file KRISHIV_PRIVATE_TERMS_FILE (the internal repository's list, in the
-# pre-push hook). Generic patterns (a home folder path) are always searched. Usage: private-terms.sh <git
+# pre-push hook). Generic patterns (a home folder path, but not the hosted runner's) are always searched. Usage: private-terms.sh <git
 # revisions, e.g. base..head, or head --not --remotes>; exit 1 on a finding, 3 when no term list was given.
 set -euo pipefail
 
@@ -56,8 +56,13 @@ if [ -s "$terms" ] && grep -i -F -f "$terms" <<<"$added" >/dev/null; then
   grep -i -F -f "$terms" <<<"$added" | where "private term"
   found=1
 fi
-if grep -E '/(home|Users)/[A-Za-z0-9._-]+/' <<<"$added" >/dev/null; then
-  grep -E '/(home|Users)/[A-Za-z0-9._-]+/' <<<"$added" | where "home folder path"
+# The home folder of GitHub's hosted runners is fixed (public, names nobody), so a workflow may name it (a
+# deny rule for the runner's temp folder, say); every other user's home folder is a finding.
+# Only where the runner's home folder starts a path (not after a path character, as inside a macOS home folder or a
+# relative path ending in a folder `home`), and replaced by a placeholder, so nothing on either side is joined into a path.
+homes=$(sed -E 's#(^|[^A-Za-z0-9._/-])/+home/runner/#\1<runner-home>/#g' <<<"$added")
+if grep -E '/(home|Users)/[A-Za-z0-9._-]+/' <<<"$homes" >/dev/null; then
+  grep -E '/(home|Users)/[A-Za-z0-9._-]+/' <<<"$homes" | where "home folder path"
   found=1
 fi
 [ "$found" = 0 ] || exit 1
