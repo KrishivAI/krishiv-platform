@@ -1773,7 +1773,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-access"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "jiff 0.2.46",
@@ -1794,7 +1794,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-api"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "jiff 0.2.46",
@@ -1814,7 +1814,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-catalog"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "flate2",
@@ -1843,7 +1843,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-collector"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1852,7 +1852,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-compute-backend"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "serde_json",
@@ -1863,7 +1863,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-compute-conformance"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-compute-backend",
@@ -1875,7 +1875,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-compute-docker"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "bollard",
  "jiff 0.2.46",
@@ -1890,7 +1890,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-computes"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "arrow-array",
  "arrow-ipc",
@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-engine-client"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "http",
  "krishiv-platform-engine-client",
@@ -1943,7 +1943,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-ext"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "hmac",
  "jiff 0.2.46",
@@ -1956,7 +1956,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-ext-tests"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-ext",
@@ -1965,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-http"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "krishiv-platform-telemetry",
@@ -1982,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-identity"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -2017,7 +2017,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-logring"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "rustix",
  "thiserror 2.0.21",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-mcp"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "krishiv-platform-api",
@@ -2046,11 +2046,11 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-mcp-vocabulary"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 
 [[package]]
 name = "krishiv-platform-outbound"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "bytes",
  "http",
@@ -2067,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-records"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "jiff 0.2.46",
@@ -2088,7 +2088,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-store"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -2105,7 +2105,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-telemetry"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-types",
@@ -2117,7 +2117,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-tenancy"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "jiff 0.2.46",
@@ -2136,7 +2136,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-testkit"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-store",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-types"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "proptest",
@@ -2163,7 +2163,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-router"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -2588,7 +2588,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platformd"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "jiff 0.2.46",
@@ -4481,7 +4481,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "krishiv-platform-telemetry",
  "krishiv-platform-types",
