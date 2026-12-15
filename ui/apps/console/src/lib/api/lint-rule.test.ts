@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // TA5.6: the lint rule that keeps `fetch` and `EventSource` inside the one wrapper module actually fires.
 import { ESLint } from "eslint";
 import { beforeAll, describe, expect, it } from "vitest";

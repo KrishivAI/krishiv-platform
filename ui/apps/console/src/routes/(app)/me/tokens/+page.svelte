@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- My tokens, `/me/tokens` (wireframe tokens.html): the person's tokens, New token
      and Revoke, all in `Tokens`. -->
 <script lang="ts">

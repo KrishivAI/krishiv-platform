@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd serve` against a real database: the start order refuses a wrong role or a schema this release may
 //! not run on before any bind; a good configuration serves `/livez`, `/readyz`, the public frame, sign-in (a
 //! setup link's session, the console-only origin rule) and fail-closed tenancy, statement and Iceberg routes

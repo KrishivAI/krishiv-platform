@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What our programs say about themselves (layer 1): the log, JSON lines of the closed field list
 //! ([`krishiv_platform_types::log`]), and the metrics, one registry written as Prometheus text.
 //!

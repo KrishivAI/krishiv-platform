@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `PATCH /computes/{compute}` and `DELETE /computes/{compute}` (CM-T11 slice 1c), both `MANAGE`, both with
 //! `If-Match` = the `generation` (stale: `412`; absent or `*`: the last write wins). Both lock the claim row, then
 //! the compute row ([`crate::claims`]' lock order), so a start or a pass in between waits.

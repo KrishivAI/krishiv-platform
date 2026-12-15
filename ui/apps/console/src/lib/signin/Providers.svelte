@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The identity providers of the sign-in settings (wireframe signin-settings.html):
      the list, Add and Edit in one form (issuer and client id stay as made), Test with each check's outcome, and Turn
      off and Delete asking first. A `409 admins_would_lose_access` is said in the page's words; a `412` reads the

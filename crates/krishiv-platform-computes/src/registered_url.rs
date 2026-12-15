@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The URLs of a `registered` compute, checked at register and at `PATCH`.
 //!
 //! `url` is `sc://host[:port]` with the one parameter `use_ssl=true`, which it must carry; `flight_sql_url` is

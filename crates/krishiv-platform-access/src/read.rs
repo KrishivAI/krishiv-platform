@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The store read around [`decide`] and its batch form (queue row ID1-6 part 2).
 //!
 //! **One statement** under the workspace's tenant transaction reads the [`Subject`] (state, whether it is an

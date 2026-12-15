@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog check on the migrated database (TN0-2; `tenancy.md` section 9 row 1): the migrations pass it, and
 //! each fixture below, applied as the migration owner in a transaction that is rolled back, fails it with its own
 //! line. A test asserts the violation, never that "a policy exists".

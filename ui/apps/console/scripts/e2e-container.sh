@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Runs the Playwright suite (policy, U6 page gates and the screenshot gate) in the pinned Playwright image on the
 # files `pnpm build` made, with no network, so pictures and fonts match on every machine. `--update` rewrites
 # tests/screens/ (commit the pictures with the change that moved them); other arguments go to `playwright test`.

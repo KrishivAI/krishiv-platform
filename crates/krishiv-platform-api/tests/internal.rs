@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The internal listeners (API1-5; `api.md` section 6, the authorization test's internal rows): every internal
 //! route is called by a caller of each kind there is, and only the kinds its entry lists pass; a caller of a
 //! listed kind naming an object that is not its own is refused; a request without a credential is `401`; no

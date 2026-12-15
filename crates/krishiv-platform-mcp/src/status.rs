@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `server_status`: the server's name, release, MCP protocol versions and the vocabulary versions it
 //! serves, as structured content from 0.1, with a one-line text summary outside the contract.
 

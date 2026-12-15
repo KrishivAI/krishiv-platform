@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The result grid (UI17): TanStack Virtual over rows and columns with the gallery's `k-grid`
      markup, so 100,000 rows of a wide result keep a few dozen cells in the page. Sizes and offsets are written
      through the CSSOM (cssom.ts), which the page's `style-src 'self'` allows. The row and column counts are in

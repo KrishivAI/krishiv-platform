@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Wake-ups from `LISTEN` for the loops that cross organizations: the store's own (the housekeeping loop, the
 //! relay) and other modules' (the compute manager's reconcile loop).
 //!

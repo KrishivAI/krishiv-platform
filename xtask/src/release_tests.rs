@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Tests of `release.rs`: the compatibility file, the version rules, the fragments, the sections and the gates.
 
 #![expect(

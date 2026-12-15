@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! [`ConnectEngine`] against the engine client's in-process fake Spark Connect server: each engine answer as the
 //! statement routes read it. No database.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The access lists of a member's two directories under `compute.local_users`, written as the
 //! `system.posix_acl_access` extended attribute (the kernel's own format, so no `libacl` and no `setfacl`).
 //!

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """The release scan's passkey (scan-token.sh): answers a registration's options with a `none` attestation.
 
 Reads `POST /api/v1/me/credentials/passkey:begin`'s answer on stdin and prints `:finish`'s body on stdout, with

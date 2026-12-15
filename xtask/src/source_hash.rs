@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The hash of xtask's own sources (`Cargo.toml`, `build.rs`, every `*.rs` file under `src/`), shared by `build.rs`
 //! (which bakes the hash of the sources it compiled into the binary) and `main` (which hashes the checkout it runs
 //! in). FNV-1a 64 over each file's path relative to `xtask/` and its bytes, in sorted path order: std only, so the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Managed storage on a folder and the Iceberg commit path over it (J6-E1): [`StorageRoot`], the
 //! `KRISHIV_STORAGE_ROOT` setting (key mode `none`), and `ManagedCommits`, the catalog's [`Commits`]
 //! over `krishiv-platform-ext`'s [`FolderBackend`].

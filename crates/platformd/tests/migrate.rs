@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd migrate` (I7, I8): migrates an empty database as the owner, a second run changes nothing, another
 //! role is refused, and the binary reads the owner's URL from its file and never prints it.
 

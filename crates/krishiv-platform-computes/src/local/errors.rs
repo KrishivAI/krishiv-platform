@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `local` backend's error values: one constructor per [`BackendError`] class, a spawn failure sorted into
 //! retried or not, a cgroup that does not empty, and two errors joined into one.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The I/O half of the release commands: `compat`, `release-check` and `changelog-fold`, around the pure rules
 //! of `release.rs`. None of them publishes, tags or writes outside the paths it is given.
 

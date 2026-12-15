@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `licensing.toml`: the header check and the boundary guard.
 
 use std::path::Path;
@@ -29,6 +29,8 @@ pub(crate) struct Licensing {
     copied: Vec<Copied>,
     #[serde(default)]
     exempt: Vec<Exempt>,
+    #[serde(default)]
+    former_holder: Vec<FormerHolder>,
     closed_guard: ClosedGuard,
 }
 
@@ -55,6 +57,17 @@ struct Copied {
 #[serde(deny_unknown_fields)]
 struct Exempt {
     path: String,
+    #[expect(dead_code, reason = "documentation for the reader of licensing.toml")]
+    reason: String,
+}
+
+/// Files under `path` may keep an earlier holder's name in their copyright line, because their bytes are frozen
+/// (an applied migration's checksum covers its comments).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormerHolder {
+    path: String,
+    copyright: String,
     #[expect(dead_code, reason = "documentation for the reader of licensing.toml")]
     reason: String,
 }
@@ -100,6 +113,15 @@ impl Licensing {
             return self.yaml_under.iter().any(|d| path.starts_with(d));
         }
         self.extensions.iter().any(|e| e == ext)
+    }
+
+    /// Whether `name` is a holder `path`'s copyright line may name: the policy's, or a former holder's under its path.
+    fn holder_ok(&self, path: &str, name: &str) -> bool {
+        name == self.copyright
+            || self
+                .former_holder
+                .iter()
+                .any(|f| path.starts_with(&f.path) && name == f.copyright)
     }
 
     /// The identifier `path` must carry: its island file's (exact path), else its island crate's
@@ -176,7 +198,7 @@ impl Licensing {
                 rest.split_once(' ').is_some_and(|(year, name)| {
                     year.len() == 4
                         && year.bytes().all(|b| b.is_ascii_digit())
-                        && name.trim() == self.copyright
+                        && self.holder_ok(path, name.trim())
                 })
             })
         });
@@ -262,7 +284,7 @@ mod tests {
 
     #[test]
     fn agpl_file_with_header_passes() {
-        let text = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026 Krishiv authors\n";
+        let text = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026 Krishiv AI\n";
         assert_eq!(
             policy().check_text("crates/platformd/src/main.rs", text),
             None
@@ -273,12 +295,12 @@ mod tests {
     fn missing_header_and_wrong_identifier_fail() {
         let p = policy();
         assert!(p.check_text("crates/a/src/lib.rs", "fn x() {}\n").is_some());
-        let apache = "// SPDX-License-Identifier: Apache-2.0\n// Copyright 2026 Krishiv authors\n";
+        let apache = "// SPDX-License-Identifier: Apache-2.0\n// Copyright 2026 Krishiv AI\n";
         assert!(
             p.check_text("crates/a/src/lib.rs", apache).is_some(),
             "an AGPL file with another identifier"
         );
-        let agpl = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026 Krishiv authors\n";
+        let agpl = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026 Krishiv AI\n";
         assert!(
             p.check_text("xtask/src/layering.rs", agpl).is_some(),
             "an island file with AGPL"
@@ -301,13 +323,13 @@ mod tests {
     fn block_comment_headers_pass() {
         let p = policy();
         let svelte = "<!-- SPDX-License-Identifier: AGPL-3.0-only -->\n\
-                      <!-- Copyright 2026 Krishiv authors -->\n<script></script>\n";
+                      <!-- Copyright 2026 Krishiv AI -->\n<script></script>\n";
         assert_eq!(p.check_text("ui/src/App.svelte", svelte), None);
         let css =
-            "/* SPDX-License-Identifier: AGPL-3.0-only */\n/* Copyright 2026 Krishiv authors */\n";
+            "/* SPDX-License-Identifier: AGPL-3.0-only */\n/* Copyright 2026 Krishiv AI */\n";
         assert_eq!(p.check_text("crates/a/src/lib.rs", css), None);
         let wrong =
-            "<!-- SPDX-License-Identifier: MIT -->\n<!-- Copyright 2026 Krishiv authors -->\n";
+            "<!-- SPDX-License-Identifier: MIT -->\n<!-- Copyright 2026 Krishiv AI -->\n";
         assert!(p.check_text("ui/src/App.svelte", wrong).is_some());
     }
 
@@ -369,12 +391,24 @@ mod tests {
     #[test]
     fn a_copyright_line_with_a_wide_character_is_reported_not_a_panic() {
         let text =
-            "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026\u{a0}Krishiv authors\n";
+            "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026\u{a0}Krishiv AI\n";
         assert!(
             policy()
                 .check_text("crates/platformd/src/main.rs", text)
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_former_holder_passes_only_under_its_path() {
+        let p = with(
+            "[[former_holder]]\npath = \"m/\"\ncopyright = \"Old\"\nreason = \"frozen\"\n",
+        );
+        let old = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026 Old\n";
+        let new = "// SPDX-License-Identifier: AGPL-3.0-only\n// Copyright 2026 Krishiv AI\n";
+        assert!(p.check_text("m/a.rs", old).is_none());
+        assert!(p.check_text("m/a.rs", new).is_none());
+        assert!(p.check_text("src/a.rs", old).is_some());
     }
 
     #[test]
@@ -390,7 +424,7 @@ mod tests {
 
     const BASE: &str = r#"
 identifier = "AGPL-3.0-only"
-copyright = "Krishiv authors"
+copyright = "Krishiv AI"
 extensions = ["rs"]
 yaml_under = []
 allowed = []

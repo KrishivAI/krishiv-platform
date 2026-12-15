@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd`'s composition (phase-0 section 3): the route table of the whole platform, the frame's entries and
 //! every module's, from which the router is mounted and both OpenAPI documents are generated. A module joins by
 //! adding its `entries()` here. `init` and `config` are `platformd init`; `setup` is the single-binary form's

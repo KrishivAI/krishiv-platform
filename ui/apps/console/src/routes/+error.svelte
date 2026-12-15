@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- One error page for "no access" and "not found" (X8, TA5.4): the console never says which. Any other failure
      (a chunk that failed after its one reload, TA5.3) names the release in a quiet line under the page, never in its
      sentence, and not at all for a development build. -->

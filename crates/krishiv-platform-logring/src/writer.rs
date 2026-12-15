@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The ring writer (`sandboxes.md`, the log writer: "Segments end at a line", "The writer never stops reading its
 //! pipes").
 //!

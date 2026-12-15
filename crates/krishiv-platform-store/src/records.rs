@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The records tables' housekeeping: the sweep of the install's denial counters into summary records, registered in
 //! the housekeeping loop as `records.install_denial_sweep`, and the organizations' ([`denials`], AU-T7) as
 //! `records.denial_sweep`, the day partitions ([`partitions`], AU-T8) as `records.partitions`, and the retention

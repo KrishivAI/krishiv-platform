@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The compute detail's Workload tab: the
      engine's resource groups as the person may see them, polled every 10 s while visible. A group is indented under
      its parent (depth classes, never an inline style: style-src 'self'); a count at its limit is bold and says so

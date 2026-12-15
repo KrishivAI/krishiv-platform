@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Records ingest, the part before the database: one collector batch is checked and sorted into what the
 //! transaction writes and what it counts.
 //!

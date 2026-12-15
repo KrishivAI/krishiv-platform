@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The `ui` gate (U6). ci.yml calls it (essential PR checks), so `gates-ready` reads its result, when ui/, openapi.json,
 # this file or licensing.toml (the npm licence list) changed (`changes` output `ui`; nightly always). Types, lint,
 # format, unit tests, the generated files, two reproducible builds, the built-file scan and budgets on the runner (job

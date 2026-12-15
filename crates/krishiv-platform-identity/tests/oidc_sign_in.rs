@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The start of an OIDC sign-in over HTTP (section 8 "OIDC": the `Set-Cookie` of `:begin` has the `__Host-` name and
 //! no `Domain`, E 2): what the sign-in page is offered, `:begin`'s authorization address, signed `state` and cookie,
 //! and the callback (section 8 "OIDC": a callback with a valid `state` and no cookie, or another browser's cookie,

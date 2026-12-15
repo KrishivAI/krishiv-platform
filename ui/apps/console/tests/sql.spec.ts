@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // SQL editor (UI1-5a): a query to rows; the selection runs alone; cancel reaches the API within 1 s of the click; an
 // engine error names its class, SQLSTATE and line, and marks the line; an expired result offers Run again; a person
 // without a compute cannot run; the grid reads the next page near the end; UI1-5b: a read past the threshold asks

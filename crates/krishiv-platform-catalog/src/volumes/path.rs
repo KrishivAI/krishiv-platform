@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The two written forms of a volume path (reading CT4: both) and the path of a file inside its volume.
 //!
 //! `/Volumes/<catalog>/<schema>/<volume>/<path>` is the form Spark's file APIs read; `vol://<catalog>.<schema>.<volume>/<path>`

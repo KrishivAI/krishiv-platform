@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog rows behind the Iceberg REST surface: the warehouse's workspace and catalog, namespaces (schemas)
 //! and the Iceberg tables in them. Each function runs in the caller's transaction: an organization's root for
 //! [`resolve_workspace`], the workspace's for the rest, so the store's wall (row security) scopes every

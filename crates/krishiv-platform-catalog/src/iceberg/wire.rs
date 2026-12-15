@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Iceberg REST bodies of `catalog.md` (phase 1, without keys): the shapes and field names of
 //! apache/iceberg `open-api/rest-catalog-open-api.yaml` (`CatalogConfig`, `ListNamespacesResponse`,
 //! `CreateNamespaceRequest`, `GetNamespaceResponse`, `UpdateNamespacePropertiesRequest` and its response,

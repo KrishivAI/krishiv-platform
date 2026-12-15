@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Cases for pr-base.sh in a scratch repository: the base of a merge like refs/pull/<n>/merge is its first parent,
 # not an older base commit, and a HEAD that is not that merge is refused. CI runs it in the policy job.
 set -euo pipefail

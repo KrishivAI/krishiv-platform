@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Builds and pushes the platformd image of the compose form (platform 0.1 checklist R1) and prints its reference by
 # digest: `ghcr.io/krishivai/platformd@sha256:<index digest>`, a multi-arch index of linux/amd64 and linux/arm64.
 # release.yml's `images` job runs it. It compiles nothing and needs no Docker daemon: crane appends three layers to the

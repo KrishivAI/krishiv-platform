@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # The compose form of a one-machine install (OD1 form 1, I9). This file is a template: `cargo xtask
 # install-bundle` replaces each image placeholder with `name@sha256:<digest>` from the release's image list

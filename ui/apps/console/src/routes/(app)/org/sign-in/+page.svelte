@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The organization's sign-in settings, `/org/sign-in` ( section 3.3, wireframe signin-settings.html; identity
      section 6, section 6a): the identity providers, how people sign in, how long a session may be idle and the longest token
      lifetime. One Save sends what changed, each setting its own `PUT` with `If-Match`; a `412` names the other admin's

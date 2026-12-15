@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The ID token's checks (OpenID Connect Core 1.0 section 3.1.3.7): a compact JWS signed `RS256` or `ES256` under a
 //! key of the issuer's key set, verified with aws-lc-rs (no `jsonwebtoken`, no ring), then its claims.
 //!

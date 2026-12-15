@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! One whole object of an S3-compatible store: read with a byte bound, and written once under a vended
 //! key.
 

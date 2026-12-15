@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The minimal access decision of `platformd serve` (queue row ID1-6a, 4 and 5): roles only, no grants, no
 //! chain, no cache. ID1-6's `decide` (grants, teams, ownership, `access explain`, the 5-second cache) replaces
 //! it.

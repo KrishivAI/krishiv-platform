@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # `cargo xtask ARGS` from a cached binary on the self-hosted runner. The machine's cargo wrapper gives every
 # `cargo xtask` a build slot in its fair queue, even when xtask is already built, so the light jobs (`changes`,
 # `pr-policy`, `workflow-lint`) waited for a slot behind the test builds and were cancelled at their 10-minute limit

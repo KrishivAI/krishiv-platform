@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the statement routes ask of a member's engine: submit an operation under ids `platformd` chose, follow
 //! it, read one page of its result, cancel it. The client over the engine's internal path is
 //! [`ConnectEngine`](super::ConnectEngine) (Spark Connect to the member's in-cell `address` with the member

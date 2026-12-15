@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The I/O half of the policy commands: git, files and arguments around the pure rules of `policy.rs`.
 
 use std::path::Path;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The few XML reads the S3 backends need (ListObjectsV2, the STS `AssumeRole` answer, an `<Error>` body): the
 //! text of named elements, with the five predefined entities and character references decoded. S3 and STS answer
 //! with flat, known documents (no CDATA, no repeated element nested in itself), so no XML crate is needed.

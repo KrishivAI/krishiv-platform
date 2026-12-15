@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Records ingest, the transaction (`write::ingest`) on the migrated schema as the cross-organization role: one
 //! test per path of `query_live`, the history row, a replay and the final batch.
 

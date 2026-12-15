@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """The same catalog through PyIceberg: data written and read back through vended keys, and a client-side
 optimistic-concurrency conflict. These are the tests a stranger's first session runs (phase-1 exit check)."""
 

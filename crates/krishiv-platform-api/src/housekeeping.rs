@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The API frame's work in the one housekeeping loop (TN1-4; API1-1): [`AgedRows`] removes the idempotency keys
 //! past 24 hours (an older one is taken over as if absent) and the operations finished more than 7 days ago, in
 //! both tables.

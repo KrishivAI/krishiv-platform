@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Iceberg REST routes under `/iceberg/v1/` (CT-T3a part 2): exactly the operations of [`crate::iceberg::ENDPOINTS`], over the store's
 //! rows ([`store`]) and the caller's access ([`crate::iceberg::gate`]). The root is the protocol's own, so these routes are not entries of
 //! the API's route table and answer the specification's error body ([`IcebergError::body`]) with our class and the support id.

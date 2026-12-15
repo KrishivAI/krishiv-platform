@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The outbox (API1-2; `api.md` sections 1 item 8 and 3).
 //!
 //! An event is [`append`]ed in the transaction that makes the change, **without a position**, so it exists if and

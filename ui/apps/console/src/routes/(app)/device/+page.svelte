@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- CLI sign-in, `/device` (device.html). `krishiv login` sends
      the person here with `?user_code=`, the server's `verification_uri_complete` (RFC 8628 section 3.3.1; `?code=` is read
      too); the code is only filled in, never approved on load. Signed out, the 401 comes back after sign-in. The request's host, address,

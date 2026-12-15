@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! [`StatementEngine`] over Spark Connect (`krishiv-platform-engine-client`): the member's in-cell address with the
 //! member certificate, the session and operation ids the row holds. **Every call acts as the statement's owner** (the
 //! engine's `x-krishiv-act-as-*`): the certificate says who calls, the metadata says for whom, and the engine

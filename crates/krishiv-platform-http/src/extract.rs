@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Request extractors and answer parts with the API's refusals: a JSON body or a query that does not parse is
 //! `400 invalid_request` (request types say `#[serde(deny_unknown_fields)]`, so an unknown field is one), a
 //! body over the limit is `413`, and `If-Match` against a resource's version is `412`.

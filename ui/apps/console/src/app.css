@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Copyright 2026 Krishiv authors */
+/* Copyright 2026 Krishiv AI */
 /* The console's own layout rules on top of the copied tokens and components (src/lib/ui, PROVENANCE there). */
 
 /* SvelteKit's route announcer, visually hidden from our stylesheet: the patch in ui/patches removes its inline

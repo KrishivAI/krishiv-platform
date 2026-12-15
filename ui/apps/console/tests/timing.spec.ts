@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // U5's timing budgets. These run in the `timing` project, after every other test and with nothing else in the
 // browser, so a loaded runner's parallel workers do not count against the page (2.1-2.3 s in the full suite on a
 // busy krishiv1, under the budget alone). The budget itself is never raised to absorb load.

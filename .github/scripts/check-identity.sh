@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Every author, committer, `Signed-off-by` and `Co-authored-by` of a commit is exactly one of the pairs of
 # .github/commit-identities, name and email together (or GIT_AUTHOR_NAME alone, pairs one person's name with the
 # other's email). Matching is exact, case included. `Co-authored-by` counts too (commit identity check): a squash

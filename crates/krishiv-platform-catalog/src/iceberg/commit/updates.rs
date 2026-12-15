@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Step 4 of the commit path: the Iceberg REST updates (`TableUpdate` of the REST specification) applied **in memory** to the stored
 //! metadata. Nothing is written here; step 6a writes the file after steps 5 and 6 accepted it. The rules follow Iceberg's
 //! `TableMetadata.Builder`: an added schema, spec or sort order equal to one the table has takes that one's id, otherwise the next;

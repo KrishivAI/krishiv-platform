@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The Query page's profile: the plan as a tree with each operator's share of CPU time. Gold intensity means share
 // of time and nothing else on the page, and every bar also prints its percentage, so the hottest row is found in
 // greyscale too (WCAG 1.4.1).

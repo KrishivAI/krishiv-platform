@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The four listeners of `platformd`, each its own port: public (the four roots and the console),
 //! program-internal (`/internal/v1/`; on one machine a Unix socket with file permissions), compute-internal
 //! (`/internal/compute/v1/`) and ops (`/livez`, `/readyz`, `/metrics`, no credential, nothing else).

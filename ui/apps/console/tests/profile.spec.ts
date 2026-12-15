@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // My profile: the person, their sign-in and passkeys, the theme and their sessions. Adding a passkey runs the
 // ceremony and shows a first enrolment's recovery codes once; removing the last second step is the server's 409,
 // said as such; sign out everywhere asks once, then lands on the sign-in page.

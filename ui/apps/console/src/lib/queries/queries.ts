@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The Queries page's calls (served `GET …/queries`): the live block (queued and running, read again every 5 s while
 // the page is visible, until `query.state` exists), the ended list a page at a time, and run again. A list answer
 // without `status` holds both phases (live first), so the live block asks for each live state on its own and the

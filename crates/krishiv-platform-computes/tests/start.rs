@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The start and stop paths (CM-T4) against a migrated Postgres: the gate's refusals write nothing, a passed
 //! start leaves its cause and makes the compute due at once, a person's stop voids an untaken cause, and both
 //! notify the loops' channel. A resize writes the size, and on a compute that should run leaves the cause

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // One person: the head with state, email, when added and the last sign-in; teams, direct workspace roles and what
 // they own; Rename with If-Match (a 412 says so); Suspend asks who takes over what they own; Reset sign-in shows
 // its link once; Sign out everywhere; the actions an admin has not got on themself; an unknown id.

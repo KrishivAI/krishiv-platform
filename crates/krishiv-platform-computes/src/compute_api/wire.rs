@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute resource on the wire ("The compute resource and its sub-lists"; the console's stub
 //! `ui/apps/console/api/openapi.stub.json`, `Compute`). Field names are the spec's list; a test compares the
 //! generated schema's names with it.

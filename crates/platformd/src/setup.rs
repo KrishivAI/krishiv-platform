@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd setup --open | --print`, the single-binary form's `krishiv setup` (the compose form's host script
 //! `deploy/install/krishiv` has the same two commands and answers).
 //!

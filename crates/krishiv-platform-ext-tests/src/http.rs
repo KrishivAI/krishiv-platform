@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A plain-HTTP/1.1 transport for the MinIO tests: one connection a request (`connection: close`), the answer read
 //! to the end, a chunked body decoded. `https` is refused: the tests talk to a loopback MinIO. [`put_to`] sends a
 //! part to its pre-signed URL.

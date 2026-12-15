@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The sign-in helpers: where an answer leads (flow.ts), the sentence for a failed call (errors.ts: one sentence for
 // an unknown name and a wrong password, the wait of a rate limit) and the typed device code (device-code.ts).
 import { describe, expect, it } from "vitest";

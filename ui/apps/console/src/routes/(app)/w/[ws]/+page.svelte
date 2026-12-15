@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Home of a workspace: the frame's landing page. Its content (first-run panel, recent work) is UI1-11 (UI-G). On a
      first run (setup steps left, the page not hidden) it opens "Set up with your agent" once per tab (AO1-7). On a
      server without the onboarding route (0.1) Home offers the sample data itself, the console's one way to it. -->

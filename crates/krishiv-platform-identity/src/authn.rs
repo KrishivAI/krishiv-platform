@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The authentication layer of the public listener: finds the console session or the bearer token a request
 //! presents, on every request, and tells the later layers who sent it.
 //!

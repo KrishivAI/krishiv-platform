@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // PROVENANCE: the icons.js at d32c33817 (drawn for Krishiv; 24 px grid), as element lists so no markup string is
 // rendered. Temporary: replaced by @krishiv/ui (UI-A2), no later than 2026-12-06.
 

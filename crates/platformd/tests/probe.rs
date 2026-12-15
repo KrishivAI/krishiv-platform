@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd probe --ready` against the real ops router (no database): ready, not ready, nothing listening, an
 //! answer that is not HTTP, a silent listener, and the binary's exit codes.
 

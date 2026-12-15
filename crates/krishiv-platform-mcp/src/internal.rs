@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd`'s half of `run_query` in phase 1 (AO1-4): the program-internal entry `POST
 //! /internal/v1/mcp/statements` and its handler. The MCP role calls it with its program certificate (on one
 //! machine, the socket peer), naming the principal, the OAuth client and the token's `jti` of the token it

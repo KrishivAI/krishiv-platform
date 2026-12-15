@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one housekeeping loop (TN1-4): other areas register [`Work`] in it, and each piece runs once a period on
 //! one worker of the install, through the queue's lease and fence.
 //!

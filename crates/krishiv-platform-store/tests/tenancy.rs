@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The wall on a real Postgres (`tenancy.md` section 9 rows 2 and 3): a transaction with no setting sees and
 //! writes nothing; organization A neither reads nor changes B's rows, for every tenant table read from `pg_class`;
 //! the application role cannot get around the policies. Also the first migration's functions and the migrator's

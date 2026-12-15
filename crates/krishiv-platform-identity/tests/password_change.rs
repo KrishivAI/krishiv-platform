@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Changing one's own password against a migrated database (the `password:change` row): the new password signs
 //! in and the old one no longer does; the other sessions, CLI tokens and pending second steps end while this
 //! session and personal tokens stay; a wrong `current`, a person without a password and an organization without

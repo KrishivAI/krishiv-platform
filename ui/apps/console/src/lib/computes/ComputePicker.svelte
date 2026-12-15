@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The frame's compute picker: the computes the person may USE, each with its state, size
      and (cloud) price an hour; the choice is kept per workspace (prefs.ts) and the SQL editor starts it on the first
      query. `compute.state` on the workspace stream refreshes the list (its key is under the workspace's computes).

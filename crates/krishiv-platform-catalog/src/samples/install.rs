@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The sample install (AO1-5): catalog `samples`, schema `tpch`, then each table of [`tpch::TABLES`] as a staged
 //! create whose first commit adds one snapshot over the bundle's files. A table is the create path of
 //! `create_table.rs` with two more updates (`add-snapshot`, `set-snapshot-ref main`), so it passes the same steps

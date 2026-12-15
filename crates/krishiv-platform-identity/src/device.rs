@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The CLI's device sign-in, store side (section 3 "CLI token", section 6a rows `/auth/device`, `/auth/token` and
 //! `/me/device-requests/{user_code}`; RFC 8628; queue row ID1-9). The routes are [`crate::device_routes`].
 //!

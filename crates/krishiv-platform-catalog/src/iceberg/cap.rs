@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A bearer token's cap on the Iceberg routes (never widen them).
 //!
 //! The Iceberg routes are not entries of the API's route table, so the frame's access gate

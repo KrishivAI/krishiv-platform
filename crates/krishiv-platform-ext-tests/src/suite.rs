@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `StorageBackend` suite: what every backend, open or closed, does with listing, delete and copy, and the
 //! caller binding of isolation test 11.
 

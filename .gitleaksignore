@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # gitleaks findings that are known not to be secrets, one fingerprint a line (<commit>:<file>:<rule>:<line>).
 # Add a line only for a finding in a commit already pushed, with the reason above it.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `krishiv-launch`: the launch step of `compute.local_users`. `platformd` execs it to run a `local` member as
 //! the member's own operating-system user; see `krishiv_platform_computes::local::launch`.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A handle's commit with its two store reads: (i) the staging key, (ii) the path when no copy is pending, both
 //! **before** the commit's transaction (no store call inside one), absence decided by a list of the exact key
 //! ([`StorageBackend::stat`]).

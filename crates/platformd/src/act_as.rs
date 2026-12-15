@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The acting principal of the Iceberg routes on the compute-internal listener (J6-E3). A member calls the catalog
 //! with its own compute-internal token and names the principal it acts for in `x-krishiv-act-as-user`: the owner
 //! of the statement it runs (which the engine percent-encodes). A UDF can read the member's token file, so the

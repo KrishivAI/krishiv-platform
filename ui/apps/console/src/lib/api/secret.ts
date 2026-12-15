@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // A mutation whose variables or answer carry a secret (a password, a token's secret, recovery codes, an authenticator
 // key, a one-use link) keeps none of it once the page has copied what it shows: TanStack keeps a mutation's
 // `variables` and `data` until `reset()`, and the mutation itself for `gcTime` after its last observer goes. So such

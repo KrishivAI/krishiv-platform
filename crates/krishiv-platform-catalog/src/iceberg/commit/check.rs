@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Step 5 of the commit path (T2, S1) over a whole commit: every path in the new metadata lies under the table's
 //! location, and so does every path in the manifests the commit brings. A manifest is read unless the manifest list
 //! of a **stored** parent snapshot holds it, whatever snapshot id it claims; a parent the same commit brings

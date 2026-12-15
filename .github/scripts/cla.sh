@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The CLA check, run only by .github/workflows/cla.yml from the default branch with the krishiv-cla app's token
 # (GH_TOKEN). Nothing here is read from a PR's tree: the commit authors come from the API, the signed accounts from
 # the branch `cla-signatures` of this repository, the allow list from the default branch. Accounts are matched by

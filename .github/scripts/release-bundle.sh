@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Assembles the dry-run release bundle (RELEASING.md). Publishes, tags and signs nothing, and leaves the checkout
 # as it was. Usage: release-bundle.sh <version> <dir>
 #   <dir>/bin/ holds the built binaries, named platformd-linux-<arch>, one per arch in $RELEASE_ARCHES (default

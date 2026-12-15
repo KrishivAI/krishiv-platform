@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The nightly run on main: the whole PR gate with every test, the slow database and compute binaries a pull request
 # leaves out included, and the `ui` gate with its Playwright run (ci.yml calls ui.yml). It is the workflow itself,
 # called, so the runners, services and steps cannot drift from it. No concurrency group here, and the called

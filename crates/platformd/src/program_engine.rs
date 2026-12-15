@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The statement routes' engine (HQ1-2b): a [`ConnectEngine`] presenting `platformd`'s program certificate (role
 //! `statements`, from the install authority, [`InstallAuthority::program_certificate`]) to each member, anchored
 //! at the install root, checking the member's server name [`member_server_name`]. Never plain gRPC.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The reconcile loop's store: the claim of one compute, the fence of every write, the read of the compute
 //! and its members, and the fenced writes.
 //!

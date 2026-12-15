@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """Tests of `egress_check.py`, the e2e test's egress and telemetry check (E5).
 
 Run: `python3 -m unittest discover -s deploy/onboarding` (standard library only).

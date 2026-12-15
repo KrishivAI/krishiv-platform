@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The organization admin's routes (section 6a's table): people with their invitations, deactivation,
 //! reassignment and reset; teams and their members; service principals and their tokens; OIDC providers; the
 //! organization's settings. Every route asks for the organization admin role, but a team's members and a service

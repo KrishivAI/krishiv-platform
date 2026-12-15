@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `registerTable`: `POST /v1/{prefix}/namespaces/{namespace}/register`. A registered table brings a history no
 //! commit of ours checked, so a **managed catalog refuses it** (`KRISHIV_REGISTER_NOT_ALLOWED`, `400`); the
 //! caller needs `CREATE TABLE` on the namespace first, as for a create, its name passes the one create check

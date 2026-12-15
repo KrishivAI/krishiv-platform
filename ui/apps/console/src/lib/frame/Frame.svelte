@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The frame of every signed-in page (UI6): top bar with the switcher,
      search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px; the
      stale line while the stream is down. In a workspace the menu and "+ New" come from the capability report

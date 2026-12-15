@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Computes: create XS with an idle stop, stop a running compute, a viewer sees no Stop; the list's states and
 // filters; the detail's Connect snippets, sessions (polled) and the edit form's merge patch with If-Match.
 import { expect, test, type Page, type Request } from "@playwright/test";

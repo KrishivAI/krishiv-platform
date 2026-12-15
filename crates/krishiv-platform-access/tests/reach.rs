@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one reach rule ([`a_row_reaches`]) that the decision and the grants listing's "inherited from" rows share
 //! (review of `p1/id1-6-decide` finding 3): a row the decision does not count is never listed as inherited.
 

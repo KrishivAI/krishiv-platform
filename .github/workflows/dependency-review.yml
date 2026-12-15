@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Dependency review from go-public (security CI 0.1): a pull request that adds a dependency version with a known
 # vulnerability of moderate or higher severity fails. It reads GitHub's dependency graph, which a private repository
 # of this plan does not have, so the job is skipped while the repository is private (as codeql.yml). Licences stay

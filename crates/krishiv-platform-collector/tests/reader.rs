@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The segment reader: whole lines only, positions across segments and restarts, removed segments counted.
 
 use std::io::Write as _;

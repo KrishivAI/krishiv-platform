@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The log writer: one JSON object per line with the fields of [`LOG_FIELDS`], in that order.
 //!
 //! A line takes only listed fields. Fields of a span reach every line logged inside it, an inner span's over an

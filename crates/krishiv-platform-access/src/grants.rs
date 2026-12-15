@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Grants (section 6a rows `grants?object=` and `shared`): `GET, POST, DELETE /api/v1/w/{ws}/grants` and
 //! `/api/v1/org/grants`, `POST /api/v1/w/{ws}/access:explain`, and `GET /api/v1/w/{ws}/shared`.
 //!

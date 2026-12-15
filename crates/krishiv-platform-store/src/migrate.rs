@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The migrations and the schema's compatibility row.
 //!
 //! A binary of release N runs on the schema of N and of N+1. It may serve when its release is at least the

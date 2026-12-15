@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The records module (layer 3).
 //!
 //! So far AU-T3: the query history API over `query_live` (running and queued queries) and `query_history`

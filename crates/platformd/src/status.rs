@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd status --json [--form compose|binary] [--host-reason public_port_not_loopback]`: I5's JSON line,
 //! which the host CLI `krishiv status --json` and the last line of `install.sh` print.
 //!

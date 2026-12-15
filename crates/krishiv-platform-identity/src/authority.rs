@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The install authority: the install's own certificate authority, and `platformd`'s program certificate toward a
 //! compute's engine (CS13's platform principal; HQ1-2 (a)).
 //!

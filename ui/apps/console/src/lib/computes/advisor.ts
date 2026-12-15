@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The Advisor tab's rows (admin.v1 revision 5): the engine console's Advisor page read through the platform. Per
 // table, the partition column its finished queries filter on that would skip the most data, then the other
 // candidates. Pure functions, unit-tested.

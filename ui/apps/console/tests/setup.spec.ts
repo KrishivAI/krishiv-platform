@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // First start on the API's shapes: when the link expires (a local time, never the host or the build), one form and one call
 // (`auth/setup`: code, organization, name, email, password; it answers a restricted `SignIn`), the chosen second step enrolled
 // right after (`me/credentials/passkey:begin|finish`), the recovery codes, then Home; a short password is caught before the

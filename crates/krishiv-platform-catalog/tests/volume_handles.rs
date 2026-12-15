@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Write handles on a real Postgres; the commit's store reads on a folder store.
 
 use std::error::Error;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Records ingest, the transaction: one collector batch, checked by [`prepare`], is written in one
 //! cross-organization transaction under the member's holder, with the member's `ingest_positions` row locked first,
 //! so two batches of one member never interleave.

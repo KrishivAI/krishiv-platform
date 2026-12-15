@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Tests of `release_workflow.rs`: the structural layer, the publishing layer and the committed files.
 
 use super::*;

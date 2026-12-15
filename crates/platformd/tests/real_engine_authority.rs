@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The install authority against a real `krishiv server` (HQ1-2 a): the member runs with its authority-issued
 //! server certificate and [`MemberTrust::settings`], `platformd`'s program certificate runs a statement as its
 //! owner, and the member's own server leaf is refused as a client (it is not under the program issuing

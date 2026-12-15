@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What MinIO does.8's one-part multipart copy and.6's start probe: the answers the `minio` dialect and
 //! [`CopyGuard`] rest on. A missing MinIO fails these tests (see the `minio` module).
 

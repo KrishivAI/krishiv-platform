@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Cases for public-scrub-check.sh, on scratch trees. Run from anywhere in the repository; CI runs it in the policy
 # job. Exit 1 when a case gives the wrong answer. The strings that would be hits are assembled at run time, so this
 # file passes the check itself.

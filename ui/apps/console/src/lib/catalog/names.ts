@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // A tree name as SQL text for insert-at-cursor: each part is left bare when it is a plain identifier and
 // back-quoted otherwise, a back quote inside doubled (Spark's quoted identifier). Parts are joined with dots:
 // `cat.sch.tbl`. A plain-looking word that Spark's grammar keeps from being an identifier is quoted too.

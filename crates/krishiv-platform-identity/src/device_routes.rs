@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The handlers of the CLI's device sign-in (RFC 8628; queue row ID1-9), over [`crate::device`]: `POST
 //! /api/v1/auth/device` ([`auth::DEVICE`]), `POST /api/v1/auth/token` ([`auth::TOKEN`]) and the device page's
 //! `GET /api/v1/me/device-requests/{user_code}`, `:approve` and `:deny` ([`me::DEVICE_REQUEST`],

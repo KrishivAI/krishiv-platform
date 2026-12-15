@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { clients, needsRoots, ROOTS_FILE, ROOTS_PATH, snippet } from "./snippets";
 

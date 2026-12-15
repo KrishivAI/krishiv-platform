@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The route table: one entry a route, as data (`api.md` section 2). The entry is what the router mounts, what
 //! `/api/v1/version` lists, and what the conventions, authorization and audit tests and both OpenAPI documents
 //! are generated from. [`RouteTable::new`] refuses a table that breaks a rule, so a broken entry never reaches

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Lists: cursor paging only. A request carries `page_size` (default 50, at most 1,000) and `page_token`; the answer
 //! is `{"items": [...], "next_page_token": "..."}`, the token absent on the last page. No total count.
 //!

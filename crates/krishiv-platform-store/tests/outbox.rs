@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The outbox and the relay (API1-2; `api.md` section 6 row 6 at the store's level): two overlapping transactions
 //! committed in the opposite order of their inserts lose nothing for a reader that read in between; two relays,
 //! the older one paused inside its stamping transaction, never stamp at once; a reader sees its own scope only,

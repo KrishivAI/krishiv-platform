@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The retention periods and legal holds a tenant sets (10.4 and 12, AU-T8's API part), each change with its
 //! audit record in the same transaction (section 5.1 rule 1).
 //!

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What `platformd init` reads from its environment, until `platformd`'s configuration lands:
 //! `KRISHIV_DATABASE_XORG_URL_FILE`, a file holding the cross-organization role's connection URL (the name the install,
 //! AO1-1, gives the database credential), and `KRISHIV_CONSOLE_URL`, the console's origin (default

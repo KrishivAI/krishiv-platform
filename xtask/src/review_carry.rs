@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Review carry-over for `cargo xtask security-review` (the rule the engine's merge flow calls `mf_review_carried`).
 //! A passed Fable review of commit R also covers a later head H when H is only clean merges of the base branch away
 //! from R:

@@ -1,5 +1,5 @@
 Krishiv platform
-Copyright 2026 Krishiv authors
+Copyright 2026 Krishiv AI
 
 Licensed under the GNU Affero General Public License version 3 (LICENSE), except the
 Apache-2.0 islands listed in licensing.toml (LICENSE-APACHE).
@@ -15,4 +15,4 @@ Display, Text and Mono fonts under the SIL Open Font License 1.1; the build writ
 licence texts (and each package's NOTICE file) to THIRD-PARTY-NOTICES.txt, which platformd serves at
 /THIRD-PARTY-NOTICES.txt and each release archive and the platformd image carry.
 
-The name "Krishiv" and the Krishiv logo are trademarks; TRADEMARKS.md says how they may be used.
+The name "Krishiv" and the Krishiv logo are trademarks of Krishiv AI; TRADEMARKS.md says how they may be used.

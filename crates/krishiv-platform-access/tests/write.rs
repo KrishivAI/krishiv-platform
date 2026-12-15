@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `grant_write` (ID1-6) against a real database: the adds and removes, the two versions, the records and
 //! events of a change, nothing for a call that changes nothing, the `If-Match` compare, rule 8's grant-time
 //! half over every verb and kind, and two writers of one object.

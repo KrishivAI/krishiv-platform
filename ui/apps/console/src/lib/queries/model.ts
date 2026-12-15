@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The Queries page's model: the filters and their address (U4, every filter is in the URL so a link in chat opens
 // the same list), the two reads (the live block and the finished list) and the words for a state and a source.
 import type { components } from "#lib/api/schema.gen.ts";

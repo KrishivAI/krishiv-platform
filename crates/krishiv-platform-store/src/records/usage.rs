@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace's phase-1 usage read (row "Usage"; BI-T14's open part): `query_history`'s rows whose `ended_at`
 //! lies in a range, summed per group of person, agent, job, compute and UTC day. Phase 1 has no compute-hours (no
 //! `usage_hours` yet): the figures are the queries' own (`queries`, `wall_ns`, `cpu_ns`, `bytes_scanned`); a

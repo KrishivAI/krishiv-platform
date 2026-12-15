@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Iceberg REST surface (CT-T3a, the half without vended keys): what a client names ([`address`]), the
 //! bodies ([`wire`]), the refusals ([`error`]) and the rows ([`store`]); here the config answer and the
 //! conditional load's `ETag`. The routes under `/iceberg/v1/` are [`routes`], over the access checker through

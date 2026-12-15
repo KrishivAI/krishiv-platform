@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- One icon from the copied set (icons.ts); decorative unless `label` is given. -->
 <script lang="ts">
   import { ICONS, type IconName } from "./icons";

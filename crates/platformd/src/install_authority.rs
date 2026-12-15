@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The install authority as `serve` keeps it (`computes.md` section 6.8, HQ1-2 (a)): the directory
 //! [`crate::serve::AUTHORITY_DIR`] names, the root fingerprint the install keeps (`install_settings` key
 //! [`krishiv_platform_store::AUTHORITY_FINGERPRINT_KEY`]), the `install_authority.create` record of `install_audit_records` and

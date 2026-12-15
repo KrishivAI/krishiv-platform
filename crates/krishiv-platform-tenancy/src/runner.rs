@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The runner of `workspace.create` (`tenancy.md` section 6, F 30 and D 9): the setup steps of a `creating`
 //! workspace, retried with backoff, then `active`; or, after 10 minutes of failures, a `failed` operation.
 //!

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A workspace's name (`tenancy.md` section 3): rule 1 (1 to 63 ASCII letters, digits, `-` and `_`, a letter
 //! first), rule 2 (never the form of an id, whatever the prefix) and rule 6 (the reserved list). Checked on
 //! create, rename and a restore with a `name`, before any row is written.

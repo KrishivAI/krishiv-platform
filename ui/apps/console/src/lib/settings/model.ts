@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Workspace settings: the four keys the page edits, each as the text of its field, and the fields' checks. Sizes are
 // typed in GB of 10^9 bytes, as tenancy counts them.
 import type { components } from "#lib/api/schema.gen.ts";

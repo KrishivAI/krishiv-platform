@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The ten recovery codes against a migrated database: stored one row each by hash, each works once, a new set
 //! voids the old; and the security page's list of a person's credentials (`GET /api/v1/me/credentials`), where the
 //! set is one item. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.

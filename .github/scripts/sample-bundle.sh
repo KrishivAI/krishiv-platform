@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Builds the platformd image's sample bundle (deploy/samples/build.sh) in the pinned Rust container, as release.yml
 # builds platformd: tpchgen-cli at the version ci-tool.sh pins is built there with `cargo install --locked`, its
 # cargo home in the job's temp folder, so nothing of the runner user's ~/.cargo or ~/.rustup makes bytes that ship

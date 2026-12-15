@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // TA5.1: the console has no server at run time, so no `+page.server`, `+layout.server` or `+server` file, no form
 // action (they need a `+page.server`) and no remote function (`*.remote.*`). adapter-static drops a `+server`
 // route without a word, so this refuses the files instead.

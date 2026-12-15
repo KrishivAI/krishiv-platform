@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the Iceberg routes ask of the access checker: whether the caller sees an object (hidden means absent)
 //! and whether it holds a verb on it. The decision function is identity's (ID1-6), a module crate this one never
 //! depends on, so `platformd` implements [`Gate`] over it; the tests implement it over a fixed list.

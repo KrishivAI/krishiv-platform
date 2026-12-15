@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Passkeys against a migrated database and a software authenticator (section 6a rules 3 to 5): register from a
 //! restricted session, which becomes full; the passkey as the second step after a password; a passkey alone; one
 //! answer per challenge; a counter gone back (also since a second step's begin); another person's ceremony;

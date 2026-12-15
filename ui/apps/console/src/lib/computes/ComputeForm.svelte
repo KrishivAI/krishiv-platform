@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The create and edit form (wireframe compute-edit.html): name, size (the admin's list),
      idle stop (30 min by default; Never says it runs until stopped), then a closed section with the engine channel
      or pin, limits and the backend (local process or Docker in phase 1), and the cost panel (cloud: credits an hour

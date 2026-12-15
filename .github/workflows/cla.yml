@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The CLA check. No code from a PR decides its verdict: both triggers run the default branch's copy of this file and
 # of .github/scripts/cla.sh, read the commit authors through the API and the signed accounts from the branch
 # `cla-signatures`, and post the commit status `cla` with the krishiv-cla app's token, never GITHUB_TOKEN (the

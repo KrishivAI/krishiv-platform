@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- One catalog tree row (WAI-ARIA treeitem): a click selects it and opens or closes a node, a double click inserts
      its name. The keyboard is handled once by the tree (treenav.ts). An open node renders its children in a group. -->
 <script lang="ts">

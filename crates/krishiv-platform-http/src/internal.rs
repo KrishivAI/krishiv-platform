@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Who may call an internal route, and how the caller is proven (API1-5).
 //!
 //! `platformd` has two internal listeners besides the public one and the ops one. The **program-internal**

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Every answer is counted once, by route template, method and code, and the ops listener's `GET /metrics`
 //! ([`serve::ops_router`]) serves what the probe renders of it.
 

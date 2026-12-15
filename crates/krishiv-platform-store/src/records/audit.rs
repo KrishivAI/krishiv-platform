@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! One audit record, written in the action's own transaction (AU-T4b): the typed record and [`write_record`].
 //!
 //! The record is written through the caller's [`TenantTx`], so it is in the action's commit (never a second

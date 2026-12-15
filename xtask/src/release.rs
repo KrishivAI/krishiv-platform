@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Releases: the compatibility file `compat.json`, the read-only `release-check` rules, the changelog fragments
 //! and their fold into a release section, and the rule that keeps the release workflow inert. Pure (strings in,
 //! values out) so each rule is tested without a checkout; `release_cmd.rs` does the I/O.

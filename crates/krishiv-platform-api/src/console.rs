@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The console's built files on the public listener (W3).
 //!
 //! [`Console::serve`] puts the console in front of a finished public router. A `GET` or `HEAD` whose path is

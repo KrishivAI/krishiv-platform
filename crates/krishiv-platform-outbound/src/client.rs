@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The request of TA1.20: one HTTP/1.1 exchange with the address [`Rules::check`] judged, over TLS for `https`.
 //!
 //! **The connection goes to the checked address.** [`Client::send`] checks the URL (one resolution, every address

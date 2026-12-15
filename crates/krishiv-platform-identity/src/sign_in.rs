@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Signing in with a password (3 and 5) and the second step it leaves pending.
 //!
 //! **[`password`]** reads the candidate in a short transaction of the organization the handler found (`tenancy.md`

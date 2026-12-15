@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Explain (X8): may this principal do this verb on this object, with the chain of grants that allows it or the link
      that is missing; a denial offers the grant of the first missing link. `CREATE` is not asked: the API's question
      has no kind to create. Asking about someone else is recorded. -->

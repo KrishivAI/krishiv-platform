@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Durations and byte counts as the console shows them, apart from any page's messages so a list page that only
 // shows a statement's figures loads a few hundred bytes instead of the SQL editor's catalog (U5 budget).
 import * as m from "#lib/i18n/gen/units.ts";

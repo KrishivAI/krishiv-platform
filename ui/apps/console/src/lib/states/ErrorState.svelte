@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Error: what happened, what to do, the error class and SQLSTATE when present, and the
      support id with a copy button; never a stack. The console decides on `code` only (TA4.2); an unknown code by its
      HTTP status. A `412 conflict` is the "Changed since read" state. -->

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute-internal listener (J6-E4): `/internal/compute/v1/`, called by a member with its own
 //! compute-internal token (the file the member's engine setting names as `<member-token>`). Today it holds one
 //! thing, the Iceberg REST catalog under [`ICEBERG_ROOT`], so a started member's engine reads the workspace's

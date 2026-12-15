@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A new table's first metadata, by the rules of Iceberg's `TableMetadata.newTableMetadata`: the client's schema
 //! gets fresh field ids from 1 (`AssignFreshIds`: a struct's fields first, then each field's type in order; a
 //! map's key and value ids both before either type), its partition spec and sort order follow their source columns

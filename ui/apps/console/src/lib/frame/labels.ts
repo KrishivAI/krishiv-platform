@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Catalog text for the menu's and "+ New"'s ids; an id this console does not know is shown as it is.
 import * as m from "#lib/i18n/gen/frame.ts";
 

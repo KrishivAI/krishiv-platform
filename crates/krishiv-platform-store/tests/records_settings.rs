@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The retention periods and legal holds a tenant sets (10.4, 12; AU-T8): scope, versions, the plan's bound, the
 //! period in effect as the deletes read it, and the record of each change. On a real Postgres.
 

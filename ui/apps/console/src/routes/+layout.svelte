@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- loginHref, enrolHref (nav.ts) resolve the page and add `next` */
   import "#lib/ui/tokens.css";

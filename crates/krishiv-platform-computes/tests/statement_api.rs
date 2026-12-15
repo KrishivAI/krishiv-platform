@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The temporary statement routes (HQ1-1 slice 2) through the API frame, against a migrated Postgres, with a
 //! scripted engine and a fixed access list: run, the repeat's rules, the wait on a start and its `NOT_RUN` end,
 //! refusals, the state's follow of an operation, the result page and its refusals, cancel, and that no row data

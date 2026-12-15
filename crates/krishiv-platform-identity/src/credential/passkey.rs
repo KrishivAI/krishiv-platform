@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Passkeys (WebAuthn, section 6a rules 2 to 5).
 //!
 //! **Ceremonies.** Each `:begin` writes webauthn-rs's state, which holds the challenge, to `passkey_ceremonies`

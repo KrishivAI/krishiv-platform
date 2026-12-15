@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `Idempotency-Key` on `POST` (table `idempotency_keys`).
 //!
 //! **Reserve, then commit.** [`idempotency`] (the middleware, on every mounted route) reserves the key in a

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `docker` compute backend (CM-T13): a member is one container on a local Docker Engine.
 //!
 //! - **The object**: container `krishiv-<member>` (the name is the idempotency key of `create`), host name the

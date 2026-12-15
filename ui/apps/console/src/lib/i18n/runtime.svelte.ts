@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The message catalog's runtime: messages are typed functions generated per area from
 // `messages/<locale>/<area>.json` (scripts/gen-messages.js), so a route carries only its own area's text. The
 // base locale's text is compiled into the functions; other locales load on demand. Plurals use Intl.PluralRules.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Confirm a CLI sign-in: the code from the link in the CLI's form, the request's host, address, place and time;
 // Confirm and Deny; an expired code; a signed-out person comes back after sign-in.
 import { expect, test } from "@playwright/test";

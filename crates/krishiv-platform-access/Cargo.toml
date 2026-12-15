@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-access"
 description = "Krishiv Platform access module: grants, roles, the decision, access explain (shapes first)"

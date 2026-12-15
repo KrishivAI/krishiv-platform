@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The hourly retention deletes (AU-T8): the period in effect as `records_holder_days()` reads it, what leaves
 //! (past the uncapped period, or past the capped one and exported), what is held and counted, the per-holder
 //! `retention.apply` record, legal holds, a workspace's own setting, batching, the organization tables, and a plan

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-api"
 description = "Krishiv Platform API frame: route table, action helper, support id and error shape, If-Match"

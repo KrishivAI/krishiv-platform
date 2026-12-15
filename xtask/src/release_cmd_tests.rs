@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Tests of `release_cmd.rs` that need a git repository: the upgrade-notes half of the changelog rule.
 
 #![expect(

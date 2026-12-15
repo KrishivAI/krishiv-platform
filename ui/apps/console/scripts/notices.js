@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Third-party notices of the console bundle (0.1 release checklist B14): a Vite plugin that writes
 // `THIRD-PARTY-NOTICES.txt` beside `fallback.html` in the client build, so platformd embeds it and serves it at
 // `/THIRD-PARTY-NOTICES.txt`. It names every npm package with code in a shipped chunk (a module whose rendered

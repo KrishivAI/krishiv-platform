@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd init` end to end against Postgres (the row "`platformd init --print-link`": stdout is exactly one
 //! line, the link, for `setup` and `--recover`; a refused run exits non-zero with empty stdout; a second run voids
 //! the first link).

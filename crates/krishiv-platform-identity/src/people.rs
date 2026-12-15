@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The read behind `GET /api/v1/org/people` and `GET /api/v1/org/people/{person}` (the `GET /api/v1/org/people`
 //! rows row): each [`Person`] with its last sign-in, its teams and its direct workspace memberships, so the
 //! list makes no call per row.

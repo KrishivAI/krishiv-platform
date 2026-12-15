@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The calls: one method per Spark Connect RPC the statement path uses, over one member's channel. Every call is
 //! bounded by its caller; a call that gets no engine answer is [`CallError::NoAnswer`], never taken for one.
 //!

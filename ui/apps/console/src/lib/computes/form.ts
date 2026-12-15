@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The create and edit form's values and checks: a name is a DNS label of 1 to 63 characters and not `default`; the
 // idle stop is seconds or null (always on); the engine a channel or a pin; limits above 0 or empty (the engine's
 // default): concurrency whole, memory in GiB and the time limit in minutes with up to 3 decimals, shown exactly

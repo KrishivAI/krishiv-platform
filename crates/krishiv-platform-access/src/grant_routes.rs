@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The handlers of a workspace's grants (section 6a rows "`GET …/grants?object=`" and "One writer"): `GET`
 //! ([`grants::GRANTS`]), `POST` ([`grants::GRANT_ADD`]) and `DELETE` ([`grants::GRANT_REMOVE`]) of
 //! `/api/v1/w/{ws}/grants`, over [`crate::grant_read::object_grants`] and [`write::grant_write`].

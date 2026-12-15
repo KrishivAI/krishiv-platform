@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """Tests of `check_page.py`: the repository's page passes, and each kind of finding fails it.
 
 Run: `python3 -m unittest discover -s deploy/onboarding` (standard library only).

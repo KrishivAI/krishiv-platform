@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The production readiness probe (`local::AdminProbe`) against the fake engine's admin service, without TLS:
 //! each.6's readings that needs no pinned name. The TLS half (the below-the-floor reading, a wrong name) is in
 //! platformd's `compute_specs` tests, which hold the install authority.

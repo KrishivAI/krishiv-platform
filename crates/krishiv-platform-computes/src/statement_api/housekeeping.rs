@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The housekeeping's [`Reattach`] over a [`StatementEngine`]: it asks the member a row recorded, under the row's
 //! ids and for its owner, where the operation is. It never submits.
 //!

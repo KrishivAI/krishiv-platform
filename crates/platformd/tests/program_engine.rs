@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `serve`'s statement engine over the install authority (HQ1-2b): no call before `init`, the engine built at the
 //! first call after it, and an authority that does not read answered as no certificate. Needs Postgres
 //! (`KRISHIV_PLATFORM_TEST_DATABASE_URL`).

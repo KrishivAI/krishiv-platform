@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """Stands in for `krishiv server` in the docker backend's tests.
 
 It takes the backend's command line, reads the TLS key from the mounted identity directory (so a member that cannot

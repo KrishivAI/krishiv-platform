@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Removal of a member's tree that customer code may have made unremovable: [`remove_tree`] for `platformd`'s
 //! delete of a member running as `platformd`'s user, [`empty`] for the `clean` helper, which runs as the member's
 //! user. Both walk a tree of any depth with a bounded number of descriptors: customer code may make a tree deeper

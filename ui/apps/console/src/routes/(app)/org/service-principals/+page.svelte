@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Service principals of the organization, `/org/service-principals`: the list with each one's state
      and when it was made; a search by name; New service principal takes a name and opens the new one's page, to make
      its token there. -->

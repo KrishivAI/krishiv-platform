@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The organization's service principals: the list's search, what a name is refused for, the reads and the events
 // the pages watch.
 import type { components } from "#lib/api/schema.gen.ts";

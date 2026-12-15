@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Compute sizes and the install's global budget (CM-T6).
 //!
 //! Sizes are not stored: the admin's list is read from `platformd.toml` at start, validated here and held in

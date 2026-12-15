@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `serve`'s compute manager loop for the `local` backend (J6-A2): with [`LOCAL_ENGINE`] set, `serve` runs one
 //! [`Executor`] beside its listeners, so a compute asked to start gets a member: a `krishiv server` child of
 //! `platformd` ([`LocalBackend`]), checked ready by the admin probe ([`AdminProbe`]) and given the spec of

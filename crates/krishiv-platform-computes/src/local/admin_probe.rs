@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The production [`ReadyProbe`]: the member's admin service (`krishiv.admin.v1` on its admin port) over TLS, with
 //! `platformd`'s program certificate presented and the member's server certificate checked under the install root
 //! **and the member's own name** ([`server_name`], the only DNS name of the certificate the start path issues it),

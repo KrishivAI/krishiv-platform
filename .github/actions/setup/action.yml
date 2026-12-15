@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The runner set-up every vps2 job shares: the runner user's rustup and Node on PATH, one Cargo target folder per
 # runner outside the checkout (actions/checkout cleans the work tree, so a target inside it is rebuilt every run; it
 # sits beside the runner's tool cache, on the disk of the runner's work folder, so a full home disk does not stop

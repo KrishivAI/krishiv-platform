@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The route table's sign-in stage: a restricted session ([`Restricted`]) is `403` with class
 //! [`SECOND_FACTOR_REQUIRED`] on a `Needs` route of [`Stage::Full`], reaches a route marked [`RouteEntry::enrol`]
 //! with its caller, and counts as no session on a public route. A full session reaches all three with its caller.

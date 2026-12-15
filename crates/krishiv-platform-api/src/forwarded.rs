@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The public listener's forwarded-address rule: which address a request comes from when the listener sits
 //! behind reverse proxies.
 //!

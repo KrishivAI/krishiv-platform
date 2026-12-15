@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one manifest and the manifest list of a sample table's first snapshot (Iceberg format version 2, an append
 //! of unpartitioned Parquet files). Only the spec's required fields are written; readers project by `field-id`, and
 //! the added entries leave their sequence numbers to be inherited from the manifest list's row.

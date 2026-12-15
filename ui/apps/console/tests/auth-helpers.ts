@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Shared by the specs of the pages before sign-in: an answer for one call (routes added after stubApi win), a
 // stand-in passkey (the browser's prompt cannot be driven), and the body a call sent.
 import type { Page, Request } from "@playwright/test";

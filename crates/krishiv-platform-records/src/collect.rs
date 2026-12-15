@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one-machine collector task (`computes.md` "compute-internal tokens"): on `local` and `docker` the
 //! collector is a task of `platformd`, not a sidecar, so it holds no token and posts in process. This module
 //! drives one member's [`Collector`]: [`Collector::step`] until the member stops, then [`Collector::finish`]

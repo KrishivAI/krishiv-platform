@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `GET /computes` and `GET /computes/{compute}`: the rows, their live members, state and the wire form.
 
 use std::collections::HashMap;

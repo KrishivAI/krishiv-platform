@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // U6's page gates on every page, against the built files under the production header: at 4 widths x 2 themes, no
 // sideways scroll, nothing off-screen, clipped or overlapping, axe WCAG 2.0-2.2 A and AA, no CSP violation or
 // console error, touch targets at 390; long text (the en-XA pseudo-locale) at 390 and 1440 with the same layout

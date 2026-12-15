@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! How the store's refusals become answers, and how times and JSON cross to the database.
 //!
 //! The workspace's `sqlx` has neither a time nor a JSON feature, so a time crosses as microseconds since the

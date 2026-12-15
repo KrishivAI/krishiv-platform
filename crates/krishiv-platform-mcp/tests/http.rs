@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The MCP endpoint end to end over its HTTP routes, with a fake verifier and a fake statement route
 //! (`run_query` phase 1, errors, vocabulary).
 

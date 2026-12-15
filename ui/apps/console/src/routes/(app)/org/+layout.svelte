@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The organization area: the frame around every `/org` page, with the organization's stream ( section 2,
      page map section 4). Who sees which menu is the frame's; each page answers a `403` with "no access". -->
 <script lang="ts">

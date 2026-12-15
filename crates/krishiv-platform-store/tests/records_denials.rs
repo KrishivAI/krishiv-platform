@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Many identical denials inside an organization (AU-T7): the chain walk over `audit_denial_counts` and
 //! `org_audit_denial_counts`, the router's count messages and the housekeeping sweep's summary records.
 

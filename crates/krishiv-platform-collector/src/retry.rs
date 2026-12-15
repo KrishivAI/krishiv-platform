@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The retry delay for posts to records ingest while `platformd` is away: 1 s, doubling to 60 s, back to 1 s
 //! after a post is accepted. It holds no clock; the run loop sleeps the delay it returns.
 

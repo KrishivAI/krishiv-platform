@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The semgrep rules of the `semgrep` CI job, from semgrep/semgrep-rules at a pinned commit instead of the registry
 # packs fetched fresh each run (Fable fa3f2e4, pre-public item: a pack that changes under us changes the gate). The
 # rules are fetched, never vendored (Semgrep Rules License v1.0). `.github/semgrep/rules.sha256` lists the rule files

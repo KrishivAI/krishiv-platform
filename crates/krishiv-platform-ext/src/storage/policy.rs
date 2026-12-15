@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The session policy of lock 1: the JSON document a `sts` backend sends with `AssumeRole`, so the key it gets
 //! reaches only the prefix and only the mode's actions.
 //!

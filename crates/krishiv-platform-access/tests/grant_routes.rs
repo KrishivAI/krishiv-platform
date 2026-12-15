@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `GET`, `POST` and `DELETE /api/v1/w/{ws}/grants` through the frame with `DecisionCheck`, against a test
 //! database: the decision on the body's object, `grant_write`'s records, the refusals and their denied records,
 //! the answer's rows, sources and warnings, and who sees which rows; `POST /api/v1/w/{ws}/access:explain`; and

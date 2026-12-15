@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Sign in on the API's shapes: the methods name no person or host; SSO hands the browser the provider's `https:` address
 // and nothing else; a person not added is told to ask the organization's administrator; a password then a one-time
 // code, a recovery code (typed on a phone's text keyboard) or a passkey, or the forced enrolment of a session with no

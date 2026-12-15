@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The parse-error call in a real editor (jsdom): an edit or the editor's end aborts the call in flight.
 import { forceLinting } from "@codemirror/lint";
 import { EditorState } from "@codemirror/state";

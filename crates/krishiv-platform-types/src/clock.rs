@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The clock of decisions: whether a token has expired, whether a run is due, whether a lease is past. Every such
 //! time comes from one [`Clock`], so a test can move it (`krishiv-platform-testkit`'s `ManualClock`). The stamp of
 //! a row is not this clock's: it is the database's transaction time (`now()`), so the rows of one transaction

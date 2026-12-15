@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Iceberg REST gate over ID1-6's grants (J6-E3): the caller sees a catalog, schema or table, and holds a
 //! verb on it, as `krishiv_platform_access::decision::decide` answers for the object's path, over one read of the
 //! caller's and its teams' grants in the workspace made for the request ([`read_workspace`]). It replaced the

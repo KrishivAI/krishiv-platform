@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # CodeQL from go-public (security CI 0.1). Skipped while the repository is private.
 name: codeql
 # Schedule and push to main only (essential PR checks): not a pull request check.

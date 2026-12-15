@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Security-sensitive paths. A PR that changes (adds, edits, deletes or moves) a path below needs a Fable diff review
 # of its current head before `gates-ready` passes: CONTRIBUTING.md "Security-sensitive paths". The gate reads this
 # file from the PR's base branch, so a PR cannot loosen it for itself. One glob a line, repository-relative: `**` any

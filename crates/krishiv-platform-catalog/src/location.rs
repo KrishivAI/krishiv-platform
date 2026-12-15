@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Storage locations and the location rules: the one normaliser, "lies under", and the refusal of a client's
 //! location in managed storage.
 //!

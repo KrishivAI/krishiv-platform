@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Step 6 of the commit path, the veto hooks: a closed, ordered list of checks that see the stored and the new
 //! metadata, the writer and the table's facts. The first refusal ends the commit before any file is written
 //! (step 6a). The list is closed in layer 1 (reading CT8):

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The sample-data button for a server that does not serve `GET …/onboarding`: the setup page shows it in place of
      the steps. The install's own operation says how it goes; a `409` without a class of its own means the sample is
      there already. -->

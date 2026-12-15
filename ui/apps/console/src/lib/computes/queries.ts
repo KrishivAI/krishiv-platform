@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The computes pages' reads as query options, keyed under the workspace, so `compute.state` on the workspace
 // stream refreshes them all.
 import { ApiError, api, body } from "#lib/api/client.ts";

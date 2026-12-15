@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog check (TN0-2; `tenancy.md` section 4 rule 5 and section 5).
 //!
 //! It reads Postgres's own catalogs of a migrated database, never the SQL text, and returns every violation:

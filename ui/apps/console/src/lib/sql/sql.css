@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* Copyright 2026 Krishiv authors */
+/* Copyright 2026 Krishiv AI */
 /* The SQL editor's layout (wireframe sql-editor.html; its pages.css `.sqlx` names; the wireframe's file tabs are
    `.sqlx-ftab` here, `.sqlx-tab` being the result tabs). `.sqlx-side` is the catalog tree. */
 .sqlx {

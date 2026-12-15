@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The caller's organization (`tenancy.md` section 7): `GET /api/v1/org` for anyone of it, `PATCH /api/v1/org` (a
 //! rename) for an organization admin only.
 //!

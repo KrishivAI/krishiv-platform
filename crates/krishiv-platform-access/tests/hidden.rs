@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Hidden means absent on every resource kind (section 8's row "Hidden means absent"; queue row ID1-7): through
 //! [`DecisionCheck`], for each [`Kind`], a principal that holds `MANAGE` on an object but misses a `USE` above
 //! it, a stranger, and a caller asking for an object that does not exist all get the same `404`; and the absent

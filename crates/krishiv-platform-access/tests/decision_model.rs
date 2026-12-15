@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The decision against a slow reference on random trees, and the cases the spec names: the chain of the "why
 //! can't I?" example, the two exceptions to `MANAGE`, the organization admin's lack of data rights, a
 //! principal that is not active, hidden against denied, and what an agent never holds.

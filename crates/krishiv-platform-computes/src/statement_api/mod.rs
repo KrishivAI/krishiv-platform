@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The temporary statement routes (task HQ1-1 slice 2): run, state, one JSON page of the result, cancel.
 //! Removed with [`crate::statements`] when a branch of the statement API lands.
 //!

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The store part of API0-2 on a real Postgres (`KRISHIV_PLATFORM_TEST_DATABASE_URL`; missing is a failure).
 //!
 //! Idempotency over HTTP on a test-only `POST` (API0-2; `api.md` section 6 row 5): the first handler paused past

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Sign in, `/login` (sign-in.html). The methods come from GET /api/v1/auth/methods:
      each identity provider (`oidc/{provider}:begin`, then the browser goes to the provider), email and password
      (`auth/password`, then the second step or the forced enrolment), a passkey (`passkey:begin|finish`). The

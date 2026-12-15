@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Personal, service and CLI tokens against a migrated database (section 5 `api_tokens`): stored by hash,
 //! capped by `token.max_days`, found under the organization the text names, ended by their end, deletion,
 //! deactivation and (CLI only) sign out everywhere. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.

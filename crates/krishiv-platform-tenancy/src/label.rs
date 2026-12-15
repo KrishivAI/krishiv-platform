@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A workspace's `endpoint_label` (`tenancy.md` section 2 points 2 and 3): 26 characters of lower-case base-32
 //! (`a` to `z`, `2` to `7`), the first drawn from the 26 letters, a little over 129 random bits; never derived
 //! from the id. The same function makes an organization's host label in phase 4.

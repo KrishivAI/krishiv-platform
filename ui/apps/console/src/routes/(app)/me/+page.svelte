@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- My profile, `/me`: one column of the person's name and email, sign-in
      (password, authenticator app, recovery codes), passkeys (add, remove), the theme, and where they are signed in
      (sign out one, or everywhere). Removing the last second step the organization needs is the server's `409

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The PR gate. Runs on vps2, the self-hosted runner, for pushes, the merge queue and pull requests from branches of this repository; a pull
 # request from a fork runs every job on a GitHub-hosted runner (go-public, vps2 only for trusted branches; `workflow-lint` refuses an
 # unguarded vps2 job here). The fork's own workflow file is what runs, so the boundary against a hostile fork is GitHub's "require approval

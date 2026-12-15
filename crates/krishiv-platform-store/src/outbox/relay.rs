@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The relay (API1-2): one holder at a time gives positions to committed rows, the outbox's and the record tables'
 //! (AU-T4c), from one sequence a table.
 //!

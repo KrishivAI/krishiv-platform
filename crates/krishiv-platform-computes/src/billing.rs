@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Billing intervals and the open edition's Usage feed (CM-T10).
 //!
 //! `compute_intervals` is the meter: the running time of `billable` rows times the size's rate, with a 60 s

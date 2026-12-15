@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The two OpenAPI documents, generated from the route table (`api.md` sections 2 and 4): `openapi.json` of
 //! the public listener and the internal document of the two internal listeners. Schemas come from the request
 //! and answer types through `utoipa`'s `ToSchema`; paths, parameters, headers and the compatibility marks come

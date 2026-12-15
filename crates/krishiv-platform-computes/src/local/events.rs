@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The event file of a member with a user, until engine need CM-E3 ("The event file"): the engine writes its
 //! JSON-lines events into **its own directory**, `<member dir>/events/ev.NNNNNN.jsonl`
 //! (`krishiv.events.file.path` = `<member dir>/events/ev`, `maxBytes` [`MAX_BYTES`], `maxFiles` [`MAX_FILES`], so

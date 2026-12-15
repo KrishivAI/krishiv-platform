@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Workspace access: the member rows (membership joined with the roles bound here), who may be added, grants and their
 // sources, and the chain of an explanation.
 import type { components } from "#lib/api/schema.gen.ts";

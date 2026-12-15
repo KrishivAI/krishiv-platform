@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Resource ids: a UUID (version 7 when `platformd` makes it) written outside Postgres as `<prefix>_<26
 //! characters>`, Crockford base 32 in lower case of the 128 bits. One Rust type per resource, so a job id cannot be
 //! passed where a run id is expected, and one list of prefixes ([`ID_KINDS`]) that a test keeps free of duplicates.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The router's address table, the writer's side: [`publish`] derives a compute's rows from its row and its
 //! live members and writes only those that changed, each with the table's next version, in the transaction that
 //! made the change.

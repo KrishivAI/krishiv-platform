@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // "Set up with your agent" (AO1-7): Home's first-run redirect (once per tab, never when hidden, finished or
 // without the route), the steps as the server reports them, the MCP commands from the console's own origin, the
 // sample-data button (the person's click; one Idempotency-Key), the connection form's entry, and Hide / Show

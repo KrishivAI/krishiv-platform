@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // TA5.2 (a): read the inline start script(s) SvelteKit wrote into the fallback page, hash each with SHA-256 and
 // write the hashes to `csp-script-hashes.json` beside the assets. platformd reads that file at start-up and sends
 // `script-src 'self' 'sha256-...'`. The build fails if the page holds an inline style or an inline handler, since

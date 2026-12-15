@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- One person of the organization, `/org/people/{person}` ( section 3.1, wireframe person.html; identity section 5,
      section 6a): state, email, when added and the last sign-in; Rename (a merge patch with `If-Match`, a `412` says someone
      else changed the person); their teams (each linked to its page) and their direct workspace roles; what they own; Suspend (asking who takes

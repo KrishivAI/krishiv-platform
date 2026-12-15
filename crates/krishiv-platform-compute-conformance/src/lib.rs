@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The backend conformance suite (last bullet): a new backend is accepted when it passes.
 //!
 //! [`lifecycle`] runs one member through validate, create (twice), start (twice: still one process), ready, list, token renewal (the token alone)

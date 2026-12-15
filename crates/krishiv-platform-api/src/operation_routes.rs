@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The operations resource (`api.md` section 1 item 7; API1-1): `GET .../operations/{op}`, which may wait up to
 //! 30 seconds with `wait_seconds` for the operation to end, and `POST .../operations/{op}:cancel` where the kind
 //! allows it ([`CancelRule`]), for a workspace's operations and the organization's.

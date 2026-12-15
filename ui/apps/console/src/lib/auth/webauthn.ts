@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Passkeys through the browser's own JSON forms of WebAuthn: the server sends
 // PublicKeyCredential{Request,Creation}OptionsJSON and takes the credential's `toJSON()` back, so the console
 // never handles the binary fields itself. A browser without those forms is told it cannot use passkeys here.

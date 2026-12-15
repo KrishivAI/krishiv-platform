@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The statement routes' access decision in `platformd serve` (queue row J6-C): `POST /api/v1/w/{ws}/statements` asks
 //! ID1-6's decision for `RUN` on the compute. A workspace admin or `viewer`, the compute's owner and a member holding
 //! a `RUN` grant on the compute, directly or through a team, get past it (`200`, a `pending` statement on the stopped

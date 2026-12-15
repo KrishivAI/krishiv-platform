@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `GET /api/v1/w/{ws}/compute-sizes` (`USE ON WORKSPACE`): the install's size list (held in memory), in the
 //! list's order, each with its `available` flag, so the console's New compute form, the list, the detail and
 //! the SQL picker show the sizes a create takes. The admin's own `cost_per_hour` is not in it (the Usage

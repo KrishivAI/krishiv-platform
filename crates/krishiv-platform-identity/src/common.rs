@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the identity routes share: the credentials the route table names and the shapes more than one area
 //! answers with.
 //!

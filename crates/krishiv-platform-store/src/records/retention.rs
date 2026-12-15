@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The hourly retention deletes of the records tables (AU-T8): as the cross-organization role, per holder (each
 //! organization for its organization tables, each workspace for its workspace tables), the rows older than the
 //! period in effect leave in batches, and each step that removed rows writes a `retention.apply` record into the

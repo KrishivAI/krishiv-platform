@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The router's wake call (task RT-T2): `POST /internal/v1/computes/{compute}:wake` on the program-internal
 //! listener, callable by `krishiv-router` only. The path names the compute alone, so the handler finds its
 //! organization and workspace ([`crate::claims::locate`]) and checks that the body's `name` is one of the compute's

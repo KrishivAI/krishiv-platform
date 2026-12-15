@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog's tables on a real Postgres: the stored fold version is this build's, uniqueness is on the key
 //! over live rows in each name space, and the keys hold.
 

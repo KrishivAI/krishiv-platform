@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # Runs the conformance suite against the catalog's Iceberg routes: starts the catalog's `conformance_server`
 # example on a fresh test database (KRISHIV_PLATFORM_TEST_DATABASE_URL, as the database tests use), points the

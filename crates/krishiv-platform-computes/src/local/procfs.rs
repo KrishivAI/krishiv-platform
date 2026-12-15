@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the `local` backend reads of a process from `/proc`: its state and start time, whether it is still the
 //! recorded one, and the boot id that ties a record to this boot.
 

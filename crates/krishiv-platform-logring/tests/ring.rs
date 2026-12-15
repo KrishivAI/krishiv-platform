@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The ring over real files: the size bound, the collector's read (whole lines, overwrite gap, end mark) and the
 //! second writer's refusal (the binary's own test is computes', which builds it).
 

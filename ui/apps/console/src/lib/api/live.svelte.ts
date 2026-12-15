@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The frame's side of the stream: pages say which topics they want (`watch`), the frame holds one stream for its
 // root with the union of them, and an event invalidates the queries of its subject. No topic, no stream.
 import type { QueryClient } from "@tanstack/svelte-query";

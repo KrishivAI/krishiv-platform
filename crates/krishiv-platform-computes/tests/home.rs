@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute manager's Home section (API1-6) against a migrated Postgres: the `default` compute's page state,
 //! size and idle stop, and the caller's own newest statements.
 

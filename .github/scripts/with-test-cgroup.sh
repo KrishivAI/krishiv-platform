@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # Runs a command with a delegated cgroup v2 subtree for the local backend's cgroup-form tests and
 # `KRISHIV_PLATFORM_TEST_CGROUP` naming it. Used by ci.yml's `cgroup-form tests` step; a lane runs it the same

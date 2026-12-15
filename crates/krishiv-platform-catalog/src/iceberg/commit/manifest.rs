@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What step 5 reads of a manifest list and of a manifest: the paths the location check compares and the sizes the
 //! quota adds up. Engines find a field by its name or by its Iceberg `field-id`; a file whose field has the one and
 //! not the other could show this check a decoy path, so every field read here must have **both**, and no alias.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The catalog tree's keyboard model (WAI-ARIA tree view pattern): Up and Down move between visible rows, Home and
 // End go to the ends, Right opens a closed node or enters an open one, Left closes an open node or goes to the
 // parent, Enter inserts the row's name. Pure over the visible rows so the tree component only applies the answer.

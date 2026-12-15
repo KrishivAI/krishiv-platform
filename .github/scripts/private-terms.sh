@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The private-terms search: no added line, commit message or commit identity of a commit range names a private
 # term. The repository is published with its history, so the search runs from the first commit. The exact terms are
 # never written here (this file is public on the day of publishing): they come from KRISHIV_PRIVATE_TERMS (one per

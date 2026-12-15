@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Iceberg REST routes on a real Postgres: the config answer, namespaces and tables through the router, with
 //! a fixed gate standing in for the decision function.
 

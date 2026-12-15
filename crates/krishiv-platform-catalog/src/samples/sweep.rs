@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The sweep of installs a stopped `platformd` left `installing` (AO1-5): their run is gone, so the row would
 //! answer every later click with an operation that never ends. Each such row becomes `failed` and its operation
 //! `failed` with [`FAILED_CLASS`], in one transaction under the install's lock ([`record::lock`]); the next click

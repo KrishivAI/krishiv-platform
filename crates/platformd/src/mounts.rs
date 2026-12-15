@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The modules `serve` mounts beside tenancy (core gap W2): the Iceberg REST catalog and the temporary
 //! statement routes (HQ1-1), each over a fail-closed stand-in until its real side exists.
 //!

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute manager's tables (CM-T1; `computes.md` section 2): the rules the migration states as constraints.
 //! The wall of each table is the tenancy suite's (`tenancy.rs`, `pgtap/tenancy_rls.sql`).
 

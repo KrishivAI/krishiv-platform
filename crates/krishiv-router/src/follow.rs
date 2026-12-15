@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Following the table (router.md section 4): the state the stream drives, kept apart from the socket so that
 //! every rule of section 4.4 is a test with a made-up clock.
 //!

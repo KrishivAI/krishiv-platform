@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! J6-E5 end to end against a real `krishiv server`: a member started with the settings
 //! [`catalog_settings`] gives it reads `samples.tpch` through the compute-internal listener, as the statement's
 //! owner, from the workspace's managed folder, in a session that only reads (the same files by their path are

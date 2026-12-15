@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The router as a running program (router.md section 8): the snapshot file read at start, the stream
 //! followed in the background, one accept loop per listen address with a task per connection, and
 //! `/livez` (always 200) and `/readyz` (200 once a table is loaded, from the stream or the file; 503 before;

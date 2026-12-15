@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // My tokens: the list with workspaces, last use and expiry; New token sends name, one workspace and a 90-day end
 // and shows the secret once; Revoke asks once, names the token and sends the DELETE.
 import { expect, test, type Page } from "@playwright/test";

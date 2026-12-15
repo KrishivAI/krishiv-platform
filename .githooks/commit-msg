@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Checks the message before the commit exists, so a refused line rarely reaches the remote (CI checks what git
 # recorded again, from `git log --format=%B`). A hook cannot see the cleanup mode: through the editor git drops the
 # comment lines and the verbose diff below the scissors line, with `git commit -m` / `-F` it records both. So the

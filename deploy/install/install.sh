@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # Krishiv's one-machine installer (I5, I7, I8, I11; OD1 forms 1 and 2). This file is a template: `cargo xtask
 # install-bundle` fills the manifest below and the host CLI, refuses an image without a digest and any

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The onboarding state (AO1-2): each step computed on read from the install's own records, in the caller's
 //! workspace transaction. No table holds a step and nothing here writes, so no call can mark one done; a step
 //! turns done only when its record exists.

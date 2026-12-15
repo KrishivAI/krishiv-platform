@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Changing one's own password (`POST /api/v1/me/credentials/password:change`, the `password:change` row):
 //! `{current, new}` answers `204`.
 //!

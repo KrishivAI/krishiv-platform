@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The people list against a migrated database (the `GET /api/v1/org/people` rows row): last sign-in, teams,
 //! direct workspace memberships with the strongest role, "needs a reset" by the organization's
 //! `sign_in.methods`, and pages in name order. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.

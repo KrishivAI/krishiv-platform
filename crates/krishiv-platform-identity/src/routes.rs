@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The handlers of the public sign-in routes mounted so far: `GET /api/v1/auth/setup/{code}`
 //! ([`auth::SETUP_LINK`]), `POST /api/v1/auth/setup` ([`auth::SETUP`]) and `POST /api/v1/auth/password`
 //! ([`auth::PASSWORD`]); `GET /api/v1/auth/methods` ([`auth::METHODS`]) and `POST

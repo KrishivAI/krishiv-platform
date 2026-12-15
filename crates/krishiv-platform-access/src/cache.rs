@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The replica's decision cache (queue row ID1-6 part 2).
 //!
 //! **Rule 8:** a replica caches decisions for at most [`TTL`] (5 seconds) and drops an entry on the outbox event

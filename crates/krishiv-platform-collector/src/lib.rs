@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Krishiv Platform collector (layer 1): reads a compute member's engine event file and posts its records to
 //! records ingest.
 //!

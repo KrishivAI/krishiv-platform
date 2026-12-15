@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Signing in with a password against a migrated database (3 and 5): one failed answer for every refusal, a
 //! restricted session only inside the enrolment window, a pending second step for a person who has one, and that
 //! step's life. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.

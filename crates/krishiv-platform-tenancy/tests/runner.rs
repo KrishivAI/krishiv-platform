@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `workspace.create` runner on a real Postgres (`tenancy.md` section 9, the workspace-create row: a module
 //! that fails for ever ends in a `failed` operation and a free name; one that fails twice ends `active`; the first
 //! workspace stays `creating`, keeps its admin and ends `active` after `:retry`).

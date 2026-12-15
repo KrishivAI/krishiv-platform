@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `krishiv-logwriter <ring dir> [--kind log|event]`: the log writer process (`sandboxes.md`, "The log
 //! writer"). The binary is a one-line `main` over [`main`] in the crate that installs it (computes' `src/bin`),
 //! so that crate's tests can run it.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The one module that calls `fetch` (ESLint refuses `fetch` and `EventSource` elsewhere). It adds the CSRF
 // header a cookie session needs, an `Idempotency-Key` on the operations the document marks, and turns the
 // error object into one typed error.

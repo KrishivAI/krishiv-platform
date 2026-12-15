@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `POST /computes` (CM-T11 slice 1c): creates a compute, or registers an existing server with `backend:
 //! registered`. `201` with the [`Compute`] and its `Location`; the row, its claim row and the request's
 //! idempotency answer are committed in one transaction of the workspace.

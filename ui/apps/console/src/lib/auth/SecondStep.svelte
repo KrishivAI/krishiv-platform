@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The second step after a password: a one-time code or a recovery code
      (`POST /api/v1/auth/totp`), or the person's passkey (`passkey:begin`, the browser, `passkey:finish`). The
      answer names no list of steps, so the code field is always offered and the passkey button

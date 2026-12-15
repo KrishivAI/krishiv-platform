@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Key mode `sts`: a key per (principal, object, mode, compute member), scoped by lock 1's session policy, from
 //! an `AssumeRole` call signed with our own SigV4 (AWS STS, or MinIO's STS).
 //!

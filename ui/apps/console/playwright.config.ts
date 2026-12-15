@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The U6 run: always against the built files served with the production header, never `vite dev`.
 import { defineConfig, devices } from "@playwright/test";
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The key a name is unique by (`tenancy.md` section 2 rule 3; `catalog.md` section 3.2): case-insensitive,
 //! case-preserving, NFC. A row stores `name` as written (in NFC) and `name_key` = `nfc(fold(nfc(name)))`, and
 //! uniqueness is an index on the key, never Postgres `lower()` (which follows the database collation).

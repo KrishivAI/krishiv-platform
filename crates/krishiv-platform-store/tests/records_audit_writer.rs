@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one record an action writes (AU-T4b): `records::audit::write_record` in the caller's
 //! transaction, under its tenancy settings.
 

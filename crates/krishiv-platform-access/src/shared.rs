@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `GET /api/v1/w/{ws}/shared?direction=with_me|by_me&kind=` ([`grants::SHARED`], `api.md` section 1a's
 //! visible-set rule).
 //!

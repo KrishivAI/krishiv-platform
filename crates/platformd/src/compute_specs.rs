@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute manager's spec resolver for the `local` backend ([`PlatformSpecs`]): what a member of an
 //! installed compute runs, the trust it is given and the activity the idle stop reads.
 //!

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What both test files share: ids, specs, trust material, a test directory, the suite's pause and inspection.
 
 #![expect(dead_code, reason = "each test file uses part of it")]

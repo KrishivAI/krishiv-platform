@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The onboarding state (AO1-2): each step turns done only when its record is written, a caller sees only their
 //! own MCP steps, and another workspace's records are invisible; `data_connected` is the workspace's
 //! `installed` sample (AO1-5).

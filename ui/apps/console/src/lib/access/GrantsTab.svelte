@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Grants of one object, of everyone or of one principal (and its teams): where each row comes from; a direct grant is
      removed here (asks first), an inherited or role row is not. Grant gives a member one verb on the object. -->
 <script lang="ts">

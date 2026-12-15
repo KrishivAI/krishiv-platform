@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # zizmor settings. Each ignore names its reason; a new one is a policy change.
 rules:
   self-repository:

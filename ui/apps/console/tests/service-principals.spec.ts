@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Service principals: the list with the search; New opens the one made, a name another has is refused in the page's
 // words; the page with Rename and Delete on If-Match and a 412 said; its tokens, made with the secret shown once
 // and revoked after asking; another one's page never shows that secret; an unknown id; no access for a member who

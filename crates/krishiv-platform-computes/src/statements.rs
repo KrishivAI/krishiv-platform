@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The temporary statement routes' metadata row (task HQ1-1): the store side of `console_statements`, the start
 //! gate for a statement, and the housekeeping work that ends and removes rows. Removed with the routes when a
 //! statement API branch lands.

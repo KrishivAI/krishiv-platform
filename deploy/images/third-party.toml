@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The third-party images of the compose form, by digest (platform 0.1 checklist R1). release.yml's `render` job
 # copies these two lines into the release file that `cargo xtask install-bundle` renders compose.yml from. They are
 # the images CI's store and object-store suites run against (ci.yml): a bump changes the digest in both places.

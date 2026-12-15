@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The nightly and per-release security scans (the 0.1 security CI row, owner approved 2026-11-28 06:05):
 # Schemathesis against the running platform from the committed openapi.json and the OWASP ZAP baseline against the
 # console and the API (`live`); Trivy on the tree, the images and the Helm charts, hadolint, kube-linter

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The start check of `catalog.md` : the database's keys were made with this build's fold
 //! ([`crate::FOLD_VERSION`]), or the catalog does not start. A build with another fold would write keys of its own
 //! beside the stored ones, and lookups would miss rows.

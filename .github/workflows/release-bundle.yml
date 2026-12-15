@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # INERT BY DESIGN. Builds the release files from one commit and keeps them as one workflow artifact,
 # `release-bundle`; it publishes nothing: no registry, no tag, no GitHub Release, no signature (`cargo xtask
 # release-check` and the xtask test `the_repository_release_workflow_is_inert` keep it so).

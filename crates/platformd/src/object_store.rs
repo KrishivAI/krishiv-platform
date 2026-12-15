@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The object store `platformd` is given by the install (the compose form's MinIO): `KRISHIV_OBJECT_STORE_URL`
 //! (the endpoint, `http(s)://host[:port]`), `KRISHIV_OBJECT_STORE_BUCKET` and
 //! `KRISHIV_OBJECT_STORE_CREDENTIALS_FILE` (a mounted secret holding `{"access_key_id","secret_access_key"}`, as

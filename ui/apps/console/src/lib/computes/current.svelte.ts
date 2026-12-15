@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The compute chosen in each workspace, shared by every picker of the tab (the frame's and the SQL editor's toolbar):
 // a choice in one shows in the other at once, and is kept in the browser (prefs.ts) for the next visit. A choice
 // saved in another tab (`storage` fires only in the other tabs) replaces this tab's: the pickers read the browser's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `krishiv-router --config <file>`: the router program (router.md section 8). It reads its config, binds,
 //! and runs until a listener fails; exit status 2 for a config or bind error, 1 for a listener that failed.
 

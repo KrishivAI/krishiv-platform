@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The card every page before sign-in uses (sign-in.html, setup.html, invite.html, device.html): the brand, one
      box with the page's content, and a line under it. -->
 <script lang="ts">

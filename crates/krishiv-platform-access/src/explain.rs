@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `POST /api/v1/w/{ws}/access:explain` ([`grants::EXPLAIN`], X8): the chain that gives a principal a verb on an
 //! object, or the links up to the missing one.
 //!

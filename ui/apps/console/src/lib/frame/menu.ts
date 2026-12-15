@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The menus of the frame: the workspace menu in the page map's order, each entry shown only when the capability report
 // names it (hidden means absent, X8), paths under `/w/{ws}`; the organization menu, shown whole to an organization
 // administrator and not at all to anyone else, paths under `/org`.

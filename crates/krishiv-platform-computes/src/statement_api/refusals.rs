@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The messages of statements the engine refused at their submit (a syntax error, an unknown table).
 //!
 //! The engine keeps nothing of such a statement, the row never has the message, and the console's run does not

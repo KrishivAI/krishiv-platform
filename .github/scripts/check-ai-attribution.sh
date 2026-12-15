@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Owner rule: no AI attribution anywhere. Rejects text that carries it:
 #   - `Co-Authored-By:` lines naming an AI or assistant (Claude, Anthropic,
 #     noreply@anthropic.com, opencode, ChatGPT, GPT, OpenAI, Codex, Copilot,

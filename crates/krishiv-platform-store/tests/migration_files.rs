@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Migration file names: `<UTC timestamp YYYYMMDDHHMMSS>_<module>_<what>.sql`, versions unique and in order, each
 //! file starting with its SPDX and copyright lines and setting `lock_timeout` before any statement. "Later than
 //! every version on main" is the `migrations` gate's, which knows main.
@@ -62,7 +62,12 @@ fn text_ok(text: &str) -> Result<(), &'static str> {
     let copyright = lines.next().unwrap_or_default();
     let year = copyright
         .strip_prefix("-- Copyright ")
-        .and_then(|r| r.strip_suffix(" Krishiv authors"));
+        .and_then(|r| {
+            // New files name Krishiv AI; older ones keep "Krishiv authors", because sqlx's checksum of an applied
+            // migration covers its comments (licensing.toml, `former_holder`).
+            r.strip_suffix(" Krishiv AI")
+                .or_else(|| r.strip_suffix(" Krishiv authors"))
+        });
     if !year.is_some_and(|y| y.len() == 4 && y.bytes().all(|b| b.is_ascii_digit())) {
         return Err("copyright line");
     }
@@ -136,7 +141,7 @@ fn migration_files_are_named_and_start_as_the_rules_say() -> Result<(), Box<dyn 
 #[test]
 fn the_rules_refuse_what_they_should() {
     let good = format!(
-        "{SPDX}\n-- Copyright 2026 Krishiv authors\n-- What it does.\n{LOCK_TIMEOUT}\nCREATE TABLE t ();\n"
+        "{SPDX}\n-- Copyright 2026 Krishiv AI\n-- What it does.\n{LOCK_TIMEOUT}\nCREATE TABLE t ();\n"
     );
     assert_eq!(
         check("20240229235959_store_create_table.sql", &good).as_deref(),
@@ -158,15 +163,15 @@ fn the_rules_refuse_what_they_should() {
     let name = "20261127200000_store_create_table.sql";
     for text in [
         format!("{SPDX}\n{LOCK_TIMEOUT}\n"),
-        format!("{SPDX} extra\n-- Copyright 2026 Krishiv authors\n{LOCK_TIMEOUT}\n"),
+        format!("{SPDX} extra\n-- Copyright 2026 Krishiv AI\n{LOCK_TIMEOUT}\n"),
         format!(
-            "{SPDX}\n-- Copyright 2026 Krishiv authors\n-- {LOCK_TIMEOUT}\nCREATE TABLE t ();\n"
+            "{SPDX}\n-- Copyright 2026 Krishiv AI\n-- {LOCK_TIMEOUT}\nCREATE TABLE t ();\n"
         ),
-        format!("{SPDX}\n-- Copyright 2026 Krishiv authors\nCREATE TABLE t ();\n{LOCK_TIMEOUT}\n"),
+        format!("{SPDX}\n-- Copyright 2026 Krishiv AI\nCREATE TABLE t ();\n{LOCK_TIMEOUT}\n"),
     ] {
         assert!(check(name, &text).is_err(), "{text:?} passed");
     }
-    let head = format!("-- no-transaction\n{SPDX}\n-- Copyright 2026 Krishiv authors\n-- Why.\n");
+    let head = format!("-- no-transaction\n{SPDX}\n-- Copyright 2026 Krishiv AI\n-- Why.\n");
     let index = "CREATE INDEX CONCURRENTLY i\n    ON t (a);\n";
     assert!(check(name, &format!("{head}{index}")).is_ok());
     assert!(check(name, &format!("{head}DROP INDEX CONCURRENTLY i;\n")).is_ok());
@@ -176,8 +181,8 @@ fn the_rules_refuse_what_they_should() {
         format!("{head}CREATE TABLE t ();\n"),
         format!("{head}CREATE INDEX CONCURRENTLY i ON t (a); SELECT 1;\n"),
         format!("{head}CREATE INDEX CONCURRENTLY i ON t (a); SELECT 1\n"),
-        format!("{SPDX}\n-- no-transaction\n-- Copyright 2026 Krishiv authors\n{index}"),
-        format!("{SPDX}\n-- Copyright 2026 Krishiv authors\n{index}"),
+        format!("{SPDX}\n-- no-transaction\n-- Copyright 2026 Krishiv AI\n{index}"),
+        format!("{SPDX}\n-- Copyright 2026 Krishiv AI\n{index}"),
     ] {
         assert!(check(name, &text).is_err(), "{text:?} passed");
     }

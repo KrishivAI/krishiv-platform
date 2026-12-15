@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A reader of Avro object container files, for the manifest lists and manifests step 5 reads. The files are a
 //! **client's**: every length, count and nesting level is checked before it is believed. Memory is bounded by one
 //! block ([`MAX_BLOCK`]), the whole file by [`MAX_DECODED`] decoded bytes and [`MAX_VALUES`] values (an array of

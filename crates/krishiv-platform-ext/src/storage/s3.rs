@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! An S3-compatible store behind an injected [`S3Transport`] (the HTTP client comes from
 //! `krishiv-platform-outbound`), and key mode `static` on it.
 //!

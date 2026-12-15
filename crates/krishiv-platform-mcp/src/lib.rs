@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The platform MCP role (ARCH-CHANGE-1; layer 3, no store): MCP over streamable HTTP at `…/w/{workspace}/mcp`
 //! with OAuth sign-in (the identity module verifies tokens of audience `krishiv:ws:<id>:mcp`), the tool
 //! vocabulary 0.x, `server_status` (rule 5), and in phase 1 `run_query` through `platformd`'s internal

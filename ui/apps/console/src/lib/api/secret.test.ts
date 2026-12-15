@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 import { MutationObserver, QueryClient } from "@tanstack/svelte-query";
 import { describe, expect, it } from "vitest";
 import { SECRET } from "./secret";

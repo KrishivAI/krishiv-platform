@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The image's sample bundle on disk (AO1-5, I6: no network): [`DirBundle`] is [`SampleData`] over
 //! `<dir>/<table>/*.parquet`, one folder per table of [`tpch::TABLES`]. It is read once, at open: each file's size
 //! from the file system and its row count from its own Parquet footer (`FileMetaData.num_rows`, read by the small

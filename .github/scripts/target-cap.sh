@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Caps a runner's Cargo target folder (the setup action's CARGO_TARGET_DIR, one per runner; the folder the runners
 # shared before reached 73 GB on the server's /data): nothing else prunes it. Run by the setup action before a job
 # builds, it does two things under one lock file beside the folder (`<target>.lock`, outside it, so a clear keeps it):

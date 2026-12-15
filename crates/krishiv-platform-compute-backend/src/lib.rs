@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The backend interface: what turns a member row into a running server.
 //!
 //! A backend never writes Postgres: it returns [`Observed`] and the compute manager writes the state. Every call

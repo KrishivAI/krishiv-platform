@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The bounded buffer file beside the event file, for while `platformd` is away.
 //!
 //! Lines read from the event file go here before they are posted; a line leaves only when ingest accepted it

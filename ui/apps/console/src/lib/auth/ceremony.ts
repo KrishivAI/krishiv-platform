@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The calls of a passkey ceremony and the addresses a sign-in answer hands the browser. A ceremony is `:begin` (a
 // `challenge_id` and the WebAuthn options), the browser's prompt, then `:finish` with the same `challenge_id`. An
 // address from an answer is opened only with the scheme it must have: `https:` for a provider's

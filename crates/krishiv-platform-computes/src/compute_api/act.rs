@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `POST /computes/{compute}:start`, `:stop` and `:restart` (CM-T11 slice 1b): each answers `202` with TA4.8's
 //! operation and its `Location`, the ask, the operation and the request's idempotency answer committed in one
 //! transaction of the workspace ([`crate::start`]'s `*_in` paths lock the claim row first, so the operation

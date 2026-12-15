@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The storage extension point: the [`StorageBackend`] trait and what it is asked.
 //!
 //! - [`AccessMode`] and [`Caller`]: the key modes.1 and the one `platformd` path each internal mode is bound to

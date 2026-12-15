@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The tenancy routes of phase 1 (`tenancy.md` section 7): the caller's organization, its workspaces, and a
 //! workspace's settings. Their handlers are TN1-1's; the shapes are here until a tenancy module crate exists.
 //! The organization's operations (`/api/v1/org/operations/{op}`) are the frame's (API1-1).

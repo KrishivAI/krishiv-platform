@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // A statement's state without the editor's messages, so the statement calls (and the Queries pages that use them)
 // do not load the SQL editor's catalog (U5 budget).
 import type { components } from "#lib/api/schema.gen.ts";

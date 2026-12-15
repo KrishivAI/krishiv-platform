@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The client against the in-process fake engine (`krishiv_platform_engine_client::fake`): what each call sends,
 //! and how each engine answer (and each non-answer) comes back.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Console sessions (the "Console session" row; `tenancy.md` section 4 rule 7): opened by a sign-in or the
 //! setup link, found by the cookie on each request, ended by sign-out, sign out everywhere or deactivation.
 //!

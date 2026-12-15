@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Where a sign-in step leads: `signed_in` opens the page the person came for, `second_step` asks for a code or a passkey (the answer names no list, rule 5 (a): the page
 // offers both), `enrol` (a restricted session) adds a second step before any other page. A state this console does not know is told, never guessed.
 import type { components } from "#lib/api/schema.gen.ts";

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `deploy/scripts/mcp-setup-check.sh` runs the page's own setup: every command and the Cursor block that
 //! `setup_steps` generates appears in the script verbatim, with the address as `"$address"` (commands) or `%s`
 //! (the block the script writes with `printf`). a script with its own copies could pass while the page writes

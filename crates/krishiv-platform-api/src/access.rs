@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The access check in front of every public route that needs a grant.
 //!
 //! A [`Credential::Needs`] entry names the verb and the resource kind; [`crate::ApiRouter::mount`] refuses to mount

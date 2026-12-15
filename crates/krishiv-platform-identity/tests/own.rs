@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The caller's sessions and tokens over HTTP (section 8 row 6 first half): the authentication layer finds the
 //! cookie or the bearer token on every request; sign-out, the session list and delete, sign out everywhere, and
 //! the personal token list, create and delete, through the frame against a migrated database. Needs

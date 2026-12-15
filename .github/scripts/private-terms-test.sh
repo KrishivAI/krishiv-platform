@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Cases for private-terms.sh in a scratch repository with a made-up term: a branch that merges a main holding the term
 # in main's own commit passes over main..branch (main's commits are searched on their own), a term added in a branch
 # commit fails, a merge commit that adds the term beyond git's own merge (an evil merge) fails, a conflict resolution

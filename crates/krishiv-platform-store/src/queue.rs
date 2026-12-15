@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The queue module (TN1-4): leases over Postgres, one per claim.
 //!
 //! A row of `queue_tasks` is one piece of work a loop runs on a timer. [`claim`] takes a due row whose lease is

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The caller's own `GET` and `PATCH /api/v1/me` against a migrated database: admin flag, `token.max_days`, theme,
 //! name, time zone, `If-Match`, and who may rename themselves. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 

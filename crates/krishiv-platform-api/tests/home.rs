@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace's home over HTTP on a real Postgres (API1-6; `KRISHIV_PLATFORM_TEST_DATABASE_URL`): an empty
 //! workspace is "0 of 3" with no compute; the caller's own records turn steps done and another person's do not;
 //! sections add recent items, which come back newest first and cut at ten, and a compute; the refusals (no caller

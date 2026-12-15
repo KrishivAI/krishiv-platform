@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // What the computes pages show of a compute: the state's word and tone, the start refusal's sentence, which
 // actions the caller has (hidden means absent), the size line and price, the idle stop. Pure functions, so every
 // state and right is unit-tested without a page.

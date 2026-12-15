@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- People of the organization, `/org/people` (wireframe people.html): the
      list with its state (Invited, Active, Suspended) as words and chips to filter by it, a search by name or email;
      Add people takes one person per line (a list of emails or CSV rows), adds each and shows each invitation link

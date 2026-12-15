@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Per-compute limits, workload profiles and the workspace's idle defaults (CM-T6).
 //!
 //! `computes.limits` is a jsonb object of exactly the five fields; the two byte caps wait for engine E6 and are

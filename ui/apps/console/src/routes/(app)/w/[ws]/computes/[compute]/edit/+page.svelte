@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Edit a compute, `/w/{ws}/computes/{compute}/edit`: the create form for MANAGE, sending
      only what changed as a JSON merge patch with `If-Match` of the `generation` read. A `412` (every start and
      stop raises `generation`) reads the compute again: when nobody changed what this form edits, the save is sent
