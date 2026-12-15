@@ -5,8 +5,8 @@
 # the moved-aside contents are deleted), one under it is kept, one another job holds is skipped at once with the default
 # wait, a job that meets another job's prune waits for it and then holds, files deleted under `du` by a build fail
 # nothing, the summary line is written, the hold blocks a later prune until it ends, a hold of 0 blocks nothing,
-# target-retire.sh removes a free folder or link and skips a held one, and bad arguments are refused. CI runs it in the
-# policy job.
+# target-retire.sh removes a free folder or link (or a link whose folder is gone) and skips a held one, and bad
+# arguments are refused. CI runs it in the policy job.
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 script="$root/.github/scripts/target-cap.sh"
@@ -175,7 +175,7 @@ if [[ "$out" == *": cleared" ]] && [ -z "$(ls -A "$t")" ]; then pass "hold 0 lea
 fi
 
 # 12. target-retire.sh: a held folder stays (the next job tries again), a free one goes, so does a symbolic link to
-# one; a missing one is no work.
+# one, and a link whose folder is gone; a missing one is no work.
 retire="$root/.github/scripts/target-retire.sh"
 t="$dir/m/target"
 fill "$t" 1
@@ -197,6 +197,14 @@ ln -s "$dir/m/real" "$dir/m/link"
 if [ ! -L "$dir/m/link" ] && [ -d "$dir/m/real" ] && [ -z "$(ls -A "$dir/m/real")" ]; then
   pass "retire removes a symbolic link once its folder is empty"
 else fail "retire symlink: $(ls -a "$dir/m")"; fi
+ln -s "$dir/m/gone" "$dir/m/dangling"
+if "$retire" "$dir/m/dangling" >/dev/null && [ ! -L "$dir/m/dangling" ]; then
+  pass "retire removes a symbolic link whose folder is gone"
+else fail "retire dangling symlink: $(ls -a "$dir/m")"; fi
+ln -s "$dir/m/gone/deeper/target" "$dir/m/dangling2"
+if "$retire" "$dir/m/dangling2" >/dev/null && [ ! -L "$dir/m/dangling2" ]; then
+  pass "retire removes a symbolic link whose parent folder is gone"
+else fail "retire dangling symlink (parent gone): $(ls -a "$dir/m")"; fi
 
 # 10. bad arguments.
 for args in "x" "/ 1" "$dir/f/target abc" "$dir/f/target -1"; do
