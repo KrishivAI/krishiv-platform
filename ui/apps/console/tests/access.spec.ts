@@ -164,6 +164,29 @@ test("a role is changed at once, one's own only after asking", async ({ page }) 
   expect(mine.map((s) => s.request.postDataJSON())).toEqual([{ roles: [] }]);
 });
 
+test("a change right after Escape asks again, before the dialog's close event has run", async ({ page }) => {
+  const stubs = await open(page);
+  const own = page.getByRole("combobox", { name: "Role of Asha Rao" });
+  await own.selectOption("viewer");
+  const dialog = page.getByRole("dialog", { name: "Change your own role?" });
+  await expect(dialog).toBeVisible();
+  // Escape is `cancel`, then the dialog closes at once, but `close` fires only in a later task: a change in
+  // between (as on a loaded CI runner) must still open the next dialog.
+  await own.evaluate((select: HTMLSelectElement) => {
+    const shown = document.querySelector<HTMLDialogElement>("dialog[open]");
+    shown?.dispatchEvent(new Event("cancel", { cancelable: true }));
+    shown?.close();
+    select.value = "";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect(own).toHaveValue("admin");
+  // The late `close` of the first dialog has run by now; it must not have closed this one.
+  await dialog.getByRole("button", { name: "Change my role" }).click();
+  await expect(page.getByRole("status").getByText("Asha Rao: Member, no role.")).toBeVisible();
+  const mine = sentTo(stubs, "PUT", `/api/v1/w/acme/role-bindings/${id("Asha Rao")}`);
+  expect(mine.map((s) => s.request.postDataJSON())).toEqual([{ roles: [] }]);
+});
+
 test("a role the server refuses stays as it was and says why", async ({ page }) => {
   await open(page, "", {
     [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("data-eng")}`]: {
