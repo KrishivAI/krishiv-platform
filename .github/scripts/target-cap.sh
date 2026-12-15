@@ -37,12 +37,13 @@ target="${target%/}"
 mkdir -p "$(dirname "$target")"
 lock="$target.lock"
 real=$(readlink -f -- "$target")
-# Disk use in MiB. `du` exits 1 when a file is deleted under it by a build, and still prints the total: keep that.
-# "$target/" follows a target that is a symbolic link.
+# Disk use in whole MiB, rounded down: `du -sm` rounds up, so on ext4 an empty folder (one 4 KiB block) was 1 MiB and
+# the cases in target-cap-test.sh failed on a GitHub-hosted runner (tmpfs gives a folder no blocks). `du` exits 1 when
+# a file is deleted under it by a build, and still prints the total: keep that. "$target/" follows a symbolic link.
 size() {
-  local m=
-  if [ -d "$target" ]; then m=$({ du -sm "$target/" 2>/dev/null || true; } | cut -f1); fi
-  echo "${m:-0}"
+  local k=
+  if [ -d "$target" ]; then k=$({ du -sk "$target/" 2>/dev/null || true; } | cut -f1); fi
+  echo "$(( ${k:-0} / 1024 ))"
 }
 report() {
   local line="target cap: $target ${1} MiB -> ${2} MiB (limit $limit MiB): $3"
