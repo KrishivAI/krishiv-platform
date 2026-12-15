@@ -412,8 +412,14 @@ fn bad_field(field: &str, problem: &str) -> ApiError {
     )
 }
 
+/// A bound of the range in whole microseconds, the stored times' precision, rounded up: cut off instead, `from`
+/// would list a query just before it and `to` would leave one out.
 fn micros_of(field: &str, text: &str) -> Result<i64, ApiError> {
+    let up = jiff::TimestampRound::new()
+        .smallest(jiff::Unit::Microsecond)
+        .mode(jiff::RoundMode::Ceil);
     text.parse::<jiff::Timestamp>()
+        .and_then(|t| t.round(up))
         .map(jiff::Timestamp::as_microsecond)
         .map_err(|_| bad_field(field, "is not an RFC 3339 time"))
 }
@@ -1115,6 +1121,18 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn a_bound_between_two_microseconds_goes_up() {
+        for (text, micros) in [
+            ("1970-01-01T00:00:00.000001Z", 1),
+            ("1970-01-01T00:00:00.000001001Z", 2),
+            ("1969-12-31T23:59:59.999998001Z", -1),
+        ] {
+            assert_eq!(micros_of("from", text).ok(), Some(micros), "{text}");
+        }
+        assert!(micros_of("from", "yesterday").is_err());
     }
 
     #[test]

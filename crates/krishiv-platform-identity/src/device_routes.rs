@@ -47,6 +47,7 @@ use crate::device::{self, DeviceError, Poll};
 use crate::me::DeviceRequest;
 use crate::own::{Context, may_change, open, session_required, signed};
 use crate::routes::{AuthApi, Caller as From, action, commit, internal, store_failure};
+use crate::token::Refused;
 use crate::{auth, me, opaque};
 
 /// RFC 8628 `authorization_pending`: the person has not decided yet; poll again after the interval.
@@ -101,10 +102,31 @@ fn device_failure(error: DeviceError) -> HttpError {
         DeviceError::Credential(crate::credential::CredentialError::Store(e)) => {
             store_failure(&krishiv_platform_store::StoreError::Database(e))
         }
-        DeviceError::Credential(_) => internal("the CLI credential was not issued"),
+        DeviceError::Credential(crate::credential::CredentialError::Hash(_)) => {
+            internal("hashing failed")
+        }
+        DeviceError::Credential(crate::credential::CredentialError::Random(_)) => {
+            internal("no random bytes")
+        }
+        DeviceError::Credential(_) => internal("a device credential step failed"),
         DeviceError::NoFreeCode => internal("no free user code"),
-        DeviceError::TokenRefused(_) => internal("the CLI token was refused"),
+        DeviceError::TokenRefused(refused) => internal(refused_cause(&refused)),
         DeviceError::Time => internal("the CLI token's end is out of range"),
+    }
+}
+
+/// The log's cause for a refused CLI token: the kind of the refusal, never a value of it.
+fn refused_cause(refused: &Refused) -> &'static str {
+    match refused {
+        Refused::EndsInThePast => "the CLI token was refused: its end is not in the future",
+        Refused::PastLongest { .. } => {
+            "the CLI token was refused: its end is past the longest lifetime"
+        }
+        Refused::NoEndForThisKind => "the CLI token was refused: its kind needs an end",
+        Refused::NotATime => "the CLI token was refused: its end is not a time",
+        Refused::Name => "the CLI token was refused: its name",
+        Refused::UnknownWorkspace { .. } => "the CLI token was refused: an unknown workspace",
+        Refused::SessionRequired => "the CLI token was refused: it needs a console session",
     }
 }
 
@@ -489,4 +511,67 @@ async fn deny(
     let context = Context::new(signed(signed_in)?, &headers, peer, support);
     may_change(&context.signed)?;
     decide(&api, &context, path, &me::DEVICE_DENY, false).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::credential::CredentialError;
+
+    fn cause(error: DeviceError) -> String {
+        let HttpError(error) = device_failure(error);
+        assert_eq!(error.code(), ErrorCode::Internal);
+        error
+            .cause()
+            .map(|c| c.as_str().to_owned())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_device_failure_names_its_step_and_no_value() {
+        let secret = "value-of-a-person";
+        for (error, text) in [
+            (CredentialError::Hash(secret.to_owned()), "hashing failed"),
+            (
+                CredentialError::Random(secret.to_owned()),
+                "no random bytes",
+            ),
+            (
+                CredentialError::PasswordTooLong,
+                "a device credential step failed",
+            ),
+        ] {
+            assert_eq!(cause(error.into()), text);
+        }
+        assert_eq!(cause(DeviceError::NoFreeCode), "no free user code");
+        assert_eq!(
+            cause(DeviceError::Time),
+            "the CLI token's end is out of range"
+        );
+    }
+
+    #[test]
+    fn each_refused_cli_token_has_a_cause_of_its_own() {
+        let id = Uuid::new_v4();
+        let causes: std::collections::BTreeSet<String> = [
+            Refused::EndsInThePast,
+            Refused::PastLongest { max_days: 731 },
+            Refused::NoEndForThisKind,
+            Refused::NotATime,
+            Refused::Name,
+            Refused::UnknownWorkspace { id },
+            Refused::SessionRequired,
+        ]
+        .into_iter()
+        .map(|refused| cause(DeviceError::TokenRefused(refused)))
+        .collect();
+        assert_eq!(causes.len(), 7, "{causes:?}");
+        for cause in &causes {
+            assert!(cause.starts_with("the CLI token was refused: "), "{cause}");
+            assert!(
+                !cause.contains("731") && !cause.contains(&id.to_string()),
+                "{cause}"
+            );
+        }
+    }
 }
