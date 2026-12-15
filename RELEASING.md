@@ -163,7 +163,6 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 --certificate-oidc-issuer https://token.actions.githubusercontent.com` (the draft notes carry the line with the
 digest).
 
-
 **Image scans.** The `images` job scans the images we build (platformd, compute) strictly: any HIGH or CRITICAL with
 a fix fails. The third-party images the compose form only references (`deploy/images/third-party.toml`: postgres,
 minio) fail the release on any CRITICAL, any secret, or a finding that the newer image of the tag the pin follows
