@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Loading: a skeleton in the final layout at once, the stage name past 1 s, and past
      10 s a line that it is still working with Cancel when the work can be cancelled. -->
 <script lang="ts">

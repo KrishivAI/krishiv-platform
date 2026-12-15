@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Krishiv Platform store (layer 1): the only crate that holds a database pool.
 //!
 //! - [`Store`]: the four pools and the entry points: a workspace's or an organization's transaction, with the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! One engine batch (`ExecutePlanResponse.ArrowBatch`: an Arrow IPC stream, its schema and one batch) as a result
 //! page's columns and JSON rows (the JSON page): a column's `type` is the Spark SQL type name; 64-bit integers,
 //! decimals, dates, times, timestamps and intervals are strings as Spark casts them to a string (a timestamp in the

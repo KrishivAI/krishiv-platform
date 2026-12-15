@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- One area's frame and its stream (TA5.10): a workspace's `/api/v1/w/{ws}/events`, the
      organization's `/api/v1/org/events` or the person's `/api/v1/me/events`. Mounted per area (the layouts key a
      workspace by name), so changing area closes the old stream. -->

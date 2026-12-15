@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // A person's state word and tone, and the organization's people list: the part of the people model the team
 // and workspace pages share. Kept apart from `model.ts` so those pages do not load the People page's messages
 // (U5 budget).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute-internal listener's router (J6-E4; Postgres): a refused or missing token is `401` with its cause
 //! logged, not answered; a verified member token reaches the act-as check and the catalog; nothing outside the
 //! Iceberg root is served.

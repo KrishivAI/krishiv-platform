@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `cargo xtask generated`: the `generated` gate. Runs the `check` of every file listed in `generated.toml`; a
 //! check fails when the committed file differs from what its `generate` command writes. Commands are `cargo xtask
 //! <args>` only, split on blanks and run without a shell.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The authenticated caller of a request, as the frame's later layers read it.
 //!
 //! The authentication layer (identity's rows, ID0-1 and ID1-x) inserts a [`Caller`] into the request's

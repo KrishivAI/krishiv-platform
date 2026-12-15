@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Queries, `/w/{ws}/queries` (wireframe queries.html; the served `GET …/queries`): the live
      block (running and queued; read every 5 s while visible), five filters that live in the address (person "me"
      first, "everyone" only with Monitor somewhere), and the ended list a page at a time with "Show more". A

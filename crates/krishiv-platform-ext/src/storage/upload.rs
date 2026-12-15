@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Uploads in parts (D9) onto one write handle's staging key: the start with `x-amz-checksum-algorithm: SHA256`,
 //! a part's pre-signed URL that signs the part's own size and SHA-256 as the upload's start declared them
 //! ([`PartSpec`]), a part sent by the backend itself, the completion with `If-None-Match: *` (create-only) and

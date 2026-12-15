@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one writer of `grants` (`catalog.md` section 5.1a): every write of a workspace grant goes through
 //! [`grant_write`], in the caller's transaction (the `…/grants` routes, catalog's `PUT …/{id}/grants`, SQL
 //! `GRANT` and `REVOKE`, an access request's `:approve`). The caller has made the decision (`MANAGE` on the

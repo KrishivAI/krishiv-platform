@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The file copy worker on a real Postgres, on a folder store and on MinIO (a missing MinIO fails the
 //! `minio_` tests, never skips them).
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The backends of the MCP role's internal statement route (`POST /internal/v1/mcp/statements`, AO1-4)
 //! over the store, mounted by `serve` on the program-internal socket.
 //!

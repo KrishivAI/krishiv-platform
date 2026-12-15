@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- `/org` itself has no page: an organization administrator lands on People, anyone else on their own profile
 . -->
 <script lang="ts">

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- A button with a menu (WAI-ARIA menu button): opens on click, Enter or Down; arrows move, Escape and a click
      outside close and give focus back to the button. -->
 <script lang="ts">

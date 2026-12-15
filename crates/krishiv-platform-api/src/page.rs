@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Page tokens (`api.md` section 1 item 3): what a `next_page_token` carries and the checks on the way back in.
 //! The types of a page are `krishiv_platform_types::page`'s.
 //!

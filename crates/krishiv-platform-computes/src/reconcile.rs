@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What one reconcile pass does: a pure function from the compute's [`Snapshot`] and the time to the pass's
 //! actions and when the compute is due again.
 //!

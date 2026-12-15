@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The relay on the record tables (AU-T4c): every positioned table is stamped, each from its own sequence and
 //! whatever day a row is of; two overlapping transactions committed in the opposite order of their inserts lose
 //! nothing for a reader in between; a backlog is stamped in bounded turns, and the turns are `RECORDS_EVERY` apart; a

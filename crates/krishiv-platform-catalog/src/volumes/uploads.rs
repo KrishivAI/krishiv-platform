@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Uploads in parts (D9): `files:upload` names the file's size and its parts ([`Plan`], checked before anything
 //! else: "Bounded before the commit"), cuts a write handle that lives [`UPLOAD_LIFETIME`] and starts an upload
 //! onto its staging key; the parts go by pre-signed URL, which signs the declared part's size and SHA-256 and is

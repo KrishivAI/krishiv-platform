@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Records ingest, served: `POST /internal/compute/v1/records:ingest` on the compute-internal router with a test
 //! proof of the caller, and the one-machine collector's in-process post, both on the migrated schema.
 

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Accept an invitation, `/invite/{code}` (invite.html). GET
      /api/v1/auth/invitations/{code} says who invited which address, to which organization, until when, and what
      `:accept` takes (`methods`): under `password_and_second_step` a new password, then the forced second step;

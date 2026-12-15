@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- A holder's tokens: the once-shown secret, the form, the table with Revoke (asks once, names the
      token). The person's own are `/me/tokens`, a service principal's are on its page: the
      calls and the words that differ are props, and `head` places the heading and the New token button. The scope caps

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- One team, `/org/teams/{team}` (wireframe team.html): its member count,
      workspaces and when it was made; Rename (a merge patch with `If-Match`, a `412` says someone else changed the
      team, a `409` that another team has the name); Delete (asks first, `If-Match`; a team owns nothing, so it asks

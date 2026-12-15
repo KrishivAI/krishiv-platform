@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The support id: the request's W3C trace id, made by `platformd` for every request whether or not tracing
 //! exports, and never taken from a caller at a public root. It is the `support_id` of the error object and the
 //! `X-Request-Id` header of every answer.

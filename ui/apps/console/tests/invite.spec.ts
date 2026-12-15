@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Accept an invitation on the API's shapes: who invited which address, to which organization, until when; `:accept`
 // follows the invitation's `methods`: a new password then the forced second step, `{}` then the provider's `https:`
 // address (oidc only), or `{}` then a passkey enrolled (passkey only). An unknown, used and expired code answer the

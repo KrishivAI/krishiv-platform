@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What `platformd` does with each member row at start.
 //!
 //! The loop adopts every member that the backend's `list` returns and whose `observe` finds alive with the

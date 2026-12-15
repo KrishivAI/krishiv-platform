@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """Tests of `agent.py`, the scripted agent (E1): it runs the repository's page against a fake machine, a fake
 person and a fake MCP client, and stops at each kind of failed check.
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The folder store's uploads in parts, the analogue of S3's: upload `<id>` of the staging key
 //! `…/.staging/<handle>` keeps its parts as files `1`, `2`, … in `…/.staging/.uploads/<handle>/<id>/` (hidden as
 //! all of `.staging/` is); the completion checks each part's `ETag` and SHA-256 against its bytes and writes

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Takes the engine a local compute's members run out of the pinned engine image, for platformd-image.sh: per
 # architecture OUT/<arch>/krishiv and OUT/<arch>/doc/ (its LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt).
 # release.yml's `images` job runs it after it checked that digest's attestation. No Docker daemon: crane exports the

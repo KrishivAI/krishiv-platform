@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! PROXY protocol version 2 (router.md section 2, steps 1 and 5, RN1): read from a trusted load balancer in
 //! front of the router, written to a target marked `proxy_protocol` before the buffered hello.
 //!

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- A table's columns in the catalog tree (leaves): name, type, and "masked" for a column the caller reads masked
 . Read with the object the first time the table opens. -->
 <script lang="ts">

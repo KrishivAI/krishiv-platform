@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Refuses pushes to main and force pushes unless KRISHIV_ALLOW_MAIN_PUSH=1; the secrets scan and the commit identity
 # check run either way.
 set -euo pipefail

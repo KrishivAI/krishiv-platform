@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Computes, `/w/{ws}/computes` (wireframe computes.html): the
      computes the person may USE (hidden means absent), with state, size, price an hour (cloud), load, idle stop,
      engine and this month (cloud); Start with RUN, Stop with MANAGE (a confirm says running queries finish

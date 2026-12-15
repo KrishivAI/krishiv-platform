@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `loadTable`: `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}`, the un-keyed half. The caller needs
 //! `READ` on the table; the answer is its stored metadata file, read through
 //! [`Commits::files`](crate::iceberg::commit::route::Commits::files) after the transaction ends, with the `ETag`.3

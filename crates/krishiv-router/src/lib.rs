@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Krishiv router: it reads the server name of a TLS ClientHello without ending TLS, looks the name up in
 //! the address table that `platformd` streams to it, and copies the connection's bytes to the compute member
 //! that serves the name. It holds no key and reads no token.

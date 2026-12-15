@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The one module that owns the live stream: one stream per root, opened only by the root the page is under. Each
 // message is an event of TA4.10 whose SSE id is its position, so a reconnect sends `Last-Event-ID` and continues
 // without a gap; the stream's `reload` answer (older than the outbox keeps) means "fetch the page again". A tab

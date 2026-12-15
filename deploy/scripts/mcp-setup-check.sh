@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # AO1-3's check: run each agent's MCP setup command exactly as the page writes it, in a throwaway HOME and
 # project folder, and check the agent then lists the server. With --signed-in the server must also be

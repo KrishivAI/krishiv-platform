@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The release's artifact digests (platform 0.1 security finding C-1). A job that uploads release files lists their
 # SHA-256 (`emit`, as a job output); a job that downloads them compares the downloaded folder with that list before
 # any other step (`verify`) and refuses a file whose digest differs, a file the list names that is missing, and a

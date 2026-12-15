@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `cargo xtask security-review`: a PR that changes a security-sensitive path (`.github/security-paths`) needs a
 //! Fable diff review of its current head before `gates-ready` passes. The rules here are pure; the workflow hands
 //! in the paths file of the base branch, the changed paths and the PR's comments and reviews.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `local` backend's part of `compute.local_users`: a member that runs as its own user has two directories
 //! outside `platformd`'s data directory, and every signal to it goes through the `krishiv-launch` helper
 //! ([`super::launch`]), as the member's user (`platformd` has no `CAP_KILL`).

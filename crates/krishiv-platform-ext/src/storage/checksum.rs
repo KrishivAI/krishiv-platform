@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! S3's SHA-256 checksum shapes: standard base64, an object's full SHA-256 and the one-part composite a
 //! one-part multipart copy gets.
 

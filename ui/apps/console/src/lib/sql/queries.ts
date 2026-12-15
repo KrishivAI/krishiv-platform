@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The SQL editor's calls (BP4, task HQ1-1): run, the statement's state, its result pages and cancel, all through
 // `platformd` until either HQ branch exists. The run asks for no wait (`wait_timeout: 0`), so Cancel has an id
 // at once; the state then comes from `statement.state` on the tab's stream, with a read every 2 s while the

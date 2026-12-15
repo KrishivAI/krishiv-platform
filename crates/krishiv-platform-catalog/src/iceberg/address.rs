@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What a client names on the Iceberg REST surface: the `warehouse` string, the namespace (one level
 //! here) and the list pages' tokens.
 

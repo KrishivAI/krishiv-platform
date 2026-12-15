@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace's usage (BI-T14's open part): `GET /api/v1/w/{ws}/usage?group_by=&from=&to=`, the Usage page's totals
 //! and its "by person, compute, job" tables.
 //!

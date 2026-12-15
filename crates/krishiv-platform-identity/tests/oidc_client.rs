@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The OIDC client against a fake provider (no network): discovery checked and kept, the token exchange's form and
 //! client authentication, the ID token checked under the key set, a rotated key fetched again at most once a
 //! minute, and errors that hold no code, verifier or secret.

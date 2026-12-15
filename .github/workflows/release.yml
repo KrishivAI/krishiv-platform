@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # A release's files (the 0.1 security CI row, owner approved 2026-11-28 06:05): on a pushed tag `v*`, the build on the release runner `vps2-release` (decision B: org billing stopped
 # GitHub-hosted jobs; tag push only, never a pull request; each job empties its workspace and temp folder before and after; the build runs in a pinned Rust container, not with the runner
 # user's toolchain or the runners' PR target folders, and so is the image's sample bundle (tpchgen-cli.github/scripts/sample-bundle.sh) (the tag check's `cargo metadata --no-deps` uses the

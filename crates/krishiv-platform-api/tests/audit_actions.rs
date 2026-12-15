@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `GET /api/v1/audit/actions` answers the whole registry without a credential (AU-T4b), and every entry of the
 //! frame's table that makes a record names an action of the registry that names its operation (section 5.6 rule
 //! 3, over the frame's table; the modules' entries join it through `platformd`'s composition).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Holding a connection while its compute starts (router.md sections 5.1 to 5.3). [`Waker::wait`] gives the
 //! connection its place under the hold caps, asks the manager once for every name (later connections share the
 //! answer), and waits for the table to name a target.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The test scope of a pull request (PR/queue CI split): the workspace crates a PR's changed paths touch and every
 //! workspace crate that depends on them, by any kind of dependency (a dev-dependency runs the changed code in its
 //! tests). A path outside every crate that is not documentation or the console (the root manifest, the lock file,

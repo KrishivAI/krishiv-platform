@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The ClientHello reader (router.md section 2, step 2; section 8): the bytes a client sent first, as TLS
 //! records, in; the server name of its `server_name` extension out. Nothing else is decided from the hello (no
 //! ALPN, no other extension), and the bytes are never logged, only the parsed name.

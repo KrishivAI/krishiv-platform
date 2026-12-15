@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A workspace's identity routes (7 to 9 and section 6a's `members` and `principals` rows): its members (only
 //! an admin adds, X1), the Share picker, the compute and statement tokens (section 3a rules 4 and 4a) and the
 //! data-plane tickets.

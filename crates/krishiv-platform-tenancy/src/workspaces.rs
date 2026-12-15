@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace lifecycle (`tenancy.md` section 6, F 30): create as an organization operation, list, get,
 //! rename, delete with a grace period, `:restore` and `:retry`. Every statement runs in the organization root's
 //! transaction (`Store::organization`), where `workspaces` and `org_operations` are visible.

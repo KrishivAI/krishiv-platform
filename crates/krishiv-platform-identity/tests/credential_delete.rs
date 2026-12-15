@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Deleting one's own credential against a migrated database: never the last way in that the organization's
 //! `sign_in.methods` accepts (`409 last_second_step`), recovery codes as one set that never counts, another
 //! person's credential not found. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.

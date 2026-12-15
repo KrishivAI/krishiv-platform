@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The passkey handlers (section 6a rules 2 to 5; ID1-2b's passkey half): `POST /api/v1/auth/passkey:begin` and
 //! `:finish` ([`auth::PASSKEY_BEGIN`], [`auth::PASSKEY_FINISH`]), the passkey as the second step after a password
 //! (with the `krishiv_step` cookie) or alone (without it), and `POST /api/v1/me/credentials/passkey:begin` and

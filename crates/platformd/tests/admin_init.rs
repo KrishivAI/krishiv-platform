@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The binary reads `krishiv admin init` as `platformd init` (ux finding K1: the console, the API's hints and the
 //! docs name `krishiv admin init`, and the install links `krishiv` to `platformd`). The runs below stop at the
 //! argument check, so no database is needed.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The collector's read of a ring (`sandboxes.md`, the log writer: "The collector's read").
 //!
 //! [`read`] starts at the collector's shipped place ([`Place`]: stream totals) and reads each segment as header,

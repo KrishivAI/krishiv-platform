@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """Table operations: create, load, commit (and the commit that must conflict), rename, drop, register, paging,
 short-lived keys, metrics, multi-table transactions, server-side scan planning."""
 

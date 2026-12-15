@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The path builder of managed storage. Every segment is an id or a fixed folder name, never a name, so a rename
 //! moves nothing; schemas are not in the path, so a table that changes schema within its catalog keeps its files.
 

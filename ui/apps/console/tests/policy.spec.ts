@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // TA5.2's test, kept as U6's policy gate: the fallback page's start script runs under the production header with
 // no violation, the frame's JavaScript stays within U5's 90 KB, and platformd's serving rules hold.
 import { readFileSync } from "node:fs";

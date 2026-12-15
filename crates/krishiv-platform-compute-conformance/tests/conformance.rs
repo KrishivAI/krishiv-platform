@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The conformance suite against in-memory backends: one that follows the spec passes, and each that breaks one
 //! rule.1 fails at the step that checks it.
 

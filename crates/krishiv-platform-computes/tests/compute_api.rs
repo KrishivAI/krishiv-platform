@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute reads (CM-T11 slice 1a) through the API frame, against a migrated Postgres, with a fixed access
 //! list: the list's order, page, filters and hidden rows; one compute by name with its `ETag` and `no-store`;
 //! state, the router-off endpoints and the registered form; the schema's names. The actions (slice 1b):

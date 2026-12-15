@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // A query's record as the Query page and the SQL editor's Plan tab read it (GetQuery shape), made from the served
 // `GET …/queries/{query_id}`. The served record holds the outcome and the numbers; the plan, the profile, the
 // advisor's line and the error's message are the engine's (`GetQuery`) and no route serves them yet, so they are

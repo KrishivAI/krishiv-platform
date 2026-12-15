@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The engine settings that let a member read its workspace's catalogs through `platformd`'s Iceberg REST surface
 //! (J6-E): one declared `iceberg-rest` catalog per workspace catalog, and the workspace's managed folder as the
 //! engine's only allowed local root.

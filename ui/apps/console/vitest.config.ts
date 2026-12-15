@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Two projects (U6 "Vitest + Testing Library"): `unit` in Node for modules, `view` in jsdom for components
 // (`*.svelte.test.ts`). The Svelte plugin compiles runes in `.svelte.ts` modules and components.
 import { svelte } from "@sveltejs/vite-plugin-svelte";

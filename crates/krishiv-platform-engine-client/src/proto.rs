@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Spark Connect messages the statement path sends and reads, written by hand: only the fields this client
 //! uses, with the field numbers of Spark Connect 4.3's `base.proto`, `relations.proto` and `types.proto` (the
 //! engine's `proto/spark-connect/4.3/spark/connect/`), plus `google.rpc.Status` and `ErrorInfo`. Fields left out

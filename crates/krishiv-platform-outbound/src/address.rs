@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The address rule of TA1.20: which addresses a request to an address taken from data may reach.
 //!
 //! **Only globally routable unicast addresses, after unmapping**, said so that no list of private ranges is needed:

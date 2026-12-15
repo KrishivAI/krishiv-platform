@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `platform` issuer's token signer, key-file form, and the one mint that uses it so far: the compute-internal
 //! token of a compute's member (the internal-token row).
 //!

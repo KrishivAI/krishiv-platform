@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The isolation suite through the API (`tenancy.md` section 9, TN1-3): two organizations in one test database
 //! (the harness makes the second, which the open edition never does), each with a workspace, an admin, a team, a
 //! service principal, a grant, role bindings and a token. Every caller signs in with its own token, so the

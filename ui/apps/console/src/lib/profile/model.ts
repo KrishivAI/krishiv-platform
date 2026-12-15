@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // My profile: the person's credentials sorted into the page's sections, their sessions (this one first), and the
 // reads the page shares with the stream's invalidation (`["me", <subject>]`).
 import { api, ApiError, body } from "#lib/api/client.ts";

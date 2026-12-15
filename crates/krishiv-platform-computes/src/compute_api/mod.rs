@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute routes (task CM-T11): slice 1a, the reads. `GET /computes` (then id; filters `kind` and `state`)
 //! and `GET /computes/{compute}` (`{compute}` is the name, matched by its `name_key`).
 //!

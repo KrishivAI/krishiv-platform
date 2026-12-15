@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The committed documents are current (`api.md` section 6 row 4, first half): `openapi.json` and
 //! `openapi.internal.json` at the repository root are what the frame's generator writes from the platform's
 //! assembled route table today. A change to a route entry or an API type that changes either file fails here

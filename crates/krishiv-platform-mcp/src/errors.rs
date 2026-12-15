@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The platform MCP's error classes and how a refusal reaches the model: a tool result with `isError: true`
 //! whose text is the error object with `krishiv_error_class` and `support_id` (unknown tools, unknown or
 //! foreign sessions and failed sign-ins are JSON-RPC errors).

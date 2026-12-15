@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Iceberg REST surface's refusals: each knows its status, the exception name clients map (`error.type`)
 //! and our error class. A name the caller cannot see is the same refusal as a name that does not exist, so no
 //! variant says which.

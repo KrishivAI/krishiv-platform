@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A table's metadata file (Iceberg table spec, "Table Metadata Fields") as the commit path reads and changes
 //! it. The document is kept whole as JSON, so a round trip loses no field this module does not know; the
 //! accessors read the fields the requirements (step 3) and the updates (step 4) need, with the defaults Iceberg's

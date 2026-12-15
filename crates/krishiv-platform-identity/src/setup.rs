@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Redeeming the setup or recover link of `platformd init` (D 7; `tenancy.md` section 4 rule 7).
 //!
 //! The request is public and runs as the application role. It reads the open edition's one organization id from

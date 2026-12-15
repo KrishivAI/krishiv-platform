@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The reconcile pass: claim one due compute, read its snapshot, plan, run the plan's actions against the backend
 //! and the store, and make the compute due again.
 //!

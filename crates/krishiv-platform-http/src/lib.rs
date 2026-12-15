@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The store-free part of the Krishiv Platform HTTP frame (`api.md` sections 1 to 3): route table entries as
 //! data ([`RouteEntry`], [`RouteTable`]), the one error shape on every answer ([`HttpError`], [`frame`]), the
 //! extractors ([`ApiJson`], [`ApiQuery`], [`IfMatch`]), the request's [`Caller`], the internal listeners'

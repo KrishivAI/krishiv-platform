@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The trash and `UNDROP` on a real Postgres (CT-T9): soft and hard drops by kind, one stamp for a cascade,
 //! `UNDROP` within the period only and of the children dropped with the parent, name reuse, and the purge:
 //! rows-only kinds go, objects with files stay held without a folder purge, the safety stop, the hooks, and one

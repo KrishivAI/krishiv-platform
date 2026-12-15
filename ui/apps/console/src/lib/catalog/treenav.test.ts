@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The catalog tree's keyboard model (WAI-ARIA tree view): one test per key over a small visible tree.
 import { describe, expect, it } from "vitest";
 import { treeAction, type TreeRow } from "./treenav.ts";

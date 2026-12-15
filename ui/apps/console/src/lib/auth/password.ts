@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The new-password floor the setup and invitation forms check before their call. It counts code points, as a person
 // counts characters: an emoji or a CJK character outside the BMP is one, not the two UTF-16 units `length` gives.
 // The ceiling is the server's (`MAX_PASSWORD_BYTES`, credential/password.rs): UTF-8 bytes. The server checks again

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- The five database roles (roles.rs, BOOTSTRAP_SQL). `cargo xtask install-bundle` carries this text in install.sh.
 DO $bootstrap$
 DECLARE

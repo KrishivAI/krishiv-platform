@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Teams (wireframes teams.html and team.html): the list with members, workspace roles and the search; New team opens
 // the team made, a name another team has is refused in the page's words; the team page with its members (a person
 // linked, their state, a service principal), Add people from those not yet in it, Remove and Delete asking first,

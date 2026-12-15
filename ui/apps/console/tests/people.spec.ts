@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // People: the list with Invited, Active and Suspended as words and chips; Add people from a list of emails sends
 // one POST per person and shows each link once; Suspend asks once and moves nothing (the jobs keep their owner);
 // Restore is one click; Resend gives an invited person a new link; the server's own refusals are said in the page's

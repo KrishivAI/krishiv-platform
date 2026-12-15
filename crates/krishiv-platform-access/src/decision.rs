@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The access decision over what the store read (queue row ID1-6 part 1): `decide(subject, path, grants, verb)`,
 //! with no I/O, so the store read, the batch form and the cache sit around it.
 //!

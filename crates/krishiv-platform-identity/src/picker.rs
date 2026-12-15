@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The read behind `GET /api/v1/w/{ws}/principals?q=&kind=&scope=` (the `principals` row): the Share
 //! picker and the admin's member picker.
 //!

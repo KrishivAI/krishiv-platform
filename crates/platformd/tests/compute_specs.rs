@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `local` compute loop's spec resolver and readiness probe over the install authority (J6-A2), without a
 //! database: a member's spec carries a server certificate whose one name is the member's, the program trust and a
 //! token the signer made; the probe, against a TLS fake engine serving that certificate and requiring the program

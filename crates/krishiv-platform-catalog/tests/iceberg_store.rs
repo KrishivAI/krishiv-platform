@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Iceberg REST surface's rows on a real Postgres: warehouses, namespaces and tables through the
 //! store's wall.
 

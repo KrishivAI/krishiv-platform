@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Sign-in through an organization's OIDC provider, its second half (section 6 the callback row, section 6a rule 5
 //! (d); ID1-4 part 1a slice 2b): `GET /api/v1/auth/oidc/{provider}/callback` ([`auth::OIDC_CALLBACK`]), where the
 //! provider sends the browser back with a code.

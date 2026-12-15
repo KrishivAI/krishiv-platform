@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """Tests of `secret_check.py`, the e2e test's secret search (E4).
 
 Run: `python3 -m unittest discover -s deploy/onboarding` (standard library only).

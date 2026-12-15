@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The stream client (router.md section 4.1, 4.4): `GET /internal/v1/router-table?since=<version>` on
 //! `platformd`'s program-internal listener, read line by line into the [`Shared`] follower, the snapshot file
 //! written after every line that changed the table.

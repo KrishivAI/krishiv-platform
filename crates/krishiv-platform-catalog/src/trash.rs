@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The trash and `UNDROP` (CT-T9).
 //!
 //! A drop is soft or hard by kind. A soft drop stamps `deleted_at` and `purge_after` once, from the caller's `now`

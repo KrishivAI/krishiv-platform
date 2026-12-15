@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The pgTAP suite (security CI for 0.1): every file of `tests/pgtap/` is loaded into a fresh migrated database as
 //! the superuser and `tap.runtests('tap_tests')` runs its `test_*` functions. **pgTAP missing on the test Postgres
 //! is a failure, never a skip** (CI and `CONTRIBUTING.md` install `postgresql-16-pgtap` while building the

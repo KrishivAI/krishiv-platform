@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The query history API (AU-T3): `GET /api/v1/w/{ws}/queries` and `GET /api/v1/w/{ws}/queries/{query_id}`.
 //!
 //! **Two phases, one list.** `status=queued` or `running` reads `query_live` rows in that state; `finished`,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `platform` verifier (`verifier.rs`): a token the signer mints passes and reads as its member; every other
 //! shape is refused: another algorithm, no or an unknown `kid` (which asks for a reload), `crit`, another `typ`, a
 //! signature by another key or over other bytes, another issuer, no `sub`, `exp` or `iat`, past its end or issued

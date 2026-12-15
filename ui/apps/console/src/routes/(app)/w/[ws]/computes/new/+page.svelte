@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- New compute, `/w/{ws}/computes/new` (wireframe compute-edit.html): `POST …/computes` with
      an Idempotency-Key (the client adds it), then the compute's page. Without CREATE COMPUTE the page says so. -->
 <script lang="ts">

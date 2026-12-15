@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd setup --open | --print`, the single-binary form's `krishiv setup`: the binary's one line and exit
 //! code against a real store, with a stand-in `xdg-open` that records its argument and a stand-in ops listener
 //! that answers `/readyz`. Linux only: on macOS the opener is `open`, which this `PATH` resolves to the real

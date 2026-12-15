@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Which targets the security scans have in this tree (security-scans.yml, the 0.1 security CI row). Prints
 # `name=true|false` lines for $GITHUB_OUTPUT and a summary line per target. REQUIRE=true (a release) fails when any
 # target is missing, so a release is never signed off by a scan that had nothing to scan. Targets: the compose

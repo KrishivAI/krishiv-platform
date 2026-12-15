@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! An in-process Spark Connect server over the same messages, for tests (feature `fake`; never in a product
 //! build). The SQL text picks the behaviour: `SELEX 1` (and schema `refused`) is refused (`PARSE_SYNTAX_ERROR`,
 //! position 0..4 by `FetchErrorDetails`, after one in a view's text), `NO INFO` answers a status without `ErrorInfo`, `RUNNING` stays running until

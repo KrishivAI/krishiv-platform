@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The call-site lists (the note's rule 1.1.3): every use of the two cross-organization entry points, and every
 //! unchecked SQL string (`AssertSqlSafe`), outside test code, is a line of a list here. A new one fails this test
 //! until it is added, so it is seen in review.

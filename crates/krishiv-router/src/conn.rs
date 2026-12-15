@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The path of one connection (router.md section 2), steps 1 to 5 for a running compute:
 //!
 //! 1. From a trusted load balancer, a PROXY v2 header first ([`crate::proxy`]); its address is the client's.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The editor's saved files (UI1-5b): a tab's text lives in the person's `me.files` volume, written 2 s after the
 // last keystroke with the version token the file last showed. A token that is no longer the head answers `409
 // KRISHIV_FILE_CHANGED`: the tab stops saving and says "Changed since you opened it"; nothing is written over

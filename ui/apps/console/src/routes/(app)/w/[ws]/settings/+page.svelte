@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Workspace settings, `/w/{ws}/settings` (wireframe settings.html): the name,
      the default compute, the read threshold, the personal schema quota and the download limit, with one Save that
      sends what changed, each setting its own `PUT` with `If-Match`. A `412` reads the settings again, names the other

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The SQL text (UI16): CodeMirror 6 mounted in a shadow root, so its stylesheet is a
      constructed one the page's `style-src 'self'` does not govern (U2: in the light DOM its theme is not applied).
      Colours are the page's custom properties, which cross the shadow boundary, so both themes keep their contrast.

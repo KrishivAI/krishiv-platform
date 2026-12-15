@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // U6 "no inline styles" and TA5.12 rule 2 over the built files: no `style=` in markup or in a template a script clones, no
 // style attribute set from script, no <style> element in markup or made at run time, no handler attribute, and no script
 // made from text. ESLint (svelte/no-inline-styles) covers the sources; this covers what dependencies ship.

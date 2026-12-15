@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Teams of the organization, `/org/teams` (wireframe teams.html): the list with
      each team's member count, its workspaces with the role, and when it was made; a search by name; New team takes
      a name and opens the new team's page, to add people there. A team from a directory (SCIM) is not in the open

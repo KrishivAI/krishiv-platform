@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The handlers of the organization's OIDC providers (ID1-4): `GET`/`POST /api/v1/org/oidc-providers`
 //! ([`org::OIDC_PROVIDERS`], [`org::OIDC_PROVIDER_CREATE`]) and `GET`/`PATCH`/`DELETE
 //! /api/v1/org/oidc-providers/{provider}` ([`org::OIDC_PROVIDER`], [`org::OIDC_PROVIDER_UPDATE`],

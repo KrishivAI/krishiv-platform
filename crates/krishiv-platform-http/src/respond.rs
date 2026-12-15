@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Every answer's frame: the support id made for each request, `X-Request-Id` on every answer, and one error
 //! shape. A handler returns [`HttpError`]; the outermost middleware ([`frame`]) writes its body with the
 //! request's support id, and turns any other error answer (the router's `404` and `405`, a body over the limit)

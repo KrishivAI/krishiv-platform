@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Fails when an ELF binary needs a glibc symbol version above the release floor (RELEASING.md "glibc floor"), so a
 # build base change cannot quietly stop platformd from running on an older distribution. readelf reads any ELF
 # machine, so the aarch64 cross build is checked on x86_64 too. Usage: glibc-floor.sh <binary> <floor, e.g. 2.36>

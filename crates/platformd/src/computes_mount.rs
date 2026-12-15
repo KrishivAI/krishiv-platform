@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute routes' side in `platformd` (CM-T11): [`RoleComputes`], their [`ComputeAccess`] until ID1-6's
 //! decision exists, [`install_rules`], the install's rules for a create and an edit until `platformd.toml` has
 //! a computes section, and [`SetupComputes`], setup's compute `default`.

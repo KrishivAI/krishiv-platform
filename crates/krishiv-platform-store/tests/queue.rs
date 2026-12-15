@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The queue module and the housekeeping loop (TN1-4): a claim moves from a worker paused past its lease and the
 //! work runs once; a worker paused inside its fenced transaction keeps the row until the server ends that
 //! transaction; work registered by another crate runs on the timer with `LISTEN` cut.

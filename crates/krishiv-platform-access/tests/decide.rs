@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! [`RoleCheck`] behind the frame, against the database: who reaches which route by the organization admin role
 //! and the workspace roles, `404` for a workspace the caller may not see, a deactivated principal refused, and a
 //! bearer token's cap ([`TokenCap`]) applied before the decision.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A protocol root inside the frame ([`ApiRouter::protocol`]): its router's answers keep their body and get
 //! `X-Request-Id` and `Cache-Control: no-store`; an error the frame makes for one of its requests (an unrouted path,
 //! a bare `405`, the deadline) takes the protocol's body; the authentication layer runs for it; a cookie never

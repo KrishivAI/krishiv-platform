@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Mounting handlers by route entry. [`ApiRouter::mount`] takes an entry of the table and nothing else, so a
 //! handler cannot be mounted without one, and [`ApiRouter::finish`] refuses a table with an entry left
 //! unmounted.

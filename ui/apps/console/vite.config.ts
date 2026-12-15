@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The console is a single-page application: adapter-static with one fallback page and nothing
 // prerendered. The fallback page's start script is hashed into the production policy header.
 import adapter from "@sveltejs/adapter-static";

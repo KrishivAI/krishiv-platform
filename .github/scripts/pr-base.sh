@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # pr-base.sh HEAD_SHA: prints the base a pull_request run is tested against, the first parent of the merge commit
 # actions/checkout checked out (refs/pull/<n>/merge). The event's `pull_request.base.sha` can name an older commit
 # of the base branch than the one GitHub merged onto (seen: 8412e0c while the merge was onto 75f8c45), so a

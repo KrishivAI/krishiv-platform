@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `records_ingest` migration (AU-T2 slice 2): the cross-organization role writes the ingest loop's rows
 //! under a holder and reads no content column; `query_history_rewrite()` fills and replaces a history row within
 //! the holder only and answers nothing but the replaced row's state; part 2's `query_history_end()`, the outbox

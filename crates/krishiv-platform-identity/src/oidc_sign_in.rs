@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Sign-in through an organization's OIDC provider, its first half (section 6 the `:begin` and callback rows and
 //! `GET /auth/methods`, section 6a rule 5 (d); ID1-4 part 1a slice 2): what the sign-in page offers
 //! ([`auth::METHODS`]) and the start of a sign-in ([`auth::OIDC_BEGIN`]). The callback, which checks what `:begin`

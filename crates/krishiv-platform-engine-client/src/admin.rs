@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The member's admin service (`krishiv.admin.v1`, gRPC on the engine's admin port), for the compute manager: the
 //! readiness probe's two calls (`GetReadiness`, `/readyz`'s answer; `GetVersion`) and the idle stop's
 //! `ListQueries`. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program

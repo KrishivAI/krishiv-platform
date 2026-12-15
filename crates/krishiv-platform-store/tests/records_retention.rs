@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `records_retention` migration (AU-T8, 10.2 steps 3 and 5, and section 15 test 4): the plan defaults,
 //! `records_partition_candidates()` and every answer of `records_partition_drop()` (dropped, kept, unexported,
 //! busy, absent, unknown), the legal hold, the clamp of a setting to its plan, and who may call the two

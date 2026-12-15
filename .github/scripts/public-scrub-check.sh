@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The public-tree check: no file of the tree, and no file path, names a private term or matches a generic pattern
 # of text that belongs to the maintainers' private notes. CI runs it on every change once the repository is public;
 # a maintainer runs it on a release tree before that tree is pushed anywhere public.

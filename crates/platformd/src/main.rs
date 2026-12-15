@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd`: the platform binary. Composition only. `platformd serve` serves the platform ([`platformd::serve`]); `platformd
 //! migrate` applies the store's migrations as their owner ([`platformd::migrate`]); `platformd init` (also `krishiv admin init`)
 //! writes the install's identity and makes the setup link ([`platformd::init`]); `platformd probe --ready` is the compose

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Who calls: the verified platform token (TM10). The identity module verifies the signature, expiry and
 //! revocation behind [`TokenVerifier`]; this crate checks the audience, whole, and that the token's workspace
 //! is the address's. The token itself never leaves the role: platform calls name the principal, the OAuth

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-telemetry"
 description = "Krishiv Platform telemetry: the JSON log of the closed field list, the metrics registry and its Prometheus text (layer 1)"

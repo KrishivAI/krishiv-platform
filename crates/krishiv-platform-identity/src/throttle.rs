@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The rate limits of the public sign-in routes (per address tried and per peer address; test row "rate
 //! limits").
 //!

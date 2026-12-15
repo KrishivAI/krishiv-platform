@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `records_history` migration (AU-T1): the day partitions `records_partition_ensure()` makes for
 //! `query_history`, who may call it, and the declaration row.
 

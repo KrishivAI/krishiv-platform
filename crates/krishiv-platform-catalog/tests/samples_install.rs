@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The sample install (AO1-5) against Postgres: catalog `samples`, schema `tpch`, eight tables each with one
 //! snapshot over the copied files, through the commit path's steps 1 to 8; the route `samples:install` (an
 //! operation, its run, one copy, a retry after a failure) and the removal of only what an install made.

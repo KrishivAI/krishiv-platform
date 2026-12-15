@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The frame's compute picker: which of the computes the person may `USE` is the current one. The choice is kept per
 // workspace in the browser (prefs.ts); the SQL editor (UI-C) starts it on the first query.
 import type { Compute } from "./model.ts";

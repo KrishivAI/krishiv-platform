@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! PR policy checks: the PR size cap, the path filter, the changelog fragment, our own workflow rules and the CLA
 //! verdict. Pure (strings in, verdicts out) so each rule is tested without a checkout; `main.rs` does the I/O.
 //! The size cap and the path filter follow krishiv-engine's `xtask/src/ci.rs`.

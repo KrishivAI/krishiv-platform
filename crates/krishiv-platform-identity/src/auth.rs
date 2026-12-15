@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Signing in and out (section 6 rows 1 to 2 and 9, section 6a rule 5 and its table rows `/auth/methods` and
 //! `/auth/invitations`). Every route here is public in the route table, each with its own rate limit (section 6
 //! table, per address tried and per peer address: [`crate::throttle`], applied by each handler of

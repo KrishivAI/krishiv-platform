@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- First start, `/setup/{code}` (setup.html): the one-use link `krishiv admin init`
      prints. GET /api/v1/auth/setup/{code} says how long the link lasts (shown as a
      local time, never the host or the build);

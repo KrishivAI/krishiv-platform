@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The cross-organization role's two modes (XO1-2, Amendment A1). With no holder set it reads every
 //! organization and writes nothing; with a holder set it reads and writes only that holder; its writes are
 //! the named grants only.

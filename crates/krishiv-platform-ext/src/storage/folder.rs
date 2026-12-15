@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Key mode `none` on a `file://` root: computes see the root, so a key request gives no key. Listing, delete
 //! and copy work on the folder.
 //!

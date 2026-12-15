@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Tests of the bundle renderer, and of the rendered `install.sh` and host CLI run by `sh` against stub
 //! `docker`, `curl`, `ss`, `df`, `xdg-open`, `setsid` and `sleep` (I11). The scripts see a `PATH` of the
 //! stubs plus links to a fixed list of system tools, so a real Docker on the machine is never reached.

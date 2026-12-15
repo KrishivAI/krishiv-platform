@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The pools and the three entry points (the note's rules 1.1.1 to 1.1.3).
 //!
 //! Module code never sees a pool. A request's transaction comes from [`Store::workspace`] or

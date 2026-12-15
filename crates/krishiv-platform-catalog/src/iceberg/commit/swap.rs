@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Steps 7 and 8 of the commit path: the one short transaction that swaps the metadata pointers and writes
 //! what a commit leaves behind (`commit_log`, the outbox event, the schema's byte total).
 //!

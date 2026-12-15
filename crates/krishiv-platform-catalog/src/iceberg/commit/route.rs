@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `updateTable`: `POST /v1/{prefix}/namespaces/{namespace}/tables/{table}`, steps 1 to 8 of a commit to one live
 //! table. Steps 1 and 2 read in one transaction that is rolled back before any store call; steps 3 to 6 hold no
 //! connection; step 6a and the swap run as a task of their own, so a client that hangs up between them does not

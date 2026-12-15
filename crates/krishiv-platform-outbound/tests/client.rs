@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The outbound client against a local server: the connection goes to the checked address and nowhere for a
 //! refused one, TLS verifies the certificate and the name, a `3xx` is an answer unless the caller follows, each
 //! hop is checked again, and the deadline and body limit hold. The test resolver names public addresses and the

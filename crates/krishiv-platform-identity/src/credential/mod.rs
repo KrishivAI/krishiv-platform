@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The credentials a person signs in with: a password's argon2id hash ([`password`]), passkeys ([`passkey`]) and
 //! the ten recovery codes ([`recovery`]); the one-time code's check follows. No clock of their own: the handlers
 //! (ID1-1 part 3, ID1-3) pass the time in. [`password`] is pure; [`recovery`] also writes its rows of

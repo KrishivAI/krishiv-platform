@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Console sessions against a migrated database (`tenancy.md` section 4 rule 7): stored by hash, found under the
 //! organization the text names, ended by idleness, age, deactivation, sign-out and sign out everywhere. Needs
 //! `KRISHIV_PLATFORM_TEST_DATABASE_URL`.

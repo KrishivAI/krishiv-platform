@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The public sign-in routes over HTTP: `GET /auth/setup/{code}`, `POST /auth/setup` and `POST /auth/password`
 //! through the frame, against a migrated database. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 

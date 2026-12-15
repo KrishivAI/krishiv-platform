@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The SQL editor's language support, loaded after the editor shows: Spark SQL highlighting, names offered as you
 // type and the text's first parse error underlined after a pause, both from the control call `…/statements:complete`
 // (a failed call shows nothing). Its own chunk, so the editor's first paint stays in budget.

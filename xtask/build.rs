@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Bakes the hash of the xtask sources this build compiles into the binary (`XTASK_SOURCE_HASH`), so `main` can tell
 //! when the binary in a shared `CARGO_TARGET_DIR` (two local checkouts; CI runners each have their own) was built from
 //! another checkout (`source_hash.rs`).

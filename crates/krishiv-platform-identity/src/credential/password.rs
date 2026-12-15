@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Password hashing: argon2id at OWASP's minimum, read 2026-11-30 from the Password Storage Cheat Sheet: "Use
 //! Argon2id with a minimum configuration of 19 MiB of memory, an iteration count of 2, and 1 degree of
 //! parallelism" (`m=19456, t=2, p=1`). The parameters travel inside each PHC string, so a hash made with older

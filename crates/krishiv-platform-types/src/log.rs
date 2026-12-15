@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The log format of our programs: JSON lines with a fixed message per call site, and ids, enums and numbers as
 //! fields. [`LOG_FIELDS`] is the closed list of field names and the documentation of the format: a call site that
 //! needs another field adds its line here. A value that may hold content is passed in [`Content`], which writes

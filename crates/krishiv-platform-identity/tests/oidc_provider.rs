@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The organization's OIDC providers against a migrated database (section 8 "An admin keeps a way in"): add, read,
 //! page, change and delete; one provider per issuer; `If-Match`; and under `oidc_only` the refusal that names the
 //! admins a delete or a disable would leave without a way in. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.

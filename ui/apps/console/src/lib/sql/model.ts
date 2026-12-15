@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The SQL editor's model (UI1-5a): what a statement's state means on the page, which text a run sends, how a
 // result value is shown, and how many rows the console holds. No DOM, no calls.
 import type { components } from "#lib/api/schema.gen.ts";

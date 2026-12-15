@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A principal named by kind and id: what a grant's grantee, a member and an owner are on the wire. Here, not in
 //! a module crate, because the identity and access modules both answer it and module crates never depend on each
 //! other.

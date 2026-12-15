@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """The onboarding e2e test's egress check: the test container reaches
 only `krishiv.ai` and the hosts of the release's manifest, and the install's telemetry is `off`.
 

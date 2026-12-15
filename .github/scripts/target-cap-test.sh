@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Cases for target-cap.sh on a fake target folder: a folder over the limit is cleared (the lock file beside it stays,
 # the moved-aside contents are deleted), one under it is kept, one another job holds is skipped at once with the default
 # wait, a job that meets another job's prune waits for it and then holds, files deleted under `du` by a build fail

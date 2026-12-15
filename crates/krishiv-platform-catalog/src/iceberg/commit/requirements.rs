@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Step 3 of the commit path: the Iceberg REST requirements (`TableRequirement` of the REST specification)
 //! checked against the stored metadata. A mismatch is `409 CommitFailedException`, which a client answers by
 //! reloading the table and retrying. The checks follow Iceberg's `UpdateRequirement` classes: a branch or tag

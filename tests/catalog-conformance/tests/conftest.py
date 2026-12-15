@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """Fixtures and the operation-coverage report (S6 section 2's kill line: fewer than 20 operations exercised by tests
 that pass against the reference catalog means the home-made suite is dropped)."""
 

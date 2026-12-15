@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # Proves that a fresh install runs a query on its own default compute (journey J6), for the release's `live` job
 # (security-scans.yml): the install is what install.sh made from the rendered bundle, with no setting by hand.

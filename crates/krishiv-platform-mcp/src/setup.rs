@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The MCP setup for each agent (AO1-3): the exact command for Claude Code, Codex and Cursor, and a generic JSON
 //! block. Each names the install's MCP address and nothing else: sign-in is the role's OAuth in the browser, so
 //! no command carries a password, a header or a pasted token. The text is built only from an address that passed

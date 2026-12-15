@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A clock a test sets and moves (PF0-8).
 
 use std::sync::{Mutex, PoisonError};

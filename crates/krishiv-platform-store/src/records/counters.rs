@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the records tables' retention work counts: the rows the hourly deletes removed per class, the rows held
 //! because their export has not taken them (a gauge, set each run), the plans with no default for some class, the
 //! partition drops that answered `busy` or `unexported`, and the retention holder steps that failed. A step's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The temporary statement routes' metadata row (HQ1-1) against a migrated Postgres: the idempotency key's scope,
 //! the transitions, the expiry, the housekeeping work and the start gate for a statement.
 

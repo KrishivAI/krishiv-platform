@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The SQL editor's saved files (UI1-5b): a file of My files opens through the data plane with a ticket and no cookie;
 // an edit is written 2 s after the last keystroke with the token the file showed; a new query becomes the first free
 // "Untitled n.sql" and the address follows; a file saved by someone else since stops the saving until the person

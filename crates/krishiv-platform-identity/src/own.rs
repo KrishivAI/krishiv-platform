@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The handlers of the caller's own profile, sessions and tokens (section 6 row 3, ID1-3): `GET` and `PATCH
 //! /api/v1/me` ([`me::ME`], [`me::ME_UPDATE`]; the read and the write are [`crate::profile`]'s), `POST
 //! /api/v1/auth/sign-out` ([`auth::SIGN_OUT`]), `GET`/`POST /api/v1/me/tokens` and `DELETE

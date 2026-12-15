@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `platform` issuer's token verifier (ID0-1), the production [`VerifyToken`] of the compute-internal listener
 //! (J6-E4): it checks what [`crate::signer::Signer`] signs.
 //!

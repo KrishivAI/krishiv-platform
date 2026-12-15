@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd init` (I11): writes the install's identity (the organization's id, region and cell) where it has
 //! none and makes the one live setup or recover link, in one cross-organization transaction. Nothing is printed to
 //! stdout before that transaction commits, so a refused run leaves stdout empty.

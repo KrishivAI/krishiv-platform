@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `start_refusal` and the start gate.
 //!
 //! `start_refusal` is a projection, not a store of truth: several causes can hold at once, each lives in its own

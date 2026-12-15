@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The principal picker against a migrated database (the `GET /api/v1/w/{ws}/principals` row): the workspace scope
 //! offers active members only (people directly or through a team, service principals, teams with an active person),
 //! the organization scope every active principal; a prefix of the name or a person's address; exact names first; at

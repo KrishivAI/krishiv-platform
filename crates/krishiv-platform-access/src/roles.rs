@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Role bindings (section 6 rows 4 and 5): a workspace's roles (`role_bindings`: viewer, operator, admin) and the
 //! organization admin role (`org_role_bindings`). A principal's roles are set as a whole by `PUT
 //! …/role-bindings/{principal}`; an empty list removes them. The last organization admin cannot be removed (`409

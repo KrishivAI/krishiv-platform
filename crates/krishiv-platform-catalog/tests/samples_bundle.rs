@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `DirBundle` over a folder: rows from each file's Parquet footer, the start refusals, and a copy that reads only
 //! a listed file and hands it whole to the store's create-only write.
 

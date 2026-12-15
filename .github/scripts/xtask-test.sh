@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Cases for xtask.sh in a scratch repository with a stub `cargo` on PATH (it logs each call; `cargo build` writes a
 # stub xtask binary that echoes its arguments): no cache folder is plain `cargo xtask`; a miss builds once and caches,
 # a hit calls no cargo; only the binary's output reaches stdout; a change under xtask/ is a new key and old keys beyond

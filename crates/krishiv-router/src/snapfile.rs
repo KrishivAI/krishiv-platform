@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The snapshot file (router.md section 4.3): the last complete table, so that a router copy that restarts
 //! while `platformd` is down serves running computes from it (RT11).
 //!

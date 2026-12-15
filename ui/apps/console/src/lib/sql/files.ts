@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The editor's file calls: a ticket for one file and one mode from `POST …/tickets` (kind `files`), then the data
 // plane's small-file path on the console's origin with that ticket and no cookie. A read answers the bytes and the
 // version token in `ETag`; a write sends the token as `If-Match` (or `If-None-Match: *` to create) and the bytes'

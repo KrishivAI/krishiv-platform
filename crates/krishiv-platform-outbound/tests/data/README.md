@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 # Test TLS material for `tests/client.rs`
 
 - `ca.der`: a self-signed test CA (P-256, valid to 2126). Its private key was discarded when it was made, so no other

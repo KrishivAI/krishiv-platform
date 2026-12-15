@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Step 5 of the commit path (T2, S1): every path a commit brings must **lie under** the table's location. Both
 //! sides are normalised the same way: the scheme is compared case-insensitively with `s3a` and `s3n` read as `s3`;
 //! the authority (bucket) must be present except for `file`; a path with an empty, `.` or `..` segment is refused;

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- "Set up with your agent", `/w/{ws}/onboarding` (AO1-7). The five steps with the
      state the server computes from its records (GET …/onboarding; nothing here marks a step), the MCP commands to
      copy, the sample-data button (AO1-5's route; the person's click, R5) and the connection form's

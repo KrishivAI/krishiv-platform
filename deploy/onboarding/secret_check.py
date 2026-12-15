@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """The onboarding e2e test's secret search: the run's transcript must
 hold none of the secrets the run made.
 

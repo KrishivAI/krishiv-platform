@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Query, `/w/{ws}/queries/{id}` ( section 2.7, wireframe query.html; GetQuery shape,d-ui
      section 5.1): the outcome and the numbers that matter, one sentence naming the hottest operator with the advisor's
      suggestion, then tabs Profile (the plan with each operator's share of CPU time: gold and a percentage), Plan and

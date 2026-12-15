@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute manager's part of the console's Home (`GET /api/v1/w/{ws}/home`, API1-6): the workspace's `default`
 //! compute as the page shows it (its size and idle stop), and the caller's own recent statements. It reads in the
 //! Home's workspace transaction and writes nothing.

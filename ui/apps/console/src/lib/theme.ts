@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The theme pin (UI1): System follows the device; Light and Dark set `data-theme`, which the tokens read. The
 // person's choice is the server's (`PATCH /api/v1/me`), never browser storage.
 

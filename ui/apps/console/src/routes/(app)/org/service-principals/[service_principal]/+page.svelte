@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- One service principal, `/org/service-principals/{service_principal}`: its state and when it was
      made; Rename (a merge patch with `If-Match`, a `412` says someone else changed it, a `409` that another has the
      name); Delete (asks first, `If-Match`; its tokens, roles and grants go with it); its tokens, the secret shown

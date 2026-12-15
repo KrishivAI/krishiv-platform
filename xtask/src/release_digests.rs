@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The release's artifact-digest rules (platform 0.1 security finding C-1), over `release.yml` and
 //! `security-scans.yml` (line-based, as `policy::workflow_lint`):
 //!

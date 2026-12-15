@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The install's identity in `install_settings`: the one organization's id (open edition), its region and its
 //! cell (`tenancy.md` section 4 rule 7 and section 6 "Region"), and the key that signs an OIDC sign-in's `state`
 //! ([`OIDC_STATE_KEY`]). `platformd init` writes each only when the table has none; a later run keeps what is there,

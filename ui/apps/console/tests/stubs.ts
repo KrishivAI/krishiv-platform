@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
 // capability report, the version, recent objects, search, the onboarding steps (all done, so Home stays Home) and
 // the stream. The stream is held open and sends nothing, as a quiet live stream does, so the frame shows no stale

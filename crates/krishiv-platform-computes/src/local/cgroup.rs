@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The delegated cgroup of the `local` backend: one cgroup v2 directory per member, `<cgroup
 //! root>/i-<install>/m-<member>/`, under a subtree delegated to `platformd` (systemd `Delegate=yes`). The install
 //! level keeps two installs given the same subtree apart: each sweeps and kills only below its own `i-<install>`

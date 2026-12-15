@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // TA6.19: the licence check of the npm dependencies, over `pnpm --recursive licenses list --json` (pnpm 12 lists
 // only the current project without it) (no new dependency). The allow list is `allowed` in the root's licensing.toml
 // (one list with deny.toml); a missing or empty list fails. A package whose licence is missing or not allowed fails

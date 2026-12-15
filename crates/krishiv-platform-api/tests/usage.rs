@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace's usage over HTTP on a real Postgres (BI-T14's open part; `KRISHIV_PLATFORM_TEST_DATABASE_URL`):
 //! the phase-1 answer says `basis: "queries"` and `compute_hours: null`; its sums equal the `query_history` rows
 //! of the range (another workspace's rows and rows outside the range are not counted); an admin's groups cover

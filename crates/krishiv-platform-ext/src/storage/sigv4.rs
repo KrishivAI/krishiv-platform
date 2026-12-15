@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! AWS Signature Version 4 (header and query forms) for the `static` and `sts` backends (no cloud SDK).
 //!
 //! [`HttpRequest`] is the one request shape the S3 backends build and an injected transport sends; [`sign`] adds

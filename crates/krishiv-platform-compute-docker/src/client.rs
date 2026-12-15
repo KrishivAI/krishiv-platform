@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! [`Engine`] over `bollard`, on a local socket only (no TLS to a remote engine). Each call is bounded by the
 //! client's timeout, never by a member's grace.
 

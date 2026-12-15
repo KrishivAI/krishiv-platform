@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The storage isolation tests on a real MinIO (3, 7 and 11), and the `StorageBackend` suite on the `static` and
 //! `sts` backends. A missing MinIO fails these tests (see the `minio` module).
 

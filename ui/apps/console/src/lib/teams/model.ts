@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Teams of the organization (wireframes teams.html and team.html): the list's search, the workspace roles a
 // team holds, a member's kind, who may still be added, and the reads.
 import type { components } from "#lib/api/schema.gen.ts";

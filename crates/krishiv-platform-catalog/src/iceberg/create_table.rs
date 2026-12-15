@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `createTable`: `POST /v1/{prefix}/namespaces/{namespace}/tables`, a managed Iceberg table. The caller needs
 //! `CREATE TABLE` on the namespace. The table is staged first ([`store::stage_table`]: its rows, its folder under
 //! the workspace's managed root, a new `table-uuid`); a `location` other than that folder is `400`

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The answer of `GET /api/v1/w/{ws}/grants?object=&grantee=` (its row "`GET
 //! /api/v1/w/{ws}/grants?object=<kind>/<id>&grantee=`"), which `POST …/grants` also answers after a change.
 //!

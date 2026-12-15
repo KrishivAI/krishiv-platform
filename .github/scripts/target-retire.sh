@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Retires the Cargo target folder the runners shared before each runner had its own (the setup action): cleared with
 # target-cap.sh at limit 0 once no job holds it, then removed, so later jobs skip this. It is not held for the job
 # (KRISHIV_CI_TARGET_HOLD=0): a job on the new layout does not build there, and a hold would keep the other runner's

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `check::DecisionCheck` against a test database: the full decision for a kind with a resolver, `RoleCheck`
 //! for the rest.
 

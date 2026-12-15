@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The platform's metrics, built like the engine's (`krishiv-exec` `metrics`): every metric is a
 //! [`MetricDef`] of [`CATALOGUE`], the registry is an object a program holds and never a global, and the
 //! Prometheus text is written by hand.

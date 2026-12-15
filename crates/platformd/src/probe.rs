@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd probe --ready`: the compose healthcheck (`deploy/compose/compose.yml`, AO1-1). One `GET /readyz` on
 //! the ops listener that [`LISTEN_OPS`] names, the address `serve` binds; ready only on a `200` answer. No HTTP
 //! client crate: the request is one line of HTTP/1.1 and only the status line of the answer is read.

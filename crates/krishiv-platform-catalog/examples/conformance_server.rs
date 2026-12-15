@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog's Iceberg REST routes on a local port, for the conformance suite (`tests/catalog-conformance/`,
 //! row CT-T10). Test-only: `platformd` does not mount the router yet (it waits on the gate over the decision
 //! function, ID1-6), so this stands in for it with a gate that grants every verb and one signed-in caller on

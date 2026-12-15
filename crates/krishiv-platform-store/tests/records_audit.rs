@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `records_audit` migration (AU-T4, 5.1 and 5.4, `tenancy.md` section 5): the install's denial counter and
 //! its sweep, who may call each, and who may write and read `install_audit_records`.
 

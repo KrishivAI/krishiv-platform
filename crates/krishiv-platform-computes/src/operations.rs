@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The operation of a person's `:start`, `:stop` or `:restart` ("Answers of the actions"), from its `202` to
 //! its end.
 //!

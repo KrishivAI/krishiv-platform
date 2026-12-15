@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The sample data (AO1-5): TPC-H at scale 0.1, generated with `tpchgen-cli` as Parquet into the image,
 //! installed by the person's click as catalog `samples`, schema `tpch` and eight Iceberg tables. [`tpch`] holds
 //! the tables' schemas; a table's first snapshot is written by [`manifest_out`] over the small Avro writer

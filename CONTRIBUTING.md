@@ -23,7 +23,7 @@ name and logo follow [TRADEMARKS.md](TRADEMARKS.md). Every source file starts wi
 
 ```text
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 ```
 
 (`Apache-2.0` in place of `AGPL-3.0-only` under an Apache-2.0 path.) `cargo xtask licence-headers` checks them.
@@ -132,7 +132,8 @@ strings into an issue; replace them with `<redacted>`.
 ## Contributor licence agreement
 
 Every PR needs the commit status `cla`. It passes when the person who opened the PR, and every author, committer and
-`Co-authored-by` of its commits, has signed the Krishiv Contributor License Agreement (or, while the repository is
+`Co-authored-by` of its commits, has signed the Krishiv Contributor License Agreement with Krishiv AI, the party that
+receives the rights it grants (or, while the repository is
 private, is on `cla/allow-list.txt` and opened the PR themselves).
 
 - **Sign:** comment on your PR with exactly this line, and nothing else in the comment:

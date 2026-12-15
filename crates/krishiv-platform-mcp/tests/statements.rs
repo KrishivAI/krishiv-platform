@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `POST /internal/v1/mcp/statements` through the frame and the caller check, on fake backends: who may call
 //! it, the order of its checks, the audit record of every end, and what the role gets back. The real
 //! backends' own checks (the `mcp_token_ids` row, `RUN`, ON-E1) have their crates' tests.

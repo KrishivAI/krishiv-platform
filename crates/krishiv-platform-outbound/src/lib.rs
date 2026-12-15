@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Krishiv Platform's one client for an address taken from data: the OIDC discovery, key-set and token addresses,
 //! later webhooks and mail servers.
 //!

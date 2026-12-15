@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace's row of `sample_installs` (store migration `sample_installs`): one a workspace, so a second
 //! `samples:install` finds the first one's state and never makes a second copy. The route reads and claims it
 //! under a transaction lock of the workspace's install ([`lock`]), so two first clicks at once make one operation;

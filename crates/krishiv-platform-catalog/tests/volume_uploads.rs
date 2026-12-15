@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Uploads in parts on a real Postgres and a folder store: start, parts, completion with the commit, a completion
 //! whose answer was lost, the size limit, abort, an expired handle, another principal, the housekeeping sweep; and
 //! on MinIO (a missing MinIO fails the `minio_` tests, never skips them): parts sent to their pre-signed URLs, a

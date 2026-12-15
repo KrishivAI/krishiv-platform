@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `platform` signer's key file and the compute-internal mint (`signer.rs`): the file is made once, owner-only,
 //! and read back as the same key; one open to others or naming another key's `kid` stops the start; a token
 //! verifies under the JWKS it publishes and passes the compute-internal listener's claims check as this member.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A writer of Avro object container files (Avro 1.11 "Object Container Files"), for the manifest and manifest list
 //! a sample table's first snapshot names (AO1-5). The catalog writes only these two small files, so this is the
 //! `null` codec, one block, and the few value kinds a manifest uses; the schema is the caller's JSON, written as is.

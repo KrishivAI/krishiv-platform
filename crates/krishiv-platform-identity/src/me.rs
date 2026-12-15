@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The caller's own (section 6a rules 1a and 2 and the device-request row): the caller and their preferences,
 //! tokens, sessions, credentials and enrolling a second step, and the device page's requests.
 

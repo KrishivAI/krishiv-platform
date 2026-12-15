@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # Cases for check.sh on small fake bundles (the check reads names and digests, not Parquet): a good bundle passes; a
 # changed, missing, unlisted, doubly listed or oddly named file, a symlink (listed or not), a NOTICE or SHA256SUMS

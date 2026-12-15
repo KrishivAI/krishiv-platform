@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The MCP revisions this server negotiates over `initialize`, and the JSON-RPC shapes it answers with.
 //! The stateless revision `2026-07-28` (no `initialize`; the engine advertises it) is not served yet: the
 //! session binding.3 needs the handshake.

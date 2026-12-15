@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Tests artifact-digests.sh: a match passes; a changed, a missing, an extra file and an empty list refuse.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

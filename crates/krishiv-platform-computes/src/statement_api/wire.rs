@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The statement routes' bodies ("The console's shapes for these routes"; the console's stub on
 //! `p1/ui-c-sql-editor`, `openapi.stub.json`: `StatementRequest`, `Statement`, `ResultPage`). Field names are the
 //! stub's. `Statement.submitted_at` is when `platformd` took the request (the row's commit); `started_at` when the

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The organization's OIDC providers over HTTP (section 8 "An admin keeps a way in"): the answers' statuses and
 //! `ETag`s, `If-Match`, the `409` classes with the admins a change would leave without a way in, the audit
 //! records, an add's `Location` and its replay under one `Idempotency-Key`, and a `read` token's refusal; through

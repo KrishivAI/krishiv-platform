@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- `/`: opens the workspace used last, else the first one the person may see; signed out, the 401 goes to /login. -->
 <script lang="ts">
   import { goto } from "$app/navigation";

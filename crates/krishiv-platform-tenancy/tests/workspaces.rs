@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace lifecycle through the frame on a real Postgres (`tenancy.md` section 9: names, delete and
 //! restore, visibility). The caller is inserted as the authentication layer would insert it.
 

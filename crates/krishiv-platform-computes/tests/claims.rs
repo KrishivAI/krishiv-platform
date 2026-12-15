@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The reconcile loop's store (CM-T4) against a migrated Postgres: one holder per compute, the fence refuses a
 //! stale holder, every write runs under the compute's own settings.
 

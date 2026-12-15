@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The collector's loop: batches in order, retry with backoff on the same lines, skipped lines counted and
 //! covered by the position, the final batch, a full buffer that loses nothing, and a restart that repeats nothing.
 

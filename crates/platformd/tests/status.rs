@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd status --json` (I5): the line from a real ops router and a real store, `setup` as the store has it,
 //! and the binary's line and exit codes when the store cannot be read.
 

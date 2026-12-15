@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The reconcile loop's driver: passes until no compute is due, then a wait for the next `LISTEN` notification on
 //! [`CHANNEL`] or the policy's timer ([`Policy::timer`](crate::reconcile::Policy::timer), [`TIMER`] by default),
 //! whichever comes first. The timer is the guarantee: a notification is only a hint, sent when the start path or

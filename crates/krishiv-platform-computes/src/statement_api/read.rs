@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The statement's own person's routes: its state, one page of its result, its cancel; and following an
 //! operation on its member, which the run route's wait shares.
 //!

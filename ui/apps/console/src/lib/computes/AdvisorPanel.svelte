@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The compute detail's Advisor tab:
      per table, the partition column the query history suggests, then the other candidates. Reading the advice
      reads the history, so the tab asks when it opens and on "Read the history again", never on a timer. Stopped:

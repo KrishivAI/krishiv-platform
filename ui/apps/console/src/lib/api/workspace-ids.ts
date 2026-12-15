@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The console's addresses name a workspace (`/w/acme`); the server's routes take only its id so far and answer 404
 // to a name. Until they take both, the client puts the id in a request's path here.
 

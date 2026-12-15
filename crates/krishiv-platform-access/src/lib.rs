@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Krishiv Platform access module (O4). Today its route table and the request and answer types (SH1-1: shapes before handlers):
 //! a workspace's grants and the organization's (two tables, `grants` and `org_grants`), the role bindings of both,
 //! `access:explain` and the shared lists. [`decide::RoleCheck`] is the minimal decision of `platformd serve` (ID1-6a: roles

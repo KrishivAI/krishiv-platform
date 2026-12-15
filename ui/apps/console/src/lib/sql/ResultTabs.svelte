@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The result tabs of a finished run: Results (the page's grid, given as a snippet), Plan (the
      query record's plan nodes, read when the tab first opens: GetQuery shape, section 2.7), Messages (what happened to the
      statement, from the statement itself). The Profile link to the Query page comes with that page's route: a link to it now would

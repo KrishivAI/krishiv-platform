@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The workspace area: the frame around every `/w/{ws}` page and the capability report read once (TA5.4). A
      workspace the person cannot see is "not found" (X8). -->
 <script lang="ts">

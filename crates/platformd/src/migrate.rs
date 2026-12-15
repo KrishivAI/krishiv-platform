@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd migrate`: applies the store's migrations as the migration owner, under the migrator's advisory lock
 //! (I8). The compose file's one-off `migrate` service and the binary form run it before `serve` on every start; a
 //! second run changes nothing.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The generator's rules (`api.md` section 4), on a table of test entries. That the committed `openapi.json` and
 //! `openapi.internal.json` are current is `platformd`'s `tests/openapi.rs`, over the table it assembles from the
 //! frame and every module.

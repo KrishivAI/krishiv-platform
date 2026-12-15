@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The Workload tab's rows: the engine console's Workload page read through the platform. A group sits under its
 // parent, a count at its limit is marked, and a counter the caller may not see (an ancestor row without Monitor)
 // is a dash. Pure functions, so the tree and every limit are unit-tested without a page.

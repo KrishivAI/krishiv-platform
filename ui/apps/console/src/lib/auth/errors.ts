@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The sentence a sign-in form shows for a failed call. The console decides on the HTTP status, as TA4.2 has it for
 // an unknown code: a `401` is one sentence for an unknown name and a wrong password alike, a `429` names the wait
 // (its `Retry-After` header). A `400` that names none of the form's fields takes the page's own sentence (`invalid`:

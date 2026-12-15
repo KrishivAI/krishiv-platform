@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- A part of a page whose code is loaded when it is opened. A chunk that does not load (the network, or a newer
      console replaced it) is said in its place, with a reload: only that gets the newer console's chunks, and a browser
      may keep a failed import. -->

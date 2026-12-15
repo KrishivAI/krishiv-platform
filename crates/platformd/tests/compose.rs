@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compose install hands `platformd init` its database URL under the variable `config.rs` reads, and hands
 //! `platformd serve` every setting its default compute needs (journey J6: nothing is set by hand).
 

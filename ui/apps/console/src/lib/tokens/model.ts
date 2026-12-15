@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Tokens, the person's own and a service principal's: the lifetimes the form offers, the body it sends, how the list
 // shows a token's workspaces and its expiry, and where each holder's tokens are read and changed.
 import type { components } from "#lib/api/schema.gen.ts";

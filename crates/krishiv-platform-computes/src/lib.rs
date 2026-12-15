@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The compute manager module.
 //!
 //! So far the store-free core of CM-T2: the member state machine, the compute's state for the page and the router,

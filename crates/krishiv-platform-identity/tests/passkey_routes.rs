@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The passkey routes over HTTP (section 6a rules 2 to 5; ID1-2b's passkey half): registration from the setup
 //! link's restricted session, which becomes full; a passkey alone; the passkey as the second step after a
 //! password, with the step's cookie; a refused finish answers the failed sign-in after its `denied` record; a

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """The scripted agent of the onboarding e2e test: no model, the page's steps run
 in order the way an agent would run them.
 

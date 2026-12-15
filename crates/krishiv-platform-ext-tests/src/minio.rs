@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A fresh bucket per test on a real MinIO (3, 7 on MinIO in CI).
 //!
 //! CI starts MinIO (pinned by digest) and sets [`ENDPOINT_VAR`], [`ACCESS_KEY_VAR`] and [`SECRET_KEY_VAR`] to its

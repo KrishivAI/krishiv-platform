@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // A missing chunk (a release replaced the files while the tab was open) is a `404`: the page loads once from the
 // server (the address being opened, for a navigation), and if that fails too the error page shows with the release
 // name.

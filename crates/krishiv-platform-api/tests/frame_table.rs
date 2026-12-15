@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The conventions test over the frame's whole route table (`api.md` section 6 row 1; API1-1): every entry of
 //! [`frame_entries`] is mounted as `platformd` mounts it and called in its public form. Every answer carries
 //! `X-Request-Id` and `Cache-Control: no-store`, and every error the one shape with that support id. A route

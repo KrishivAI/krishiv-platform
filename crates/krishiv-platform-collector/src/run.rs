@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The collector's loop: the event file is read into the buffer, the buffer's oldest lines are posted to records
 //! ingest, and an accepted post removes them. When the member stops, [`Collector::finish`] reads the file to its
 //! end and posts the rest with `final: true` on the last batch (an empty batch if nothing is left).

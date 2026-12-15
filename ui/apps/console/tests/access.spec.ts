@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Workspace access: the members with their role here; adding a person as viewer, found by any workspace admin's
 // search of the organization; changing a role, one's own only after asking; removing a member; an object's grants,
 // granting and removing; explaining why a viewer cannot write a table; "not found" for anyone who is not a workspace

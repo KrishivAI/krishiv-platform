@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The organization's grants: `GET` ([`grants::ORG_GRANTS`]), `POST` ([`grants::ORG_GRANT_ADD`]) and `DELETE`
 //! ([`grants::ORG_GRANT_REMOVE`]) of `/api/v1/org/grants`, and [`org_grant_write`], the one writer of
 //! `org_grants` (section 6 "One writer").

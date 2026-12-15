@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The checked resolution of TA1.20: an address from data becomes one socket address, resolved once and judged
 //! by [`Egress`], and the connection goes to that address and not to a second resolution.
 //!

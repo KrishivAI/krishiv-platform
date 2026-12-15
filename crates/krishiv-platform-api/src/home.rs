@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The workspace's home (API1-6): `GET /api/v1/w/{ws}/home`, the one call of the console's Home page: the
 //! caller's recent items, their failed runs, the first-steps progress and the `default` compute's summary.
 //!

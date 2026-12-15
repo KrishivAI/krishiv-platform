@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `run_query` in phase 1 (AO1-4): the role calls `platformd`'s `POST /internal/v1/mcp/statements` with its
 //! program certificate, naming the principal, the OAuth client and the token's `jti`; never the caller's token.
 //! `platformd` checks `RUN` and the live `jti`, opens the read-only Flight SQL session (ON-E1), renders the rows

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # Checks a sample bundle (build.sh's output) before it ships: SHA256SUMS and NOTICE are regular files at its top;
 # every SHA256SUMS line is `<sha256>  <relative name>` (no absolute name, no `.` or `..` part, no name twice) and its

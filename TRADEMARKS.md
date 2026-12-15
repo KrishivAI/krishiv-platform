@@ -5,8 +5,7 @@ Apache-2.0 paths listed in `licensing.toml` (see `LICENSE`, `LICENSE-APACHE` and
 the names and logos. This policy says how you may use them.
 
 **The marks**: the name "Krishiv", the Krishiv logo, and the names of the project's products ("Krishiv Engine",
-"Krishiv Platform" and "Krishiv Catalog"). The maintainers of this repository own them; the legal owner's name is
-added to `NOTICE` before the first public release.
+"Krishiv Platform" and "Krishiv Catalog"). Krishiv AI owns them; `NOTICE` names it as the copyright holder too.
 
 ## What you may do without asking
 

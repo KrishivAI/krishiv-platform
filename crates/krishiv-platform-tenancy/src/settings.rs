@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A workspace's settings (`tenancy.md` sections 5 and 7): `GET` and `PUT /api/v1/w/{ws}/settings/{key}`, one
 //! route a key (section 7's per-key routes; `notebooks.md` and `sandboxes.md` sketch a grouped `PATCH`, which
 //! this does not serve).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The organization's OIDC providers (section 5 `oidc_providers`, section 6 `/org/oidc-providers`; ID1-4 part 1a):
 //! the reads and changes behind [`crate::org::OIDC_PROVIDERS`] to [`crate::org::OIDC_PROVIDER_DELETE`]. Each works
 //! in the caller's organization transaction, so the handler writes its audit record in the same one.

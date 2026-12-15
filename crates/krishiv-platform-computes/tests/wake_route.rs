@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The router's `:wake` route (RT-T2) over the program-internal router against a migrated Postgres: only the router
 //! reaches it, the body's name must be the compute's, a start writes its `compute.start` record in the same
 //! transaction, a refusal answers `409` with a failed record, and answers repeat for 30 s per compute.

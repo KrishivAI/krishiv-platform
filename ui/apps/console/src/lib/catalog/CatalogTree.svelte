@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The catalog tree: catalogs > schemas > objects > a table's columns, each level read
      the first time its parent opens and paged with "Show more". Enter or a double click hands the row's quoted name
      to `onInsert` (the SQL editor inserts it at the cursor; the Catalog explorer, UI1-8, reuses the tree).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The CLI's device sign-in over HTTP (section 8's device page row; RFC 8628; queue row ID1-9): `/auth/device`,
 //! the poll at `/auth/token`, and the device page's `GET`, `:approve` and `:deny`, through the frame against a
 //! migrated database. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.

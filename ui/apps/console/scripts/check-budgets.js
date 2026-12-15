@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // U6's bundle-budget gate over the built output: the frame's JavaScript (start, app, root layout and what they
 // import statically), each route's own JavaScript beyond the frame (its page and layouts' static imports),
 // and all stylesheets, in gzip bytes, against budgets.json (U5). Prints a table per chunk so a PR shows the diff.

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- Row security of every tenant table, in pgTAP (security CI for 0.1). `tests/pgtap.rs` loads this file into a
 -- fresh migrated database as the superuser, then runs `tap.runtests('tap_tests')`: each `test_*` function runs
 -- after `setup_fixture()`, and both are rolled back after it.

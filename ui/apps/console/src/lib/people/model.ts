@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // People of the organization: the list's filters, and the Add people box read as one person per
 // line.
 import type { components } from "#lib/api/schema.gen.ts";

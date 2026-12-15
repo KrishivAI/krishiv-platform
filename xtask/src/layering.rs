@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Copied from krishiv-engine xtask/src/layering.rs (Apache-2.0; see NOTICE), with the walls,
 // island and engine-crate rules of the platform layering ADR added.
 //! `cargo xtask layering`: enforce the crate layer map (platform layering ADR).

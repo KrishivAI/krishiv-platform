@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-mcp"
 description = "Krishiv Platform MCP role: streamable HTTP with OAuth sign-in, the 0.x tool vocabulary, server_status, run_query through platformd's internal statement route (layer 3)"

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `docker` backend on a real Docker Engine: the conformance suite with containers of a test engine image
 //! (`tests/engine`, built here from a digest-pinned Python image). Where no engine answers on the socket
 //! (`DOCKER_HOST` or `/var/run/docker.sock`), or one answers but there is no `docker` command to build the test

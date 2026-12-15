@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The frame: the menu from the capability report, the organization and `/me` areas, the palette (Ctrl K and /), the
 // drawer under 768 px, the theme saved with If-Match, sign-out, a 401 going to /login?next=, and a missing chunk
 // reloading the page once.

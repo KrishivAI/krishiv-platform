@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The token limit both the token form and the sign-in settings read, in a module of its own so that the sign-in page
 // does not load the tokens messages.
 

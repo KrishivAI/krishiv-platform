@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The identities a commit may carry: every author, committer, `Signed-off-by` and
 # `Co-authored-by` is exactly one of the pairs below, name and email together. A name of one pair with the email of
 # the other is refused. Read by .github/scripts/check-identity.sh (commit-msg and pre-push hooks, CI's `pr-policy`).

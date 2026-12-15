@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The [`OidcClient`] that reaches a provider (ID1-4 part 1b): discovery, the key set and the token exchange,
 //! each request through `krishiv-platform-outbound`, so every address a provider's documents name is checked
 //! before it is reached.

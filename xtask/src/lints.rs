@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `cargo xtask workspace-lints`: every crate takes the workspace's lints, and those forbid
 //! `unsafe` (platform security CI for 0.1, `forbid(unsafe_code)` in every crate).
 //!

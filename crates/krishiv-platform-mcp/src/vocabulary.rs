@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The tool vocabulary 0.x: `vocabulary.json` in rule 1's format (in the Apache-2.0 island crate
 //! `krishiv-platform-mcp-vocabulary`), and the platform's `tools/list` built from it. A tool not in the file
 //! is not served. The platform serves each description as the file has it except where the tool carries an

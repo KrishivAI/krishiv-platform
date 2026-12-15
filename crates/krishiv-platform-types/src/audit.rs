@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The registry of audit actions (AU-R6; AU-T4b): the registered actions, each with the operations that make it,
 //! whether it is an audited read, and the fields its `changes` may hold. Not yet every action a record can name: the
 //! routes' actions are registered as their `changes` fields are listed, and until the writer refuses an unregistered

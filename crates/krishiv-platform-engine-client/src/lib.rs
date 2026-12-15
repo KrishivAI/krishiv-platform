@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The statement path's client of a member's engine (HQ1-1 slice 3): Spark Connect over gRPC to the member's
 //! in-cell address with the member certificate.
 //!

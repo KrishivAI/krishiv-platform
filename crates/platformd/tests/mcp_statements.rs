@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The MCP statement route's store backends and its mount on `serve`'s program-internal socket, against a migrated
 //! Postgres: the live `jti` check, the compute resolve, the fail-closed refusals with their classes and one
 //! `mcp_statement.run` record per statement.

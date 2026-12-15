@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The "Set up with your agent" page's reads and rules (AO1-7): the caller's steps, each computed by the server
 // from its records (no call here marks one), whether Home sends a first-run person to the page, and the MCP
 // commands to copy, built from the console's own origin.

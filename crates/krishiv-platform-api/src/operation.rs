@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Operations: long work (`api.md` section 3, tables `operations` and `org_operations`).
 //!
 //! Work past 10 seconds answers `202` with an [`Operation`] and a `Location`; the client polls

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Removing what one sample install made (AO1-5: "removing it removes only what it made"): its tables by id, then
 //! its schema and its catalog by id, each only while nothing else is in it. A table a person made in `tpch` later
 //! keeps the schema and the catalog; an object a person made later under one of the sample's names, after

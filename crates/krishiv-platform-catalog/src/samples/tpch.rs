@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The sample's tables: TPC-H's eight, with the column types `tpchgen-cli` writes to Parquet (int64 keys, int32
 //! small integers, decimal(15,2) money, date32 dates, strings). The files carry no Iceberg field ids, so each
 //! table's metadata names them through `schema.name-mapping.default`: the ids below map to the Parquet columns by

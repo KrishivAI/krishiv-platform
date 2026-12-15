@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! [`Secret`]: a password, a one-use code, a one-time-code seed or a token in a request or an answer. On the wire it
 //! is a plain JSON string; in Rust it has no `Display` and its `Debug` prints `<redacted>`, so a `?body` in a log
 //! line or an error that formats a request never writes the value.

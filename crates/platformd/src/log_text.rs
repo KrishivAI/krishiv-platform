@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! An error's text for [`crate::serve::log`], the free-text lines of `serve`, without the database's own words.
 //!
 //! Postgres can quote a row's value in an error's message (`invalid input syntax for type uuid: "..."`), and the

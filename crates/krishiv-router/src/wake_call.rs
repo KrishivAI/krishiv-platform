@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The wake call (router.md section 5.1): `POST /internal/v1/computes/{compute_id}:wake` on `platformd`'s
 //! program-internal Unix socket, the listener the table stream comes from, body `{name, source_addr,
 //! router_id}`.

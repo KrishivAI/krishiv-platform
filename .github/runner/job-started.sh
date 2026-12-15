@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # vps2's job-started hook (go-public, vps2 only for trusted branches). The owner installs it with the runner:
 # `ACTIONS_RUNNER_HOOK_JOB_STARTED=<path to this file>` in the runner's `.env`, from a copy outside the runner's work
 # folder (a job must not be able to edit its own hook). It ends any job of a pull request whose head is not a branch

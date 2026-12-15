@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Tests of `release_digests.rs`: the rules hold on the committed files and refuse each way of dropping them.
 
 use super::*;

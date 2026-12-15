@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The address table (router.md section 3): one row per DNS name, kept in memory, changed only by a snapshot
 //! or by the next change in version order (section 4). The table decides nothing about load: a running row's
 //! target is the first one that accepts new connections (section 3.2).

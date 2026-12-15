@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! tonic's codec over `prost::Message`, written here because `tonic-prost` turns on prost's `derive` feature
 //! (`prost-derive` depends on `anyhow`, which `deny.toml` bans). Public so a test server can use the same one.
 

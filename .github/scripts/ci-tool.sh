@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # Puts one pinned CI tool on vps2 and prints its path. A release archive is downloaded once per version into the runner user's cache, but the
 # cache is not trusted: every job on vps2 runs PR code as the same user and could swap a cached file. So on every use the archive is copied into
 # the job's own temporary folder, checked there against the SHA-256 below (the digest GitHub shows for the release asset), and unpacked there. A

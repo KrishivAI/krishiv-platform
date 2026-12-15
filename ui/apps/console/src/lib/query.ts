@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The one cache for what the server holds. Keys start with the root (`auth`, `me`, `org`, or `w` and the
 // workspace), then the resource, its id and its parameters, so signing out or changing workspace drops a whole
 // branch, and an event of a subject invalidates `[...root, subject.type]`. A workspace's keys sit under `w` so

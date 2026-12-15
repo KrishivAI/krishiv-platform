@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The role-binding routes of [`crate::roles`] (section 6 rows 4 and 5): `GET` and `PUT
 //! /api/v1/w/{ws}/role-bindings[/{principal}]` and `/api/v1/org/role-bindings[/{principal}]`. The route table
 //! asks `MANAGE` on the workspace (a workspace admin, X1) or on the organization (an organization admin); the

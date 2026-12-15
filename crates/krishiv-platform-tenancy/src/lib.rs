@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Krishiv Platform tenancy module (`tenancy.md` sections 5 to 7; TN1-1): the handlers of the workspace
 //! lifecycle (create as an organization operation, list, get, rename, delete with a grace period, `:restore`,
 //! `:retry`), the runner of `workspace.create` ([`runner`]), the organization ([`org`]) and a workspace's

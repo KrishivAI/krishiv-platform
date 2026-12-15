@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Many identical denials (AU-T7): the chain walk that decides whether a denial inside an organization is
 //! written as an audit record or only counted, the router's per-minute count messages, and the sweep that
 //! turns a past minute's counters into summary records.

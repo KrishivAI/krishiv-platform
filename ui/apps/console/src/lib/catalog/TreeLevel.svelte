@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- One level of the catalog tree, read when its parent first opens: the rows of every page read so far, "Show
      more" while the server has another page, an empty or error line (with Retry) in place of rows. A failed "Show
      more" keeps the rows already shown and says so under them; its Retry reads that next page only. -->

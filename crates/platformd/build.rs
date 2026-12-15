@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `console` feature compiles the console's built files into the binary: this script writes
 //! `$OUT_DIR/console_files.rs`, a table of `(path, include_bytes!(..))` over the build directory
 //! (`KRISHIV_CONSOLE_BUILD`, default `ui/apps/console/build`). Without the feature, or with the feature and no

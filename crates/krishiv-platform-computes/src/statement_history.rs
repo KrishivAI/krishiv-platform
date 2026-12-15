@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A statement's query history row (J6-D): when a statement run ends, the transaction that makes its
 //! `console_statements` row final also writes the query's platform end, so the Queries page lists it before the
 //! engine's own events reach the platform.

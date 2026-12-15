@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The reconcile pass (CM-T4) against a migrated Postgres and a scripted backend: a member's whole life, a crash
 //! restart and its billing, a failed start, the crash loop, the delete bound, and a pass that lost its claim
 //! writing nothing, a resize as stop then start; the loop driver (`serve`): passes until idle, a notification,

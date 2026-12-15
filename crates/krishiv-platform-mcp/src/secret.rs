@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The secret matcher.md` (T4): does a tool argument look like a secret? A match is refused with
 //! `KRISHIV_MCP_SECRET_IN_ARGUMENT` before anything runs, and the argument is never logged.
 //!

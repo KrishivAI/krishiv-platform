@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The inert-release rule: while the repository is private, `release-bundle.yml` keeps a bundle as a workflow artifact
 //! and nothing else. Two layers. The first is structural and decides: started by `workflow_dispatch` only, a top-level
 //! `permissions: {}`, every permission `read` or `none`, runners from a list naming the release runner, actions from a

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Krishiv Platform test harness (test-only; PF0-8; the note's rule 1.1.6).
 //!
 //! [`TestDb::new`] makes a fresh database on a real Postgres, owned by the migration owner, with the five roles of

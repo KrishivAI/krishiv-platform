@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The forced second step, `/enrol`: a restricted session (a password sign-in with no second
      step, inside the enrolment window) gets `403 second_factor_required` on every full route, and the root layout
      sends it here with `next`. Enrol adds a passkey or a one-time code (`me/credentials/…:begin|finish`, which a

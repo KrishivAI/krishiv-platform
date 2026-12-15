@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The Scorecard result file of a release scan: refuses a missing or empty file, and one without checks. Prints the
 # number of checks that have a result (the gate requires it). JSON (the command-line tool, release tags) holds
 # `.checks[]` with a `.score`; SARIF (the action, default branch) holds `.runs[0].tool.driver.rules[]`.

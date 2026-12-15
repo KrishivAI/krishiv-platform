@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Step 2 of the commit path, the admission gate (T4): a commit is refused when the caller's token is revoked,
 //! the caller is suspended, the workspace is frozen (offboarding, an unpaid account in the cloud, MS6), the table
 //! is in a frozen personal schema, or the table is `reconciling` after a restore of the catalog. The caller (part

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The statement routes' access decisions in `platformd` (HQ1-1; queue row J6-C):
 //! [`DecisionStatements`], their [`StatementAccess`] over ID1-6's decision.
 //!

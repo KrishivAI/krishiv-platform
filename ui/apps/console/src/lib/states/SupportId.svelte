@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The support id of a failed call (the request's trace id, TA6.4), with a copy button. -->
 <script lang="ts">
   import * as m from "#lib/i18n/gen/states.ts";

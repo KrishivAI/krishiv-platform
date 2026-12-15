@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The full access check of `platformd serve` (queue row ID1-6 part 3, 5 and 8): [`DecisionCheck`] decides a
 //! route through [`Cache::decide_many`] (grants, teams, roles, ownership, the 5-second cache) when it can name
 //! the route's object as a path, and through [`RoleCheck`] (ID1-6a) when it cannot.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `docker` backend against an in-memory Engine API: the conformance suite and the backend's own rules, on any
 //! machine (no Docker needed).
 

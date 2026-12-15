@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! CRC32C (Castagnoli, reflected polynomial `0x82F63B78`), the header checksum. A table built at compile time; the
 //! header is 124 bytes, so speed does not matter and no dependency is taken for it.
 

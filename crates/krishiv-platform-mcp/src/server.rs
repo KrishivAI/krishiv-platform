@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The MCP endpoint over streamable HTTP: `…/w/{workspace}/mcp` and `…/w/{workspace}/mcp/c/{compute}`, answers
 //! as `application/json`. Every request carries its bearer token; a session id never authenticates and is
 //! bound to the organization, workspace and principal of the token that opened it (TM10). An unknown session

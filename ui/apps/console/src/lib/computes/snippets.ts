@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The Connect panel's snippets (CO4): PySpark over Spark Connect, JDBC and Python ADBC over Flight SQL (its name
 // carries `-f`), and the platform MCP when the workspace has one. No password is ever in a snippet: the token comes
 // from `krishiv login` or a token of the person's own (/me/tokens), read from the environment. With the router on a

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Docker Engine API calls the backend makes, as a trait with the backend's own types, so the backend's
 //! rules are tested against an in-memory engine and [`crate::client::BollardEngine`] is the only code that
 //! speaks to a socket.

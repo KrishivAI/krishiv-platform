@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The palette (UI9): `Ctrl K` or `/`. Empty, it lists the person's recent objects and the
      commands; typed, it searches the workspace (debounced 150 ms) and filters the commands. Only what the person may
      see: the server answers from their grants (Q4). Arrows move, Enter opens, Escape closes. -->

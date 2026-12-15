@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The platform's own types for the engine's `krishiv.event.v1` JSON lines.
 //!
 //! One line is one event. A line whose `schema` names a major this module does not know is

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The member's private key under `compute.local_users` (HQ1-2 4b): the `krishiv-launch key` call writes it as
 //! the member's user, mode `0600`, into the member's own directory.
 //!

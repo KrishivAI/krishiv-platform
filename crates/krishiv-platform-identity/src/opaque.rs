@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The form every opaque secret of identity shares (`tenancy.md` section 4 rule 7): `<prefix>_<the organization
 //! id's 26 characters>_<52 characters>`. The prefix lets a secret scanner find a leaked one and says what it is;
 //! the organization's id says which organization's rows to look in (the text only says where to look, its hash

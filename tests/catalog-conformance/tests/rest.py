@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 """A thin Iceberg REST client: one method per call, no client library in between.
 
 Paths and operationIds are those of apache/iceberg `open-api/rest-catalog-open-api.yaml` (main, read 2026-11-27).

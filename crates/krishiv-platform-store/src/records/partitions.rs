@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The day partitions of the records tables (AU-T8): one run makes the missing days (`records_partition_ensure()`), lists
 //! the days past every holder's period (`records_partition_candidates()`) and drops them one by one
 //! (`records_partition_drop()`), each call its own transaction on the housekeeping role's one connection

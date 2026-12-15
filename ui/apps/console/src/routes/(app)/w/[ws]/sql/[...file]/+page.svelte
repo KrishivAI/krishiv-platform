@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- SQL editor, `/w/{ws}/sql` and `/w/{ws}/sql/{file}` (wireframe sql-editor.html; UI1-5a: editor, run, cancel, grid).
      Run (Ctrl Enter) sends the statement, or the selection, to the compute of the picker through `platformd`'s
      temporary statement routes (computes section 10, BP4, task HQ1-1; this page never talks to a compute directly while

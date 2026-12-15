@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Engine versions: channels and pins (CM-T7).
 //!
 //! `computes.engine_setting` is a channel (`stable`, the default; `lts`; `preview`), a minor line (`0.4`) or an

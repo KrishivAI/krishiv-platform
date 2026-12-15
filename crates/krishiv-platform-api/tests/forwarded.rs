@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The public listener's caller address on a real socket: [`serve_tcp`] gives each request its TCP peer as
 //! `ConnectInfo<SocketAddr>`; without a rule a forwarded header changes nothing; with [`Forwarded`] the caller's
 //! address comes from the trusted proxies' entries, and a request that did not pass through them (a short header,

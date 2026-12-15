@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The log writer's rings ("The log writer").
 //!
 //! A **ring** is two segment files in one directory, `<prefix>.0` and `<prefix>.1` (`log.*` for a log ring,

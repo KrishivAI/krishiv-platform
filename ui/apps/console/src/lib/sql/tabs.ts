@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // The SQL editor's file tabs (UI1-5b): a tab is a file of My files by its path, or the workspace's new query
 // (`DRAFT`, at most one) until its first save names it. The list is layout state, so the console remembers it per
 // workspace (`prefs.ts`; paths only, never a query's text), and a returning person finds their tabs as they left

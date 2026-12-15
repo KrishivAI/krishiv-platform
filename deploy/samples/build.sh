@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # Builds the image's sample bundle (AO1-5): TPC-H at scale 0.1 made by tpchgen-cli (Apache-2.0; `cargo install
 # tpchgen-cli`) as Parquet, laid out as platformd's DirBundle reads it:

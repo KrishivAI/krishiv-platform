@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The start and stop paths: the writes that change a compute's `desired_state` and wake the reconcile loop.
 //!
 //! Each path is one transaction of the compute's workspace (the application role) and follows the loop store's lock

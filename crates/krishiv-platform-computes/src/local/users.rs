@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `compute.local_users`: the operating-system user range a `local` member runs as.
 //!
 //! The range is read from a root-owned file, [`COMPUTE_USERS_FILE`], never from `platformd`'s own settings, so a

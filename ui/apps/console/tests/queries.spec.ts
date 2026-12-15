@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 // Queries and Query against the served `GET …/queries` (`QueryRecord`): the tasks of queries.notes.html (name
 // a failure's error class; the Source filter; a shareable address; a phone) and the Query page's (what it took,
 // its text), with its states (no profile recorded, failed, not found). The list has no Cancel until the server has

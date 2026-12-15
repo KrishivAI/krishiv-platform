@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- The forced second step: a restricted session adds a passkey or a one-time code before any other
      page, at setup, after an invitation and at a sign-in that finds none. These are the only routes such a session
      may call (rule 2): `POST /api/v1/me/credentials/passkey:begin|finish` or `…/totp:begin|finish`, each `:finish`

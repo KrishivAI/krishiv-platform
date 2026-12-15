@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The conventions test over the route table (`api.md` section 6 row 1), on one test resource: every action
 //! suffix is `POST` only and an unknown one is `404`; every answer has `X-Request-Id` and `Cache-Control:
 //! no-store`, and every error the one shape with that support id; a changeable resource's `ETag` is its version

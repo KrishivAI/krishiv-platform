@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one-machine collector task: it posts what the file holds, waits while idle, drains with `final: true` on
 //! the stop, retries while ingest is away (also after the stop), ends on a refusal, and takes a dropped sender
 //! for a stop.

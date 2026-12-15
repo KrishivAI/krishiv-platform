@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- A failed sign-in call under its form: one sentence (errors.ts), and the support id when it is not the person's
      own mistake. Announced as an alert. `invalid` is the page's sentence for a `400` that names no field. -->
 <script lang="ts">

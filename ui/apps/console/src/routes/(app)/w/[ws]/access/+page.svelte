@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Workspace access, `/w/{ws}/access` (wireframe access.html): tabs Members
      (membership and the role here), Grants (of one object, all or one principal's) and Explain (may this principal do
      this, and by which chain). Workspace admins only: anyone else has no menu entry and reads "not found" (X8). -->

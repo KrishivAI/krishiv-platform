@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The setup and recover links' redemption (D 7) against a migrated database. Needs
 //! `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 

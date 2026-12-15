@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Members: who is in the workspace and their role here, Add members (people, teams and service principals of
      the organization not in it yet; AddMembers.svelte), and Remove (asks first). Changing one's own
      role or leaving asks too: it may end the page. -->

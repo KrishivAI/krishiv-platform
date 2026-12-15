@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
-<!-- Copyright 2026 Krishiv authors -->
+<!-- Copyright 2026 Krishiv AI -->
 <!-- Empty: what will be here and the action that fills it; never a bare "No data". -->
 <script lang="ts">
   import type { Snippet } from "svelte";
