@@ -15,6 +15,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use krishiv_platform_computes::backend::MemberId;
+use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, Progress, StatementEngine, Submission, Submitted, Target,
 };
@@ -23,7 +25,7 @@ use krishiv_platform_identity::authority::{
     Authority, CLIENT_CA_PATH, ENGINE_ROLE, Issued, MemberTrust, ProgramCertificate,
     ROLE_STATEMENTS,
 };
-use platformd::program_engine::{member_server_name, tls_source};
+use platformd::program_engine::tls_source;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -268,7 +270,7 @@ async fn serve_s_material_runs_a_statement_on_the_member_it_names_and_no_other()
     let authority = Arc::new(Authority::create("install-test", now)?);
     let member = Uuid::new_v4();
     // The member's certificate names it as the start path does (`m-<member uuid>`).
-    let server = start(&authority, &member_server_name(member), now).await?;
+    let server = start(&authority, &server_name(MemberId(member)), now).await?;
     let certificate = Arc::new(ProgramCertificate::new(
         Arc::clone(&authority),
         ROLE_STATEMENTS,

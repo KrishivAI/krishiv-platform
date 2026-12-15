@@ -62,7 +62,7 @@ In 0.1 a statement on a compute (from the console or `/statements`) only reads, 
   `KRISHIV_STATEMENT_READ_ONLY`. Name each table in full (`catalog.schema.table`).
 - The compute's `system.queries` and `system.sessions` show you your own statements only.
 - The compute's engine must support read-only sessions. On one that does not, every statement is refused with
-  `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent.
+  `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent. Whoever runs the installation upgrades the engine.
 
 ## "Why can't I?"
 
