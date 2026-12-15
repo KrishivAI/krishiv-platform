@@ -16,7 +16,16 @@ export const UNTITLED = "Untitled";
 export const UNTITLED_TRIES = 20;
 
 /** Where a tab stands with its file; `idle` is a tab with no file and nothing typed yet. */
-export type SaveState = "idle" | "saved" | "dirty" | "saving" | "failed" | "conflict";
+/** `unserved`: the server does not serve files (0.1): the tab keeps its text, nothing is written or held. */
+export type SaveState = "idle" | "saved" | "dirty" | "saving" | "failed" | "conflict" | "unserved";
+
+/** A write's ticket was answered `404`: this server does not serve My files (0.1 has no files route). */
+export class FilesNotServed extends Error {
+  constructor() {
+    super("files are not served");
+    this.name = "FilesNotServed";
+  }
+}
 
 /** What a write answers: the path the file now has and the token the next write sends. */
 export type Written = { path: string; version_token: string };
@@ -160,7 +169,7 @@ export class Autosave {
   change(text: string): void {
     if (this.#disposed) return;
     this.#text = text;
-    if (this.#state === "conflict") return;
+    if (this.#state === "conflict" || this.#state === "unserved") return;
     this.#cancelTimer();
     if (text === this.#saved) {
       if (!this.#writing) this.#set(this.#path ? "saved" : "idle");
@@ -174,7 +183,7 @@ export class Autosave {
   async flush(): Promise<void> {
     this.#cancelTimer();
     if (this.#disposed) return;
-    if (this.#state === "conflict") return;
+    if (this.#state === "conflict" || this.#state === "unserved") return;
     while (this.#writing) await this.#writing;
     if (this.#text === this.#saved) return;
     const epoch = this.#epoch;
@@ -227,7 +236,7 @@ export class Autosave {
 
   /** Whether leaving now would lose typing. */
   get unsaved(): boolean {
-    return this.#text !== this.#saved;
+    return this.#state !== "unserved" && this.#text !== this.#saved;
   }
 
   /** Stops every timer and every later write (the tab is gone or its typing is dropped); a write in flight
@@ -248,6 +257,10 @@ export class Autosave {
       this.#done(w, text);
     } catch (e) {
       if (epoch !== this.#epoch) return;
+      if (e instanceof FilesNotServed) {
+        this.#set("unserved");
+        return;
+      }
       this.#set(this.#path && isChanged(e) ? "conflict" : "failed", e);
     }
   }

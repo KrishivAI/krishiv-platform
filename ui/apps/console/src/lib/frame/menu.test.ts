@@ -1,7 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
 import { describe, expect, it } from "vitest";
-import { allowed, currentEntry, ORG_MENU, streamOf, WORKSPACE_MENU, workspaceBase } from "./menu";
+import { readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import {
+  allowed,
+  currentEntry,
+  NEW_MENU,
+  NEW_PAGES,
+  ORG_MENU,
+  streamOf,
+  WORKSPACE_MENU,
+  WORKSPACE_PAGES,
+  withPages,
+  workspaceBase,
+} from "./menu";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
@@ -22,6 +35,32 @@ describe("the workspace menu", () => {
   });
   it("encodes the workspace name in its base", () => {
     expect(workspaceBase("a b/c")).toBe("/w/a%20b%2Fc");
+  });
+});
+
+describe("entries without a page in this build", () => {
+  const routes = fileURLToPath(new URL("../../routes/(app)/w/[ws]", import.meta.url));
+  const pages = new Set(
+    readdirSync(routes, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name),
+  );
+
+  it("are hidden even when the capability report names them", () => {
+    const all = WORKSPACE_MENU.map((e) => e.id);
+    const shown = withPages(
+      allowed(WORKSPACE_MENU, all, (e) => e.id),
+      WORKSPACE_PAGES,
+      (e) => e.id,
+    ).map((e) => e.id);
+    expect(shown).toEqual(["home", "sql", "computes", "queries", "access", "settings"]);
+    const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
+    expect(created).toEqual(["/sql", "/computes/new"]);
+  });
+
+  it("are exactly the ones whose route is missing", () => {
+    for (const e of WORKSPACE_MENU)
+      expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(e.path === "" || pages.has(e.path.slice(1)));
   });
 });
 

@@ -80,13 +80,16 @@ test("a session that ends with a 401 forgets the tab's redirects: the next sign-
   await expect(page).toHaveURL(/\/w\/acme\/onboarding$/);
 });
 
-test("a server without the route: Home stays Home, the page says so", async ({ page }) => {
+test("a server without the route: Home stays Home and offers the sample data, the page says so", async ({ page }) => {
   const stubs = await stubApi(page, {
     [READ]: { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found" } } },
   });
   await page.goto("/w/acme");
   await stubs.idle();
   await expect(page).toHaveURL(/\/w\/acme$/);
+  // The console's way to the sample data on 0.1 (rc.1 audit P1: J6 needed a hand-made API call).
+  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "SQL editor" })).toHaveAttribute("href", "/w/acme/sql");
   await page.goto("/w/acme/onboarding");
   await expect(page.getByText("This server does not offer the guided setup.")).toBeVisible();
 });

@@ -38,8 +38,11 @@
     ME_MENU,
     type MenuEntry,
     NEW_MENU,
+    NEW_PAGES,
     ORG_MENU,
     WORKSPACE_MENU,
+    WORKSPACE_PAGES,
+    withPages,
     workspaceBase,
   } from "./menu";
   import Palette from "./Palette.svelte";
@@ -65,7 +68,11 @@
     if (ws !== undefined)
       return {
         root: workspaceBase(ws),
-        entries: capsUnknown ? WORKSPACE_MENU : allowed(WORKSPACE_MENU, caps.data?.menu, (e) => e.id),
+        entries: withPages(
+          capsUnknown ? WORKSPACE_MENU : allowed(WORKSPACE_MENU, caps.data?.menu, (e) => e.id),
+          WORKSPACE_PAGES,
+          (e) => e.id,
+        ),
       };
     if (area.kind === "org" && me.data?.organization_admin) return { root: "/org", entries: ORG_MENU };
     if (area.kind === "org" && !me.data) return { root: "/org", entries: [] };
@@ -73,7 +80,15 @@
   });
   const base = $derived(consolePath(nav.root));
   const menu = $derived(nav.entries);
-  const creatable = $derived(ws === undefined ? [] : allowed(NEW_MENU, caps.data?.create, (e) => e.create));
+  const creatable = $derived(
+    ws === undefined
+      ? []
+      : withPages(
+          allowed(NEW_MENU, caps.data?.create, (e) => e.create),
+          NEW_PAGES,
+          (e) => e.create,
+        ),
+  );
   const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
   const areaName = $derived(ws ?? (area.kind === "org" ? m.areaOrganization() : m.areaMe()));
   const theme = $derived(asTheme(me.data?.theme));

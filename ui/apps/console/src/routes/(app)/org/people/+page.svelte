@@ -407,7 +407,7 @@
         <legend>{m.addTeams()}</legend>
         <p class="help">{m.addTeamsHelp()}</p>
         {#if teamList.isError}
-          <ErrorState error={teamList.error} />
+          <ErrorState read error={teamList.error} />
         {:else if teamList.isPending}
           <Loading />
         {:else if teamList.data.length === 0}
@@ -466,7 +466,7 @@
   {:else if forbidden}
     <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if list.isError}
-    <ErrorState error={list.error} onRetry={() => list.refetch()} />
+    <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if people.length === 0}
     <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="users" />
   {:else}

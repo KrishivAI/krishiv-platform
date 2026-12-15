@@ -634,3 +634,39 @@ test("closing a conflicted tab holds it; Leave without saving closes it and writ
   await page.waitForTimeout(2_500);
   expect(fs.puts.length).toBe(writes);
 });
+
+test("a server without files (the ticket route answers 404): no Couldn't save, and leaving is not held (rc.1 audit)", async ({
+  page,
+}) => {
+  const url = test.info().project.use.baseURL ?? "http://127.0.0.1:4173";
+  await page.context().addCookies([{ name: "krishiv_session", value: "s1", url }]);
+  const stubs = await stubApi(page);
+  let tickets = 0;
+  await page.route(
+    (u) => u.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets",
+    (route: Route) => {
+      tickets++;
+      return route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "not found" } } });
+    },
+  );
+  await page.goto("/w/acme/sql");
+  await stubs.settled();
+  const editor = page.getByRole("textbox", { name: "SQL statement" });
+  await expect(saved(page)).not.toContainText("Couldn't save");
+  await editor.click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText(" + 1");
+  await expect.poll(() => tickets, { timeout: 5_000 }).toBe(1);
+  await page.waitForTimeout(3_000);
+  await expect(saved(page)).not.toContainText("Couldn't save");
+  expect(tickets).toBe(1);
+  // Nothing holds a move away: no "Not saved, so this tab stays", no leave prompt.
+  let dialogs = 0;
+  page.on("dialog", (d) => {
+    dialogs++;
+    void d.dismiss();
+  });
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  expect(dialogs).toBe(0);
+});

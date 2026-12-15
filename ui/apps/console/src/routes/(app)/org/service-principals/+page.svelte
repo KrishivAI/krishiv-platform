@@ -129,7 +129,7 @@
   {:else if forbidden}
     <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" />
   {:else if list.isError}
-    <ErrorState error={list.error} onRetry={() => list.refetch()} />
+    <ErrorState read error={list.error} onRetry={() => list.refetch()} />
   {:else if all.length === 0}
     <Empty title={m.emptyTitle()} body={m.emptyBody()} icon="key" />
   {:else}

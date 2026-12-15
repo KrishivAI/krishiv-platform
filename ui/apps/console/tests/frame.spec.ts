@@ -7,26 +7,16 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
 import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
 
-test("the menu shows only what the capability report names", async ({ page }) => {
+test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
   const stubs = await stubApi(page);
   await page.goto("/w/acme");
   await stubs.settled();
   const nav = page.getByRole("navigation", { name: "Workspace" });
-  await expect(nav.getByRole("link")).toHaveText([
-    "Home",
-    "Catalog",
-    "SQL",
-    "Files",
-    "Jobs",
-    "Pipelines",
-    "Computes",
-    "Queries",
-    "Access",
-    "Settings",
-  ]);
+  // The report also names catalog, files, jobs and pipelines: no page in 0.1, so no entry (rc.1 audit).
+  await expect(nav.getByRole("link")).toHaveText(["Home", "SQL", "Computes", "Queries", "Access", "Settings"]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "New" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Query", "Notebook", "Table from a file"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Query"]);
 });
 
 test("/ opens the workspace used last", async ({ page }) => {
@@ -388,6 +378,42 @@ test("a page read the server does not serve says it is coming in a later release
   await page.goto("/w/acme/access");
   await expect(page.getByText("Coming in a later release").first()).toBeVisible({ timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
+});
+
+test("organization and /me reads the server does not serve say coming in a later release (rc.1 audit)", async ({
+  page,
+}) => {
+  await stubApi(page, {
+    "GET /api/v1/org/people": NOT_SERVED,
+    "GET /api/v1/org/teams": NOT_SERVED,
+    "GET /api/v1/org/service-principals": NOT_SERVED,
+    "GET /api/v1/me/credentials": NOT_SERVED,
+    "GET /api/v1/me/sessions": NOT_SERVED,
+  });
+  await page.route(/\/api\/v1\/org\/settings\//, (route) => route.fulfill(NOT_SERVED));
+  for (const path of ["/org/people", "/org/teams", "/org/service-principals", "/org/sign-in", "/me"]) {
+    await page.goto(path);
+    await expect(page.getByText("Coming in a later release").first(), path).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("Something went wrong"), path).toHaveCount(0);
+  }
+});
+
+test("an events stream the server does not serve is not retried and shows no Reconnecting strip (rc.1 audit)", async ({
+  page,
+}) => {
+  await stubApi(page);
+  let asked = 0;
+  await page.route(/\/api\/v1\/(w\/[^/]+|org|me)\/events(\?|$)/, (route) => {
+    asked++;
+    return route.fulfill(NOT_SERVED);
+  });
+  await page.goto("/w/acme/computes");
+  await expect(page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" })).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.waitForTimeout(5_000);
+  await expect(page.getByText(/Reconnecting/)).toHaveCount(0);
+  expect(asked).toBe(1);
 });
 
 test("an action that answers 404 keeps its own words, not the later-release text", async ({ page }) => {

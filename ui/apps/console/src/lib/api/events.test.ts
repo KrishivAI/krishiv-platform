@@ -135,4 +135,24 @@ describe("EventStream (TA5.10)", () => {
     expect(onUnauthenticated).toHaveBeenCalledOnce();
     expect(open).toHaveBeenCalledOnce();
   });
+
+  it.each([404, 405])(
+    "gives up without a Reconnecting state when the server does not serve the stream (%i)",
+    async (status) => {
+      const open = vi.fn(async () => {
+        throw new ApiError(status, undefined);
+      });
+      const { s, states } = make(open as never);
+      s.start();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(open).toHaveBeenCalledOnce();
+      expect(states).not.toContain("reconnecting");
+      expect(states.at(-1)).toBe("unserved");
+      s.visibility(false);
+      await vi.advanceTimersByTimeAsync(61_000);
+      s.visibility(true);
+      await flush();
+      expect(open).toHaveBeenCalledOnce();
+    },
+  );
 });

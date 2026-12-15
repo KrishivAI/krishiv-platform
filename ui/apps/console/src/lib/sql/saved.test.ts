@@ -6,6 +6,7 @@ import {
   Autosave,
   copyName,
   encodePath,
+  FilesNotServed,
   isChanged,
   pathProblem,
   tabName,
@@ -191,6 +192,23 @@ describe("autosave", () => {
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
     expect(h.save.state).toBe("saved");
     expect(h.calls[1]?.token).toBe("t0");
+  });
+
+  it("a server without files: no Couldn't save, no further writes, nothing holds the page (rc.1 audit)", async () => {
+    const h = harness(() => {
+      throw new FilesNotServed();
+    });
+    h.save.change("SELECT 2");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(h.calls).toHaveLength(1);
+    expect(h.save.state).toBe("unserved");
+    expect(h.states).not.toContain("failed");
+    expect(h.save.unsaved).toBe(false);
+    h.save.change("SELECT 22");
+    await h.save.flush();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 3);
+    expect(h.calls).toHaveLength(1);
+    expect(h.save.state).toBe("unserved");
   });
 
   it("edits during a write are saved after it, one write at a time", async () => {

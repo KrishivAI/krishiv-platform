@@ -17,7 +17,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { LIVE_POLL_MS, sourceText, startedText, stateView, type QueryState } from "#lib/queries/model.ts";
   import { heat, hottest, profileRows, shareText, titleOf } from "#lib/queries/profile.ts";
-  import { detailOf, readRecord, type QueryRecord } from "#lib/queries/record.ts";
+  import { detailOf, ranOn, readRecord, type QueryRecord } from "#lib/queries/record.ts";
   import { computesQuery } from "#lib/computes/queries.ts";
   import { keys } from "#lib/query.ts";
   import { ownPath } from "#lib/nav.ts";
@@ -40,11 +40,14 @@
     retry: false,
   }));
   // The compute by its name while it exists (a live record carries only its id); once the computes are read, a
-  // record whose compute is not among them shows the stored record as a gone compute's.
+  // finished record whose compute is not among them shows the stored record as a gone compute's. A queued or running
+  // query's compute is not gone.
   const computes = createQuery(() => computesQuery(ws));
-  const ran = $derived(computes.data?.items.find((c) => c.id === record.data?.compute_id));
+  const ran = $derived(computes.data ? ranOn(computes.data.items, record.data) : undefined);
   const q = $derived(
-    record.data ? detailOf(record.data, ran?.name, computes.data ? ran !== undefined : true) : undefined,
+    record.data
+      ? detailOf(record.data, ran?.name, !computes.data || ran !== undefined || live(record.data.state))
+      : undefined,
   );
   const notFound = $derived(record.error instanceof ApiError && record.error.status === 404);
 

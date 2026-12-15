@@ -6,7 +6,9 @@
 <script lang="ts" generics="T extends { id: string }">
   import type { Snippet } from "svelte";
   import { createInfiniteQuery, type InfiniteData } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
+  import SupportId from "#lib/states/SupportId.svelte";
 
   type Page = { items: T[]; next_page_token?: string | null };
   let {
@@ -23,6 +25,8 @@
   // Read through the prop each time, so a parent that passes new options (another workspace) is followed.
   const level = createInfiniteQuery(() => query());
   const items = $derived(level.data?.pages.flatMap((p) => p.items) ?? []);
+  // The failed read's support id (the error line names it, as ErrorState does).
+  const supportId = $derived(level.error instanceof ApiError ? level.error.supportId : undefined);
 </script>
 
 {#if level.isPending}
@@ -31,6 +35,7 @@
   <li class="k-tree-note err" role="none">
     {m.treeError()}
     <button type="button" class="k-btn k-btn--sm k-btn--ghost" onclick={() => level.refetch()}>{m.treeRetry()}</button>
+    {#if supportId}<SupportId id={supportId} />{/if}
   </li>
 {:else if items.length === 0 && !level.hasNextPage && !level.isFetchNextPageError}
   <!-- A page may hold no rows the caller can see while a later one does: Empty only once no page is left. -->
@@ -51,6 +56,7 @@
       >
         {m.treeRetry()}
       </button>
+      {#if supportId}<SupportId id={supportId} />{/if}
     </li>
   {:else if level.hasNextPage}
     <li class="k-tree-note" role="none">

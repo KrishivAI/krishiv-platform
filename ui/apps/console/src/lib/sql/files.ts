@@ -4,8 +4,8 @@
 // plane's small-file path on the console's origin with that ticket and no cookie. A read answers the bytes and the
 // version token in `ETag`; a write sends the token as `If-Match` (or `If-None-Match: *` to create) and the bytes'
 // SHA-256, which the store checks.
-import { api, body, dataPlane } from "#lib/api/client.ts";
-import { MY_FILES, type Written } from "./saved.ts";
+import { api, ApiError, body, dataPlane } from "#lib/api/client.ts";
+import { FilesNotServed, MY_FILES, type Written } from "./saved.ts";
 
 async function ticket(ws: string, path: string, mode: "read" | "write") {
   return body(
@@ -36,7 +36,10 @@ export async function sha256(text: string): Promise<string> {
 
 /** Writes `text` at `path` in My files; without `token`, a create that a file already there refuses. */
 export async function writeFile(ws: string, path: string, text: string, token: string | undefined): Promise<Written> {
-  const t = await ticket(ws, path, "write");
+  // A 404 on the ticket route is the server without files (0.1), not a missing file: the data plane answers that.
+  const t = await ticket(ws, path, "write").catch((e: unknown) => {
+    throw e instanceof ApiError && e.status === 404 ? new FilesNotServed() : e;
+  });
   const res = await dataPlane(t.url, t.ticket, {
     method: "PUT",
     body: text,
