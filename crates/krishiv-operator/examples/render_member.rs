@@ -83,11 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `spiffe://` principal keys included) as one `engine.conf`. The smoke test dry-runs it with the Pod, so the
     // API server checks its key (review 92643b700 finding 2).
     let trust = Authority::create("sk8", SystemTime::now())?.member_trust("statements")?;
-    let text: String = trust
-        .settings
-        .iter()
-        .map(|(k, v)| format!("{k}={v}\n"))
-        .collect();
+    let text = krishiv_platform_compute_kubernetes::settings::engine_conf(&trust.settings);
     let data = BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), text)]);
     let configmap = serde_json::json!({
         "apiVersion": "v1",

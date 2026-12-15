@@ -20,8 +20,10 @@
 //!   once more first, since `platformd` may write it just after the object;
 //! - the ConfigMap holds another key, a line has no `=`, a key is set twice, a key or value cannot travel as one
 //!   argument (a key must start with a letter, so it is never read as an option), a key is one the operator sets
-//!   itself, a placeholder has no value here, or a trust key `platformd` always writes is absent or changed
-//!   ([`reason::ENGINE_CONFIG_INVALID`]).
+//!   itself, a key configures a bearer credential (tokens, OIDC, Spark Connect's token), a placeholder has no
+//!   value here, or a trust key `platformd` always writes is absent or changed ([`reason::ENGINE_CONFIG_INVALID`]).
+//!   Client certificates must be `optional`, not `required`: see
+//!   [`krishiv_platform_compute_kubernetes::settings`] for why, and why no bearer method may then be set (KB-E3).
 //!
 //! An engine started without its trust settings would serve with its defaults behind the member's Service, so each
 //! of these ends the member before a Pod exists.
@@ -30,12 +32,12 @@ use std::collections::BTreeMap;
 
 use krishiv_platform_compute_backend::{CLIENT_CA_PATH, COMPUTE_INTERNAL_URL, MEMBER_TOKEN_PATH};
 use krishiv_platform_compute_kubernetes::crd::reason;
+use krishiv_platform_compute_kubernetes::settings as k8s_settings;
 
 use crate::config::{EngineVersion, OperatorConfig};
 use crate::pod::paths;
 
-/// The one `data` key of the settings ConfigMap: its value is the settings, one `KEY=VALUE` per line.
-pub const ENGINE_CONF_KEY: &str = "engine.conf";
+pub use krishiv_platform_compute_kubernetes::settings::ENGINE_CONF_KEY;
 
 /// The longest key or value passed as one argument.
 pub const MAX_ARG_BYTES: usize = 4096;
@@ -51,7 +53,10 @@ pub const OPERATOR_KEYS: [&str; 3] = [
 /// have here, after the placeholders are put in.
 fn required() -> [(&'static str, String); 2] {
     [
-        ("krishiv.auth.clientCertificates", "required".to_owned()),
+        (
+            k8s_settings::CLIENT_CERTIFICATES_KEY,
+            k8s_settings::CLIENT_CERTIFICATES.to_owned(),
+        ),
         (
             "krishiv.auth.clientCa",
             format!("file:{}/{}", paths::IDENTITY, paths::CLIENT_CA_FILE),
@@ -157,6 +162,12 @@ pub fn conf_args(
                 truncate(key)
             )));
         }
+        if k8s_settings::is_bearer_key(key) {
+            return Err(invalid(format!(
+                "setting {key} configures a bearer credential: client certificates are optional on kubernetes \
+                 (for the kubelet's probe), so a bearer method would admit a caller without a certificate"
+            )));
+        }
         if OPERATOR_KEYS.contains(&key.as_str()) {
             return Err(invalid(format!(
                 "setting {key} is the operator's to set, not the ConfigMap's"
@@ -259,7 +270,7 @@ mod tests {
 
     fn good() -> BTreeMap<String, String> {
         [
-            ("krishiv.auth.clientCertificates", "required".to_owned()),
+            ("krishiv.auth.clientCertificates", "optional".to_owned()),
             ("krishiv.auth.clientCa", format!("file:{CLIENT_CA_PATH}")),
             ("krishiv.server.memberId", "mem_0".to_owned()),
             (
@@ -302,7 +313,7 @@ mod tests {
                 "--conf",
                 "krishiv.auth.clientCa=file:/var/run/krishiv/identity/client-ca.pem",
                 "--conf",
-                "krishiv.auth.clientCertificates=required",
+                "krishiv.auth.clientCertificates=optional",
                 "--conf",
                 "krishiv.catalog.c.token=file:/var/run/krishiv/member-token/token",
                 "--conf",
@@ -416,9 +427,27 @@ mod tests {
                 }),
             ),
             (
-                "optional certs",
+                "required certs (the kubelet's probe would fail)",
                 Box::new(|d| {
-                    d.insert("krishiv.auth.clientCertificates".into(), "optional".into());
+                    d.insert("krishiv.auth.clientCertificates".into(), "required".into());
+                }),
+            ),
+            (
+                "token",
+                Box::new(|d| {
+                    d.insert("krishiv.auth.tokens.ci.hash".into(), "x".into());
+                }),
+            ),
+            (
+                "oidc",
+                Box::new(|d| {
+                    d.insert("krishiv.auth.oidc.issuer".into(), "https://idp".into());
+                }),
+            ),
+            (
+                "spark token",
+                Box::new(|d| {
+                    d.insert("spark.connect.authenticate.token".into(), "x".into());
                 }),
             ),
             (
@@ -481,11 +510,7 @@ mod tests {
             .member_trust("statements")
             .map_err(|e| e.to_string())?;
         assert!(trust.settings.iter().any(|(k, _)| k.contains("spiffe://")));
-        let text: String = trust
-            .settings
-            .iter()
-            .map(|(k, v)| format!("{k}={v}\n"))
-            .collect();
+        let text = k8s_settings::engine_conf(&trust.settings);
         let args = conf_args(IMAGE, &raw(&text), &config()?).map_err(|r| format!("{r:?}"))?;
         assert_eq!(args.len(), trust.settings.len() * 2);
         for (k, _) in &trust.settings {

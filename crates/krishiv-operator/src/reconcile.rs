@@ -673,7 +673,7 @@ engine_min_version = "0.4.0"
         Settings::Found(BTreeMap::from([(
             settings::ENGINE_CONF_KEY.to_owned(),
             format!(
-                "krishiv.auth.clientCertificates=required\nkrishiv.auth.clientCa=file:{}\n",
+                "krishiv.auth.clientCertificates=optional\nkrishiv.auth.clientCa=file:{}\n",
                 krishiv_platform_compute_backend::CLIENT_CA_PATH
             ),
         )]))
