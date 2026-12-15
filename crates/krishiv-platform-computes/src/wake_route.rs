@@ -218,7 +218,7 @@ fn not_found() -> HttpError {
 fn stopped() -> HttpError {
     HttpError(
         ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
-            .with_cause("the compute is stopped"),
+            .with_cause(crate::start::STOPPED),
     )
 }
 
