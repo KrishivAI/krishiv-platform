@@ -10,6 +10,12 @@
 //! - **Hard counts in this code**, never the volume's limit: file content stops at `unpackedBytes` and entries
 //!   (files, directories, links, and the parent directories this code makes) at `fetch_max_entries`. A file that
 //!   would pass the byte count is not written at all: [`FetchError::OverSize`].
+//! - **An allowance on the decompressed stream** (review c14be3708 P2): tar reads a GNU long name, a GNU long link
+//!   or a PAX header whole into memory, and skips the data of a directory or link entry, outside both counts. So
+//!   every read from the decompressor is charged to an allowance: [`HEADER_ALLOWANCE`] for each step to the next
+//!   entry (its extension headers, its header, the previous entry's padding and skipped data), and a regular
+//!   file's size for its copy. Past it is [`FetchError::OverSize`]. Memory stays within the allowance and the
+//!   work within `unpackedBytes` plus entries times the allowance.
 //! - **Entries:** regular files, directories and relative symbolic links that stay inside the staging directory.
 //!   Hard links, devices, FIFOs, sparse files, absolute paths, `..` and duplicates are [`FetchError::Invalid`].
 //! - **No path goes through a link** (nit 3): every parent of an entry must be a directory this pass made, checked
@@ -17,16 +23,21 @@
 //!   one. Only this process writes the staging directory, so the check is not raced.
 //! - **A link's target** is relative, made of leading `..` components then plain names (no `..` after a name, so
 //!   no `l/..` through another link), and its leading `..` never climb above the staging directory.
+//! - **An environment already in place is used as it is** (review c14be3708 nit 2): only a hash match renames
+//!   into `env/<lock_hash>` and the engine mounts `env` read-only, so one that exists was verified, and a re-run
+//!   init container takes it without reading the stream again.
 //! - **Only a match is used:** on any failure the staging directory is removed and nothing is renamed, so the
 //!   engine container (which never starts after a failed init container) could not see a partial environment.
 //!
 //! The GET of the short read URL from the compute-internal listener and the binary's `fetch` subcommand come with
 //! the operator binary; the exit codes are [`crate::pod::fetch_exit`].
 
+use std::cell::Cell;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use ruzstd::decoding::StreamingDecoder;
 use sha2::{Digest, Sha256};
@@ -40,6 +51,10 @@ pub const MAX_WINDOW_BYTES: u64 = 32 * 1024 * 1024;
 
 /// The most bytes read after the tar's end, decompressed or raw (padding, the frame's checksum); more is refused.
 pub const MAX_TAIL_BYTES: u64 = 1024 * 1024;
+
+/// The decompressed bytes allowed for each step to the next entry: its GNU long name, long link and PAX headers,
+/// its header, and the padding and skipped data of the entry before it.
+pub const HEADER_ALLOWANCE: u64 = 64 * 1024;
 
 /// The staging directory's name in `env`; the environment's own directory is its lock hash.
 pub const STAGING: &str = ".staging";
@@ -111,8 +126,11 @@ pub fn unpack(
         }
     }
     let target = env_dir.join(lock_hash);
-    if fs::symlink_metadata(&target).is_ok() {
-        return Err(invalid("the environment's directory already exists"));
+    match fs::symlink_metadata(&target) {
+        Ok(m) if m.file_type().is_dir() => return Ok(target),
+        Ok(_) => return Err(invalid("the environment's path is not a directory")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
     }
     let staging = env_dir.join(STAGING);
     remove_staging(&staging)?;
@@ -168,6 +186,31 @@ impl<R: Read> Read for Hashing<R> {
     }
 }
 
+/// Reads from `inner` at most what is `left`, charging each read to it; a read wanted past it sets `spent` and
+/// ends the stream, which the caller turns into [`FetchError::OverSize`].
+struct Allowance<R> {
+    inner: R,
+    left: Rc<Cell<u64>>,
+    spent: Rc<Cell<bool>>,
+}
+
+impl<R: Read> Read for Allowance<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.left.get();
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        if left == 0 {
+            self.spent.set(true);
+            return Ok(0);
+        }
+        let max = usize::try_from(left).map_or(buf.len(), |l| l.min(buf.len()));
+        let n = self.inner.read(&mut buf[..max])?;
+        self.left.set(left - n as u64);
+        Ok(n)
+    }
+}
+
 /// Unpacks into `staging` and returns the stream's sha-256 (lowercase hex), read to its end.
 fn unpack_into(archive: impl Read, staging: &Path, limits: Limits) -> Result<String, FetchError> {
     let hashing = Hashing {
@@ -176,16 +219,25 @@ fn unpack_into(archive: impl Read, staging: &Path, limits: Limits) -> Result<Str
     };
     let decoder = StreamingDecoder::new_with_max_window_size(hashing, MAX_WINDOW_BYTES)
         .map_err(|e| invalid(format!("not a zstd stream the fetch takes: {e}")))?;
-    let mut tar = tar::Archive::new(decoder);
+    let left = Rc::new(Cell::new(0));
+    let spent = Rc::new(Cell::new(false));
+    let mut tar = tar::Archive::new(Allowance {
+        inner: decoder,
+        left: Rc::clone(&left),
+        spent: Rc::clone(&spent),
+    });
     let mut counts = Counts {
         limits,
         bytes: 0,
         entries: 0,
     };
-    for entry in tar.entries()? {
-        write_entry(&mut entry?, staging, &mut counts)?;
+    let walked = walk(&mut tar, staging, &mut counts, &left);
+    // An allowance ran out: whatever tar made of the cut stream (an error or an early end), it is over size.
+    if spent.get() {
+        return Err(FetchError::OverSize("decompressed allowance"));
     }
-    let mut decoder = tar.into_inner();
+    walked?;
+    let mut decoder = tar.into_inner().inner;
     drain_tail(&mut decoder, "decompressed tail")?;
     let mut hashing = decoder.into_inner();
     drain_tail(&mut hashing, "tail after the zstd frame")?;
@@ -195,6 +247,22 @@ fn unpack_into(archive: impl Read, staging: &Path, limits: Limits) -> Result<Str
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
+}
+
+fn walk<R: Read>(
+    tar: &mut tar::Archive<R>,
+    staging: &Path,
+    counts: &mut Counts,
+    left: &Cell<u64>,
+) -> Result<(), FetchError> {
+    let mut entries = tar.entries()?;
+    loop {
+        left.set(HEADER_ALLOWANCE);
+        let Some(entry) = entries.next() else {
+            return Ok(());
+        };
+        write_entry(&mut entry?, staging, counts, left)?;
+    }
 }
 
 fn drain_tail(reader: &mut impl Read, what: &str) -> Result<(), FetchError> {
@@ -241,6 +309,7 @@ fn write_entry<R: Read>(
     entry: &mut tar::Entry<'_, R>,
     staging: &Path,
     counts: &mut Counts,
+    left: &Cell<u64>,
 ) -> Result<(), FetchError> {
     counts.entry()?;
     let kind = entry.header().entry_type();
@@ -282,7 +351,8 @@ fn write_entry<R: Read>(
         },
         _ if exists.is_ok() => Err(invalid(format!("{} is written twice", path.display()))),
         EntryType::Regular | EntryType::Continuous => {
-            let size = entry.header().entry_size()?;
+            // `size()` is the PAX size when there is one, which is what tar reads (nit 1).
+            let size = entry.size();
             let total = counts.bytes.saturating_add(size);
             if total > counts.limits.unpacked_bytes {
                 return Err(FetchError::OverSize("unpackedBytes"));
@@ -293,6 +363,7 @@ fn write_entry<R: Read>(
                 .create_new(true)
                 .mode(if executable { 0o755 } else { 0o644 })
                 .open(&at)?;
+            left.set(size);
             let written = io::copy(&mut entry.take(size), &mut file)?;
             if written != size {
                 return Err(invalid(format!("{} ends early", path.display())));
@@ -362,6 +433,8 @@ mod tests {
         Link(&'a str, &'a str),
         Hard(&'a str, &'a str),
         Fifo(&'a str),
+        /// A header of any kind with its data written as it is.
+        Raw(EntryType, &'a str, &'a [u8]),
     }
 
     /// A header whose name is written raw, so `..` and absolute names reach the archive.
@@ -393,6 +466,7 @@ mod tests {
                 E::Link(n, t) => (link_header(EntryType::Symlink, n, t), &[]),
                 E::Hard(n, t) => (link_header(EntryType::Link, n, t), &[]),
                 E::Fifo(n) => (header(EntryType::Fifo, n, 0), &[]),
+                E::Raw(k, n, d) => (header(k, n, d.len() as u64), d),
             };
             b.append(&h, data).expect("append");
         }
@@ -560,6 +634,68 @@ mod tests {
         let e = unpack(&not_zstd[..], env.path(), LOCK, &sha(not_zstd), BIG).expect_err("no zstd");
         assert!(matches!(e, FetchError::Invalid(_)), "{e}");
         assert_empty(&env);
+    }
+
+    #[test]
+    fn extension_headers_and_skipped_data_past_the_allowance_are_over_size() {
+        let big = vec![b'a'; 1 << 20];
+        let dir_data = vec![0u8; 10 << 20];
+        for bad in [
+            // A 1 MiB GNU long name, then the entry it names.
+            archive(&[
+                E::Raw(EntryType::GNULongName, "././@LongLink", &big),
+                E::File("a", b"x"),
+            ]),
+            archive(&[
+                E::Raw(EntryType::GNULongLink, "././@LongLink", &big),
+                E::Link("l", "a"),
+            ]),
+            archive(&[E::Raw(EntryType::XHeader, "pax", &big), E::File("a", b"x")]),
+            // A directory entry with 10 MiB of data, skipped on the way to the next entry.
+            archive(&[
+                E::Raw(EntryType::Directory, "d/", &dir_data),
+                E::File("a", b"x"),
+            ]),
+        ] {
+            let (env, e) = refused(&bad, BIG);
+            assert!(
+                matches!(e, FetchError::OverSize("decompressed allowance")),
+                "{e}"
+            );
+            assert_eq!(e.exit_code(), fetch_exit::OVER_SIZE);
+            assert_empty(&env);
+        }
+    }
+
+    #[test]
+    fn a_long_name_within_the_allowance_is_unpacked() {
+        // Over tar's 100-byte name field, so it goes as a GNU long name; each part under NAME_MAX.
+        let name = format!("{}/{}/f", "d".repeat(200), "e".repeat(200));
+        let mut b = Builder::new(Vec::new());
+        let mut h = Header::new_gnu();
+        h.set_entry_type(EntryType::Regular);
+        h.set_size(2);
+        h.set_mode(0o644);
+        b.append_data(&mut h, &name, &b"hi"[..]).expect("append");
+        let bytes = compress_to_vec(&b.into_inner().expect("tar")[..], CompressionLevel::Fastest);
+        let (_env, r) = run(&bytes, BIG);
+        let dir = r.expect("unpacked");
+        assert_eq!(fs::read(dir.join(&name)).expect("long name"), b"hi");
+    }
+
+    #[test]
+    fn an_environment_in_place_is_used_and_a_file_there_is_invalid() {
+        let bytes = archive(&[E::File("a", b"x")]);
+        let env = tempfile::tempdir().expect("tempdir");
+        fs::create_dir(env.path().join(LOCK)).expect("mkdir");
+        // Not read at all: a stream that would mismatch still returns the existing directory.
+        let other = sha(b"something else");
+        let dir = unpack(&bytes[..], env.path(), LOCK, &other, BIG).expect("in place");
+        assert_eq!(dir, env.path().join(LOCK));
+        let env = tempfile::tempdir().expect("tempdir");
+        fs::write(env.path().join(LOCK), b"").expect("file");
+        let e = unpack(&bytes[..], env.path(), LOCK, &sha(&bytes), BIG).expect_err("a file");
+        assert!(matches!(e, FetchError::Invalid(_)), "{e}");
     }
 
     #[test]

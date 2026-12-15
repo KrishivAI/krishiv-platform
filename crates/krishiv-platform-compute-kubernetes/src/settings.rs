@@ -8,7 +8,9 @@
 //! handshake takes a client without a certificate (one that does not verify still fails it), `/healthz` and
 //! `/readyz` are unguarded, and every guarded request without a credential is refused. That holds only while no
 //! bearer method is configured: a token or OIDC setting would let a caller in without a certificate. So a member's
-//! settings may hold no [`is_bearer_key`] key, and the operator refuses one that does.
+//! authentication settings are an allowlist, [`is_allowed_auth_key`] (review c14be3708 P3): under `krishiv.auth.`
+//! only the families a member needs, and no `spark.connect.authenticate*`. A denylist of today's bearer families
+//! would fail open on an engine that adds a fourth method; an unknown family is refused instead.
 //!
 //! What gets weaker than `required`: a client without a certificate reaches the HTTP and gRPC layers of both ports
 //! before it is refused. The member's NetworkPolicy (ingress from `platformd` only) narrows who can try, where the
@@ -23,20 +25,37 @@ pub const CLIENT_CERTIFICATES_KEY: &str = "krishiv.auth.clientCertificates";
 /// The `data` key of the member's settings ConfigMap: the settings, one `KEY=VALUE` per line.
 pub const ENGINE_CONF_KEY: &str = "engine.conf";
 
-/// Whether `key` configures a bearer credential method, which would admit a caller without a certificate under
-/// [`CLIENT_CERTIFICATES`].
+/// The `krishiv.auth.` keys and families a member may set: the certificate settings, the principals, roles and
+/// impersonation rules `platformd` writes (`Authority::member_trust`), and the failure throttle.
+pub const ALLOWED_AUTH: [&str; 7] = [
+    "clientCa",
+    "clientCertificates",
+    "mtls.",
+    "principals.",
+    "roles.",
+    "impersonation.",
+    "failureThrottle.",
+];
+
+/// Whether a member may set `key` under [`CLIENT_CERTIFICATES`]: every key outside `krishiv.auth.` and
+/// `spark.connect.authenticate`, and under `krishiv.auth.` only [`ALLOWED_AUTH`] (an entry ending in `.` is a
+/// family, any other one exact). Tokens, OIDC, the Spark token and any method a later engine adds are refused,
+/// since each would admit a caller without a certificate.
 #[must_use]
-pub fn is_bearer_key(key: &str) -> bool {
-    // Whole families, so a new key of one is refused too: tokens (`krishiv.auth.token`, `.tokens.*`), OIDC, the
-    // Spark token's principal and Spark Connect's own token.
-    [
-        "krishiv.auth.token",
-        "krishiv.auth.oidc",
-        "krishiv.auth.sparkToken",
-        "spark.connect.authenticate",
-    ]
-    .iter()
-    .any(|p| key.starts_with(p))
+pub fn is_allowed_auth_key(key: &str) -> bool {
+    if key.starts_with("spark.connect.authenticate") {
+        return false;
+    }
+    let Some(rest) = key.strip_prefix("krishiv.auth.") else {
+        return true;
+    };
+    ALLOWED_AUTH.iter().any(|a| {
+        if a.ends_with('.') {
+            rest.len() > a.len() && rest.starts_with(a)
+        } else {
+            rest == *a
+        }
+    })
 }
 
 /// The `engine.conf` text for a member from the settings `platformd` gives every member
@@ -74,22 +93,35 @@ mod tests {
     }
 
     #[test]
-    fn bearer_keys() {
+    fn auth_keys_are_an_allowlist() {
         for k in [
             "krishiv.auth.tokens.x.hash",
             "krishiv.auth.oidc.issuer",
             "spark.connect.authenticate.token",
+            "spark.connect.authenticate",
             "krishiv.auth.token",
             "krishiv.auth.sparkTokenPrincipal",
+            // A method a later engine might add, and near misses of the allowed names.
+            "krishiv.auth.saml.idp",
+            "krishiv.auth.clientCaX",
+            "krishiv.auth.mtls",
+            "krishiv.auth.roles.",
+            "krishiv.auth.",
         ] {
-            assert!(is_bearer_key(k), "{k}");
+            assert!(!is_allowed_auth_key(k), "{k}");
         }
         for k in [
             "krishiv.auth.clientCa",
+            "krishiv.auth.clientCertificates",
+            "krishiv.auth.mtls.principalFrom",
             "krishiv.auth.principals.x.privileges",
             "krishiv.auth.roles.operator",
+            "krishiv.auth.impersonation.roles.operator",
+            "krishiv.auth.failureThrottle.maxFailures",
+            "krishiv.server.tls.certFile",
+            "spark.sql.ansi.enabled",
         ] {
-            assert!(!is_bearer_key(k), "{k}");
+            assert!(is_allowed_auth_key(k), "{k}");
         }
     }
 }

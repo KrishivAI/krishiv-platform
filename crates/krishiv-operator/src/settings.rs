@@ -20,10 +20,12 @@
 //!   once more first, since `platformd` may write it just after the object;
 //! - the ConfigMap holds another key, a line has no `=`, a key is set twice, a key or value cannot travel as one
 //!   argument (a key must start with a letter, so it is never read as an option), a key is one the operator sets
-//!   itself, a key configures a bearer credential (tokens, OIDC, Spark Connect's token), a placeholder has no
+//!   itself, a key is an authentication setting outside the allowlist (tokens, OIDC, Spark Connect's token and
+//!   any family a later engine adds are outside it), a placeholder has no
 //!   value here, or a trust key `platformd` always writes is absent or changed ([`reason::ENGINE_CONFIG_INVALID`]).
 //!   Client certificates must be `optional`, not `required`: see
-//!   [`krishiv_platform_compute_kubernetes::settings`] for why, and why no bearer method may then be set (KB-E3).
+//!   [`krishiv_platform_compute_kubernetes::settings`] for why, and why the
+//!   authentication settings are then an allowlist (KB-E3, review c14be3708 P3).
 //!
 //! An engine started without its trust settings would serve with its defaults behind the member's Service, so each
 //! of these ends the member before a Pod exists.
@@ -162,10 +164,12 @@ pub fn conf_args(
                 truncate(key)
             )));
         }
-        if k8s_settings::is_bearer_key(key) {
+        if !k8s_settings::is_allowed_auth_key(key) {
             return Err(invalid(format!(
-                "setting {key} configures a bearer credential: client certificates are optional on kubernetes \
-                 (for the kubelet's probe), so a bearer method would admit a caller without a certificate"
+                "setting {key} is not an authentication setting a member may have: client certificates are \
+                 optional on kubernetes (for the kubelet's probe), so only the certificate, principal, role, \
+                 impersonation and throttle settings are allowed, never a method that admits a caller without a \
+                 certificate"
             )));
         }
         if OPERATOR_KEYS.contains(&key.as_str()) {
@@ -442,6 +446,12 @@ mod tests {
                 "oidc",
                 Box::new(|d| {
                     d.insert("krishiv.auth.oidc.issuer".into(), "https://idp".into());
+                }),
+            ),
+            (
+                "an auth family a later engine might add",
+                Box::new(|d| {
+                    d.insert("krishiv.auth.saml.idp".into(), "https://idp".into());
                 }),
             ),
             (
