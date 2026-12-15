@@ -7,6 +7,7 @@
 //! - [`config`]: the `[operator]` TOML the `krishiv` chart writes (install id, namespace, image allow-list, its
 //!   own image, the engine's minimum version, the fetch's entry count).
 //! - [`admit`]: whether an object is this install's and whether its spec is taken.
+//! - [`fetch`]: the environment fetch's unpack: hash, zstd and tar in one pass, hard counts, staged.
 //! - [`settings`]: the member's engine settings as `--conf` arguments, fail closed.
 //! - [`pod`]: the object's one Pod and one Service.
 //! - [`reconcile`]: one pass of one object, pure: the new `status` and the one call to make (D1).
@@ -17,6 +18,7 @@
 
 pub mod admit;
 pub mod config;
+pub mod fetch;
 pub mod pod;
 pub mod reconcile;
 pub mod settings;

@@ -15,7 +15,10 @@ k8s-openapi = { workspace = true }
 kube = { workspace = true }
 krishiv-platform-compute-backend = { workspace = true }
 krishiv-platform-compute-kubernetes = { workspace = true }
+ruzstd = { workspace = true }
 serde = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 
@@ -23,6 +26,7 @@ toml = { workspace = true }
 # The settings `platformd` writes for a member (`Authority::member_trust`), so the tests read the real keys.
 krishiv-platform-identity = { workspace = true }
 serde_json = { workspace = true }
+tempfile = { workspace = true }
 
 [lints]
 workspace = true

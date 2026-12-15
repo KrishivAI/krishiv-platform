@@ -78,6 +78,13 @@ only_in = [
   "krishiv-platform-sandbox-agent-sandbox",
 ]
 
+# the environment fetch's archive crates, for
+# `krishiv-operator fetch` only. ruzstd is the pure-Rust zstd; the `zstd` crate (C library) is not allowed.
+[[forbidden]]
+ta = "TA3.8 (a), fetch"
+packages = ["tar", "ruzstd"]
+only_in = ["krishiv-operator"]
+
 [[forbidden]]
 ta = "TA3.8 (b)"
 packages = ["bollard"]
