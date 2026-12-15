@@ -7,26 +7,16 @@ import { expect, test, type Page, type Request } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
 import { ME, type Overrides, stubApi, WORKSPACE, WS_MEMBERS } from "./stubs";
 
-test("the menu shows only what the capability report names", async ({ page }) => {
+test("the menu shows only what the capability report names and this build has a page for", async ({ page }) => {
   const stubs = await stubApi(page);
   await page.goto("/w/acme");
   await stubs.settled();
   const nav = page.getByRole("navigation", { name: "Workspace" });
-  await expect(nav.getByRole("link")).toHaveText([
-    "Home",
-    "Catalog",
-    "SQL",
-    "Files",
-    "Jobs",
-    "Pipelines",
-    "Computes",
-    "Queries",
-    "Access",
-    "Settings",
-  ]);
+  // The report also names catalog, files, jobs and pipelines: no page in 0.1, so no entry (rc.1 audit).
+  await expect(nav.getByRole("link")).toHaveText(["Home", "SQL", "Computes", "Queries", "Access", "Settings"]);
   await expect(nav.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("button", { name: "New" }).click();
-  await expect(page.getByRole("menuitem")).toHaveText(["Query", "Notebook", "Table from a file"]);
+  await expect(page.getByRole("menuitem")).toHaveText(["Query"]);
 });
 
 test("/ opens the workspace used last", async ({ page }) => {
