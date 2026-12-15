@@ -286,6 +286,14 @@ pub const LOG_FIELDS: &[LogField] = &[
         FieldSource::Context,
         "The request id a caller sent; never used as ours.",
     ),
+    field(
+        "krishiv.kept",
+        FieldSource::Context,
+        "A span attribute of the `request` span for the trace sampler, not a field of any log line (it is recorded \
+         after the frame's line): `error_body` when the answer to an authenticated request carries an error body \
+         and its trace is kept (at most 100 a minute per organization). Listed because the log writer takes only \
+         listed names.",
+    ),
     field("status", FieldSource::Event, "The HTTP status answered."),
     field(
         "method",
@@ -407,11 +415,12 @@ mod tests {
             assert!(log_field(name).is_some());
         }
         for (i, field) in LOG_FIELDS.iter().enumerate() {
+            // A `.` only for a trace attribute the spec names (`krishiv.kept`).
             assert!(
                 field
                     .name
                     .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b == b'_'),
+                    .all(|b| b.is_ascii_lowercase() || b == b'_' || b == b'.'),
                 "{}",
                 field.name
             );
