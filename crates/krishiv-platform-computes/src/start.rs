@@ -104,6 +104,9 @@ pub enum Asked {
     Unchanged,
 }
 
+/// The text of [`AskError::NotRunning`], also its cause in the log.
+pub(crate) const STOPPED: &str = "the compute is stopped";
+
 /// Why a path changed nothing.
 #[derive(Debug, thiserror::Error)]
 pub enum AskError {
@@ -114,7 +117,7 @@ pub enum AskError {
     #[error("no such compute")]
     NotFound,
     /// A `:restart` of a compute that should not run.
-    #[error("the compute is stopped")]
+    #[error("{STOPPED}")]
     NotRunning,
     /// The database.
     #[error(transparent)]

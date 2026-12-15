@@ -302,11 +302,14 @@ impl Persist {
     }
 
     /// Hands the writer the table if the follower asks for a write (it does only while live), stamped `seen`:
-    /// when the stream first accepted a line not yet handed over, or now.
+    /// when the stream first accepted a line not yet handed over, else when it last accepted one (a failed write
+    /// tried again). `None`: this connection accepted nothing, so there is no time to stamp and no write.
     fn offer(&self, shared: &Shared, seen: Option<SystemTime>) {
+        let Some(seen) = seen else {
+            return;
+        };
         if let Some(snapshot) = shared.with(Follower::take_dirty) {
-            *self.slot.lock().unwrap_or_else(PoisonError::into_inner) =
-                Some((snapshot, seen.unwrap_or_else(SystemTime::now)));
+            *self.slot.lock().unwrap_or_else(PoisonError::into_inner) = Some((snapshot, seen));
             self.nudge.notify_one();
         }
     }
@@ -375,6 +378,8 @@ async fn read_body(
     let mut last_stamp = tokio::time::Instant::now();
     // When the first line not yet handed to the writer was accepted: the file's stamp.
     let mut accepted: Option<SystemTime> = None;
+    // When the last line was accepted: the stamp of a write tried again on a frame that brought none.
+    let mut last_seen: Option<SystemTime> = None;
     loop {
         let frame = tokio::time::timeout_at(deadline, body.frame())
             .await
@@ -388,7 +393,7 @@ async fn read_body(
         while let Some(end) = buf[start..].iter().position(|&b| b == b'\n') {
             if end > config.max_line {
                 // What the stream accepted before the refused line is still written, stamped when seen.
-                persist.offer(shared, accepted);
+                persist.offer(shared, accepted.or(last_seen));
                 return Err(StreamError::TooLong);
             }
             let line = &buf[start..start + end];
@@ -399,12 +404,14 @@ async fn read_body(
             match take_line(shared, counters, line, phase) {
                 Ok(next) => {
                     phase = next;
-                    accepted.get_or_insert_with(SystemTime::now);
+                    let now = SystemTime::now();
+                    accepted.get_or_insert(now);
+                    last_seen = Some(now);
                 }
                 Err(refused) => {
                     // A refused line leaves the follower live and the table as it was: what the stream
                     // accepted before it is handed over, stamped when seen; the caller then loses the follower.
-                    persist.offer(shared, accepted);
+                    persist.offer(shared, accepted.or(last_seen));
                     return Err(refused);
                 }
             }
@@ -412,14 +419,15 @@ async fn read_body(
         }
         buf.drain(..start);
         if buf.len() > config.max_line {
-            persist.offer(shared, accepted);
+            persist.offer(shared, accepted.or(last_seen));
             return Err(StreamError::TooLong);
         }
-        if last_stamp.elapsed() >= config.stamp_every && phase != Phase::Snapshot {
+        // Only an accepted line says the table is still fresh; a blank or unfinished one does not.
+        if accepted.is_some() && last_stamp.elapsed() >= config.stamp_every {
             shared.with(Follower::mark_dirty);
             last_stamp = tokio::time::Instant::now();
         }
-        persist.offer(shared, accepted.take());
+        persist.offer(shared, accepted.take().or(last_seen));
     }
 }
 /// Where a connection is: before its snapshot, after it, or settled (a heartbeat after the snapshot).
@@ -819,6 +827,8 @@ mod tests {
         let started = Instant::now();
         let err = connect(&config, &shared, &counters).await.unwrap_err();
         assert!(matches!(err, StreamError::Silent), "{err}");
+        // The snapshot was accepted: the silence counted is the one after it.
+        assert_eq!(shared.status().version, Some(1));
         // The line bound is 300 ms; the blank lines went on for a second.
         assert!(
             started.elapsed() < Duration::from_millis(900),
@@ -999,8 +1009,100 @@ mod tests {
         removed.notify_one();
         // Nothing changed in the table: only the stamp writes it again.
         appears(file).await;
-        let _ = task.await;
+        let ended = task.await.unwrap();
+        assert!(matches!(ended, Err(StreamError::Ended)), "{ended:?}");
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_blank_line_does_not_stamp_the_table() {
+        let dir = Dir::new();
+        let mut config = dir.config();
+        config.stamp_every = Duration::ZERO;
+        config.line_timeout = Duration::from_secs(30);
+        let removed = Arc::new(tokio::sync::Notify::new());
+        let server = serve(
+            &config.socket,
+            vec![(
+                200,
+                vec![
+                    Step::Chunk(snapshot_line(1, vec![])),
+                    Step::Gate(Arc::clone(&removed)),
+                    Step::Chunk("\n".into()),
+                ],
+            )],
+        );
+        let (shared, counters) = fresh();
+        let file = config.snapshot_file.clone();
+        let remover = {
+            let file = file.clone();
+            tokio::spawn(async move {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while std::fs::remove_file(&file).is_err() && Instant::now() < deadline {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                removed.notify_one();
+            })
+        };
+        // `connect` waits for the writer, so a write the blank line asked for would be on disk by now.
+        let ended = connect(&config, &shared, &counters).await;
+        assert!(matches!(ended, Err(StreamError::Ended)), "{ended:?}");
+        remover.await.unwrap();
+        server.await.unwrap();
+        assert!(!file.exists());
+    }
+
+    #[tokio::test]
+    async fn a_write_tried_again_on_a_blank_line_keeps_its_time() {
+        let dir = Dir::new();
+        let mut config = dir.config();
+        let missing = dir.0.join("missing");
+        config.snapshot_file = missing.join("table.json");
+        config.line_timeout = Duration::from_secs(30);
+        let failed = Arc::new(tokio::sync::Notify::new());
+        let server = serve(
+            &config.socket,
+            vec![(
+                200,
+                vec![
+                    Step::Chunk(snapshot_line(1, vec![])),
+                    Step::Gate(Arc::clone(&failed)),
+                    Step::Chunk("\n".into()),
+                ],
+            )],
+        );
+        let (shared, counters) = fresh();
+        let driver = {
+            let counters = Arc::clone(&counters);
+            tokio::spawn(async move {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                while counters.file_write_failures.load(Ordering::Relaxed) < 1
+                    && Instant::now() < deadline
+                {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                // The snapshot was accepted before this; the blank line comes 300 ms after it.
+                let seen_before = SystemTime::now();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                std::fs::create_dir_all(missing).unwrap();
+                failed.notify_one();
+                seen_before
+            })
+        };
+        let ended = connect(&config, &shared, &counters).await;
+        assert!(matches!(ended, Err(StreamError::Ended)), "{ended:?}");
+        let seen_before = driver.await.unwrap();
+        server.await.unwrap();
+        assert_eq!(counters.file_write_failures.load(Ordering::Relaxed), 1);
+        // Read 300 ms after `seen_before`, a stamp of the blank line's time would be younger than that.
+        let (table, age) = snapfile::read(
+            &config.snapshot_file,
+            seen_before + Duration::from_millis(300),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(table.version(), 1);
+        assert!(age >= Duration::from_millis(300), "{age:?}");
     }
 
     #[tokio::test]
