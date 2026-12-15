@@ -4,5 +4,9 @@
 # copies these two lines into the release file that `cargo xtask install-bundle` renders compose.yml from. They are
 # the images CI's store and object-store suites run against (ci.yml): a bump changes the digest in both places.
 # Both are multi-arch indexes (amd64 and arm64), like the platformd and compute images.
+# `<name>_track` is the publisher's tag each pin follows: release.yml's scan (.github/scripts/third-party-scan.sh)
+# fails when the tag's newer image fixes a finding the pin has, so the pin moves before a release.
 postgres = "postgres@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a"
-minio = "cgr.dev/chainguard/minio@sha256:fb893e36fc369d41e92f678b17ec27378fa5bf0576aeef7ac15460c13629ab5a"
+minio = "cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c"
+postgres_track = "postgres:16"
+minio_track = "cgr.dev/chainguard/minio:latest"

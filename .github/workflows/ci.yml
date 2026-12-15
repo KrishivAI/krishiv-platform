@@ -211,7 +211,7 @@ jobs:
           name="krishiv-platform-ci-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "MINIO_CONTAINER=$name" >> "$GITHUB_ENV"
           # Pinned by digest (MinIO RELEASE.2026-11-09, Chainguard's build); a bump changes the digest here.
-          image="cgr.dev/chainguard/minio@sha256:fb893e36fc369d41e92f678b17ec27378fa5bf0576aeef7ac15460c13629ab5a"
+          image="cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c"
           docker run -d --rm --name "$name" --tmpfs /data -p 127.0.0.1::9000 \
             -e MINIO_ROOT_USER=minio-root -e MINIO_ROOT_PASSWORD=minio-root-secret "$image" server /data >/dev/null
           port=$(docker port "$name" 9000/tcp | head -n1 | sed 's/.*://')
