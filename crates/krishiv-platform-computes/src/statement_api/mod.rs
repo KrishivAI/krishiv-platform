@@ -381,7 +381,8 @@ fn fixed_message(class: &str, error: Option<&Value>) -> String {
         NOT_RUN => statements::NOT_RUN_MESSAGE.to_owned(),
         // The row does not say whether the text or the request's `catalog` or `schema` was refused.
         READ_ONLY => format!(
-            "{READ_ONLY_MESSAGE} If the request had a `catalog` or a `schema`: {READ_ONLY_POSITION_MESSAGE}"
+            "{READ_ONLY_MESSAGE} If the request had a `catalog` or a `schema`, that may be the cause. \
+             {READ_ONLY_POSITION_MESSAGE}"
         ),
         ENGINE_NOT_READ_ONLY => ENGINE_NOT_READ_ONLY_MESSAGE.to_owned(),
         MEMBER_LOST => "The compute member that ran the statement is gone.".to_owned(),
@@ -451,5 +452,25 @@ fn body(s: &Statement, compute: &str, live: Live) -> StatementBody {
         finished_at: s.finished_at.map(|t| t.to_string()),
         row_count: live.row_count,
         error: failure(s, live.message),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A row read after its engine's message is gone: the whole text, as a person reads it.
+    #[test]
+    fn a_stored_read_only_refusal_names_both_causes() {
+        assert_eq!(
+            fixed_message(READ_ONLY, None),
+            "In this release a statement only reads, and it reads tables by name. Reading a file path, writing, \
+             creating or dropping objects, SET and temporary views are refused. Each statement runs in a session of \
+             its own, so a setting or a temporary view would not last to the next statement. If the request had a \
+             `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
+             `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
+        );
+        let kept = serde_json::json!({ "message": "kept" });
+        assert_eq!(fixed_message(READ_ONLY, Some(&kept)), "kept");
     }
 }
