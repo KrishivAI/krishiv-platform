@@ -19,6 +19,7 @@ pub mod idempotency;
 pub mod operation;
 pub mod operation_routes;
 pub mod page;
+pub mod placement;
 mod router;
 pub mod serve;
 pub mod usage;

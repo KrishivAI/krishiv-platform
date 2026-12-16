@@ -79,6 +79,7 @@ krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
 krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }
 krishiv-platform-mcp-vocabulary = { path = "crates/krishiv-platform-mcp-vocabulary" }
+krishiv-platform-jobs = { path = "crates/krishiv-platform-jobs" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
 krishiv-platform-store = { path = "crates/krishiv-platform-store" }
 krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }

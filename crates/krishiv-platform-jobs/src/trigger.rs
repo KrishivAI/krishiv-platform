@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The Trigger loop's pass: every due cron trigger of every organization
+//! fires once, each fire in its own transaction.
+//!
+//! [`pass`] finds the due triggers as the cross-organization role with no holder set, then [`fire`] takes one at a
+//! time under its holder's settings: it locks the trigger with the whole predicate repeated (`SKIP LOCKED`, so zero
+//! rows means "taken, or no longer due"), applies the overlap policy, inserts the run with its root attempts, moves
+//! `next_fire_at`, and writes the timeline rows and outbox events, all in that one transaction. A fire that fails
+//! leaves every other due trigger to fire.
+//!
+//! **Missed fires.** Of the fires due since `next_fire_at`, only the latest inside [`CATCHUP`] runs; each earlier one
+//! is a `skipped` run with reason `missed_window`, at most [`MAX_MISSED_ROWS`] rows, and the rest are one
+//! `run.missed_fires` event with their number.
+//!
+//! **Overlap.** One fire of a job at a time: the job's first trigger row is its fire lock, so two triggers of one
+//! job due together do not both see "no active run". A run that must wait for the active one is inserted `queued`
+//! with `overlap_outcome = 'queued'`; Dispatch holds it back.
+
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use serde_json::{Value, json};
+use sqlx::Row as _;
+use uuid::Uuid;
+
+use crate::cron::Schedule;
+use crate::definition::{JobDefinition, TriggerDefinition};
+use crate::model::{AttemptState, OverlapPolicy, RunState, TriggerKind};
+use crate::scheduler::{self, ACTIVE, Actor, Holder, insert_root_attempts};
+
+/// How late a missed fire still runs.
+pub const CATCHUP: SignedDuration = SignedDuration::from_hours(1);
+/// Most `skipped` runs one fire writes for missed fires.
+pub const MAX_MISSED_ROWS: usize = 100;
+/// Most missed fires counted: a schedule of every second after a long stop is not walked to its end.
+pub const MAX_MISSED_COUNTED: usize = 10_000;
+/// Most runs of a job waiting under the overlap policy `queue`; a fire past it is skipped.
+pub const MAX_QUEUED: i64 = 10;
+/// Due triggers read at a time; a pass reads on until none is left.
+const PAGE: i64 = 200;
+
+/// `runs.skip_reason` of a fire missed while no copy ran.
+pub const MISSED_WINDOW: &str = "missed_window";
+/// `runs.skip_reason` of a fire the overlap policy did not let start.
+pub const OVERLAP: &str = "overlap";
+
+/// One trigger with its holder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TriggerKey {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+    /// The job.
+    pub job_id: Uuid,
+    /// The trigger.
+    pub trigger_id: Uuid,
+}
+
+impl TriggerKey {
+    fn holder(&self) -> Holder {
+        Holder {
+            org_id: self.org_id,
+            workspace_id: self.workspace_id,
+        }
+    }
+}
+
+/// What one fire wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fired {
+    /// The run of the latest fire, with its state (`queued`, or `skipped` by the overlap policy); `None` when every
+    /// due fire was older than [`CATCHUP`].
+    pub run: Option<(Uuid, RunState)>,
+    /// `skipped` runs written for missed fires.
+    pub missed: usize,
+}
+
+/// What a pass did.
+#[derive(Debug, Default)]
+pub struct Pass {
+    /// The fires, in the order they were due.
+    pub fired: Vec<(TriggerKey, Fired)>,
+    /// The triggers whose fire failed; they stay due and the next pass tries them again.
+    pub failed: Vec<(TriggerKey, StoreError)>,
+}
+
+/// The due fires of one trigger, sorted out.
+#[derive(Debug, PartialEq, Eq)]
+struct Due {
+    /// The fire that runs.
+    latest: Option<Timestamp>,
+    /// The earlier ones, oldest first, at most [`MAX_MISSED_ROWS`].
+    missed: Vec<Timestamp>,
+    /// How many more were missed (counted up to [`MAX_MISSED_COUNTED`]).
+    more: usize,
+    /// Whether the count stopped at its bound.
+    at_least: bool,
+    /// The next fire after now.
+    next: Option<Timestamp>,
+}
+
+impl Due {
+    fn new(schedule: &Schedule, first: Timestamp, now: Timestamp) -> Self {
+        let after = |at: Timestamp| schedule.next_after(at).map(|f| f.at);
+        // An hour holds at most 3,600 fires, so this walk is short whatever the stop was.
+        let cutoff = now.checked_sub(CATCHUP).unwrap_or(first);
+        let mut at = if first >= cutoff {
+            Some(first)
+        } else {
+            after(cutoff - SignedDuration::from_secs(1)).filter(|at| *at >= cutoff)
+        };
+        let mut latest = None;
+        while let Some(fire) = at.filter(|at| *at <= now) {
+            latest = Some(fire);
+            at = after(fire);
+        }
+        let (mut missed, mut more, mut at_least) = (Vec::new(), 0, false);
+        let mut at = Some(first);
+        while let Some(fire) = at.filter(|at| *at <= now && Some(*at) != latest) {
+            if missed.len() < MAX_MISSED_ROWS {
+                missed.push(fire);
+            } else if missed.len() + more < MAX_MISSED_COUNTED {
+                more += 1;
+            } else {
+                at_least = true;
+                break;
+            }
+            at = after(fire);
+        }
+        Self {
+            latest,
+            missed,
+            more,
+            at_least,
+            next: after(now),
+        }
+    }
+}
+
+/// Fires every trigger due at `now`, which is the database's time, never this copy's own clock: a
+/// copy whose clock is ahead would fire early.
+///
+/// # Errors
+/// The database refused the search. A fire's own error is in [`Pass::failed`].
+pub async fn pass(store: &Store, now: Timestamp) -> Result<Pass, StoreError> {
+    let mut done = Pass::default();
+    let mut after = None;
+    // By key, not by offset: a trigger that fails again and again does not hold back the ones behind it.
+    while let Some((page, last)) = due(store, now, after).await? {
+        for key in page {
+            match fire(store, &key, now).await {
+                Ok(Some(fired)) => done.fired.push((key, fired)),
+                Ok(None) => {}
+                Err(error) => done.failed.push((key, error)),
+            }
+        }
+        after = Some(last);
+    }
+    Ok(done)
+}
+
+/// A place in the due triggers' order: the fire time (micros) and the trigger.
+type Cursor = (i64, Uuid);
+
+/// One page of the triggers due at `now` in every organization, and where it ended; `None` past the last.
+async fn due(
+    store: &Store,
+    now: Timestamp,
+    after: Option<Cursor>,
+) -> Result<Option<(Vec<TriggerKey>, Cursor)>, StoreError> {
+    let (at, id) = after.unwrap_or((i64::MIN / 2_000_000, Uuid::nil()));
+    let mut tx = store.cross_organization().await?;
+    let rows = sqlx::query(
+        "SELECT org_id, workspace_id, job_id, id, (extract(epoch FROM next_fire_at) * 1000000)::bigint AS at_us \
+         FROM job_triggers \
+         WHERE enabled AND kind = 'cron' AND next_fire_at <= to_timestamp($1::bigint / 1000000.0) \
+           AND ((extract(epoch FROM next_fire_at) * 1000000)::bigint, id) > ($2, $3) \
+         ORDER BY next_fire_at, id LIMIT $4",
+    )
+    .bind(now.as_microsecond())
+    .bind(at)
+    .bind(id)
+    .bind(PAGE)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let mut last = None;
+    let mut keys = Vec::with_capacity(rows.len());
+    for row in rows {
+        let key = TriggerKey {
+            org_id: row.try_get("org_id")?,
+            workspace_id: row.try_get("workspace_id")?,
+            job_id: row.try_get("job_id")?,
+            trigger_id: row.try_get("id")?,
+        };
+        last = Some((row.try_get("at_us")?, key.trigger_id));
+        keys.push(key);
+    }
+    Ok(last.map(|last| (keys, last)))
+}
+
+/// Fires one trigger if it is due at `now` and no other copy has it; `None` when it is not ours to fire.
+///
+/// # Errors
+/// The database, or a stored trigger, schedule or definition this release cannot read (nothing is written).
+pub async fn fire(
+    store: &Store,
+    key: &TriggerKey,
+    now: Timestamp,
+) -> Result<Option<Fired>, StoreError> {
+    let mut tx = key.holder().begin(store).await?;
+    // The job's fire lock, then the trigger itself. Neither waits, so two copies cannot wait for each other.
+    let locked: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM job_triggers \
+         WHERE id = (SELECT id FROM job_triggers WHERE job_id = $1 ORDER BY id LIMIT 1) \
+         FOR UPDATE SKIP LOCKED",
+    )
+    .bind(key.job_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if locked.is_none() {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    let Some(row) = sqlx::query(
+        "SELECT spec, (extract(epoch FROM next_fire_at) * 1000000)::bigint AS at_us FROM job_triggers \
+         WHERE id = $1 AND enabled AND kind = 'cron' AND next_fire_at <= to_timestamp($2::bigint / 1000000.0) \
+         FOR UPDATE SKIP LOCKED",
+    )
+    .bind(key.trigger_id)
+    .bind(now.as_microsecond())
+    .fetch_optional(&mut *tx)
+    .await?
+    else {
+        tx.rollback().await?;
+        return Ok(None);
+    };
+    let unreadable = |what: &str| {
+        StoreError::Refused(format!(
+            "jobs: trigger {}: its {what} does not read",
+            key.trigger_id
+        ))
+    };
+    let TriggerDefinition::Cron {
+        expression,
+        time_zone,
+        overlap,
+    } = serde_json::from_value(row.try_get::<Value, _>("spec")?).map_err(|_| unreadable("spec"))?;
+    let schedule = Schedule::parse(&expression, &time_zone).map_err(|_| unreadable("schedule"))?;
+    let first = Timestamp::from_microsecond(row.try_get("at_us")?)
+        .map_err(|_| unreadable("next fire time"))?;
+    let due = Due::new(&schedule, first, now);
+
+    let job = JobOf::read(&mut tx, key)
+        .await?
+        .ok_or_else(|| unreadable("job's definition"))?;
+    for at in &due.missed {
+        let skipped = NewRun {
+            at: *at,
+            skip: Some(MISSED_WINDOW),
+            overlap_outcome: None,
+        };
+        job.insert(&mut tx, key, &skipped).await?;
+    }
+    let run = match due.latest {
+        Some(at) => {
+            let (skip, overlap_outcome) = job.overlap(&mut tx, key, overlap).await?;
+            let state = if skip.is_some() {
+                RunState::Skipped
+            } else {
+                RunState::Queued
+            };
+            let new = NewRun {
+                at,
+                skip,
+                overlap_outcome,
+            };
+            job.insert(&mut tx, key, &new).await?.map(|id| (id, state))
+        }
+        None => None,
+    };
+    if due.more > 0 {
+        job.more_missed(&mut tx, key, &due).await?;
+    }
+    sqlx::query("UPDATE job_triggers SET next_fire_at = to_timestamp($2::bigint) WHERE id = $1")
+        .bind(key.trigger_id)
+        .bind(due.next.map(Timestamp::as_second))
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(Some(Fired {
+        run,
+        missed: due.missed.len(),
+    }))
+}
+
+/// A run to insert.
+struct NewRun {
+    at: Timestamp,
+    skip: Option<&'static str>,
+    overlap_outcome: Option<&'static str>,
+}
+
+/// What a fire needs of its job.
+struct JobOf {
+    name: String,
+    version_id: Uuid,
+    run_as: Uuid,
+    definition: JobDefinition,
+}
+
+impl JobOf {
+    /// The job with its current version; `None` when the version is missing or this release cannot read it.
+    async fn read(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<Option<Self>, StoreError> {
+        let row = sqlx::query(
+            "SELECT j.name, j.run_as_principal, v.id, v.definition FROM jobs j \
+             JOIN job_versions v ON v.org_id = j.org_id AND v.workspace_id = j.workspace_id \
+                                AND v.id = j.current_version_id \
+             WHERE j.id = $1",
+        )
+        .bind(key.job_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(row) = row else { return Ok(None) };
+        let Ok(definition) = serde_json::from_value(row.try_get("definition")?) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            name: row.try_get("name")?,
+            version_id: row.try_get("id")?,
+            run_as: row.try_get("run_as_principal")?,
+            definition,
+        }))
+    }
+
+    /// Inserts the run of one fire: `queued` with its root attempts, or `skipped`. `None` when this fire has its run
+    /// already (the unique key on trigger and fire time).
+    async fn insert(
+        &self,
+        tx: &mut CrossOrgTx,
+        key: &TriggerKey,
+        new: &NewRun,
+    ) -> Result<Option<Uuid>, StoreError> {
+        let state = if new.skip.is_some() {
+            RunState::Skipped
+        } else {
+            RunState::Queued
+        };
+        let parameters = json!(self.definition.parameters);
+        let id: Option<Uuid> = sqlx::query_scalar(
+            "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                               trigger_id, fire_time, run_as_principal, parameters, overlap_outcome, skip_reason, \
+                               ended_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10::bigint), $11, $12, $13, $14, \
+                     CASE WHEN $14::text IS NOT NULL THEN now() END) \
+             ON CONFLICT (org_id, workspace_id, trigger_id, fire_time) DO NOTHING RETURNING id",
+        )
+        .bind(key.org_id)
+        .bind(key.workspace_id)
+        .bind(Uuid::now_v7())
+        .bind(key.job_id)
+        .bind(&self.name)
+        .bind(self.version_id)
+        .bind(state.as_str())
+        .bind(TriggerKind::Cron.as_str())
+        .bind(key.trigger_id)
+        .bind(new.at.as_second())
+        .bind(self.run_as)
+        .bind(parameters)
+        .bind(new.overlap_outcome)
+        .bind(new.skip)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(id) = id else { return Ok(None) };
+        let mut detail =
+            json!({ "state": state.as_str(), "trigger_kind": TriggerKind::Cron.as_str() });
+        if let Some(reason) = new.skip {
+            detail["skip_reason"] = json!(reason);
+        } else {
+            insert_root_attempts(
+                tx,
+                key.org_id,
+                key.workspace_id,
+                id,
+                self.version_id,
+                &self.definition,
+            )
+            .await?;
+        }
+        event(tx, key, id, "run.state", detail).await?;
+        Ok(Some(id))
+    }
+
+    /// What the overlap policy makes of a fire now: `(skip_reason, overlap_outcome)` of its run. `replace` ends the
+    /// job's waiting runs and asks the running ones to stop.
+    async fn overlap(
+        &self,
+        tx: &mut CrossOrgTx,
+        key: &TriggerKey,
+        policy: OverlapPolicy,
+    ) -> Result<(Option<&'static str>, Option<&'static str>), StoreError> {
+        let counts = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) AS active, count(*) FILTER (WHERE state IN ('queued', 'waiting')) AS waiting \
+             FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
+        )))
+        .bind(key.job_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        let (active, waiting): (i64, i64) = (counts.try_get("active")?, counts.try_get("waiting")?);
+        if active == 0 {
+            return Ok((None, None));
+        }
+        Ok(match policy {
+            OverlapPolicy::Skip => (Some(OVERLAP), Some("skipped")),
+            OverlapPolicy::Queue if waiting >= MAX_QUEUED => (Some(OVERLAP), Some("skipped")),
+            OverlapPolicy::Queue => (None, Some("queued")),
+            OverlapPolicy::Replace => {
+                let stopping = Self::replace(tx, key).await?;
+                (None, stopping.then_some("queued"))
+            }
+        })
+    }
+
+    /// Replaces the job's active runs: a `queued` or `waiting` run ends `cancelled` with
+    /// its attempts, a running one gets the cancel mark its Executor reads. Answers whether one is still running.
+    async fn replace(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<bool, StoreError> {
+        // The lock order: runs by id, then their attempts. The state is read again under the lock.
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT id, state FROM runs WHERE job_id = $1 AND state IN {ACTIVE} ORDER BY id FOR UPDATE"
+        )))
+        .bind(key.job_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        let mut stopping = false;
+        for row in rows {
+            let run: Uuid = row.try_get("id")?;
+            let state: String = row.try_get("state")?;
+            if matches!(
+                RunState::parse(&state),
+                Some(RunState::Queued | RunState::Waiting)
+            ) {
+                sqlx::query(
+                    "UPDATE runs SET state = $2, overlap_outcome = 'replaced', ended_at = now(), \
+                                     wait_reason = NULL, wait_holder = NULL WHERE id = $1",
+                )
+                .bind(run)
+                .bind(RunState::Cancelled.as_str())
+                .execute(&mut **tx)
+                .await?;
+                let attempts = sqlx::query(
+                    "UPDATE task_attempts SET state = $2, wait_reason = NULL, ended_at = now() \
+                     WHERE run_id = $1 AND state IN ('pending', 'waiting') \
+                     RETURNING task_key, repair_pass, attempt",
+                )
+                .bind(run)
+                .bind(AttemptState::Cancelled.as_str())
+                .fetch_all(&mut **tx)
+                .await?;
+                for a in attempts {
+                    let detail = json!({
+                        "state": AttemptState::Cancelled.as_str(),
+                        "task_key": a.try_get::<String, _>("task_key")?,
+                        "repair_pass": a.try_get::<i32, _>("repair_pass")?,
+                        "attempt": a.try_get::<i32, _>("attempt")?,
+                    });
+                    event(tx, key, run, "task_attempt.state", detail).await?;
+                }
+                let detail =
+                    json!({ "state": RunState::Cancelled.as_str(), "overlap_outcome": "replaced" });
+                event(tx, key, run, "run.state", detail).await?;
+            } else {
+                stopping = true;
+                sqlx::query(
+                    "UPDATE runs SET cancel_requested_at = now(), overlap_outcome = 'replaced' \
+                     WHERE id = $1 AND cancel_requested_at IS NULL",
+                )
+                .bind(run)
+                .execute(&mut **tx)
+                .await?;
+            }
+        }
+        Ok(stopping)
+    }
+
+    /// The missed fires past the row bound, as one event on the trigger's newest run: the one that fired, or the
+    /// last skipped one when none did.
+    async fn more_missed(
+        &self,
+        tx: &mut CrossOrgTx,
+        key: &TriggerKey,
+        due: &Due,
+    ) -> Result<(), StoreError> {
+        let newest: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM runs WHERE trigger_id = $1 ORDER BY fire_time DESC LIMIT 1",
+        )
+        .bind(key.trigger_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+        let Some(run) = newest else { return Ok(()) };
+        let detail = json!({ "missed": due.more, "at_least": due.at_least });
+        event(tx, key, run, "run.missed_fires", detail).await
+    }
+}
+
+/// A timeline row and outbox event of this loop (see [`scheduler::event`]).
+async fn event(
+    tx: &mut CrossOrgTx,
+    key: &TriggerKey,
+    run: Uuid,
+    kind: &'static str,
+    detail: Value,
+) -> Result<(), StoreError> {
+    scheduler::event(
+        tx,
+        &key.holder(),
+        Actor::Loop("jobs.trigger"),
+        run,
+        kind,
+        detail,
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> Result<Timestamp, jiff::Error> {
+        text.parse()
+    }
+
+    #[test]
+    fn one_due_fire_runs_and_nothing_is_missed() -> Result<(), Box<dyn std::error::Error>> {
+        let hourly = Schedule::parse("0 * * * *", "UTC")?;
+        let due = Due::new(
+            &hourly,
+            at("2026-12-01T02:00:00Z")?,
+            at("2026-12-01T02:00:00.4Z")?,
+        );
+        assert_eq!(
+            due,
+            Due {
+                latest: Some(at("2026-12-01T02:00:00Z")?),
+                missed: vec![],
+                more: 0,
+                at_least: false,
+                next: Some(at("2026-12-01T03:00:00Z")?),
+            }
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_latest_fire_in_the_window_runs_and_earlier_ones_are_missed()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let half_hourly = Schedule::parse("*/30 * * * *", "UTC")?;
+        let due = Due::new(
+            &half_hourly,
+            at("2026-12-01T00:00:00Z")?,
+            at("2026-12-01T01:40:00Z")?,
+        );
+        assert_eq!(due.latest, Some(at("2026-12-01T01:30:00Z")?));
+        assert_eq!(
+            due.missed,
+            [
+                at("2026-12-01T00:00:00Z")?,
+                at("2026-12-01T00:30:00Z")?,
+                at("2026-12-01T01:00:00Z")?
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_fire_exactly_an_hour_late_runs_and_one_second_more_does_not()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let daily = Schedule::parse("0 2 * * *", "UTC")?;
+        let first = at("2026-12-01T02:00:00Z")?;
+        let due = Due::new(&daily, first, at("2026-12-01T03:00:00Z")?);
+        assert_eq!((due.latest, due.missed.len()), (Some(first), 0));
+        let due = Due::new(&daily, first, at("2026-12-01T03:00:01Z")?);
+        assert_eq!((due.latest, due.missed), (None, vec![first]));
+        assert_eq!(due.next, Some(at("2026-12-02T02:00:00Z")?));
+        Ok(())
+    }
+
+    #[test]
+    fn a_long_stop_is_counted_up_to_its_bound() -> Result<(), Box<dyn std::error::Error>> {
+        let minutely = Schedule::parse("* * * * *", "UTC")?;
+        let first = at("2026-12-01T00:00:00Z")?;
+        let due = Due::new(&minutely, first, at("2026-12-01T05:00:00Z")?);
+        assert_eq!(due.latest, Some(at("2026-12-01T05:00:00Z")?));
+        assert_eq!(
+            (due.missed.len(), due.more, due.at_least),
+            (MAX_MISSED_ROWS, 200, false)
+        );
+        let secondly = Schedule::parse("* * * * * *", "UTC")?;
+        let due = Due::new(&secondly, first, at("2026-12-20T00:00:00Z")?);
+        assert_eq!(due.latest, Some(at("2026-12-20T00:00:00Z")?));
+        assert_eq!(
+            (due.missed.len() + due.more, due.at_least),
+            (MAX_MISSED_COUNTED, true)
+        );
+        Ok(())
+    }
+}

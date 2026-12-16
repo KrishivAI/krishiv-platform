@@ -49,11 +49,13 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- The catalog's rows (CT-T1), one set per workspace `w`: `ca_<w>` a catalog, `sc_<w>` a schema in it,
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
         -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `vo_<w>`, `vos_<w>`
-        -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
+        -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`. The jobs module: `job_<w>` a job,
+        -- `jobv_<w>` its version, `run_<w>` a run.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
-                           ('vo', 'b'), ('vos', 'c'), ('fl', 'd')) AS k (p, n),
+                           ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('job', 'e'), ('jobv', 'f'),
+                           ('run', '10')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -174,6 +176,51 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'gen_random_uuid(), gen_random_uuid()) RETURNING id) '
          'INSERT INTO compute_claims (org_id, workspace_id, compute_id) SELECT {org}, {ws}, id FROM c',
          'due_at = now()', false, NULL, false, NULL),
+        -- The jobs module: a child's own-scope insert makes its parent (job or run) too.
+        ('jobs', 'org_id', 'workspace',
+         'INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, creat'
+         'ed_by) VALUES ({org}, {ws}, gen_random_uuid(), ''tj1'', ''tj1'', gen_random_uuid(), gen_random_uuid('
+         '), gen_random_uuid()) RETURNING id',
+         'paused = true', false, NULL, false, NULL),
+        ('job_versions', 'org_id', 'workspace',
+         'WITH j AS (INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_princ'
+         'ipal, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''tj2'', ''tj2'', gen_random_uuid(), gen_r'
+         'andom_uuid(), gen_random_uuid()) RETURNING id) INSERT INTO job_versions (org_id, workspace_id, id, j'
+         'ob_id, number, definition, definition_hash, source, created_by) SELECT {org}, {ws}, gen_random_uuid('
+         '), id, 1, ''{}'', decode(''00'', ''hex''), ''api'', gen_random_uuid() FROM j',
+         'source = ''renamed''', false, NULL, false, NULL),
+        ('job_triggers', 'org_id', 'workspace',
+         'WITH j AS (INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_princ'
+         'ipal, created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''tj3'', ''tj3'', gen_random_uuid(), gen_r'
+         'andom_uuid(), gen_random_uuid()) RETURNING id) INSERT INTO job_triggers (org_id, workspace_id, id, j'
+         'ob_id, kind, spec, created_by) SELECT {org}, {ws}, gen_random_uuid(), id, ''cron'', ''{}'', gen_rand'
+         'om_uuid() FROM j',
+         'enabled = false', false, NULL, false, NULL),
+        ('runs', 'org_id', 'workspace',
+         'INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, r'
+         'un_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_random_uuid()'
+         ', ''queued'', ''manual'', gen_random_uuid())',
+         'wait_holder = ''renamed''', false, NULL, false, NULL),
+        ('task_attempts', 'org_id', 'workspace',
+         'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
+         'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
+         'ndom_uuid(), ''queued'', ''manual'', gen_random_uuid()) RETURNING id) INSERT INTO task_attempts (org'
+         '_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, job_version_id) SELECT '
+         '{org}, {ws}, id, ''a'', 0, 1, ''pending'', ''sql'', gen_random_uuid() FROM r',
+         'executor_ref = ''renamed''', false, NULL, false, NULL),
+        ('task_values', 'org_id', 'workspace',
+         'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
+         'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
+         'ndom_uuid(), ''queued'', ''manual'', gen_random_uuid()) RETURNING id) INSERT INTO task_values (org_i'
+         'd, workspace_id, run_id, task_key, name, value, attempt) SELECT {org}, {ws}, id, ''a'', ''n'', ''1'','
+         ' 1 FROM r',
+         'value = ''2''', false, NULL, false, NULL),
+        ('job_run_events', 'org_id', 'workspace',
+         'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
+         'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
+         'ndom_uuid(), ''queued'', ''manual'', gen_random_uuid()) RETURNING id) INSERT INTO job_run_events (or'
+         'g_id, workspace_id, run_id, seq, kind) SELECT {org}, {ws}, id, 1, ''run.state'' FROM r',
+         'kind = ''renamed''', false, NULL, false, NULL),
         -- The workspace's MCP compute (CM-T11 slice 1d): one row per workspace, which the fixture already holds,
         -- so the own-scope insert is an upsert of that row.
         ('workspace_agent_settings', 'org_id', 'workspace',
@@ -466,6 +513,37 @@ BEGIN
     -- A wake of each compute (RT-T2, guard 2).
     INSERT INTO compute_wakes (org_id, workspace_id, id, compute_id, source_addr, started)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('cm_' || w), '192.0.2.1', true
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
+    -- value and an event.
+    INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('job_' || w), w, w, gen_random_uuid(), gen_random_uuid(),
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO job_versions (org_id, workspace_id, id, job_id, number, definition, definition_hash, source,
+                              created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('jobv_' || w), tap_tests.id('job_' || w), 1, '{}',
+           decode('00', 'hex'), 'api', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO job_triggers (org_id, workspace_id, id, job_id, kind, spec, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('job_' || w), 'cron', '{}',
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind,
+                      run_as_principal)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), tap_tests.id('job_' || w), w,
+           tap_tests.id('jobv_' || w), 'queued', 'manual', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind,
+                               job_version_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 0, 1, 'pending', 'sql',
+           tap_tests.id('jobv_' || w)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 'n', '1', 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 1, 'run.state'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO idempotency_keys (org_id, principal_id, key, request_hash, state, reservation_id, lease_until)
     SELECT tap_tests.id(o), gen_random_uuid(), o, decode(repeat('00', 32), 'hex'), 'reserved', gen_random_uuid(),

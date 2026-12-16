@@ -287,6 +287,8 @@ ids! {
     GrantId => "grt", "grant";
     /// A job.
     JobId => "job", "job";
+    /// A job's trigger.
+    TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
     /// A catalog (`catalog.md` section 3.1).

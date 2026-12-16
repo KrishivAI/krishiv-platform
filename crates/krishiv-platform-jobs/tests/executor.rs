@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The executor's writes on a real Postgres:
+//! renewal, the fence, and the outcome transaction with its retries, downstream tasks, cancels and the run's end.
+
+use krishiv_platform_jobs::dispatch::Claim;
+use krishiv_platform_jobs::executor::{Ended, Executor, Lease};
+use krishiv_platform_jobs::outcome::End;
+use serde_json::json;
+use uuid::Uuid;
+
+mod common;
+#[path = "common/run.rs"]
+mod run;
+
+use common::{TestResult, exec, texts};
+use run::{ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
+
+#[tokio::test]
+async fn a_success_starts_what_follows_and_the_last_one_ends_the_run() -> TestResult {
+    let (db, w) = run(json!([sql("a"), after("b", &["a"])])).await?;
+    let a = claim_one(&db).await?;
+    assert_eq!(
+        executor(&db).end(&a, &End::Succeeded).await?,
+        Ended::Written
+    );
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 succeeded", "b 1 pending"]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["running f"]);
+    let b = claim_one(&db).await?;
+    assert_eq!(
+        executor(&db).end(&b, &End::Succeeded).await?,
+        Ended::Written
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["succeeded t"]);
+    assert_eq!(texts(&db, w, RUN_EVENTS).await?, ["running", "succeeded"]);
+    // Every timeline row has its outbox event, under the same number.
+    let unmatched = "SELECT e.seq::text FROM job_run_events e FULL JOIN outbox o \
+                     ON o.subject_id = e.run_id AND o.seq = e.seq AND o.type = e.kind \
+                     WHERE e.seq IS NULL OR o.seq IS NULL";
+    assert!(texts(&db, w, unmatched).await?.is_empty());
+    // An ended attempt has no lease to take over, and a repeat writes nothing.
+    let leases = "SELECT task_key FROM task_attempts WHERE lease_expires_at IS NOT NULL";
+    assert!(texts(&db, w, leases).await?.is_empty());
+    let again = executor(&db).end(&b, &End::Failed(failure("X"))).await?;
+    assert_eq!(again, Ended::TakenOver);
+    assert_eq!(texts(&db, w, RUN_EVENTS).await?, ["running", "succeeded"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_tasks_that_end_at_once_start_the_next_one_once() -> TestResult {
+    let (db, w) = run(json!([sql("a"), sql("b"), after("c", &["a", "b"])])).await?;
+    let claims = claim(&db).await?;
+    let [a, b] = claims.as_slice() else {
+        return Err(format!("{claims:?}").into());
+    };
+    let executor = executor(&db);
+    let (a, b) = tokio::join!(
+        executor.end(a, &End::Succeeded),
+        executor.end(b, &End::Succeeded)
+    );
+    assert_eq!((a?, b?), (Ended::Written, Ended::Written));
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 succeeded", "b 1 succeeded", "c 1 pending"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retry_waits_for_its_backoff_and_the_close_of_the_earlier_session() -> TestResult {
+    let mut a = sql("a");
+    a["retries"] = json!(1);
+    let (db, w) = run(json!([a, after("b", &["a"])])).await?;
+    let first = claim_one(&db).await?;
+    let failed = End::Failed(failure("DIVIDE_BY_ZERO"));
+    executor(&db).end(&first, &failed).await?;
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 failed DIVIDE_BY_ZERO", "a 2 pending"]
+    );
+    let wait = "SELECT (not_before - now() BETWEEN interval '20 s' AND interval '30 s')::text \
+                FROM task_attempts WHERE attempt = 2";
+    assert_eq!(texts(&db, w, wait).await?, ["true"]);
+
+    assert!(claim(&db).await?.is_empty(), "the session is open");
+    executor(&db).session_closed(&first).await?;
+    let second = claim_one(&db).await?;
+    assert_eq!(second.attempt.attempt, 2);
+    assert_ne!(second.engine_session_id, first.engine_session_id);
+
+    let timed_out = End::TimedOut(failure("KRISHIV_JOB_TIMEOUT"));
+    executor(&db).end(&second, &timed_out).await?;
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        [
+            "a 1 failed DIVIDE_BY_ZERO",
+            "a 2 timed_out KRISHIV_JOB_TIMEOUT",
+            "b 1 upstream_failed"
+        ]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    // The message may hold a row's value: it stays on the attempt.
+    let told = "SELECT data::text FROM outbox WHERE data::text LIKE '%why%' \
+                UNION ALL SELECT detail::text FROM job_run_events WHERE detail::text LIKE '%why%'";
+    assert!(texts(&db, w, told).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_attempt_comes_back_three_times_without_a_retry() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    for _ in 0..4 {
+        let claim = claim_one(&db).await?;
+        let lost = End::Lost(failure("KRISHIV_JOB_SESSION_LOST"));
+        executor(&db).end(&claim, &lost).await?;
+        executor(&db).session_closed(&claim).await?;
+    }
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        [
+            "a 1 lost KRISHIV_JOB_SESSION_LOST",
+            "a 2 lost KRISHIV_JOB_SESSION_LOST",
+            "a 3 lost KRISHIV_JOB_SESSION_LOST",
+            "a 4 failed KRISHIV_JOB_SESSION_LOST"
+        ]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lease_taken_over_stops_every_write_of_the_old_holder() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    let old = claim_one(&db).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE task_attempts SET lease_expires_at = clock_timestamp() + interval '1 s'",
+    )
+    .await?;
+    assert_eq!(executor(&db).renew(&old).await?, Lease::Held);
+    let renewed =
+        "SELECT (lease_expires_at > clock_timestamp() + interval '20 s')::text FROM task_attempts";
+    assert_eq!(texts(&db, w, renewed).await?, ["true"]);
+    // As the Reaper does it; the same copy may take its own lapsed attempt over.
+    exec(
+        &db,
+        w,
+        "UPDATE task_attempts SET lease_epoch = lease_epoch + 1",
+    )
+    .await?;
+    assert_eq!(executor(&db).renew(&old).await?, Lease::TakenOver);
+    assert_eq!(
+        executor(&db).end(&old, &End::Succeeded).await?,
+        Ended::TakenOver
+    );
+    let new = Claim {
+        lease_epoch: old.lease_epoch + 1,
+        ..old
+    };
+    let other = Executor {
+        store: &db.store,
+        copy: Uuid::from_u128(2),
+    };
+    assert_eq!(other.end(&new, &End::Succeeded).await?, Ended::TakenOver);
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 running"]);
+    assert_eq!(
+        executor(&db).end(&new, &End::Succeeded).await?,
+        Ended::Written
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["succeeded t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_ends_what_waits_and_the_run_with_its_last_task() -> TestResult {
+    let mut a = sql("a");
+    a["retries"] = json!(3);
+    let (db, w) = run(json!([a, sql("b"), sql("c"), after("d", &["a"])])).await?;
+    let claims = claim(&db).await?;
+    let [a, b, c] = claims.as_slice() else {
+        return Err(format!("{claims:?}").into());
+    };
+    // `c` is back to not started, as a retry that waits would be.
+    executor(&db).session_closed(c).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE task_attempts SET state = 'pending', lease_owner = NULL WHERE task_key = 'c'",
+    )
+    .await?;
+    exec(&db, w, "UPDATE runs SET cancel_requested_at = now()").await?;
+    assert_eq!(executor(&db).renew(a).await?, Lease::CancelRequested);
+    // A failure next to the cancel is not retried.
+    executor(&db).end(a, &End::Failed(failure("X"))).await?;
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 failed X", "b 1 running", "c 1 cancelled"]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["cancelling f"]);
+    executor(&db).end(b, &End::Cancelled).await?;
+    assert_eq!(texts(&db, w, RUN).await?, ["cancelled t"]);
+    assert_eq!(
+        texts(&db, w, RUN_EVENTS).await?,
+        ["running", "cancelling", "cancelled"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_whose_job_was_deleted_ends_with_its_last_attempt() -> TestResult {
+    let (db, w) = run(json!([sql("a"), after("b", &["a"])])).await?;
+    let a = claim_one(&db).await?;
+    exec(&db, w, "DELETE FROM jobs").await?;
+    executor(&db).end(&a, &End::Succeeded).await?;
+    assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    assert_eq!(
+        texts(&db, w, RUN_EVENTS).await?,
+        ["running", "failed job_deleted"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_another_transaction_ended_is_left_as_it_is() -> TestResult {
+    let (db, w) = run(json!([sql("a"), after("b", &["a"])])).await?;
+    let a = claim_one(&db).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE runs SET state = 'timed_out', ended_at = now()",
+    )
+    .await?;
+    executor(&db).end(&a, &End::Succeeded).await?;
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 succeeded"]);
+    assert_eq!(texts(&db, w, RUN).await?, ["timed_out t"]);
+    assert_eq!(texts(&db, w, RUN_EVENTS).await?, ["running"]);
+    Ok(())
+}

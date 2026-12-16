@@ -50,6 +50,7 @@ krishiv-platform-tenancy = 3
 # Test-only (publish = false): product crates take it as a dev-dependency only.
 krishiv-platform-testkit = 4
 krishiv-platform-computes = 3
+krishiv-platform-jobs = 3
 krishiv-platform-records = 3
 krishiv-platform-compute-docker = 3
 platformd = 4

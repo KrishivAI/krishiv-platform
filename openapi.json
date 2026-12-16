@@ -2619,6 +2619,7 @@
                   "oidc provider",
                   "grant",
                   "job",
+                  "job trigger",
                   "run",
                   "catalog",
                   "table",
