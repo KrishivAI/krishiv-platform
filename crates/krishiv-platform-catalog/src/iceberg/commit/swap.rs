@@ -28,6 +28,7 @@ use crate::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal, admit}
 use crate::iceberg::commit::hooks::HookRefusal;
 use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::error::IcebergError;
+use crate::quota::{ByteSource, add_bytes};
 
 /// Step 7 begins within this of the metadata write's start.
 pub const BEGIN_WITHIN: Duration = Duration::from_secs(30);
@@ -215,7 +216,7 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
         *total = total.saturating_add(table.added_bytes);
     }
     for (schema, bytes) in added {
-        add_bytes(&mut tx, commit, schema, bytes).await?;
+        add_bytes(&mut tx, schema, bytes, ByteSource::Commit).await?;
     }
     if commit.write_started.elapsed() >= COMMIT_WITHIN {
         // `COMMIT` was never sent, so the commit did not happen whether or not the rollback answers: a failed
@@ -388,34 +389,6 @@ async fn log(tx: &mut TenantTx, commit: &Commit, table: &TableSwap, seq: i64) ->
             schema: 1,
         },
     )
-    .await?;
-    Ok(())
-}
-
-/// The schema's cached byte total and its delta, in the same transaction.
-async fn add_bytes(
-    tx: &mut TenantTx,
-    commit: &Commit,
-    schema: Uuid,
-    bytes: i64,
-) -> Result<(), sqlx::Error> {
-    if bytes == 0 {
-        return Ok(());
-    }
-    sqlx::query("UPDATE schemas SET schema_bytes = schema_bytes + $2 WHERE id = $1")
-        .bind(schema)
-        .bind(bytes)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query(
-        "INSERT INTO schema_byte_deltas (org_id, workspace_id, id, schema_id, bytes, source) \
-         VALUES ($1, $2, gen_random_uuid(), $3, $4, 'commit')",
-    )
-    .bind(commit.org_id)
-    .bind(commit.workspace_id)
-    .bind(schema)
-    .bind(bytes)
-    .execute(&mut **tx)
     .await?;
     Ok(())
 }

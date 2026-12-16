@@ -1,0 +1,354 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! Who reaches a volume's files through `serve`'s access check: a grant on the volume or on anything above it, the
+//! owner of any of them, directly or through a team, with `USE` on everything above the volume; nobody else, and
+//! nobody once the right or the volume is gone.
+
+use std::error::Error;
+
+use krishiv_platform_api::access::AccessCheck as _;
+use krishiv_platform_api::{Caller, Credential, RouteEntry};
+use krishiv_platform_catalog::volumes::route::{DELETE_FILE, LIST_FILES, READ_FILE};
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{ErrorCode, PlatformId as _, VolumeId, WorkspaceId};
+use platformd::volume_access::PublicCheck;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+struct World {
+    db: TestDb,
+    check: PublicCheck,
+    org: Uuid,
+    ws: Uuid,
+    /// Owns the catalog, the schema and the volume.
+    owner: Uuid,
+    catalog: Uuid,
+    schema: Uuid,
+    volume: Uuid,
+}
+
+impl World {
+    /// One statement in the workspace's transaction, or in the organization's when `ws` is `None`.
+    async fn exec(&self, ws: Option<Uuid>, sql: &'static str, binds: &[Uuid]) -> TestResult {
+        exec(&self.db, self.org, ws, sql, binds).await
+    }
+
+    async fn principal(&self, kind: &'static str) -> Result<Uuid, Box<dyn Error>> {
+        principal(&self.db, self.org, kind).await
+    }
+
+    /// A service principal with `USE` on the workspace and its catalogs (the role `viewer`) and on the schema.
+    async fn entrant(&self) -> Result<Uuid, Box<dyn Error>> {
+        let id = self.principal("service").await?;
+        self.role(self.ws, id, "viewer").await?;
+        self.grant("schema", self.schema, "USE", id).await?;
+        Ok(id)
+    }
+
+    async fn role(&self, ws: Uuid, who: Uuid, role: &str) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, ws).await?;
+        sqlx::query(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) VALUES ($1, $2, $3, $4, $3)",
+        )
+        .bind(self.org)
+        .bind(ws)
+        .bind(who)
+        .bind(role)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn grant(&self, object: &str, id: Uuid, verb: &str, to: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, '', $6, $6)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(object)
+        .bind(id.to_string())
+        .bind(verb)
+        .bind(to)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// `200`, `403` or `404` for `who` on `entry` of the volume `{vol}` in the workspace `ws`.
+    async fn ask_at(
+        &self,
+        who: Uuid,
+        entry: &'static RouteEntry,
+        ws: Uuid,
+        vol: String,
+    ) -> Result<u16, Box<dyn Error>> {
+        let caller = Caller {
+            org_id: self.org,
+            principal_id: who,
+        };
+        let Credential::Needs {
+            verb,
+            resource_kind,
+        } = entry.credential
+        else {
+            return Err("the route needs no right".into());
+        };
+        let params = [
+            ("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string()),
+            ("vol".to_owned(), vol),
+        ];
+        match self
+            .check
+            .check(&caller, verb, resource_kind, entry, &params)
+            .await
+        {
+            Ok(()) => Ok(200),
+            Err(e) if e.code() == ErrorCode::PermissionDenied => Ok(403),
+            Err(e) if e.code() == ErrorCode::NotFound => Ok(404),
+            Err(e) => Err(format!("unexpected answer {e:?}").into()),
+        }
+    }
+
+    /// The answers of list, read and delete.
+    async fn ask(&self, who: Uuid) -> Result<[u16; 3], Box<dyn Error>> {
+        let vol = VolumeId::from_uuid(self.volume).to_string();
+        Ok([
+            self.ask_at(who, &LIST_FILES, self.ws, vol.clone()).await?,
+            self.ask_at(who, &READ_FILE, self.ws, vol.clone()).await?,
+            self.ask_at(who, &DELETE_FILE, self.ws, vol).await?,
+        ])
+    }
+}
+
+async fn exec(
+    db: &TestDb,
+    org: Uuid,
+    ws: Option<Uuid>,
+    sql: &'static str,
+    binds: &[Uuid],
+) -> TestResult {
+    let mut tx = match ws {
+        Some(ws) => db.store.workspace(org, ws).await?,
+        None => db.store.organization(org).await?,
+    };
+    let mut query = sqlx::query(sql);
+    for bind in binds {
+        query = query.bind(*bind);
+    }
+    query.execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn principal(db: &TestDb, org: Uuid, kind: &'static str) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, $3, $4, $4)",
+    )
+    .bind(org)
+    .bind(id)
+    .bind(kind)
+    .bind(id.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+async fn workspace(db: &TestDb, org: Uuid) -> Result<Uuid, Box<dyn Error>> {
+    let ws = Uuid::new_v4();
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO endpoint_labels (region, label) VALUES ('local', $1::text)",
+        &[ws],
+    )
+    .await?;
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, state) \
+         VALUES ($1, $2, $2::text, $2::text, $2::text, 'local', 'active')",
+        &[org, ws],
+    )
+    .await?;
+    Ok(ws)
+}
+
+async fn world() -> Result<World, Box<dyn Error>> {
+    let db = TestDb::new().await?;
+    let org = Uuid::new_v4();
+    exec(
+        &db,
+        org,
+        None,
+        "INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')",
+        &[org],
+    )
+    .await?;
+    let ws = workspace(&db, org).await?;
+    let owner = principal(&db, org, "service").await?;
+    let (catalog, schema, volume) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    for (sql, binds) in [
+        (
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, $3, 'c', 'c', 'managed', $4, $4)",
+            vec![org, ws, catalog, owner],
+        ),
+        (
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+            vec![org, ws, schema, catalog, owner],
+        ),
+        (
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 'volume', 'volume', 'v', 'v', $5, $5)",
+            vec![org, ws, volume, schema, owner],
+        ),
+        (
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+             VALUES ($1, $2, $3, 'managed', 'w/v/1/', true, $4)",
+            vec![org, ws, volume, owner],
+        ),
+    ] {
+        exec(&db, org, Some(ws), sql, &binds).await?;
+    }
+    let w = World {
+        check: PublicCheck::new(&db.store),
+        db,
+        org,
+        ws,
+        owner,
+        catalog,
+        schema,
+        volume,
+    };
+    w.role(ws, owner, "viewer").await?;
+    Ok(w)
+}
+
+#[tokio::test]
+async fn a_grant_on_the_volume_or_above_it_reaches_its_files() -> TestResult {
+    let w = world().await?;
+    assert_eq!(w.ask(w.owner).await?, [200, 200, 200], "the owner");
+    let stranger = w.principal("service").await?;
+    assert_eq!(w.ask(stranger).await?, [404, 404, 404], "no right at all");
+    assert_eq!(
+        w.ask(w.entrant().await?).await?,
+        [404, 404, 404],
+        "`USE` above the volume and nothing on it"
+    );
+    w.grant("volume", w.volume, "READ", stranger).await?;
+    assert_eq!(
+        w.ask(stranger).await?,
+        [404, 404, 404],
+        "a grant without `USE` above the volume"
+    );
+    for (object, id) in [
+        ("volume", w.volume),
+        ("schema", w.schema),
+        ("catalog", w.catalog),
+        ("workspace", w.ws),
+    ] {
+        let reader = w.entrant().await?;
+        w.grant(object, id, "READ", reader).await?;
+        assert_eq!(
+            w.ask(reader).await?,
+            [200, 200, 403],
+            "READ on the {object}"
+        );
+        let writer = w.entrant().await?;
+        w.grant(object, id, "WRITE", writer).await?;
+        assert_eq!(w.ask(writer).await?[2], 200, "WRITE on the {object}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_organization_admin_gets_no_file_from_the_role() -> TestResult {
+    let w = world().await?;
+    let admin = w.principal("service").await?;
+    w.exec(
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, admin],
+    )
+    .await?;
+    assert_eq!(w.ask(admin).await?, [403, 403, 403]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_team_member_loses_the_files_with_the_membership_and_a_holder_with_the_grant()
+-> TestResult {
+    let w = world().await?;
+    let (team, member) = (w.principal("team").await?, w.entrant().await?);
+    w.exec(
+        None,
+        "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)",
+        &[w.org, team, member],
+    )
+    .await?;
+    w.grant("schema", w.schema, "READ", team).await?;
+    assert_eq!(w.ask(member).await?, [200, 200, 403]);
+    // Asked at once, with no outbox event read in between.
+    w.exec(
+        None,
+        "DELETE FROM team_members WHERE team_id = $1 AND principal_id = $2",
+        &[team, member],
+    )
+    .await?;
+    assert_eq!(w.ask(member).await?, [404, 404, 404]);
+
+    let holder = w.entrant().await?;
+    w.grant("volume", w.volume, "READ", holder).await?;
+    assert_eq!(w.ask(holder).await?, [200, 200, 403]);
+    w.exec(
+        Some(w.ws),
+        "DELETE FROM grants WHERE grantee_id = $1 AND object_type = 'volume'",
+        &[holder],
+    )
+    .await?;
+    assert_eq!(w.ask(holder).await?, [404, 404, 404]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_volume_that_is_not_there_is_absent_even_to_its_owner() -> TestResult {
+    let w = world().await?;
+    let vol = VolumeId::from_uuid(w.volume).to_string();
+    for wrong in [
+        VolumeId::from_uuid(Uuid::new_v4()).to_string(),
+        w.volume.to_string(),
+        "v".to_owned(),
+    ] {
+        let got = w.ask_at(w.owner, &LIST_FILES, w.ws, wrong.clone()).await?;
+        assert_eq!(got, 404, "{wrong}");
+    }
+    // Another workspace of the organization does not hold it, even for a caller with every right there.
+    let other = workspace(&w.db, w.org).await?;
+    w.role(other, w.owner, "admin").await?;
+    assert_eq!(w.ask_at(w.owner, &LIST_FILES, other, vol).await?, 404);
+
+    assert_eq!(w.ask(w.owner).await?, [200, 200, 200]);
+    w.exec(
+        Some(w.ws),
+        "UPDATE schemas SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        &[w.schema],
+    )
+    .await?;
+    assert_eq!(
+        w.ask(w.owner).await?,
+        [404, 404, 404],
+        "under a dropped schema"
+    );
+    Ok(())
+}

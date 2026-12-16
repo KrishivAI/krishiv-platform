@@ -21,6 +21,7 @@ mod mode;
 mod object;
 pub mod policy;
 mod prefix;
+mod read_url;
 pub mod s3;
 pub mod sigv4;
 pub mod sts;
@@ -34,6 +35,7 @@ pub use error::StorageError;
 pub use mode::{AccessMode, Caller, KeyMode};
 pub use object::HASH_RANGE;
 pub use prefix::{MAX_PREFIX_BYTES, Place, Prefix, Reserved};
+pub use read_url::{ReadUrl, check_read_url};
 pub use s3::{CopyChecksum, CopyGuard, HttpResponse, S3Store, S3Transport, StaticBackend};
 pub use sts::StsBackend;
 pub use upload::{
@@ -208,8 +210,27 @@ pub trait StorageBackend: Send + Sync {
     /// Deletes one exact key; a key that is not there is not an error.
     fn delete(&self, key: &Prefix) -> impl Future<Output = Result<(), StorageError>> + Send;
 
-    /// Copies one exact key to another inside the store as `request` says: by default to a new key only, with
-    /// no metadata of its own. Answers the target's `ETag` and store version where the store has them.
+    /// Deletes one exact key only while it holds the object whose `ETag` is `etag` (quoted, as the store sent it):
+    /// whether it did; `false` when another object, or none, is there. An S3 store sends the delete with
+    /// `If-Match`. **A store may ignore that header**, and this default reads the key
+    /// and then deletes it, so a caller compares [`StorageBackend::stat`] first and a write in between can still
+    /// be deleted (kept as a noncurrent version where the store has versions).
+    fn delete_match(
+        &self,
+        key: &Prefix,
+        etag: &str,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send {
+        async move {
+            if self.stat(key).await?.is_none_or(|found| found.etag != etag) {
+                return Ok(false);
+            }
+            self.delete(key).await?;
+            Ok(true)
+        }
+    }
+
+    /// Copies one exact key to another inside the store as `request` says: by default to a new key only,
+    /// with no metadata of its own. Answers the target's `ETag` and store version where the store has them.
     fn copy_with(
         &self,
         request: &CopyRequest,
@@ -226,7 +247,8 @@ pub trait StorageBackend: Send + Sync {
 
     /// A pre-signed URL for `part` of the upload, signing the part's size (`content-length`) and SHA-256, valid
     /// `expires_secs` (at most [`MAX_PART_URL_SECS`]). [`StorageError::Unsupported`] on a store with no URL of
-    /// its own (the folder store: parts go through [`StorageBackend::put_part`]).
+    /// its own (the folder store: parts go through [`StorageBackend::put_part`]);
+    /// [`StorageError::NoPublicAddress`] on one whose address its URLs' holders cannot reach.
     fn part_url(
         &self,
         request: &KeyRequest,
@@ -235,6 +257,28 @@ pub trait StorageBackend: Send + Sync {
         part: &PartSpec,
         expires_secs: u32,
     ) -> impl Future<Output = Result<PartUrl, StorageError>> + Send;
+
+    /// A pre-signed URL that reads the object at the exact key `key` as a download named `file_name`, signed with a
+    /// key cut for `request` (mode `read` on `key` alone) and valid `expires_secs` (at most [`MAX_PART_URL_SECS`]).
+    /// The object is not looked for: a key with nothing at it answers the URL's reader `404`.
+    /// [`StorageError::Unsupported`] on a store with no URL of its own, this default's answer;
+    /// [`StorageError::NoPublicAddress`] as in [`StorageBackend::part_url`].
+    fn read_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        file_name: &str,
+        expires_secs: u32,
+    ) -> impl Future<Output = Result<ReadUrl, StorageError>> + Send {
+        let _ = (file_name, expires_secs);
+        let answer = check_read_url(request, key).and_then(|()| {
+            Err(StorageError::Unsupported {
+                what: "a read URL (the store has no HTTP endpoint)",
+                key: key.to_string(),
+            })
+        });
+        async move { answer }
+    }
 
     /// Sends `body` as part `part` of the upload, with its SHA-256.
     fn put_part(

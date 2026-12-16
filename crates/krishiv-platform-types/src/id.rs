@@ -261,9 +261,9 @@ impl<T: PlatformId> Visitor<'_> for IdVisitor<T> {
 }
 
 ids! {
-    /// An organization (`tenancy.md` section 2).
+    /// An organization.
     OrgId => "org", "organization";
-    /// A workspace (`tenancy.md` section 2).
+    /// A workspace.
     WorkspaceId => "ws", "workspace";
     /// A long-running operation of either table, `operations` or `org_operations` (`api.md` section 3).
     OperationId => "op", "operation";
@@ -289,12 +289,16 @@ ids! {
     JobId => "job", "job";
     /// A run of a job.
     RunId => "run", "run";
-    /// A catalog (`catalog.md` section 3.1).
+    /// A catalog.
     CatalogId => "cat", "catalog";
-    /// A table (`catalog.md` section 3.1).
+    /// A table.
     TableId => "tbl", "table";
-    /// A volume (`catalog.md` section 3.1).
+    /// A volume.
     VolumeId => "vol", "volume";
+    /// A file of a volume, kept across moves.
+    FileId => "fil", "file";
+    /// A write handle of a file: one upload or one write.
+    FileWriteHandleId => "fwh", "file write handle";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
