@@ -35,6 +35,11 @@ mkdir -p "$root" "$work/deb" "$work/ctl"
   || die "cannot read /var/lib/dpkg/status.d of $base for linux/$arch"
 status="$work/var/lib/dpkg/status.d"
 
+# Every package is listed for both architectures: a line missing for one would ship its old library silently.
+missing=$(awk '$1 !~ /^#/ && NF { seen[$2] = seen[$2] " " $1 }
+  END { for (p in seen) if (seen[p] !~ / amd64/ || seen[p] !~ / arm64/) printf "%s ", p }' "$list")
+[ -z "$missing" ] || die "base-fixes.txt lists ${missing% } for one architecture only"
+
 while read -r a pkg from to sha path; do
   case "$a" in ''|'#'*) continue ;; esac
   [[ "$a" =~ ^(amd64|arm64)$ && "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+$ && "$sha" =~ ^[0-9a-f]{64}$ \

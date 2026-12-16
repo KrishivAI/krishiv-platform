@@ -232,9 +232,10 @@ jobs:
           DOCKER_CONFIG="$RUNNER_TEMP/docker" "$crane" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
       - id: third-party
         name: Trivy on the third-party images (postgres, minio)
-        # Images the release only references (deploy/images/third-party.toml): any CRITICAL, any secret, or a finding
-        # the newer image of the followed tag fixes fails (.github/scripts/third-party-scan.sh). The remaining
-        # findings become the release notes' "Known issues in third-party images". It needs nothing the job builds, so it
+        # Images the release only references (deploy/images/third-party.toml), amd64 and arm64: a HIGH or CRITICAL
+        # finding the newer image of the followed tag no longer has, or a secret other than the packaged key, fails
+        # (.github/scripts/third-party-scan.sh). The remaining findings become the release notes' "Known issues in
+        # third-party images". It needs nothing the job builds, so it
         # runs before the sample bundle and the image pushes: a failing scan costs no build and leaves no pushed tags.
         env:
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
@@ -287,8 +288,8 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Trivy on the images we build
         # platformd and the compute image, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as in
-        # security-scans.yml; there is no exception list. Registry auth comes from DOCKER_CONFIG above. The runner's
-        # platform (linux/amd64).
+        # security-scans.yml; there is no exception list. Registry auth comes from DOCKER_CONFIG above. Both
+        # architectures: Trivy reads the other architecture's image without running it.
         env:
           PLATFORMD: ${{ steps.platformd.outputs.image }}
           COMPUTE: ${{ steps.compute.outputs.image }}
@@ -299,7 +300,9 @@ jobs:
         run: |
           trivy="$(.github/scripts/ci-tool.sh trivy)"
           for image in "$PLATFORMD" "$COMPUTE"; do
-            "$trivy" image --scanners vuln,secret "$image"
+            for arch in amd64 arm64; do
+              "$trivy" image --platform "linux/$arch" --scanners vuln,secret "$image"
+            done
           done
       - name: clean workspace (after)
         if: always()
