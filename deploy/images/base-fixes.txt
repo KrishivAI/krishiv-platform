@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# Debian security updates that platformd-image.sh lays over its distroless base, until distroless publishes a base
-# with them (base-fixes.sh). One line per package and architecture:
+# Debian security updates that platformd-image.sh lays over its distroless base, and compute-image.sh over the
+# engine image (the same base), until distroless publishes a base with them (base-fixes.sh). One line per package and
+# architecture:
 #   arch package base-version fixed-version sha256 pool-path
 # base-version is what the pinned base has; base-fixes.sh refuses to run when the base has another version, so a base
 # bump cannot be silently downgraded: drop the lines the new base already covers. sha256 is the digest in Debian's

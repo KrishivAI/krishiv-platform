@@ -745,6 +745,8 @@ jobs:
         run: .github/scripts/public-scrub-check-test.sh
       - name: third-party image scan cases
         run: .github/scripts/third-party-scan-test.sh
+      - name: compute image cases
+        run: deploy/images/compute-image-test.sh
       - name: sample bundle check cases
         run: deploy/samples/check-test.sh
       - name: scorecard result cases

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# Builds the layer of Debian security updates that platformd-image.sh puts directly over its distroless base, for one
-# architecture, from deploy/images/base-fixes.txt. For each listed package it checks that the base has the listed old
+# Builds the layer of Debian security updates that platformd-image.sh puts directly over its distroless base, and
+# compute-image.sh over the engine image, for one architecture, from deploy/images/base-fixes.txt. For each listed package it checks that the base has the listed old
 # version, then downloads the fixed .deb, checks its SHA-256, and adds everything the .deb installs. It writes the
 # package's control file and md5sums to /var/lib/dpkg/status.d/<package>{,.md5sums}, as distroless does, so scanners
 # see the fixed version. The files are owned by root, keep the .deb's modes and have mtime SOURCE_DATE_EPOCH. Only files

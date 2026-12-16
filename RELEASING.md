@@ -149,11 +149,19 @@ The compose form names three images, every one by digest (`cargo xtask install-b
   of the tag replace them.
 - **the engine** `ghcr.io/krishivai/krishiv`, not named by compose.yml: the engine release in `engine-version.toml`,
   resolved to its digest and accepted only with the attestation the engine's `publish-docker.yml` pushed for that tag.
+  The release does not change or retag it.
   `deploy/images/engine-files.sh` takes the `krishiv` binary and its license files out of that digest, and the
   platformd image carries them (`/usr/libexec/krishiv/krishiv`): `platformd` starts each compute as a child process in
   its own container, so it needs no Docker socket. The image names the engine's version and its source digest.
   Only the x86-64 engine runs a query before the release is signed (the `live` scan); of the arm64 one, only the
   machine named in its ELF header is checked.
+- **compute** `ghcr.io/krishivai/compute`, not named by compose.yml: that engine image with one layer more per
+  architecture, the same `base-fixes.txt` updates (`deploy/images/compute-image.sh`). Every engine layer is kept in
+  order and the config changes only by that layer and four labels (`io.krishiv.engine.image` names the engine image
+  by digest); the script checks both after the push and fails otherwise. It is pushed as `<version>-amd64`,
+  `<version>-arm64` and the index `<version>`, and `sign` signs and attests the index digest as it does platformd's
+  (a new, private GHCR package, made public by the owner with platformd's). The draft's notes name it and the engine
+  image it was made from. Engine users get the same fixes in the engine's own image with its next release.
 - **postgres** and **MinIO**: the digests in `deploy/images/third-party.toml`, the ones CI's suites run against.
 
 `render` then writes the release file (the three images, each archive's address and SHA-256) and renders
