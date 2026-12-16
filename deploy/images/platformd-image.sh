@@ -6,7 +6,10 @@
 # release.yml's `images` job runs it. It compiles nothing and needs no Docker daemon: crane appends three layers to the
 # pinned base, so the image runs the same bytes as the release archives (glibc 2.36 floor, the console compiled in).
 # base distroless cc-debian12 (glibc, libgcc, no shell), pinned by the digest the engine image uses (krishiv-engine
-# docker/Dockerfile), so the platform and compute images move together layer 1 /usr/local/bin/platformd (0755),
+# docker/Dockerfile), so the platform and compute images move together layer 0 the Debian security updates the base
+# does not have yet (base-fixes.sh, from base-fixes.txt: pinned .debs, their files and dpkg status entries), right
+# over the base, so every later layer and the scanners see the fixed libraries; an empty list gives an empty layer
+# layer 1 /usr/local/bin/platformd (0755),
 # /usr/share/doc/krishiv-platform/{LICENSE,LICENSE-APACHE,NOTICE, THIRD-PARTY-NOTICES.txt} (the last from the release
 # archive, the console's npm packages and fonts) and the sample bundle /usr/share/krishiv/samples
 # (deploy/samples/build.sh's output, checked by deploy/samples/check.sh, and only the files SHA256SUMS lists plus
@@ -88,8 +91,10 @@ for arch in amd64 arm64; do
   # Only the folder itself: /var and /var/lib keep the base image's entries.
   layer --owner=65532 --group=65532 -C "$work/$arch/state" -cf "$work/$arch/state.tar" var/lib/krishiv
 
+  "$(dirname "$0")/base-fixes.sh" "$base" "$arch" "$work/$arch/fixes.tar"
+
   ref="$repo:$version-$arch"
-  "$crane" append --platform "linux/$arch" -b "$base" -f "$work/$arch/files.tar" \
+  "$crane" append --platform "linux/$arch" -b "$base" -f "$work/$arch/fixes.tar" -f "$work/$arch/files.tar" \
     -f "$work/$arch/engine.tar" -f "$work/$arch/state.tar" \
     -t "$ref" > /dev/null
   "$crane" mutate "$ref" -t "$ref" --entrypoint /usr/local/bin/platformd --user 65532:65532 \

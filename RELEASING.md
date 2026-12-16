@@ -138,7 +138,8 @@ The compose form names three images, every one by digest (`cargo xtask install-b
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
-  digest, no compiler, no Docker daemon; the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
+  digest, no compiler, no Docker daemon; until distroless publishes a base with them, the Debian security updates in
+  `deploy/images/base-fixes.txt` are laid over the base as pinned `.deb` files (`deploy/images/base-fixes.sh`); the sample bundle `deploy/samples/build.sh` makes in the pinned Rust
   container ships in it at `/usr/share/krishiv/samples`: `deploy/samples/check.sh` checks it and only its listed
   files are copied; the binary archives carry no samples yet), pushes `<version>-amd64`, `<version>-arm64` and the
   index `<version>`, and `sign` signs the index digest with cosign keyless and pushes a build-provenance
@@ -161,6 +162,16 @@ The compose form names three images, every one by digest (`cargo xtask install-b
 https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs/tags/v<version>
 --certificate-oidc-issuer https://token.actions.githubusercontent.com` (the draft notes carry the line with the
 digest).
+
+**Image scans.** The `images` job scans the images we build (platformd, compute) strictly, for amd64 and arm64: any
+HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
+references (`deploy/images/third-party.toml`: postgres, minio) are scanned for both architectures too. The release
+fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has
+(move the pin first), and on any secret except the one key file `<name>_packaged_key` names (a key the publisher's
+packages generate while the image is built, such as Debian's ssl-cert "snakeoil" key, which the compose form does
+not use). The findings that remain, CRITICAL included, with or without a fix in a package version, go into the
+draft's notes as "Known issues in third-party images" (`.github/scripts/third-party-scan.sh`; its cases are
+`third-party-scan-test.sh`). Images we build get no such list.
 
 ## glibc floor
 

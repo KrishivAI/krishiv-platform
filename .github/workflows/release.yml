@@ -201,6 +201,7 @@ jobs:
       platformd: ${{ steps.platformd.outputs.image }}
       compute: ${{ steps.compute.outputs.image }}
       engine: ${{ steps.compute.outputs.version }}
+      known_issues: ${{ steps.third-party.outputs.known }}
     steps:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
@@ -229,6 +230,18 @@ jobs:
           crane="$(.github/scripts/ci-tool.sh crane)"
           echo "CRANE=$crane" >> "$GITHUB_ENV"
           DOCKER_CONFIG="$RUNNER_TEMP/docker" "$crane" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+      - id: third-party
+        name: Trivy on the third-party images (postgres, minio)
+        # Images the release only references (deploy/images/third-party.toml), amd64 and arm64: a HIGH or CRITICAL
+        # finding the newer image of the followed tag no longer has, or a secret other than the packaged key, fails
+        # (.github/scripts/third-party-scan.sh). The remaining findings become the release notes' "Known issues in
+        # third-party images". It needs nothing the job builds, so it
+        # runs before the sample bundle and the image pushes: a failing scan costs no build and leaves no pushed tags.
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
+        run: |
+          TRIVY="$(.github/scripts/ci-tool.sh trivy)" .github/scripts/third-party-scan.sh "$RUNNER_TEMP/known-issues.md"
+          { echo 'known<<KNOWN_ISSUES_EOF'; cat "$RUNNER_TEMP/known-issues.md"; echo KNOWN_ISSUES_EOF; } >> "$GITHUB_OUTPUT"
       - name: runner set-up
         # The runner user's rootless Docker for the sample bundle's pinned container (as `build` and `render`).
         run: |
@@ -273,9 +286,10 @@ jobs:
             "$PLATFORMD_REPO" "${TAG#v}" "$GITHUB_SHA" "$bin" "$RUNNER_TEMP/samples" \
             "$RUNNER_TEMP/engine" "$ENGINE_VERSION" "$ENGINE_IMAGE")
           echo "image=$image" >> "$GITHUB_OUTPUT"
-      - name: Trivy on the release's images
-        # Every image the rendered compose.yml names, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as
-        # in security-scans.yml; .trivyignore holds exceptions. Registry auth comes from DOCKER_CONFIG above.
+      - name: Trivy on the images we build
+        # platformd and the compute image, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as in
+        # security-scans.yml; there is no exception list. Registry auth comes from DOCKER_CONFIG above. Both
+        # architectures: Trivy reads the other architecture's image without running it.
         env:
           PLATFORMD: ${{ steps.platformd.outputs.image }}
           COMPUTE: ${{ steps.compute.outputs.image }}
@@ -285,11 +299,10 @@ jobs:
           TRIVY_EXIT_CODE: "1"
         run: |
           trivy="$(.github/scripts/ci-tool.sh trivy)"
-          third=$(sed -n 's/^\(postgres\|minio\) = "\(.*\)"$/\2/p' deploy/images/third-party.toml)
-          [ "$(echo "$third" | wc -l)" = 2 ] || { echo "::error::third-party.toml must pin postgres and minio"; exit 1; }
-          # The runner's platform (linux/amd64): the compute and third-party images need not have an arm64 variant.
-          for image in "$PLATFORMD" "$COMPUTE" $third; do
-            "$trivy" image --scanners vuln,secret "$image"
+          for image in "$PLATFORMD" "$COMPUTE"; do
+            for arch in amd64 arm64; do
+              "$trivy" image --platform "linux/$arch" --scanners vuln,secret "$image"
+            done
           done
       - name: clean workspace (after)
         if: always()
@@ -493,6 +506,7 @@ jobs:
       PLATFORMD: ${{ needs.images.outputs.platformd }}
       COMPUTE: ${{ needs.images.outputs.compute }}
       ENGINE: ${{ needs.images.outputs.engine }}
+      KNOWN_ISSUES: ${{ needs.images.outputs.known_issues }}
     steps:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
@@ -517,8 +531,11 @@ jobs:
         run: .github/scripts/artifact-digests.sh verify dist "$EXPECTED"
       - name: draft release (the owner publishes it)
         run: |
-          gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" \
-            --notes "Draft of $TAG: files, SBOMs (SPDX JSON), cosign bundles (*.sigstore.json) and SHA256SUMS. Verify a file with: cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>; or gh attestation verify <file> -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG. Images (compose.yml names them by digest): platformd $PLATFORMD, verify with: cosign verify $PLATFORMD --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com; or gh attestation verify oci://$PLATFORMD -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG --bundle-from-oci. compute $COMPUTE is the engine's image (gh attestation verify oci://$COMPUTE -R KrishivAI/krishiv-engine --bundle-from-oci --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml --source-ref refs/tags/v$ENGINE)." \
+          notes="$RUNNER_TEMP/notes.md"
+          echo "Draft of $TAG: files, SBOMs (SPDX JSON), cosign bundles (*.sigstore.json) and SHA256SUMS. Verify a file with: cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>; or gh attestation verify <file> -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG. Images (compose.yml names them by digest): platformd $PLATFORMD, verify with: cosign verify $PLATFORMD --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com; or gh attestation verify oci://$PLATFORMD -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG --bundle-from-oci. compute $COMPUTE is the engine's image (gh attestation verify oci://$COMPUTE -R KrishivAI/krishiv-engine --bundle-from-oci --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml --source-ref refs/tags/v$ENGINE)." > "$notes"
+          # Known issues in third-party images (the images job's scan), when there are any.
+          if [ -n "$KNOWN_ISSUES" ]; then printf '\n%s\n' "$KNOWN_ISSUES" >> "$notes"; fi
+          gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" --notes-file "$notes" \
             dist/*
       - name: clean workspace (after)
         if: always()
