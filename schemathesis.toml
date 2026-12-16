@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Schemathesis settings for security-scans.yml `live` (read from the working directory). Each exception below is
+# an owner decision (krishiv-internal ops/decisions.md, 2026-12-16), scoped as narrowly as Schemathesis allows: per
+# operation, for one check. Review them again at 0.2.
+
+# A made-up `page_token` is refused with `400`: the token is opaque and only the server can write a valid one, so
+# no schema can describe it. Every list route that takes `page_token`.
+[[operations]]
+include-name = [
+  "GET /api/v1/me/sessions",
+  "GET /api/v1/me/tokens",
+  "GET /api/v1/org/workspaces",
+  "GET /api/v1/w/{ws}/computes",
+  "GET /api/v1/w/{ws}/queries",
+]
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "429", "5xx"]
+
+# An unknown device or authorization code is `400 invalid_grant`, as OAuth requires (RFC 6749 section 5.2, RFC 8628
+# section 3.5).
+[[operations]]
+include-name = "POST /api/v1/auth/token"
+checks.positive_data_acceptance.expected-statuses = ["2xx", "3xx", "400", "401", "403", "404", "409", "429", "5xx"]
