@@ -16,6 +16,8 @@ missing_docs = "deny"
 unreachable_pub = "warn"
 missing_debug_implementations = "warn"
 rust_2018_idioms = { level = "warn", priority = -1 }
+# `cargo codspeed` builds benches with `--cfg codspeed`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(codspeed)"] }
 
 [workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
@@ -154,6 +156,17 @@ tonic = { version = "0.14.8", default-features = false }
 # Tests only: the in-process fake engine's streams and service trait.
 tokio-stream = { version = "0.1.17", default-features = false }
 tower-service = { version = "0.3.3", default-features = false }
+# Benchmarks only (dev-dependency): the criterion API that CodSpeed instruments, as in krishiv-engine. `cargo bench`
+# runs them as plain criterion; `cargo codspeed build` adds `--cfg codspeed`.
+criterion = { package = "codspeed-criterion-compat", version = "5.0", default-features = false }
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Benchmarks (`cargo bench`, `cargo codspeed build`): release codegen with one codegen unit, so an unrelated module
+# cannot flip an inlining decision between two builds (krishiv-engine measured 8-9% from that); thin LTO keeps the
+# per-target link short.
+[profile.bench]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
