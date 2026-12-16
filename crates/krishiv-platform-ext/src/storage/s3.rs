@@ -12,7 +12,7 @@ use std::future::Future;
 use super::read_url::{ReadUrl, read_url};
 use super::sigv4::{self, Credentials, HttpRequest, Method, Scope};
 use super::sts::PROBE_PREFIX;
-use super::upload::{PartSpec, PartUrl, UploadedPart, upload_key};
+use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, upload_key};
 use super::xml;
 use super::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, Prefix,
@@ -1230,6 +1230,16 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
         self.store
             .upload_put_part(&vended, key, upload_id, part, body)
             .await
+    }
+
+    async fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        let vended = upload_key(self, request, key).await?;
+        self.store.upload_list_parts(&vended, key, upload_id).await
     }
 
     async fn complete_upload(

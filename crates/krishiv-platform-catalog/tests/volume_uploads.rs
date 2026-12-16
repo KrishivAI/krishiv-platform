@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_catalog::volumes::FilePath;
 use krishiv_platform_catalog::volumes::commit_read::{CommitError, Target};
+use krishiv_platform_catalog::volumes::files;
 use krishiv_platform_catalog::volumes::handles::{self, HandleError};
+use krishiv_platform_catalog::volumes::moves::{Move, Moving, move_open};
 use krishiv_platform_catalog::volumes::staging::{self, StagingSwept};
 use krishiv_platform_catalog::volumes::upload_sweep::{PERIOD, TASK, UploadSweep};
 use krishiv_platform_catalog::volumes::uploads::{
@@ -22,7 +24,8 @@ use krishiv_platform_catalog::volumes::uploads::{
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{
     AccessMode, Caller, Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry,
-    ObjectStat, PartSpec, PartUrl, Prefix, StorageBackend, StorageError, UploadedPart, checksum,
+    ObjectStat, PartSpec, PartUrl, Prefix, StorageBackend, StorageError, StoredPart, UploadedPart,
+    checksum,
 };
 use krishiv_platform_ext_tests::http::put_to;
 use krishiv_platform_ext_tests::minio::Minio;
@@ -340,6 +343,53 @@ async fn an_expired_handle_takes_no_part_and_no_completion_but_aborts() -> TestR
 }
 
 #[tokio::test]
+async fn a_resume_names_the_parts_held_and_ends_with_the_upload() -> TestResult {
+    let (vol, folder) = setup().await?;
+    let first = vec![b'a'; 5 << 20];
+    let started = vol
+        .start_with(&folder.backend, "raw/a.bin", &[&first, b"tail"])
+        .await?;
+    let at = vol.at(&started);
+    let resume = async |asker: Asker<'static>| {
+        uploads::resume(&vol.db.store, &folder.backend, &at, &asker).await
+    };
+    let one = vol.part(&folder, &started, 1, &first).await?;
+    // Part 2 is missing, and a folder has no URL to send it to.
+    assert!(matches!(
+        resume(vol.asker()).await,
+        Err(UploadError::Storage(StorageError::Unsupported { .. }))
+    ));
+    let two = vol.part(&folder, &started, 2, b"tail").await?;
+    let open = resume(vol.asker()).await?;
+    assert_eq!(open.path, "raw/a.bin");
+    assert_eq!(open.expires_at_micros, started.handle.expires_at_micros);
+    assert_eq!(open.parts, [spec(1, &first), spec(2, b"tail")]);
+    assert_eq!(open.stored, [(1, one.etag.clone()), (2, two.etag.clone())]);
+    assert!(open.missing.is_empty());
+
+    let other = Asker {
+        principal_id: Uuid::new_v4(),
+        ..vol.asker()
+    };
+    assert!(matches!(
+        resume(other).await,
+        Err(UploadError::Handle(HandleError::Absent))
+    ));
+
+    // The store completed the upload and the answer was lost: nothing is left to send.
+    let (request, key) = request(&vol, &started)?;
+    folder
+        .backend
+        .complete_upload(&request, &key, &started.upload_id, &[one, two])
+        .await?;
+    assert!(matches!(
+        resume(vol.asker()).await,
+        Err(UploadError::Handle(HandleError::Ended))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn another_principal_finds_no_upload() -> TestResult {
     let (vol, folder) = setup().await?;
     let started = vol.start(&folder.backend, "a.bin").await?;
@@ -632,6 +682,55 @@ struct Refuses<'a> {
     folder: &'a Folder,
 }
 
+/// A file that moved to an upload's path took it: the upload gets no more URLs, and its abort still works.
+#[tokio::test]
+async fn an_upload_whose_path_was_taken_has_ended() -> TestResult {
+    let (vol, folder) = setup().await?;
+    let moving = vol.start(&folder.backend, "raw/b.bin").await?;
+    let parts = [vol.part(&folder, &moving, 1, b"abc").await?];
+    uploads::complete(
+        &vol.db.store,
+        &folder.backend,
+        &vol.at(&moving),
+        &vol.asker(),
+        &parts,
+    )
+    .await?;
+    let started = vol
+        .start_with(&folder.backend, "raw/a.bin", &[b"tail"])
+        .await?;
+    let at = vol.at(&started);
+
+    // The other file moves to the path of the upload that has not ended.
+    let (from, to) = (FilePath::new("raw/b.bin")?, FilePath::new("raw/a.bin")?);
+    let mut tx = vol.db.store.workspace(vol.org, vol.ws).await?;
+    let file = files::find(&mut tx, vol.volume, &from)
+        .await?
+        .ok_or("no file")?;
+    drop(tx);
+    let change = Move {
+        volume_id: vol.volume,
+        what: Moving::File {
+            from,
+            to,
+            if_version: file.version_token,
+        },
+        principal_id: vol.person,
+    };
+    let backend = Arc::new(folder.backend.clone());
+    let (tx, moved) = move_open(&vol.db.store, vol.org, vol.ws, &backend, &change).await?;
+    tx.commit().await?;
+    assert_eq!(moved.file_id, Some(moving.handle.file_id));
+
+    let resumed = uploads::resume(&vol.db.store, &folder.backend, &at, &vol.asker()).await;
+    assert!(
+        matches!(resumed, Err(UploadError::Handle(HandleError::Ended))),
+        "{resumed:?}"
+    );
+    uploads::abort(&vol.db.store, &folder.backend, &at, &vol.asker()).await?;
+    Ok(())
+}
+
 /// A folder store whose `abort_upload` gives the sweep's lease to another worker, then never answers.
 struct TakenOver<'a> {
     folder: &'a Folder,
@@ -785,6 +884,17 @@ macro_rules! racing_backend {
                 self.folder()
                     .backend
                     .put_part(request, key, upload_id, part, body)
+                    .await
+            }
+            async fn list_parts(
+                &self,
+                request: &KeyRequest,
+                key: &Prefix,
+                upload_id: &str,
+            ) -> Result<Vec<StoredPart>, StorageError> {
+                self.folder()
+                    .backend
+                    .list_parts(request, key, upload_id)
                     .await
             }
             async fn complete_upload(

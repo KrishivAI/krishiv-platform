@@ -313,19 +313,39 @@ enum Onto {
     Deleted { replaces: bool },
 }
 
+/// Ends the rows at `paths` that have no file yet (an upload began there): the path is free for a file that comes back
+/// or moves in, and that upload's commit finds no file.
+pub(super) async fn give_way(
+    conn: &mut PgConnection,
+    volume_id: Uuid,
+    paths: &[&str],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE volume_files SET deleted_at = clock_timestamp(), delete_done = true, \
+                updated_at = clock_timestamp(), version = version + 1 \
+         WHERE volume_id = $1 AND path = ANY($2) AND deleted_at IS NULL AND version_seq = 0",
+    )
+    .bind(volume_id)
+    .bind(paths)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+/// The store key of `path` in a volume at `location`.
+pub(super) fn key_at(location: &str, path: &FilePath) -> String {
+    format!("{}/{}", folder(location), path.as_str())
+}
+
+/// Whether a write met another live file at its path.
+pub(super) fn path_taken(error: &sqlx::Error) -> bool {
+    error
+        .as_database_error()
+        .is_some_and(|d| d.constraint() == Some("volume_files_live_path"))
+}
+
 /// Gives a deleted file its path back, for the commit that then writes its head.
 async fn revive(conn: &mut PgConnection, file_id: Uuid, replaces: bool) -> Result<(), HandleError> {
-    sqlx::query(
-        "UPDATE volume_files p SET deleted_at = clock_timestamp(), delete_done = true, \
-                updated_at = clock_timestamp(), version = p.version + 1 \
-         FROM volume_files f \
-         WHERE f.id = $1 AND (p.org_id, p.workspace_id, p.volume_id, p.path) \
-                           = (f.org_id, f.workspace_id, f.volume_id, f.path) \
-           AND p.deleted_at IS NULL AND p.version_seq = 0",
-    )
-    .bind(file_id)
-    .execute(&mut *conn)
-    .await?;
     sqlx::query(
         "UPDATE volume_files SET deleted_at = NULL, deleted_by_operation = NULL, delete_done = false, \
                 copied_etag = CASE WHEN $2 THEN copied_etag END, \
@@ -336,10 +356,11 @@ async fn revive(conn: &mut PgConnection, file_id: Uuid, replaces: bool) -> Resul
     .execute(&mut *conn)
     .await
     .map_err(|e| {
-        let taken = e
-            .as_database_error()
-            .is_some_and(|d| d.constraint() == Some("volume_files_live_path"));
-        if taken { HandleError::Changed } else { e.into() }
+        if path_taken(&e) {
+            HandleError::Changed
+        } else {
+            e.into()
+        }
     })?;
     Ok(())
 }
@@ -423,17 +444,20 @@ async fn commit_onto(
         .execute(&mut *conn)
         .await?;
     }
+    let path: String = file.try_get("path")?;
     if let Onto::Deleted { replaces } = onto {
+        give_way(&mut *conn, volume, &[&path]).await?;
         revive(&mut *conn, file_id, replaces).await?;
     }
     let version_seq = file.try_get::<i64, _>("version_seq")? + 1;
     let location: String = found.try_get("location")?;
-    let path: String = file.try_get("path")?;
     let store_key = format!("{}/{path}", folder(&location));
     sqlx::query(
         "INSERT INTO file_versions (org_id, workspace_id, id, file_id, version_seq, kind, handle_id, \
-                                    git_operation_id, kept, state, store_key, checksum, created_by, size) \
-         SELECT org_id, workspace_id, $2, id, $3, 'save', $4, $5, true, 'pending', $6, $7, $8, $9 \
+                                    git_operation_id, kept, state, store_key, checksum, created_by, size, \
+                                    created_at) \
+         SELECT org_id, workspace_id, $2, id, $3, 'save', $4, $5, true, 'pending', $6, $7, $8, $9, \
+                clock_timestamp() \
          FROM volume_files WHERE id = $1",
     )
     .bind(file_id)

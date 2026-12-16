@@ -10,6 +10,8 @@ pub mod copy_worker;
 pub mod files;
 pub mod handles;
 pub mod hidden;
+pub mod move_route;
+pub mod moves;
 pub mod path;
 pub mod restore;
 pub mod restore_route;

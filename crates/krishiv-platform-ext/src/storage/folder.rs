@@ -39,7 +39,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
-    Prefix, StorageBackend, StorageError, TargetCondition, UploadedPart, check_caller,
+    Prefix, StorageBackend, StorageError, StoredPart, TargetCondition, UploadedPart, check_caller,
     check_put_new, check_upload, within_write_timeout,
 };
 
@@ -1017,6 +1017,18 @@ impl StorageBackend for FolderBackend {
             upload::put_part(&root, &k, &id, part, &body)
         })
         .await
+    }
+
+    async fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        check_upload(request, key)?;
+        self.cut_key(request).await?;
+        let (root, k, id) = (self.root.clone(), key.clone(), upload_id.to_owned());
+        blocking(key.as_str(), move || upload::list_parts(&root, &k, &id)).await
     }
 
     async fn complete_upload(

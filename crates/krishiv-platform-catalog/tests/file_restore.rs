@@ -25,7 +25,7 @@ use krishiv_platform_catalog::volumes::versions::{self, VersionName};
 use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
-    Prefix, StorageBackend, StorageError, UploadedPart,
+    Prefix, StorageBackend, StorageError, StoredPart, UploadedPart,
 };
 use krishiv_platform_testkit::ManualClock;
 use krishiv_platform_types::{ApiError, ErrorCode, FileId, PlatformId, VolumeId, WorkspaceId};
@@ -376,6 +376,31 @@ async fn an_undelete_gives_way_to_what_is_at_the_path() -> TestResult {
     Ok(())
 }
 
+/// A file that held the path and moved away: until the worker has moved its object, the path is not free.
+#[tokio::test]
+async fn an_undelete_waits_for_a_file_that_moved_away() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    v.save(&f, b"one").await?;
+    let gone = v.delete().await?;
+    v.drain(&f, gone.file_id).await?;
+    v.run(
+        "INSERT INTO file_versions (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key, \
+                                    source_key) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 99, 'rename', false, 'pending', 'w/v/1/b', 'w/v/1/a' \
+         FROM volume_files",
+    )
+    .await?;
+    let undo = v
+        .restore(&f.backend, "s1", gone.version_token, Some(gone.file_id))
+        .await;
+    assert_eq!(class(undo), Some("KRISHIV_FILE_BUSY"));
+    v.run("DELETE FROM file_versions WHERE kind = 'rename'")
+        .await?;
+    v.restore(&f.backend, "s1", gone.version_token, Some(gone.file_id))
+        .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_undelete_replaces_only_the_object_adopted_behind_the_delete() -> TestResult {
     let (v, f) = (volume().await?, Folder::new());
@@ -605,6 +630,14 @@ impl StorageBackend for Racing<'_> {
         self.inner()
             .put_part(request, key, upload_id, part, body)
             .await
+    }
+    async fn list_parts(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        upload_id: &str,
+    ) -> Result<Vec<StoredPart>, StorageError> {
+        self.inner().list_parts(request, key, upload_id).await
     }
     async fn complete_upload(
         &self,
