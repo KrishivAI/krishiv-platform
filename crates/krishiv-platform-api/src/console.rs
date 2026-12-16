@@ -32,6 +32,12 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+/// The browser features the console may use: passkeys and copying a secret, on its own origin; every other
+/// powerful feature is off. `ui/apps/console/scripts/serve.js` sends the same text (a unit test keeps them equal).
+pub const PERMISSIONS_POLICY: &str = "publickey-credentials-get=(self), publickey-credentials-create=(self), \
+     clipboard-write=(self), camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), \
+     bluetooth=(), display-capture=(), screen-wake-lock=(), xr-spatial-tracking=()";
+
 /// The directory of hashed build files (SvelteKit's `_app/immutable`).
 pub const IMMUTABLE: &str = "/_app/immutable/";
 /// The page every console address without a file of its own gets (adapter-static's `fallback`).
@@ -286,6 +292,20 @@ impl Console {
             HeaderName::from_static("cross-origin-opener-policy"),
             HeaderValue::from_static("same-origin"),
         );
+        // The console loads only its own files, so no other origin may embed them and they embed nothing from
+        // elsewhere (COEP needs every subresource same-origin or marked by CORP, which all of ours are).
+        headers.insert(
+            HeaderName::from_static("cross-origin-embedder-policy"),
+            HeaderValue::from_static("require-corp"),
+        );
+        headers.insert(
+            HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("same-origin"),
+        );
+        headers.insert(
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static(PERMISSIONS_POLICY),
+        );
         headers.insert(
             HeaderName::from_static("x-content-type-options"),
             HeaderValue::from_static("nosniff"),
@@ -507,6 +527,15 @@ mod tests {
                 header(&headers, "cross-origin-opener-policy"),
                 "same-origin"
             );
+            assert_eq!(
+                header(&headers, "cross-origin-embedder-policy"),
+                "require-corp"
+            );
+            assert_eq!(
+                header(&headers, "cross-origin-resource-policy"),
+                "same-origin"
+            );
+            assert_eq!(header(&headers, "permissions-policy"), PERMISSIONS_POLICY);
         }
     }
 
@@ -709,5 +738,10 @@ mod tests {
             .filter(|d| !d.starts_with("script-src"))
             .collect();
         assert_eq!(ours, theirs);
+        let permissions = text
+            .split_once("export const permissionsPolicy =")
+            .and_then(|(_, rest)| rest.split_once(';'))
+            .map_or("", |(value, _)| value.trim().trim_matches('"'));
+        assert_eq!(permissions, PERMISSIONS_POLICY, "{}", serve_js.display());
     }
 }

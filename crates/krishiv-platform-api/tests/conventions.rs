@@ -919,3 +919,25 @@ async fn a_name_with_an_encoded_colon_reaches_its_resource() {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(answer.body["widget"], json!("logs:10"));
 }
+
+#[tokio::test]
+async fn a_known_path_with_a_method_it_does_not_have_is_405() {
+    let app = app();
+    let widget = new_widget(&app).await;
+    for entry in table().entries() {
+        let path = concrete(entry.path, &widget);
+        for method in ["TRACE", "CONNECT", "OPTIONS"] {
+            let answer = call(&app, method, &path, None, &[]).await;
+            assert_eq!(
+                answer.status,
+                StatusCode::METHOD_NOT_ALLOWED,
+                "{method} {path}"
+            );
+            assert_eq!(
+                answer.body["error"]["code"], "invalid_request",
+                "{method} {path}"
+            );
+            assert_frame(&answer, &path);
+        }
+    }
+}
