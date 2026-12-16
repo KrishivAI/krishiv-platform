@@ -226,3 +226,20 @@ fn panels_stay_within_the_grid_rows() {
         Err(DocumentError::Grid("revenue".to_owned()))
     );
 }
+
+#[test]
+fn a_panel_needs_a_statement() {
+    let too_long = "x".repeat((1 << 20) + 1);
+    for bad in ["", " \n", too_long.as_str()] {
+        let mut d = dashboard(vec![panel("revenue", 0, 0, 6, 4)]);
+        d.panels[0].source = PanelSource::Sql {
+            sql: bad.to_owned(),
+        };
+        assert_eq!(
+            d.validate(),
+            Err(DocumentError::PanelSql("revenue".to_owned())),
+            "{} bytes",
+            bad.len()
+        );
+    }
+}

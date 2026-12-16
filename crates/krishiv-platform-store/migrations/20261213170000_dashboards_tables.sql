@@ -1,7 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
--- The dashboards module's tables (`crates/krishiv-platform-dashboards/CLAUDE.md`, design 1 and 2):
--- `saved_queries` and `dashboards`, each row the current document and its version (the `ETag`), and
+-- The dashboards module's tables: `saved_queries` and `dashboards`, each row the current document and its version (the `ETag`), and
 -- `object_versions`, one row per kept save. `alerts` and `alert_evaluations` come with piece 3.
 --
 -- Every table is a workspace table under forced row security (`tenancy_apply`). Names are `[a-z][a-z0-9_]*`, at
@@ -44,7 +43,7 @@ CREATE TABLE dashboards (
 CREATE UNIQUE INDEX dashboards_live_name ON dashboards (org_id, workspace_id, name) WHERE deleted_at IS NULL;
 SELECT tenancy_apply('dashboards', 'workspace');
 
--- One row per kept save (design 2). `n` counts from 1 per object; a save by the same author within a minute of
+-- One row per kept save. `n` counts from 1 per object; a save by the same author within a minute of
 -- when their last kept row was first written (`started_at`, which a replace never moves) replaces that row's
 -- document in place, so `n` has no gaps. Times are `statement_timestamp()`: a save that waited on the object's row
 -- lock is stamped after the save it waited for, so `at` never goes backwards in `n` order. `tenancy_apply` grants

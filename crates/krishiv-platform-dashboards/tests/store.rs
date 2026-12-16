@@ -7,7 +7,8 @@ use std::error::Error;
 
 use http::HeaderValue;
 use krishiv_platform_dashboards::document::{
-    DOCUMENT_VERSION, Dashboard, DocumentError, GridPos, Panel, PanelSource, Refresh, Viz,
+    DOCUMENT_VERSION, Dashboard, DocumentError, GridPos, Panel, PanelSource, Refresh, Variable,
+    VariableKind, Viz,
 };
 use krishiv_platform_dashboards::saved_query::SavedQuery;
 use krishiv_platform_dashboards::store::{self, Kind, StoreError};
@@ -76,12 +77,13 @@ fn if_match(tag: &'static str) -> Result<IfMatch, Box<dyn Error>> {
     IfMatch::parse(Some(&HeaderValue::from_static(tag))).map_err(|e| format!("{e:?}").into())
 }
 
-/// Moves every kept version of `id` back by `seconds`, as if saved that long ago.
-async fn age_versions(w: &Ws, id: Uuid, seconds: i32) -> TestResult {
+/// Sets when every kept version of `id` was first written to `seconds` from now. A time ahead keeps the author's
+/// row replaceable however long the test takes; a time well behind closes it.
+async fn start_versions(w: &Ws, id: Uuid, seconds: i32) -> TestResult {
     let mut admin = w.db.connect_admin().await?;
     sqlx::query(
-        "UPDATE object_versions SET at = at - make_interval(secs => $2), \
-         started_at = started_at - make_interval(secs => $2) WHERE object_id = $1",
+        "UPDATE object_versions SET started_at = statement_timestamp() + make_interval(secs => $2) \
+         WHERE object_id = $1",
     )
     .bind(id)
     .bind(f64::from(seconds))
@@ -267,6 +269,7 @@ async fn a_stale_if_match_is_refused_and_writes_nothing() -> TestResult {
     let w = workspace().await?;
     let person = Uuid::new_v4();
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    store::create(&mut tx, w.ids(), "orders", &query("SELECT 1"), person, None).await?;
     let made = store::create(&mut tx, w.ids(), "sales", &dashboard("Sales"), person, None).await?;
     let saved = store::save(
         &mut tx,
@@ -365,12 +368,13 @@ async fn one_kept_version_per_person_per_minute() -> TestResult {
         }
     };
     // Ana again within the minute: her row 1 takes the new document, its note stays.
+    start_versions(&w, made.id, 3_600).await?;
     save("SELECT 2", ana, None).await?;
     // Ben: a new row. Ana after Ben: a new row too (hers is no longer the newest).
     save("SELECT 3", ben, Some("ben's")).await?;
     save("SELECT 4", ana, None).await?;
     // Ana a minute later: a new row.
-    age_versions(&w, made.id, 61).await?;
+    start_versions(&w, made.id, -61).await?;
     save("SELECT 5", ana, Some("later")).await?;
 
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
@@ -451,30 +455,131 @@ async fn the_minute_does_not_slide_with_each_replace() -> TestResult {
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     let made = store::create(&mut tx, w.ids(), "orders", &query("SELECT 1"), ana, None).await?;
     tx.commit().await?;
-    for sql in ["SELECT 2", "SELECT 3"] {
-        // Ana saves every 40 s: the second save is 80 s after row 1 was first written.
-        age_versions(&w, made.id, 40).await?;
-        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-        store::save(
-            &mut tx,
-            w.ids(),
-            made.id,
-            &IfMatch::default(),
-            &query(sql),
-            ana,
-            None,
-        )
+    start_versions(&w, made.id, 3_600).await?;
+    let started = "SELECT started_at::text FROM object_versions WHERE object_id = $1 AND n = 1";
+    let mut admin = w.db.connect_admin().await?;
+    let before: String = sqlx::query_scalar(started)
+        .bind(made.id)
+        .fetch_one(&mut admin)
         .await?;
-        tx.commit().await?;
-    }
-    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let save = |sql: &'static str| {
+        let w = &w;
+        async move {
+            let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+            store::save(
+                &mut tx,
+                w.ids(),
+                made.id,
+                &IfMatch::default(),
+                &query(sql),
+                ana,
+                None,
+            )
+            .await?;
+            tx.commit().await?;
+            Ok::<_, Box<dyn Error>>(())
+        }
+    };
+    // A replace leaves when the row was first written alone.
+    save("SELECT 2").await?;
+    let after: String = sqlx::query_scalar(started)
+        .bind(made.id)
+        .fetch_one(&mut admin)
+        .await?;
+    assert_eq!(after, before);
+    // So a minute after that time the next save adds a row, however recent the last replace.
+    start_versions(&w, made.id, -61).await?;
+    save("SELECT 3").await?;
     let docs: Vec<String> = sqlx::query_scalar(
         "SELECT document->>'sql' FROM object_versions WHERE object_id = $1 ORDER BY n",
     )
     .bind(made.id)
-    .fetch_all(&mut *tx)
+    .fetch_all(&mut admin)
     .await?;
     assert_eq!(docs, ["SELECT 2", "SELECT 3"]);
+    Ok(())
+}
+
+fn missing<T: std::fmt::Debug>(result: Result<T, StoreError>, name: &str) {
+    assert!(
+        matches!(&result, Err(StoreError::NoSavedQuery(n)) if n == name),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_dashboard_naming_a_missing_saved_query_is_refused() -> TestResult {
+    let w = workspace().await?;
+    let other = Uuid::new_v4();
+    add_workspace(&w.db, w.org, other, false).await?;
+    let person = Uuid::new_v4();
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let board = dashboard("Sales");
+    let refused = store::create(&mut tx, w.ids(), "sales", &board, person, None).await;
+    missing(refused, "orders");
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM dashboards")
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(n, 0);
+    let orders =
+        store::create(&mut tx, w.ids(), "orders", &query("SELECT 1"), person, None).await?;
+    let made = store::create(&mut tx, w.ids(), "sales", &board, person, None).await?;
+    // A query variable names one too.
+    let mut with_variable = board.clone();
+    with_variable.variables.push(Variable {
+        name: "region".to_owned(),
+        label: "Region".to_owned(),
+        kind: VariableKind::Query {
+            saved_query: "regions".to_owned(),
+        },
+        default: None,
+    });
+    let refused = store::save(
+        &mut tx,
+        w.ids(),
+        made.id,
+        &IfMatch::default(),
+        &with_variable,
+        person,
+        None,
+    )
+    .await;
+    missing(refused, "regions");
+    // A deleted saved query is missing.
+    store::delete(
+        &mut tx,
+        Kind::SavedQuery,
+        w.ids(),
+        orders.id,
+        &IfMatch::default(),
+    )
+    .await?;
+    let refused = store::save(
+        &mut tx,
+        w.ids(),
+        made.id,
+        &IfMatch::default(),
+        &board,
+        person,
+        None,
+    )
+    .await;
+    missing(refused, "orders");
+    assert_eq!(
+        store::get::<Dashboard>(&mut tx, w.ids(), made.id)
+            .await?
+            .ok_or("not found")?
+            .version,
+        1
+    );
+    tx.commit().await?;
+    // Another workspace's saved query does not count.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    store::create(&mut tx, w.ids(), "orders", &query("SELECT 1"), person, None).await?;
+    tx.commit().await?;
+    let mut tx = w.db.store.workspace(w.org, other).await?;
+    let refused = store::create(&mut tx, (w.org, other), "sales", &board, person, None).await;
+    missing(refused, "orders");
     Ok(())
 }
 

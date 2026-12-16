@@ -5,7 +5,7 @@
 //! Every call takes a connection inside the store's workspace transaction (row security sees one workspace) and
 //! validates the full document before it writes. A save names the version it read (`If-Match`); a stale one is
 //! refused before anything is written. Each save keeps a version row, except that a save by the same author within
-//! a minute of when their last kept row was first written replaces that row's document (design 2): `n` has no gaps
+//! a minute of when their last kept row was first written replaces that row's document: `n` has no gaps
 //! and history only grows. The window does not slide: a replace leaves `started_at` alone.
 
 use krishiv_platform_http::IfMatch;
@@ -100,6 +100,11 @@ pub trait Document: Serialize + DeserializeOwned {
     /// # Errors
     /// The first problem found.
     fn check(&self) -> Result<(), DocumentError>;
+
+    /// The saved queries the document reads by name; a write checks that each is live in the workspace.
+    fn saved_query_names(&self) -> Vec<&str> {
+        Vec::new()
+    }
 }
 
 impl Document for SavedQuery {
@@ -115,6 +120,10 @@ impl Document for Dashboard {
 
     fn check(&self) -> Result<(), DocumentError> {
         self.validate()
+    }
+
+    fn saved_query_names(&self) -> Vec<&str> {
+        Dashboard::saved_query_names(self)
     }
 }
 
@@ -161,6 +170,9 @@ pub enum StoreError {
     /// The `If-Match` version is not the current one (`412`).
     #[error("the object changed since it was read")]
     Stale,
+    /// The document reads a saved query that the workspace does not have.
+    #[error("there is no saved query '{0}'")]
+    NoSavedQuery(String),
     /// The note is longer than 500 characters.
     #[error("a version note holds at most 500 characters")]
     Note,
@@ -178,8 +190,8 @@ pub const MAX_NOTE_CHARS: usize = 500;
 /// Creates an object at version 1 with its first kept version.
 ///
 /// # Errors
-/// [`StoreError::Invalid`], [`StoreError::Name`], [`StoreError::NameTaken`], [`StoreError::Note`] or a database
-/// error.
+/// [`StoreError::Invalid`], [`StoreError::Name`], [`StoreError::NameTaken`], [`StoreError::NoSavedQuery`],
+/// [`StoreError::Note`] or a database error.
 pub async fn create<D: Document + Clone>(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
@@ -193,6 +205,7 @@ pub async fn create<D: Document + Clone>(
     }
     check_note(note)?;
     document.check()?;
+    check_references(conn, (org_id, workspace_id), document).await?;
     let json = serde_json::to_string(document)?;
     let id = Uuid::now_v7();
     let inserted = sqlx::query(D::KIND.sql().insert)
@@ -258,11 +271,12 @@ pub async fn get<D: Document>(
     .transpose()
 }
 
-/// Replaces a live object's document under `If-Match` and keeps the version (design 2). `None` for an unknown or
+/// Replaces a live object's document under `If-Match` and keeps the version. `None` for an unknown or
 /// deleted object.
 ///
 /// # Errors
-/// [`StoreError::Invalid`], [`StoreError::Stale`], [`StoreError::Note`] or a database error.
+/// [`StoreError::Invalid`], [`StoreError::Stale`], [`StoreError::NoSavedQuery`], [`StoreError::Note`] or a database
+/// error.
 pub async fn save<D: Document + Clone>(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
@@ -280,6 +294,7 @@ pub async fn save<D: Document + Clone>(
     if if_match.check(version).is_err() {
         return Err(StoreError::Stale);
     }
+    check_references(conn, (org_id, workspace_id), document).await?;
     let json = serde_json::to_string(document)?;
     let new_version: i64 = sqlx::query_scalar(D::KIND.sql().save)
         .bind(org_id)
@@ -425,6 +440,32 @@ async fn keep_version(
         .await?;
     }
     Ok(())
+}
+
+/// Refuses a document that reads a saved query the workspace does not have. The rows found are share-locked, so
+/// none is deleted before the caller's write commits.
+async fn check_references<D: Document>(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    document: &D,
+) -> Result<(), StoreError> {
+    let names = document.saved_query_names();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let found: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM saved_queries \
+         WHERE org_id = $1 AND workspace_id = $2 AND name = ANY($3) AND deleted_at IS NULL FOR SHARE",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(&names)
+    .fetch_all(&mut *conn)
+    .await?;
+    match names.iter().find(|n| !found.iter().any(|f| f == *n)) {
+        Some(missing) => Err(StoreError::NoSavedQuery((*missing).to_owned())),
+        None => Ok(()),
+    }
 }
 
 fn check_note(note: Option<&str>) -> Result<(), StoreError> {

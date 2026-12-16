@@ -224,6 +224,9 @@ pub enum DocumentError {
     /// A saved query's statement is empty or longer than 1 MiB.
     #[error("a saved query needs a statement of at most 1 MiB")]
     Sql,
+    /// A panel's inline statement is empty or longer than 1 MiB.
+    #[error("panel '{0}': the statement must not be empty or longer than 1 MiB")]
+    PanelSql(String),
     /// A parameter's default is not a literal of its type.
     #[error("parameter '{0}': the default is not a value of its type")]
     Default(String),
@@ -281,8 +284,14 @@ impl Dashboard {
             if text != no_rows {
                 return Err(DocumentError::SourceViz(p.id.clone()));
             }
-            if let PanelSource::SavedQuery { name } = &p.source {
-                check_name(name)?;
+            match &p.source {
+                PanelSource::SavedQuery { name } => check_name(name)?,
+                PanelSource::Sql { sql }
+                    if sql.trim().is_empty() || sql.len() > crate::saved_query::MAX_SQL_BYTES =>
+                {
+                    return Err(DocumentError::PanelSql(p.id.clone()));
+                }
+                PanelSource::Sql { .. } | PanelSource::None => {}
             }
             if !columns_named(&p.viz) {
                 return Err(DocumentError::Columns(p.id.clone()));
@@ -292,6 +301,23 @@ impl Dashboard {
             }
         }
         Ok(())
+    }
+}
+
+impl Dashboard {
+    /// The names of the saved queries the panels and variables read. The store refuses a write that names one that
+    /// does not exist.
+    #[must_use]
+    pub fn saved_query_names(&self) -> Vec<&str> {
+        let panels = self.panels.iter().filter_map(|p| match &p.source {
+            PanelSource::SavedQuery { name } => Some(name.as_str()),
+            PanelSource::Sql { .. } | PanelSource::None => None,
+        });
+        let variables = self.variables.iter().filter_map(|v| match &v.kind {
+            VariableKind::Query { saved_query } => Some(saved_query.as_str()),
+            VariableKind::Text | VariableKind::List { .. } => None,
+        });
+        panels.chain(variables).collect()
     }
 }
 
