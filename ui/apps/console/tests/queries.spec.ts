@@ -105,7 +105,7 @@ test("a query that finished before the cancel says so", async ({ page }) => {
 
 test("a refused cancel names why", async ({ page }) => {
   await open(page, "/w/acme/queries", {
-    [CANCEL]: { status: 500, json: { error: { code: "KRISHIV_INTERNAL", message: "The compute is not reachable." } } },
+    [CANCEL]: { status: 500, json: { error: { code: "KRISHIV_STATEMENT_FAILED", message: "The compute is not reachable." } } },
   });
   await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
   await expect(page.getByText("Could not cancel the query: The compute is not reachable.")).toBeVisible();
