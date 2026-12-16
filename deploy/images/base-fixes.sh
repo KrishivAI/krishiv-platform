@@ -37,9 +37,10 @@ status="$work/var/lib/dpkg/status.d"
 
 while read -r a pkg from to sha path; do
   case "$a" in ''|'#'*) continue ;; esac
-  [ "$a" = "$arch" ] || continue
-  [[ "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+$ && "$sha" =~ ^[0-9a-f]{64}$ && "$path" =~ ^pool/[A-Za-z0-9/._+~-]+\.deb$ ]] \
+  [[ "$a" =~ ^(amd64|arm64)$ && "$pkg" =~ ^[a-z0-9][a-z0-9+.-]+$ && "$sha" =~ ^[0-9a-f]{64}$ \
+    && "$path" =~ ^pool/[A-Za-z0-9/._+~-]+\.deb$ && "$path" != *..* ]] \
     || die "bad line for $pkg in base-fixes.txt"
+  [ "$a" = "$arch" ] || continue
   [ -f "$status/$pkg" ] || die "$base (linux/$arch) has no $pkg: drop its line"
   have=$(sed -n 's/^Version: //p' "$status/$pkg")
   [ "$have" = "$from" ] || die "$base (linux/$arch) has $pkg $have, the list says $from: update base-fixes.txt"

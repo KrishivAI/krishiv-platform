@@ -230,6 +230,17 @@ jobs:
           crane="$(.github/scripts/ci-tool.sh crane)"
           echo "CRANE=$crane" >> "$GITHUB_ENV"
           DOCKER_CONFIG="$RUNNER_TEMP/docker" "$crane" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
+      - id: third-party
+        name: Trivy on the third-party images (postgres, minio)
+        # Images the release only references (deploy/images/third-party.toml): any CRITICAL, any secret, or a finding
+        # the newer image of the followed tag fixes fails (.github/scripts/third-party-scan.sh). The remaining
+        # findings become the release notes' "Known issues in third-party images". It needs nothing the job builds, so it
+        # runs before the sample bundle and the image pushes: a failing scan costs no build and leaves no pushed tags.
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
+        run: |
+          TRIVY="$(.github/scripts/ci-tool.sh trivy)" .github/scripts/third-party-scan.sh "$RUNNER_TEMP/known-issues.md"
+          { echo 'known<<KNOWN_ISSUES_EOF'; cat "$RUNNER_TEMP/known-issues.md"; echo KNOWN_ISSUES_EOF; } >> "$GITHUB_OUTPUT"
       - name: runner set-up
         # The runner user's rootless Docker for the sample bundle's pinned container (as `build` and `render`).
         run: |
@@ -276,7 +287,7 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Trivy on the images we build
         # platformd and the compute image, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as in
-        # security-scans.yml; .trivyignore holds exceptions. Registry auth comes from DOCKER_CONFIG above. The runner's
+        # security-scans.yml; there is no exception list. Registry auth comes from DOCKER_CONFIG above. The runner's
         # platform (linux/amd64).
         env:
           PLATFORMD: ${{ steps.platformd.outputs.image }}
@@ -290,16 +301,6 @@ jobs:
           for image in "$PLATFORMD" "$COMPUTE"; do
             "$trivy" image --scanners vuln,secret "$image"
           done
-      - id: third-party
-        name: Trivy on the third-party images (postgres, minio)
-        # Images the release only references (deploy/images/third-party.toml): any CRITICAL, any secret, or a finding
-        # the newer image of the followed tag fixes fails (.github/scripts/third-party-scan.sh). The remaining
-        # findings become the release notes' "Known issues in third-party images".
-        env:
-          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
-        run: |
-          TRIVY="$(.github/scripts/ci-tool.sh trivy)" .github/scripts/third-party-scan.sh "$RUNNER_TEMP/known-issues.md"
-          { echo 'known<<KNOWN_ISSUES_EOF'; cat "$RUNNER_TEMP/known-issues.md"; echo KNOWN_ISSUES_EOF; } >> "$GITHUB_OUTPUT"
       - name: clean workspace (after)
         if: always()
         run: find "$GITHUB_WORKSPACE" "$RUNNER_TEMP" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
