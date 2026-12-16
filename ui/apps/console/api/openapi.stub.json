@@ -11288,6 +11288,10 @@
             "description": "The statement's class (`query`, `dml`, ...).",
             "type": ["string", "null"]
           },
+          "statement_id": {
+            "description": "The console or MCP statement (`stmt_...`) that ran it, until that statement expires: its `:cancel` route\nstops a live query. Absent for a query the platform's statement routes did not send (a notebook's, a job's,\na BI tool's) and once the statement has expired.",
+            "type": ["string", "null"]
+          },
           "statement_text": {
             "description": "The statement, masked as the system tables mask it.",
             "type": ["string", "null"]
