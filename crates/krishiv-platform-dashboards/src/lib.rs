@@ -5,7 +5,7 @@
 //! It will own saved queries, dashboards and alerts on a query, their version history and the query
 //! diagnostics hints. So far: the dashboard document (`document`) and the saved query document (`saved_query`), the
 //! shapes the API, the store's version rows and `krishiv.yaml` share, with their validation; and their tables with
-//! versions under `If-Match` (`store`). The design note is this crate's `CLAUDE.md`.
+//! versions under `If-Match` (`store`).
 
 pub mod document;
 pub mod saved_query;
