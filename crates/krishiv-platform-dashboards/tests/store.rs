@@ -83,10 +83,12 @@ async fn start_versions(w: &Ws, id: Uuid, seconds: i32) -> TestResult {
     let mut admin = w.db.connect_admin().await?;
     sqlx::query(
         "UPDATE object_versions SET started_at = statement_timestamp() + make_interval(secs => $2) \
-         WHERE object_id = $1",
+         WHERE object_id = $1 AND org_id = $3 AND workspace_id = $4",
     )
     .bind(id)
     .bind(f64::from(seconds))
+    .bind(w.org)
+    .bind(w.ws)
     .execute(&mut admin)
     .await?;
     Ok(())
@@ -456,10 +458,13 @@ async fn the_minute_does_not_slide_with_each_replace() -> TestResult {
     let made = store::create(&mut tx, w.ids(), "orders", &query("SELECT 1"), ana, None).await?;
     tx.commit().await?;
     start_versions(&w, made.id, 3_600).await?;
-    let started = "SELECT started_at::text FROM object_versions WHERE object_id = $1 AND n = 1";
+    let started = "SELECT started_at::text FROM object_versions \
+                   WHERE object_id = $1 AND n = 1 AND org_id = $2 AND workspace_id = $3";
     let mut admin = w.db.connect_admin().await?;
     let before: String = sqlx::query_scalar(started)
         .bind(made.id)
+        .bind(w.org)
+        .bind(w.ws)
         .fetch_one(&mut admin)
         .await?;
     let save = |sql: &'static str| {
@@ -484,6 +489,8 @@ async fn the_minute_does_not_slide_with_each_replace() -> TestResult {
     save("SELECT 2").await?;
     let after: String = sqlx::query_scalar(started)
         .bind(made.id)
+        .bind(w.org)
+        .bind(w.ws)
         .fetch_one(&mut admin)
         .await?;
     assert_eq!(after, before);
@@ -491,9 +498,12 @@ async fn the_minute_does_not_slide_with_each_replace() -> TestResult {
     start_versions(&w, made.id, -61).await?;
     save("SELECT 3").await?;
     let docs: Vec<String> = sqlx::query_scalar(
-        "SELECT document->>'sql' FROM object_versions WHERE object_id = $1 ORDER BY n",
+        "SELECT document->>'sql' FROM object_versions \
+         WHERE object_id = $1 AND org_id = $2 AND workspace_id = $3 ORDER BY n",
     )
     .bind(made.id)
+    .bind(w.org)
+    .bind(w.ws)
     .fetch_all(&mut admin)
     .await?;
     assert_eq!(docs, ["SELECT 2", "SELECT 3"]);
@@ -517,9 +527,13 @@ async fn a_dashboard_naming_a_missing_saved_query_is_refused() -> TestResult {
     let board = dashboard("Sales");
     let refused = store::create(&mut tx, w.ids(), "sales", &board, person, None).await;
     missing(refused, "orders");
-    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM dashboards")
-        .fetch_one(&mut *tx)
-        .await?;
+    let n: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM dashboards WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .fetch_one(&mut *tx)
+    .await?;
     assert_eq!(n, 0);
     let orders =
         store::create(&mut tx, w.ids(), "orders", &query("SELECT 1"), person, None).await?;
