@@ -48,6 +48,10 @@ base="gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67
 
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/platformd-image.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+die() { echo "platformd-image.sh: $*" >&2; exit 1; }
+# crane prints what it pushed as REPO@sha256:<digest>; the script reads that, never a tag back, so a tag moved by
+# someone else in between cannot reach the checks or the printed index.
+pushed() { [[ "$1" =~ ^"$repo"@sha256:[0-9a-f]{64}$ ]] || die "crane printed '$1', not $repo@sha256:<digest>"; }
 [[ "$engine_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
   || { echo "platformd-image.sh: engine version '$engine_version' is not MAJOR.MINOR.PATCH[-pre]" >&2; exit 1; }
 [[ "$engine_image" =~ ^[a-z0-9./:_-]+@sha256:[0-9a-f]{64}$ ]] \
@@ -61,7 +65,7 @@ layer() { # tar options: byte-stable for the same files
 # The bundle ships only whole and only its listed files.
 "$(dirname "$0")/../samples/check.sh" "$samples_dir" || exit 1
 
-manifests=()
+manifests=() want=()
 for arch in amd64 arm64; do
   bin="$bin_dir/$arch/platformd"
   [ -f "$bin" ] || { echo "platformd-image.sh: no $bin" >&2; exit 1; }
@@ -94,10 +98,11 @@ for arch in amd64 arm64; do
   "$(dirname "$0")/base-fixes.sh" "$base" "$arch" "$work/$arch/fixes.tar"
 
   ref="$repo:$version-$arch"
-  "$crane" append --platform "linux/$arch" -b "$base" -f "$work/$arch/fixes.tar" -f "$work/$arch/files.tar" \
+  appended=$("$crane" append --platform "linux/$arch" -b "$base" -f "$work/$arch/fixes.tar" -f "$work/$arch/files.tar" \
     -f "$work/$arch/engine.tar" -f "$work/$arch/state.tar" \
-    -t "$ref" > /dev/null
-  "$crane" mutate "$ref" -t "$ref" --entrypoint /usr/local/bin/platformd --user 65532:65532 \
+    -t "$ref")
+  pushed "$appended"
+  image=$("$crane" mutate "$appended" -t "$ref" --entrypoint /usr/local/bin/platformd --user 65532:65532 \
     --workdir /var/lib/krishiv \
     --env "KRISHIV_COMPUTES_LOCAL_ENGINE_VERSION=$engine_version" \
     -l "io.krishiv.engine.image=$engine_image" \
@@ -106,8 +111,9 @@ for arch in amd64 arm64; do
     -l org.opencontainers.image.source=https://github.com/KrishivAI/krishiv-platform \
     -l org.opencontainers.image.licenses=AGPL-3.0-only \
     -l "org.opencontainers.image.version=$version" \
-    -l "org.opencontainers.image.revision=$revision" > /dev/null
-  digest=$("$crane" digest "$ref")
+    -l "org.opencontainers.image.revision=$revision")
+  pushed "$image"
+  digest=${image#*@}
   # The pushed image is the architecture it claims, and its config is the one set above.
   config=$("$crane" config "$repo@$digest")
   [ "$(jq -r '.os + "/" + .architecture' <<<"$config")" = "linux/$arch" ] \
@@ -117,8 +123,14 @@ for arch in amd64 arm64; do
     || { echo "platformd-image.sh: $ref has the wrong entrypoint, user or workdir" >&2; exit 1; }
   jq -e --arg v "KRISHIV_COMPUTES_LOCAL_ENGINE_VERSION=$engine_version" '.config.Env | index($v)' <<<"$config" > /dev/null \
     || { echo "platformd-image.sh: $ref does not name its engine's version" >&2; exit 1; }
-  manifests+=(-m "$repo@$digest")
+  manifests+=(-m "$image")
+  want+=("$digest linux/$arch")
 done
 
-"$crane" index append "${manifests[@]}" -t "$repo:$version" > /dev/null
-echo "$repo@$("$crane" digest "$repo:$version")"
+index=$("$crane" index append "${manifests[@]}" -t "$repo:$version")
+pushed "$index"
+# The index is exactly the images checked above, one per architecture.
+jq -e --argjson want "$(printf '%s\n' "${want[@]}" | jq -R . | jq -sc 'sort')" \
+  '(.manifests | length) == 2 and ([.manifests[] | .digest + " " + .platform.os + "/" + .platform.architecture] | sort) == $want' \
+  <<<"$("$crane" manifest "$index")" > /dev/null || die "$index is not the index of the images checked above"
+echo "$index"
