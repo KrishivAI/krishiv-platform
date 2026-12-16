@@ -5,7 +5,8 @@
 # first) with one layer more per architecture, the Debian security updates of deploy/images/base-fixes.txt
 # (base-fixes.sh), until the engine publishes an image whose base has them. Nothing else changes: every layer of the
 # engine image is kept, byte for byte and in order, and its config gains only the new layer and four labels
-# (io.krishiv.engine.image names the image it was made from). The script checks both after the push. base-fixes.sh
+# (io.krishiv.engine.image names the image it was made from). The script checks both after the push, and that
+# the index it prints is exactly those two images; it reads the digests crane prints, never a tag back. base-fixes.sh
 # refuses an engine image whose packages are not the listed old versions, so an engine image on another base stops
 # here; drop the lines it already covers.
 # Pushes REPO:VERSION-amd64, REPO:VERSION-arm64 and the index REPO:VERSION; prints REPO@<index digest>.
@@ -26,6 +27,9 @@ die() { echo "compute-image.sh: $*" >&2; exit 1; }
 engine_repo="${BASH_REMATCH[1]}"
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/compute-image.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# crane prints what it pushed as REPO@sha256:<digest>; the script reads that, never a tag back, so a tag moved by
+# someone else in between cannot reach the checks or the printed index.
+pushed() { [[ "$1" =~ ^"$repo"@sha256:[0-9a-f]{64}$ ]] || die "crane printed '$1', not $repo@sha256:<digest>"; }
 
 # The labels the script adds; everything else in the config must be the engine image's.
 labels=$(jq -cn --arg e "$engine_image" --arg v "$version" --arg r "$revision" '{
@@ -36,16 +40,18 @@ labels=$(jq -cn --arg e "$engine_image" --arg v "$version" --arg r "$revision" '
 label_args=()
 while IFS=$'\t' read -r k v; do label_args+=(-l "$k=$v"); done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<<"$labels")
 
-manifests=()
+manifests=() want=()
 for arch in amd64 arm64; do
   src="$engine_repo@$("$crane" digest --platform "linux/$arch" "$engine_image")"
   fixes="$work/fixes-$arch.tar"
   "$(dirname "$0")/base-fixes.sh" "$src" "$arch" "$fixes"
 
   ref="$repo:$version-$arch"
-  "$crane" append --platform "linux/$arch" -b "$src" -f "$fixes" -t "$ref" > /dev/null
-  "$crane" mutate "$ref" -t "$ref" "${label_args[@]}" > /dev/null
-  digest=$("$crane" digest "$ref")
+  appended=$("$crane" append --platform "linux/$arch" -b "$src" -f "$fixes" -t "$ref")
+  pushed "$appended"
+  image=$("$crane" mutate "$appended" -t "$ref" "${label_args[@]}")
+  pushed "$image"
+  digest=${image#*@}
 
   # The pushed image is the engine image plus that one layer: the same layers in the same order, then the fixes,
   # and the same config but for the new layer's entries and the labels above.
@@ -66,8 +72,14 @@ for arch in amd64 arm64; do
       and (.history | length) == ($old.history | length) + 1
       and .history[:-1] == $old.history' <<<"$new_c" > /dev/null \
     || die "$ref changes more of $src than the fixes layer and the labels"
-  manifests+=(-m "$repo@$digest")
+  manifests+=(-m "$image")
+  want+=("$digest linux/$arch")
 done
 
-"$crane" index append "${manifests[@]}" -t "$repo:$version" > /dev/null
-echo "$repo@$("$crane" digest "$repo:$version")"
+index=$("$crane" index append "${manifests[@]}" -t "$repo:$version")
+pushed "$index"
+# The index is exactly the images checked above, one per architecture.
+jq -e --argjson want "$(printf '%s\n' "${want[@]}" | jq -R . | jq -sc 'sort')" \
+  '(.manifests | length) == 2 and ([.manifests[] | .digest + " " + .platform.os + "/" + .platform.architecture] | sort) == $want' \
+  <<<"$("$crane" manifest "$index")" > /dev/null || die "$index is not the index of the images checked above"
+echo "$index"

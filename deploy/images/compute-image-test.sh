@@ -4,7 +4,8 @@
 # Cases for compute-image.sh against a local registry (crane registry serve) and a small two-architecture stand-in
 # engine image; base-fixes.sh is replaced by a stand-in that writes a one-file layer. What must pass: the pushed index
 # is the engine image plus that layer and the four labels. What must fail: an engine image not named by digest, a
-# failing base-fixes.sh, a push that loses an engine layer and one that changes the config beyond the labels.
+# failing base-fixes.sh, a push that loses an engine layer, one that changes the config beyond the labels, and a
+# printed index other than the checked images. A tag another writer moves after the push must not change what it prints.
 # CI runs it in the policy job. CRANE names crane (default: ci-tool.sh's).
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
@@ -26,7 +27,8 @@ tar --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C "$d" -c
 rm -rf "$d"
 EOF
 # A crane wrapper: TAMPER=layer appends onto a stand-in missing the engine image's last layer, TAMPER=env sets an
-# environment variable after the labels.
+# environment variable after the labels, TAMPER=index makes `index append` push and print an index of the first image
+# only, TAMPER=retag pushes that one-image index to the tag right after the real one (what another writer could do).
 cat > "$dir/bin/crane" <<'EOF'
 #!/usr/bin/env bash
 if [ "${TAMPER:-}" = layer ] && [ "$1" = append ]; then
@@ -38,6 +40,17 @@ if [ "${TAMPER:-}" = layer ] && [ "$1" = append ]; then
 fi
 if [ "${TAMPER:-}" = env ] && [ "$1" = mutate ]; then
   "$REAL_CRANE" "$@" && exec "$REAL_CRANE" mutate "$2" -t "$2" -e TAMPERED=1
+fi
+if [ "${1:-}:${2:-}" = index:append ] && { [ "${TAMPER:-}" = index ] || [ "${TAMPER:-}" = retag ]; }; then
+  orig=("$@") first= tag=
+  while [ $# -gt 0 ]; do
+    case "$1" in -m) [ -n "$first" ] || first=$2; shift ;; -t) tag=$2; shift ;; esac
+    shift
+  done
+  if [ "$TAMPER" = index ]; then exec "$REAL_CRANE" index append -m "$first" -t "$tag"; fi
+  real=$("$REAL_CRANE" "${orig[@]}") || exit 1
+  "$REAL_CRANE" index append -m "$first" -t "$tag" > /dev/null
+  echo "$real"; exit 0
 fi
 exec "$REAL_CRANE" "$@"
 EOF
@@ -100,6 +113,9 @@ run "engine image by tag" 1 "$reg/engine:1"
 run "base-fixes.sh fails" 1 "$engine" BASE_FIXES_FAIL=1
 run "an engine layer lost" 1 "$engine" TAMPER=layer
 run "config changed beyond the labels" 1 "$engine" TAMPER=env
+run "printed index is not the checked images" 1 "$engine" TAMPER=index
+run "tag moved after the push" 0 "$engine" TAMPER=retag
+expect "prints the index it pushed, not the tag's" '.manifests | length == 2' "$("$crane" manifest "$(cat "$dir/out")")"
 
 [ "$fails" = 0 ] || { echo "compute-image-test: $fails case(s) failed"; exit 1; }
 echo "compute-image-test: all cases passed"

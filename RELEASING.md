@@ -158,7 +158,8 @@ The compose form names three images, every one by digest (`cargo xtask install-b
 - **compute** `ghcr.io/krishivai/compute`, not named by compose.yml: that engine image with one layer more per
   architecture, the same `base-fixes.txt` updates (`deploy/images/compute-image.sh`). Every engine layer is kept in
   order and the config changes only by that layer and four labels (`io.krishiv.engine.image` names the engine image
-  by digest); the script checks both after the push and fails otherwise. It is pushed as `<version>-amd64`,
+  by digest); the script checks both after the push, and that the index is exactly those two images, by the
+  digests crane printed (never a tag read back), and fails otherwise. It is pushed as `<version>-amd64`,
   `<version>-arm64` and the index `<version>`, and `sign` signs and attests the index digest as it does platformd's
   (a new, private GHCR package, made public by the owner with platformd's). The draft's notes name it and the engine
   image it was made from. Engine users get the same fixes in the engine's own image with its next release.
