@@ -240,7 +240,8 @@ impl AccessCheck for DecisionCheck {
                     "You do not have the access this needs.",
                 )
                 .with_hint("Ask an admin of the workspace or the organization.")),
-                Some(Outcome::Hidden) | None => Err(ApiError::not_found()),
+                Some(Outcome::Hidden) => Err(ApiError::hidden()),
+                None => Err(ApiError::not_found()),
             }
         })
     }

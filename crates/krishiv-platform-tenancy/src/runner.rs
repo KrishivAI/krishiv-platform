@@ -43,6 +43,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::audited::record_operation_end;
 use krishiv_platform_api::operation::{self, Outcome, ResourceRef, Scope};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
@@ -400,16 +401,15 @@ async fn open_operations(tx: &mut TenantTx, workspace: Uuid) -> Result<Vec<Uuid>
     Ok(ids)
 }
 
-/// Ends every open operation of the workspace with `outcome`; one already ended meanwhile is skipped.
-async fn finish_all(
-    tx: &mut TenantTx,
-    workspace: Uuid,
-    outcome: &Outcome,
-) -> Result<(), StoreError> {
-    for id in open_operations(tx, workspace).await? {
-        match operation::finish(tx, Scope::Organization, OperationId::from_uuid(id), outcome).await
-        {
-            Ok(_) => {}
+/// Ends every open operation of `op`'s workspace with `outcome`, each with the audit record of its end; one already
+/// ended meanwhile is skipped.
+async fn finish_all(tx: &mut TenantTx, op: &Due, outcome: &Outcome) -> Result<(), StoreError> {
+    let scope = Scope::Organization;
+    for id in open_operations(tx, op.workspace_id).await? {
+        match operation::finish(tx, scope, OperationId::from_uuid(id), outcome).await {
+            Ok(ended) => record_operation_end(tx, scope, &ended, outcome, Some(&op.name))
+                .await
+                .map_err(api)?,
             Err(e) if e.code() == ErrorCode::NotReady => {}
             Err(e) => return Err(api(e)),
         }
@@ -431,7 +431,7 @@ async fn succeed(tx: &mut TenantTx, op: &Due) -> Result<(), StoreError> {
         return Ok(());
     }
     let made = ResourceRef::of(WorkspaceId::from_uuid(op.workspace_id));
-    finish_all(tx, op.workspace_id, &Outcome::Succeeded(Some(made))).await
+    finish_all(tx, op, &Outcome::Succeeded(Some(made))).await
 }
 
 /// A failed attempt before the 10 minutes: its error on the operation and the next attempt after [`backoff`].
@@ -484,7 +484,7 @@ async fn give_up_on(
         .fetch_optional(&mut **tx)
         .await?
     };
-    finish_all(tx, op.workspace_id, &Outcome::Failed(error.clone())).await?;
+    finish_all(tx, op, &Outcome::Failed(error.clone())).await?;
     let Some(row) = removed else {
         return Ok(());
     };

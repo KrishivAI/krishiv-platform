@@ -16,13 +16,14 @@ pub mod openapi;
 pub mod respond;
 pub mod route;
 
-pub use caller::{Caller, CallerToken, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
+pub use caller::{Caller, CallerClient, CallerToken, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
 pub use extract::{ApiJson, ApiQuery, ETag, IfMatch};
 /// The program's metrics, which [`FrameConfig::metrics`] counts every answer into.
 pub use krishiv_platform_telemetry::metrics::Metrics;
 pub use respond::{
     AnswerCause, BODY_LIMIT, CSRF_HEADER, ClientIds, ErrorLine, ErrorLog, FrameConfig, HttpError,
-    MAX_CLIENT_ID, ProtocolErrors, REQUEST_DEADLINE, REQUEST_ID, RouteSlot, frame, new_support_id,
+    MAX_CLIENT_ID, ProtocolErrors, REQUEST_DEADLINE, REQUEST_ID, RouteSlot, answered_error, frame,
+    new_support_id,
 };
 pub use route::{
     Audit, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, PathShape, QueryKind, QueryParam,
