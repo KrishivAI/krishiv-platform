@@ -14,7 +14,7 @@
     "test:e2e": "playwright test",
     "gen:api": "openapi-typescript api/openapi.stub.json -o src/lib/api/schema.gen.ts && node scripts/gen-api-header.js src/lib/api/schema.gen.ts && prettier --write --ignore-path=/dev/null src/lib/api/schema.gen.ts",
     "lint": "eslint .",
-    "test:unit": "vitest run",
+    "test:unit": "svelte-kit sync && vitest run",
     "gen:messages": "node scripts/gen-messages.js",
     "check:built": "node scripts/check-inline.js build && node scripts/check-budgets.js",
     "test:e2e:container": "./scripts/e2e-container.sh"
