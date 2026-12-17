@@ -183,7 +183,7 @@ test("a change right after Escape asks again, before the dialog's close event ha
   // The late `close` of the first dialog has run by now; it must not have closed this one.
   await dialog.getByRole("button", { name: "Change my role" }).click();
   await expect(page.getByRole("status").getByText("Asha Rao: Member, no role.")).toBeVisible();
-  const mine = sentTo(stubs, "PUT", `/api/v1/w/acme/role-bindings/${id("Asha Rao")}`);
+  const mine = sentTo(stubs, "PUT", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("Asha Rao")}`);
   expect(mine.map((s) => s.request.postDataJSON())).toEqual([{ roles: [] }]);
 });
 
