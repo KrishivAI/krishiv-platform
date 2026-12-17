@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::me::{Me, MePatch, Theme};
 use crate::setup::valid_name;
+use crate::time_zone_names::is_listed;
 use crate::token::DEFAULT_MAX_DAYS;
 
 /// The longest time zone name the column takes, in characters.
@@ -160,7 +161,10 @@ pub async fn update(
     {
         return Err(MeError::StaleVersion);
     }
-    if let Some(Some(zone)) = &patch.time_zone {
+    // A listed name is taken without asking Postgres: the schema publishes the list (`time_zone_names`).
+    if let Some(Some(zone)) = &patch.time_zone
+        && !is_listed(zone)
+    {
         let known: bool =
             sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_timezone_names WHERE name = $1)")
                 .bind(zone)
