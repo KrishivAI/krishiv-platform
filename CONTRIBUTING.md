@@ -68,6 +68,23 @@ cargo nextest run -p krishiv-platform-store --all-features --locked --profile ci
 Builds read the checked-in query data in `.sqlx/`. After you change a `query!`, run `cargo sqlx prepare --workspace`
 (`sqlx-cli` 0.9.1) against a migrated database and commit the result.
 
+## Benchmarks
+
+The benchmarks measure the CPU of the request path with no database and no network (their inputs are built in the
+bench): `krishiv-platform-catalog` (`benches/catalog.rs`: name keys, locations, the Iceberg REST address, table
+metadata JSON, an append commit, the load `ETag`), `krishiv-platform-identity` (`benches/tokens.rs`: ES256 token
+signing and verification) and `krishiv-platform-computes` (`benches/result_page.rs`: an Arrow IPC batch to a
+result page's JSON rows). They use `codspeed-criterion-compat`, so the same code runs as plain criterion locally
+and instrumented under CodSpeed:
+
+```text
+cargo bench -p krishiv-platform-catalog --bench catalog
+cargo bench -p krishiv-platform-catalog --bench catalog -- --warm-up-time 0.2 --measurement-time 0.5   # a quick look
+```
+
+End-to-end latency (a catalog call or a statement through `platformd` and Postgres) is wall-clock time and is not
+measured here.
+
 ## The checks a pull request must pass
 
 CI runs more than this; these are the ones to run before you push:

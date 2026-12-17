@@ -35,6 +35,8 @@
 //! `query.cancel` audit record (AU-T4b's writer). `platformd`
 //! mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
+#[doc(hidden)]
+pub mod bench;
 mod connect;
 mod engine;
 mod housekeeping;
