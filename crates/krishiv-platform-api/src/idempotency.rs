@@ -550,4 +550,20 @@ mod tests {
         assert!(key_text(&HeaderValue::from_static("a b")).is_err());
         assert!(key_text(&HeaderValue::from_static("a\tb")).is_err());
     }
+
+    #[test]
+    fn the_document_states_the_key_rule() {
+        // The header's schema pattern is `^[!-~]{1,255}$`: a one-byte key passes exactly when its byte is in
+        // `!`..=`~`, so a key the document allows is never refused here (live scan ST202).
+        assert_eq!(
+            krishiv_platform_http::openapi::IDEMPOTENCY_KEY_PATTERN,
+            "^[!-~]{1,255}$"
+        );
+        for b in 0..=u8::MAX {
+            let accepted = HeaderValue::from_bytes(&[b])
+                .ok()
+                .is_some_and(|v| key_text(&v).is_ok());
+            assert_eq!(accepted, (b'!'..=b'~').contains(&b), "key byte {b:#04x}");
+        }
+    }
 }
