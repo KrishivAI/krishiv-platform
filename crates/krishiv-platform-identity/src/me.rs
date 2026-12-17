@@ -70,7 +70,7 @@ pub struct MePatch {
         deserialize_with = "not_null",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schema(nullable = false)]
+    #[schema(schema_with = crate::field_schema::me_name)]
     pub name: Option<String>,
     /// The time zone: an IANA name, or `null` to follow the browser again; an unknown name is `400 time_zone`.
     #[serde(

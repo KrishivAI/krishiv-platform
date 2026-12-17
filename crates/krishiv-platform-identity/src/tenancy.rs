@@ -10,7 +10,6 @@ use krishiv_platform_api::{Audit, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
 use crate::common::{ORG_ADMIN, ORG_USE, Setting, SettingValue, WS_ADMIN, WS_USE};
-use crate::org::Named;
 
 /// The caller's organization.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -96,7 +95,7 @@ pub static ORG_UPDATE: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "update_organization",
     summary: "Renames the organization.",
-    request: Some(schema::<Named>),
+    request: Some(schema::<OrgNamed>),
     answers: &[Answer::json(
         200,
         "The organization.",
@@ -280,7 +279,17 @@ pub const RESERVED_WORKSPACE_NAMES: &[&str] = &[
     "me",
 ];
 
-/// The body that makes or renames a workspace: [`Named`] on the wire, with the workspace name's rules in its
+/// The body that renames the organization: [`Named`](crate::org::Named) on the wire, with the organization name's rules in its schema
+/// ([`crate::field_schema::org_name`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrgNamed {
+    /// The organization's name.
+    #[schema(schema_with = crate::field_schema::org_name)]
+    pub name: String,
+}
+
+/// The body that makes or renames a workspace: [`Named`](crate::org::Named) on the wire, with the workspace name's rules in its
 /// schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]

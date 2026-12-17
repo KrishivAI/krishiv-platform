@@ -1383,7 +1383,10 @@
         "description": "`PATCH /api/v1/me` (a JSON merge patch).",
         "properties": {
           "name": {
-            "description": "A person's new name (1 to 255 characters, trimmed); a service principal's is `403 name_admin_only` (an admin\nrenames it); `null` is `400`. The address is the organization admin's to change, never the person's.",
+            "description": "A person's new name: 1 to 255 characters after surrounding space is dropped, no control character. A service principal's is `403 name_admin_only` (an admin renames it); `null` is `400`. The address is the organization admin's to change, never the person's.",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*[^\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\x00-\\x1F\\x7F-\\x9F](?:[^\\x00-\\x1F\\x7F-\\x9F]*[^\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\x00-\\x1F\\x7F-\\x9F])?[\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*$",
             "type": "string"
           },
           "theme": {
@@ -1404,20 +1407,6 @@
             ]
           }
         },
-        "type": "object"
-      },
-      "Named": {
-        "additionalProperties": false,
-        "description": "The body that makes or renames a team, a service principal or an organization (a merge patch for a rename).",
-        "properties": {
-          "name": {
-            "description": "The name.",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
         "type": "object"
       },
       "NewPasskey": {
@@ -1642,6 +1631,23 @@
         ],
         "pattern": "^org_[0-9a-hjkmnp-tv-z]{26}$",
         "type": "string"
+      },
+      "OrgNamed": {
+        "additionalProperties": false,
+        "description": "The body that renames the organization: [`Named`](crate::org::Named) on the wire, with the organization name's rules in its schema\n([`crate::field_schema::org_name`]).",
+        "properties": {
+          "name": {
+            "description": "The organization's name: 1 to 100 characters after surrounding space is dropped, no control or format characters.",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[\\u0021-\\u007E\\u00A1-\\u00AC\\u00AE-\\u05FF\\u0606-\\u061B\\u061D-\\u06DC\\u06DE-\\u070E\\u0710-\\u088F\\u0892-\\u08E1\\u08E3-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u2010-\\u2027\\u2030-\\u205E\\u2065\\u2070-\\u2FFF\\u3001-\\uD7FF\\uE000-\\uFEFE\\uFF00-\\uFFF8\\uFFFC-\\uFFFD](?:[\\u0020-\\u007E\\u00A0-\\u00AC\\u00AE-\\u05FF\\u0606-\\u061B\\u061D-\\u06DC\\u06DE-\\u070E\\u0710-\\u088F\\u0892-\\u08E1\\u08E3-\\u180D\\u180F-\\u200A\\u2010-\\u2029\\u202F-\\u205F\\u2065\\u2070-\\uD7FF\\uE000-\\uFEFE\\uFF00-\\uFFF8\\uFFFC-\\uFFFD]*[\\u0021-\\u007E\\u00A1-\\u00AC\\u00AE-\\u05FF\\u0606-\\u061B\\u061D-\\u06DC\\u06DE-\\u070E\\u0710-\\u088F\\u0892-\\u08E1\\u08E3-\\u167F\\u1681-\\u180D\\u180F-\\u1FFF\\u2010-\\u2027\\u2030-\\u205E\\u2065\\u2070-\\u2FFF\\u3001-\\uD7FF\\uE000-\\uFEFE\\uFF00-\\uFFF8\\uFFFC-\\uFFFD])?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
       },
       "Organization": {
         "description": "The caller's organization.",
@@ -3081,7 +3087,7 @@
       },
       "WorkspaceNamed": {
         "additionalProperties": false,
-        "description": "The body that makes or renames a workspace: [`Named`] on the wire, with the workspace name's rules in its\nschema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).",
+        "description": "The body that makes or renames a workspace: [`Named`](crate::org::Named) on the wire, with the workspace name's rules in its\nschema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).",
         "properties": {
           "name": {
             "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name.",
@@ -4909,7 +4915,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Named"
+                "$ref": "#/components/schemas/OrgNamed"
               }
             }
           },
