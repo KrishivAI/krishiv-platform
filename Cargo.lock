@@ -1928,6 +1928,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-dashboards"
+version = "0.1.0"
+dependencies = [
+ "http",
+ "krishiv-platform-http",
+ "krishiv-platform-testkit",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-engine-client"
 version = "0.1.0"
 dependencies = [
