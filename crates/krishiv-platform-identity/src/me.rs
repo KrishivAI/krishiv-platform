@@ -467,6 +467,7 @@ pub struct NewPasskey {
     /// The ceremony's id from its `:begin`.
     pub challenge_id: String,
     /// The `PublicKeyCredential`, as WebAuthn's JSON form.
+    #[schema(schema_with = crate::webauthn_schema::attestation)]
     pub credential: serde_json::Value,
     /// The person's name for it, such as the device (setup's name rule; else `400 name`). Absent: none, and the
     /// security page shows the kind.

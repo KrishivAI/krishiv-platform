@@ -1,2 +1,6 @@
-# ZAP baseline rules (security-scans.yml `live`): <rule id>\t<IGNORE|WARN|FAIL>\t<name>. Every alert fails the job
+# ZAP baseline rules (security-scans.yml `live`): <rule id>\t<IGNORE|INFO|WARN|FAIL>\t<name>. Every alert fails the job
 # unless a line here names it, with the reason in a comment line above it.
+# Informational (owner decision 2026-12-16): lists our cache headers, which are intended: hashed files cached a year, pages no-cache, API answers not stored.
+10049	INFO	Storable and Cacheable Content
+# Informational (owner decision 2026-12-16): says the console is a single-page application, a hint for the scanner's own spider.
+10109	INFO	Modern Web Application

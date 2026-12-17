@@ -294,9 +294,13 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         } else {
             "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`)."
         };
+        let mut schema = json!({"type": "string"});
+        if let Some(pattern) = id_pattern(name) {
+            schema["pattern"] = json!(pattern);
+        }
         parameters.push(json!({
             "name": name, "in": "path", "required": true, "description": description,
-            "schema": {"type": "string"},
+            "schema": schema,
         }));
     }
     if let Some(order) = entry.list_order {
@@ -358,7 +362,7 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         parameters.push(json!({
             "name": "If-Match", "in": "header", "required": false,
             "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
-            "schema": {"type": "string"},
+            "schema": {"type": "string", "pattern": IF_MATCH_PATTERN},
         }));
     }
     if entry.method.is_write() && matches!(entry.credential, Credential::Needs { .. }) {
@@ -453,6 +457,22 @@ fn header_name(lower: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("-")
+}
+
+/// What `IfMatch::parse` accepts: `*`, or a comma-separated list of tags, each a quoted decimal version (at most 19
+/// digits, so it fits a `u64`) or a weak tag (`W/...`, which never matches and is not read further), with spaces
+/// or tabs around the commas and the whole value.
+const IF_MATCH_PATTERN: &str =
+    r#"^[ \t]*(\*|("[0-9]{1,19}"|W/[^,]*)([ \t]*,[ \t]*("[0-9]{1,19}"|W/[^,]*))*)[ \t]*$"#;
+
+/// The pattern of a path parameter that is always one kind of id (`krishiv-platform-types` `id.rs`: the prefix,
+/// `_`, then 26 characters of the id alphabet whose first carries at most 3 bits), so the document states what
+/// the route refuses with `400`. A parameter not listed here may also be a name, or is checked by its route.
+fn id_pattern(name: &str) -> Option<&'static str> {
+    match name {
+        "op" => Some("^op_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        _ => None,
+    }
 }
 
 fn path_parameters(path: &str) -> Vec<&str> {

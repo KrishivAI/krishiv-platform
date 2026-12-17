@@ -341,6 +341,13 @@ async fn serves_ready_then_shuts_down() -> TestResult {
     let (status, body) = get(public, "/api/v1/no-such-route").await?;
     assert_eq!(status, 404, "{body}");
     assert!(body.contains("\"support_id\""), "{body}");
+    // Every served path answers a method no route has (`TRACE`) with `405`, never `404` (the release's API scan
+    // checks this on every path of `openapi.json`, which names exactly these).
+    for entry in public_entries() {
+        let path = fill(entry.path);
+        let (status, body) = request(public, "TRACE", &path).await?;
+        assert_eq!(status, 405, "TRACE {path}: {body}");
+    }
 
     running.stop().await
 }
