@@ -479,13 +479,13 @@ jobs:
           for f in dist/*; do "$cosign" sign-blob --yes --bundle "$f.sigstore.json" "$f" > /dev/null; done
       - name: the platformd and compute images' signatures
         # The registry credential in the job's temp folder (emptied after). attest-build-provenance below reads only
-        # $HOME/.docker/config.json (never DOCKER_CONFIG), so the credential goes in $RUNNER_TEMP/home/.docker and
-        # the two image attest steps run with HOME=$RUNNER_TEMP/home: it never lands in the runner user's home.
+        # $HOME/.docker/config.json (never DOCKER_CONFIG), so the credential goes in $RUNNER_TEMP/attest-home/.docker and
+        # the two image attest steps run with HOME=$RUNNER_TEMP/attest-home: it never lands in the runner user's home.
         run: |
           case "$PLATFORMD" in "$PLATFORMD_REPO"@sha256:*) ;; *) echo "::error::images gave '$PLATFORMD'"; exit 1 ;; esac
           case "$COMPUTE" in "$COMPUTE_REPO"@sha256:*) ;; *) echo "::error::images gave '$COMPUTE'"; exit 1 ;; esac
-          echo "DOCKER_CONFIG=$RUNNER_TEMP/home/.docker" >> "$GITHUB_ENV"
-          export DOCKER_CONFIG="$RUNNER_TEMP/home/.docker"
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/attest-home/.docker" >> "$GITHUB_ENV"
+          export DOCKER_CONFIG="$RUNNER_TEMP/attest-home/.docker"
           cosign="$(.github/scripts/ci-tool.sh cosign)"
           "$cosign" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
           "$cosign" sign --yes "$PLATFORMD" > /dev/null
@@ -503,7 +503,7 @@ jobs:
           subject-digest: ${{ env.PLATFORMD_DIGEST }}
           push-to-registry: true
         env:
-          HOME: ${{ runner.temp }}/home
+          HOME: ${{ runner.temp }}/attest-home
       - name: the compute image's build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -511,7 +511,7 @@ jobs:
           subject-digest: ${{ env.COMPUTE_DIGEST }}
           push-to-registry: true
         env:
-          HOME: ${{ runner.temp }}/home
+          HOME: ${{ runner.temp }}/attest-home
       - name: SHA-256 of every file uploaded (the job output the next jobs check)
         id: digests
         run: |
