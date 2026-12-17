@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `cargo xtask openapi-compat`: the breaking-change check of `openapi.json`. It compares the generated document
 //! with the **last released** one and refuses what the compatibility rules forbid and a document can show: a removed operation, parameter, field, schema or value; a new required
 //! request field, parameter or body, or an optional one made required; a field of an answer made optional; a

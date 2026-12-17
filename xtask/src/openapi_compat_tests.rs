@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The breaking-change check's fixtures: one per refused kind of breaking change,
 //! the sunset cases (one week out, moved earlier, a removal marked in one released document only), and the
 //! changes that pass.
