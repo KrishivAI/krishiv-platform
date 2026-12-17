@@ -128,9 +128,9 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 x509-cert = { version = "0.3.1", default-features = false, features = ["builder", "pem", "std"] }
 # The outbound client (above, with aws-lc-rs), and in tests the install authority's chains checked by the verifier the
 # engine uses.
-# `prefer-post-quantum` puts X25519MLKEM768 first in the aws-lc-rs provider's key exchange groups (ops queue ci/deps-pqc),
-# for every rustls user in the tree that takes the default provider (the outbound client, tonic's engine channel).
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
+# From 0.23.48 the aws-lc-rs provider puts the hybrid post-quantum group X25519MLKEM768 first, for every rustls user in
+# the tree that takes the default provider (the outbound client, tonic's engine channel). Each has a handshake test.
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
 # Deflate blocks of Iceberg manifests (catalog.md section 6.4 step 5); the pure-Rust backend.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # OpenAPI from code: derives only; `utoipa-axum` is not used.

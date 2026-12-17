@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The outbound client's TLS configuration negotiates the hybrid post-quantum key exchange (X25519MLKEM768) with a
-//! server that offers it, so a handshake today is not readable by a later quantum computer (ops queue ci/deps-pqc).
+//! server that offers it, so a handshake today is not readable by a later quantum computer.
 
 use std::error::Error;
 use std::sync::Arc;
