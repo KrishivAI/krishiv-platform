@@ -10,7 +10,14 @@
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 script="$root/.github/scripts/target-cap.sh"
-dir=$(mktemp -d)
+# The sizes below are exact MiB from `du -sm`, which counts a folder's own blocks: on a disk file system an emptied
+# target still reads 1 MiB. vps2's /tmp is tmpfs (folders count 0); a runner whose /tmp is on disk (a Celesto CI
+# microVM) uses /dev/shm, also tmpfs, so the cases read the same everywhere.
+tmp_base=${TMPDIR:-/tmp}
+if [ "$(stat -f -c %T "$tmp_base" 2>/dev/null)" != tmpfs ] && [ -d /dev/shm ] && [ -w /dev/shm ]; then
+  tmp_base=/dev/shm
+fi
+dir=$(mktemp -d -p "$tmp_base")
 holders=()
 cleanup() {
   local p
