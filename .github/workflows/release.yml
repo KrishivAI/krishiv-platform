@@ -6,9 +6,10 @@
 # runner user's rustup, with its own CARGO_HOME); that runner takes no other job, RELEASING.md "The release runner"), a Syft SBOM (SPDX JSON) of the source tree and of each file, a keyless
 # cosign signature bundle of every file, and a GitHub build-provenance attestation. The result is a **draft** GitHub release: the owner publishes it (publishing is a hard stop, CLAUDE.md).
 # The compose form's platformd image is built by `images` (crane, from the release archives) with the engine its computes run inside: the engine's own image, resolved by digest and checked
-# against the engine's GHCR provenance; `render` writes compose.yml and install.sh with every image by digest; `scans` runs the security scans with `require: true` (every target present,
-# every job run and green; `live` installs that bundle, runs a query on its default compute and scans it), and nothing is signed before they pass; `sign` signs the files and the platformd
-# image (cosign keyless) and attests both. The chart joins with its row. Only people with write access push tags, and the `v*` tag ruleset (owner setting) lets only the owner create one;
+# against the engine's GHCR provenance, and the compute image is that engine image with the base's Debian security updates added (one layer per architecture); `render` writes compose.yml and
+# install.sh with every image by digest; `scans` runs the security scans with `require: true` (every target present, every job run and green; `live` installs that bundle, runs a query on its
+# default compute and scans it), and nothing is signed before they pass; `sign` signs the files, the platformd image and the compute image (cosign keyless) and attests them. The chart joins
+# with its row. Only people with write access push tags, and the `v*` tag ruleset (owner setting) lets only the owner create one;
 # `build` also refuses a commit not on main. The build runs without the OIDC token: `sign` gets it and runs no repository code beyond the pinned ci-tool.sh. cosign keyless writes each
 # file's digest and this repository/tag identity to the public Rekor log when the draft is made, before the owner publishes (harmless once the repository is public; `scorecard` keeps a
 # private run from getting here, security-scans.yml).
@@ -180,10 +181,12 @@ jobs:
 
   images:
     # The compose form's two Krishiv images (platform 0.1 R1): platformd, assembled by crane from the release binaries
-    # (deploy/images/platformd-image.sh: no compiler, no Docker daemon), and the engine's compute image, resolved to
-    # its digest and accepted only with the engine's own GHCR provenance. The token's `packages: write` pushes
-    # `ghcr.io/krishivai/platformd:<version>` (and `-amd64`, `-arm64`) when the draft is made: a new GHCR package
-    # stays private until the owner makes it public, after publishing the release. No OIDC token here.
+    # (deploy/images/platformd-image.sh: no compiler, no Docker daemon), and the compute image: the engine's image,
+    # resolved to its digest and accepted only with the engine's own GHCR provenance, with the base's Debian security
+    # updates laid over it (deploy/images/compute-image.sh; `sign` signs and attests it). The token's `packages: write`
+    # pushes `ghcr.io/krishivai/platformd:<version>` and `ghcr.io/krishivai/compute:<version>` (and `-amd64`, `-arm64`)
+    # when the draft is made: a new GHCR package stays private until the owner makes it public, after publishing the
+    # release. No OIDC token here.
     needs: build
     runs-on: vps2-release
     permissions:
@@ -195,12 +198,14 @@ jobs:
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
       PLATFORMD_REPO: ghcr.io/krishivai/platformd
-      COMPUTE_REPO: ghcr.io/krishivai/krishiv
+      COMPUTE_REPO: ghcr.io/krishivai/compute
+      ENGINE_IMAGE_REPO: ghcr.io/krishivai/krishiv
       ENGINE_REPO: KrishivAI/krishiv-engine
     outputs:
       platformd: ${{ steps.platformd.outputs.image }}
       compute: ${{ steps.compute.outputs.image }}
-      engine: ${{ steps.compute.outputs.version }}
+      engine: ${{ steps.engine.outputs.version }}
+      engine_image: ${{ steps.engine.outputs.image }}
       known_issues: ${{ steps.third-party.outputs.known }}
     steps:
       - name: Harden the runner (audit egress)
@@ -254,28 +259,39 @@ jobs:
         env:
           IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
         run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
-      - id: compute
-        name: the compute image (the pinned engine release, with its provenance)
+      - id: engine
+        name: the engine image (the pinned engine release, with its provenance)
         # engine-version.toml names the engine release; its image's digest is accepted only with the build-provenance
-        # attestation the engine's publish-docker.yml pushed beside it.
+        # attestation the engine's publish-docker.yml pushed beside it. Everything below reads that digest only.
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
           [ -n "$version" ] || { echo "::error::engine-version.toml names no version"; exit 1; }
-          digest=$("$CRANE" digest "$COMPUTE_REPO:$version")
-          gh attestation verify "oci://$COMPUTE_REPO@$digest" -R "$ENGINE_REPO" --bundle-from-oci \
+          digest=$("$CRANE" digest "$ENGINE_IMAGE_REPO:$version")
+          gh attestation verify "oci://$ENGINE_IMAGE_REPO@$digest" -R "$ENGINE_REPO" --bundle-from-oci \
             --signer-workflow "$ENGINE_REPO/.github/workflows/publish-docker.yml" --source-ref "refs/tags/v$version" > /dev/null
-          echo "image=$COMPUTE_REPO@$digest" >> "$GITHUB_OUTPUT"
+          echo "image=$ENGINE_IMAGE_REPO@$digest" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           # What members of a local compute run, out of that digest: the platformd image carries it (platformd-image.sh
           # layer 2), since platformd starts members in its own container and is given no Docker socket.
-          deploy/images/engine-files.sh "$COMPUTE_REPO@$digest" "$RUNNER_TEMP/engine"
+          deploy/images/engine-files.sh "$ENGINE_IMAGE_REPO@$digest" "$RUNNER_TEMP/engine"
+      - id: compute
+        name: the compute image (the engine image with the base's security updates, linux/amd64 and linux/arm64)
+        # The engine image above, every layer kept, with one layer more per architecture: the Debian security updates
+        # of deploy/images/base-fixes.txt, as platformd gets them. The script checks that the pushed image is exactly
+        # that (the same layers in order, the same config but for that layer and its labels).
+        env:
+          ENGINE_IMAGE: ${{ steps.engine.outputs.image }}
+        run: |
+          image=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" deploy/images/compute-image.sh \
+            "$COMPUTE_REPO" "${TAG#v}" "$GITHUB_SHA" "$ENGINE_IMAGE")
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - id: platformd
         name: the platformd image (linux/amd64 and linux/arm64)
         # The same bytes as the archives: each archive's platformd, unpacked into the folder the script reads, and the
         # sample bundle and the engine above.
         env:
-          ENGINE_VERSION: ${{ steps.compute.outputs.version }}
-          ENGINE_IMAGE: ${{ steps.compute.outputs.image }}
+          ENGINE_VERSION: ${{ steps.engine.outputs.version }}
+          ENGINE_IMAGE: ${{ steps.engine.outputs.image }}
         run: |
           bin="$RUNNER_TEMP/bin"
           for pair in x86_64:amd64 aarch64:arm64; do
@@ -390,8 +406,8 @@ jobs:
 
   sign:
     # The OIDC token lives only here: no cargo, no build scripts, no repository code but the pinned ci-tool.sh.
-    # It also signs and attests the platformd image (`packages: write` to push both beside it in GHCR); the compute
-    # image is the engine's, signed and attested by the engine's own release.
+    # It also signs and attests the platformd and compute images (`packages: write` to push both beside each in GHCR);
+    # the engine image the compute image is made from keeps the engine release's own attestation.
     needs: [build, images, render, scans]
     runs-on: vps2-release
     outputs:
@@ -407,6 +423,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PLATFORMD: ${{ needs.images.outputs.platformd }}
       PLATFORMD_REPO: ghcr.io/krishivai/platformd
+      COMPUTE: ${{ needs.images.outputs.compute }}
+      COMPUTE_REPO: ghcr.io/krishivai/compute
     steps:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
@@ -459,17 +477,21 @@ jobs:
         run: |
           cosign="$(.github/scripts/ci-tool.sh cosign)"
           for f in dist/*; do "$cosign" sign-blob --yes --bundle "$f.sigstore.json" "$f" > /dev/null; done
-      - name: the platformd image's signature
-        # The registry credential in the job's temp folder (emptied after); attest-build-provenance below reads it
-        # through DOCKER_CONFIG to push the attestation beside the image.
+      - name: the platformd and compute images' signatures
+        # The registry credential in the job's temp folder (emptied after). attest-build-provenance below reads only
+        # $HOME/.docker/config.json (never DOCKER_CONFIG), so the credential goes in $RUNNER_TEMP/attest-home/.docker and
+        # the two image attest steps run with HOME=$RUNNER_TEMP/attest-home: it never lands in the runner user's home.
         run: |
           case "$PLATFORMD" in "$PLATFORMD_REPO"@sha256:*) ;; *) echo "::error::images gave '$PLATFORMD'"; exit 1 ;; esac
-          echo "DOCKER_CONFIG=$RUNNER_TEMP/docker" >> "$GITHUB_ENV"
-          export DOCKER_CONFIG="$RUNNER_TEMP/docker"
+          case "$COMPUTE" in "$COMPUTE_REPO"@sha256:*) ;; *) echo "::error::images gave '$COMPUTE'"; exit 1 ;; esac
+          echo "DOCKER_CONFIG=$RUNNER_TEMP/attest-home/.docker" >> "$GITHUB_ENV"
+          export DOCKER_CONFIG="$RUNNER_TEMP/attest-home/.docker"
           cosign="$(.github/scripts/ci-tool.sh cosign)"
           "$cosign" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
           "$cosign" sign --yes "$PLATFORMD" > /dev/null
+          "$cosign" sign --yes "$COMPUTE" > /dev/null
           echo "PLATFORMD_DIGEST=${PLATFORMD#*@}" >> "$GITHUB_ENV"
+          echo "COMPUTE_DIGEST=${COMPUTE#*@}" >> "$GITHUB_ENV"
       - name: build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -480,6 +502,16 @@ jobs:
           subject-name: ${{ env.PLATFORMD_REPO }}
           subject-digest: ${{ env.PLATFORMD_DIGEST }}
           push-to-registry: true
+        env:
+          HOME: ${{ runner.temp }}/attest-home
+      - name: the compute image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.COMPUTE_REPO }}
+          subject-digest: ${{ env.COMPUTE_DIGEST }}
+          push-to-registry: true
+        env:
+          HOME: ${{ runner.temp }}/attest-home
       - name: SHA-256 of every file uploaded (the job output the next jobs check)
         id: digests
         run: |
@@ -506,6 +538,7 @@ jobs:
       PLATFORMD: ${{ needs.images.outputs.platformd }}
       COMPUTE: ${{ needs.images.outputs.compute }}
       ENGINE: ${{ needs.images.outputs.engine }}
+      ENGINE_IMAGE: ${{ needs.images.outputs.engine_image }}
       KNOWN_ISSUES: ${{ needs.images.outputs.known_issues }}
     steps:
       - name: Harden the runner (audit egress)
@@ -532,7 +565,7 @@ jobs:
       - name: draft release (the owner publishes it)
         run: |
           notes="$RUNNER_TEMP/notes.md"
-          echo "Draft of $TAG: files, SBOMs (SPDX JSON), cosign bundles (*.sigstore.json) and SHA256SUMS. Verify a file with: cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>; or gh attestation verify <file> -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG. Images (compose.yml names them by digest): platformd $PLATFORMD, verify with: cosign verify $PLATFORMD --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com; or gh attestation verify oci://$PLATFORMD -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG --bundle-from-oci. compute $COMPUTE is the engine's image (gh attestation verify oci://$COMPUTE -R KrishivAI/krishiv-engine --bundle-from-oci --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml --source-ref refs/tags/v$ENGINE)." > "$notes"
+          echo "Draft of $TAG: files, SBOMs (SPDX JSON), cosign bundles (*.sigstore.json) and SHA256SUMS. Verify a file with: cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>; or gh attestation verify <file> -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG. Images (compose.yml names them by digest): platformd $PLATFORMD, verify with: cosign verify $PLATFORMD --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com; or gh attestation verify oci://$PLATFORMD -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG --bundle-from-oci. Compute $COMPUTE is the engine $ENGINE image with patched base packages, built and signed by this release; verify it as platformd above. It is $ENGINE_IMAGE (gh attestation verify oci://$ENGINE_IMAGE -R KrishivAI/krishiv-engine --bundle-from-oci --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml --source-ref refs/tags/v$ENGINE) with one layer of Debian security updates added: its label io.krishiv.engine.image names that image, and crane manifest of both shows the engine's layers, in order, followed by the one added (deploy/images/compute-image.sh checks this when it builds the image)." > "$notes"
           # Known issues in third-party images (the images job's scan), when there are any.
           if [ -n "$KNOWN_ISSUES" ]; then printf '\n%s\n' "$KNOWN_ISSUES" >> "$notes"; fi
           gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" --notes-file "$notes" \

@@ -165,10 +165,13 @@ fn checked_name(what: &'static str, name: &str) -> Result<String, SetupError> {
 }
 
 /// A name trimmed and in NFC; the refusal's text when it is empty, longer than [`MAX_NAME_CHARS`] or holds a
-/// control character.
+/// control character. The length is the trimmed name's as sent, before NFC: the API document's `maxLength` counts
+/// those characters, and NFC lengthens some (U+0958 becomes two), so a name the schema admits is never refused for
+/// its length. NFC creates and removes no control character.
 pub(crate) fn valid_name(what: &str, name: &str) -> Result<String, String> {
-    let name = nfc(name.trim());
-    let chars = name.chars().count();
+    let trimmed = name.trim();
+    let chars = trimmed.chars().count();
+    let name = nfc(trimmed);
     if chars == 0 || chars > MAX_NAME_CHARS || name.chars().any(char::is_control) {
         return Err(format!(
             "{what} is 1 to {MAX_NAME_CHARS} characters without control characters"
@@ -438,7 +441,22 @@ async fn make_organization(
 
 #[cfg(test)]
 mod tests {
-    use super::SetupRequest;
+    use super::{MAX_NAME_CHARS, SetupRequest, valid_name};
+
+    #[test]
+    fn a_name_counts_its_characters_before_nfc() -> Result<(), String> {
+        // U+0958 is a composition exclusion: NFC makes it two characters.
+        let at_limit = "\u{958}".repeat(MAX_NAME_CHARS);
+        let stored = valid_name("name", &at_limit)?;
+        assert_eq!(stored.chars().count(), 2 * MAX_NAME_CHARS);
+        assert!(valid_name("name", &"\u{958}".repeat(MAX_NAME_CHARS + 1)).is_err());
+        let one_in = format!("{}\u{958}", "a".repeat(MAX_NAME_CHARS - 1));
+        assert!(valid_name("name", &one_in).is_ok());
+        assert!(valid_name("name", &format!("  {at_limit}  ")).is_ok());
+        assert!(valid_name("name", "   ").is_err());
+        assert!(valid_name("name", "a\u{7}b").is_err());
+        Ok(())
+    }
 
     #[test]
     fn a_request_shows_nothing_in_debug() {

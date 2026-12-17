@@ -29,6 +29,11 @@ pub const OPENAPI_VERSION: &str = "3.1.0";
 /// The open-value marker.
 pub const OPEN_MARK: &str = "x-krishiv-open";
 
+/// The extension a schema carries its JSON Schema `not` in: `utoipa`'s schema model has no `not` keyword and drops
+/// it, but keeps `x-` extensions, so a `schema_with` function writes `x-krishiv-not` and [`document`] renames it to
+/// `not` (a workspace name: not a reserved name, not the form of an id).
+pub const NOT_MARK: &str = "x-krishiv-not";
+
 /// The component schemas a document collects, by name.
 #[derive(Default)]
 pub struct Schemas {
@@ -270,6 +275,11 @@ pub fn document(table: &RouteTable, surface: Surface) -> Result<Value, Vec<DocPr
         "paths": paths.into_iter().map(|(p, ops)| (p.to_owned(), Value::Object(ops))).collect::<Map<_, _>>(),
         "components": {"schemas": components},
     });
+    visit_schema(&mut document, &mut |map| {
+        if let Some(not) = map.remove(NOT_MARK) {
+            map.insert("not".to_owned(), not);
+        }
+    });
     mark_open(&mut document);
     Ok(document)
 }
@@ -294,9 +304,13 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         } else {
             "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`)."
         };
+        let mut schema = json!({"type": "string"});
+        if let Some(pattern) = id_pattern(name) {
+            schema["pattern"] = json!(pattern);
+        }
         parameters.push(json!({
             "name": name, "in": "path", "required": true, "description": description,
-            "schema": {"type": "string"},
+            "schema": schema,
         }));
     }
     if let Some(order) = entry.list_order {
@@ -348,8 +362,9 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
     if entry.method == Method::Post && matches!(entry.credential, Credential::Needs { .. }) {
         parameters.push(json!({
             "name": "Idempotency-Key", "in": "header", "required": false,
-            "description": "Makes a repeat of this request safe for 24 hours.",
-            "schema": {"type": "string", "minLength": 1, "maxLength": 255},
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. \
+                            The same key with another request is `422 idempotency_mismatch`.",
+            "schema": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": IDEMPOTENCY_KEY_PATTERN},
         }));
     }
     if entry.version_field.is_some()
@@ -358,7 +373,7 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         parameters.push(json!({
             "name": "If-Match", "in": "header", "required": false,
             "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
-            "schema": {"type": "string"},
+            "schema": {"type": "string", "pattern": IF_MATCH_PATTERN},
         }));
     }
     if entry.method.is_write() && matches!(entry.credential, Credential::Needs { .. }) {
@@ -453,6 +468,26 @@ fn header_name(lower: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("-")
+}
+
+/// What the idempotency layer accepts as a key (`krishiv-platform-api` `idempotency.rs` `key_text`): 1 to 255
+/// visible ASCII characters, `!` (0x21) to `~` (0x7e), so no space, tab or control character.
+pub const IDEMPOTENCY_KEY_PATTERN: &str = "^[!-~]{1,255}$";
+
+/// What `IfMatch::parse` accepts: `*`, or a comma-separated list of tags, each a quoted decimal version (at most 19
+/// digits, so it fits a `u64`) or a weak tag (`W/...`, which never matches and is not read further), with spaces
+/// or tabs around the commas and the whole value.
+const IF_MATCH_PATTERN: &str =
+    r#"^[ \t]*(\*|("[0-9]{1,19}"|W/[^,]*)([ \t]*,[ \t]*("[0-9]{1,19}"|W/[^,]*))*)[ \t]*$"#;
+
+/// The pattern of a path parameter that is always one kind of id (`krishiv-platform-types` `id.rs`: the prefix,
+/// `_`, then 26 characters of the id alphabet whose first carries at most 3 bits), so the document states what
+/// the route refuses with `400`. A parameter not listed here may also be a name, or is checked by its route.
+fn id_pattern(name: &str) -> Option<&'static str> {
+    match name {
+        "op" => Some("^op_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        _ => None,
+    }
 }
 
 fn path_parameters(path: &str) -> Vec<&str> {
