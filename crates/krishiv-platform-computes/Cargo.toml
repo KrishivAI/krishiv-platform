@@ -37,7 +37,13 @@ tracing = { workspace = true }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
 
+[features]
+# `statement_api::convert_all`, the result page's conversion on its own, for `benches/rows.rs`; never in a product
+# build.
+bench = []
+
 [dev-dependencies]
+divan = { workspace = true }
 http-body-util = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
 krishiv-platform-telemetry = { workspace = true }
@@ -48,3 +54,8 @@ toml = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+
+[[bench]]
+name = "rows"
+harness = false
+required-features = ["bench"]
