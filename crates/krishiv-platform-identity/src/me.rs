@@ -78,7 +78,7 @@ pub struct MePatch {
         deserialize_with = "present",
         skip_serializing_if = "Option::is_none"
     )]
-    #[schema(value_type = Option<String>, nullable = true)]
+    #[schema(schema_with = crate::field_schema::me_time_zone)]
     pub time_zone: Option<Option<String>>,
 }
 
