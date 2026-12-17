@@ -13,6 +13,7 @@ use utoipa::openapi::schema::{Object, Schema};
 use crate::credential::password::{MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS};
 use crate::device::CLIENT_NAME_CHARS;
 use crate::setup::{MAX_EMAIL_BYTES, MAX_NAME_CHARS};
+use crate::time_zone_names::TIME_ZONE_NAMES;
 
 /// A name as `setup::valid_name` and `device::client_name` read it: space (Unicode `White_Space`, what `str::trim`
 /// removes) may surround it; inside, no control character (`char::is_control`: C0, DEL and C1); at least one
@@ -193,6 +194,20 @@ pub fn client_name() -> RefOr<Schema> {
     }))
 }
 
+/// A person's time zone in a patch (`PATCH /api/v1/me`, `profile::update`): a listed name or `null`. The check also
+/// takes a name only the database knows, so the list is a subset (`time_zone_names`).
+#[must_use]
+pub fn me_time_zone() -> RefOr<Schema> {
+    let mut names: Vec<serde_json::Value> = TIME_ZONE_NAMES.iter().map(|&n| n.into()).collect();
+    names.push(serde_json::Value::Null);
+    read(serde_json::json!({
+        "type": ["string", "null"],
+        "description": "The time zone: an IANA name, or `null` to follow the browser again. Every listed name is \
+            taken; another name is taken when the server's database knows it, otherwise it is `400 time_zone`.",
+        "enum": names,
+    }))
+}
+
 fn read(value: serde_json::Value) -> RefOr<Schema> {
     // Every value above is a fixed, valid schema; the test below proves each one reads.
     serde_json::from_value(value).unwrap_or_else(|_| RefOr::T(Schema::Object(Object::new())))
@@ -212,6 +227,7 @@ mod tests {
             client_name(),
             org_name(),
             me_name(),
+            me_time_zone(),
         ] {
             let text = serde_json::to_string(&schema).unwrap_or_default();
             assert!(text.contains("description"), "{text}");

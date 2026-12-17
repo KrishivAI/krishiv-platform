@@ -38,6 +38,7 @@ pub mod sign_in;
 pub mod signer;
 pub mod tenancy;
 pub mod throttle;
+pub mod time_zone_names;
 pub mod token;
 pub mod verifier;
 pub mod webauthn_schema;
