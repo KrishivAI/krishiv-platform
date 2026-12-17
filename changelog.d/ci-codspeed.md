@@ -1,0 +1,1 @@
+- CI: a CodSpeed workflow runs the catalog, identity and computes CPU benchmarks on push to main and on ready pull requests that change those crates (advisory, not a merge gate).
