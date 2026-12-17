@@ -45,10 +45,25 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries
 }
 
-/// The platform's route table.
+/// The entries this release serves: every entry of the internal listeners, and of the public listener only the
+/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase (the people directory, teams, OIDC
+/// providers, grants) is in [`entries`] but answers `404` until `serve` mounts it, so it is not published.
+#[must_use]
+pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
+    let public = serve::public_entries();
+    entries()
+        .into_iter()
+        .filter(|e| {
+            e.listener != krishiv_platform_api::Listener::Public
+                || public.iter().any(|p| std::ptr::eq(*p, *e))
+        })
+        .collect()
+}
+
+/// The platform's route table as this release serves it ([`served_entries`]): what `openapi.json` documents.
 ///
 /// # Errors
 /// Every [`RouteProblem`] of the assembled entries ([`RouteTable::new`]).
 pub fn route_table() -> Result<RouteTable, Vec<RouteProblem>> {
-    RouteTable::new(entries())
+    RouteTable::new(served_entries())
 }
