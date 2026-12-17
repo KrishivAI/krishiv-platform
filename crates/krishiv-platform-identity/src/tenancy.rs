@@ -279,8 +279,8 @@ pub const RESERVED_WORKSPACE_NAMES: &[&str] = &[
     "me",
 ];
 
-/// The body that renames the organization: [`Named`](crate::org::Named) on the wire, with the organization name's rules in its schema
-/// ([`crate::field_schema::org_name`]).
+/// The body that renames the organization: the same wire shape as the other name bodies (one `name`), with the
+/// organization name's rules in its schema.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OrgNamed {
@@ -289,8 +289,8 @@ pub struct OrgNamed {
     pub name: String,
 }
 
-/// The body that makes or renames a workspace: [`Named`](crate::org::Named) on the wire, with the workspace name's rules in its
-/// schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).
+/// The body that makes or renames a workspace: the same wire shape as the other name bodies (one `name`), with the
+/// workspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceNamed {

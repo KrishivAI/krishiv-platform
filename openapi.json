@@ -1634,7 +1634,7 @@
       },
       "OrgNamed": {
         "additionalProperties": false,
-        "description": "The body that renames the organization: [`Named`](crate::org::Named) on the wire, with the organization name's rules in its schema\n([`crate::field_schema::org_name`]).",
+        "description": "The body that renames the organization: the same wire shape as the other name bodies (one `name`), with the\norganization name's rules in its schema.",
         "properties": {
           "name": {
             "description": "The organization's name: 1 to 100 characters after surrounding space is dropped, no control or format characters.",
@@ -3087,7 +3087,7 @@
       },
       "WorkspaceNamed": {
         "additionalProperties": false,
-        "description": "The body that makes or renames a workspace: [`Named`](crate::org::Named) on the wire, with the workspace name's rules in its\nschema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).",
+        "description": "The body that makes or renames a workspace: the same wire shape as the other name bodies (one `name`), with the\nworkspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).",
         "properties": {
           "name": {
             "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name.",
