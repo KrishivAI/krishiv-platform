@@ -352,8 +352,9 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
     if entry.method == Method::Post && matches!(entry.credential, Credential::Needs { .. }) {
         parameters.push(json!({
             "name": "Idempotency-Key", "in": "header", "required": false,
-            "description": "Makes a repeat of this request safe for 24 hours.",
-            "schema": {"type": "string", "minLength": 1, "maxLength": 255},
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. \
+                            The same key with another request is `422 idempotency_mismatch`.",
+            "schema": {"type": "string", "minLength": 1, "maxLength": 255, "pattern": IDEMPOTENCY_KEY_PATTERN},
         }));
     }
     if entry.version_field.is_some()
@@ -458,6 +459,10 @@ fn header_name(lower: &str) -> String {
         .collect::<Vec<_>>()
         .join("-")
 }
+
+/// What the idempotency layer accepts as a key (`krishiv-platform-api` `idempotency.rs` `key_text`): 1 to 255
+/// visible ASCII characters, `!` (0x21) to `~` (0x7e), so no space, tab or control character.
+pub const IDEMPOTENCY_KEY_PATTERN: &str = "^[!-~]{1,255}$";
 
 /// What `IfMatch::parse` accepts: `*`, or a comma-separated list of tags, each a quoted decimal version (at most 19
 /// digits, so it fits a `u64`) or a weak tag (`W/...`, which never matches and is not read further), with spaces
