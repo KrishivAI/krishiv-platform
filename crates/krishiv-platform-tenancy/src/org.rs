@@ -15,8 +15,8 @@ use axum::Extension;
 use axum::extract::{FromRef, State};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{ApiJson, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError};
-use krishiv_platform_identity::org::Named;
-use krishiv_platform_identity::tenancy::{ORG, ORG_UPDATE, Organization};
+use krishiv_platform_identity::field_schema::MAX_ORG_NAME_CHARS;
+use krishiv_platform_identity::tenancy::{ORG, ORG_UPDATE, OrgNamed, Organization};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, FieldProblem, OrgId, PlatformId};
@@ -29,7 +29,7 @@ use crate::common::{
 };
 
 /// The longest organization name, in characters.
-pub const MAX_NAME_CHARS: usize = 100;
+pub const MAX_NAME_CHARS: usize = MAX_ORG_NAME_CHARS;
 
 /// Mounts `GET` and `PATCH /api/v1/org` on `router`.
 ///
@@ -149,7 +149,7 @@ async fn rename(
     State(store): State<Store>,
     who: Option<Extension<Caller>>,
     if_match: IfMatch,
-    ApiJson(body): ApiJson<Named>,
+    ApiJson(body): ApiJson<OrgNamed>,
 ) -> Result<Response, HttpError> {
     let caller = caller(who)?;
     let (name, key) = org_name(&body.name)?;
@@ -227,5 +227,19 @@ mod tests {
             assert!(org_name(hidden).is_err(), "{hidden:?}");
         }
         assert!(org_name("Société Générale").is_ok());
+    }
+
+    /// What the published schema admits (`field_schema::org_name`) the check takes: every edge character alone and
+    /// every inside character between two edge ones.
+    #[test]
+    fn the_schemas_characters_pass_the_check() {
+        use krishiv_platform_identity::field_schema::{ORG_NAME_EDGE, ORG_NAME_INSIDE};
+        let all = |set: &'static [(char, char)]| set.iter().flat_map(|&(a, b)| a..=b);
+        for c in all(ORG_NAME_EDGE) {
+            assert!(org_name(&c.to_string()).is_ok(), "{:04X}", u32::from(c));
+        }
+        for c in all(ORG_NAME_INSIDE) {
+            assert!(org_name(&format!("a{c}a")).is_ok(), "{:04X}", u32::from(c));
+        }
     }
 }

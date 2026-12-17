@@ -13,6 +13,7 @@ use utoipa::openapi::schema::{Object, Schema};
 use crate::credential::password::{MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS};
 use crate::device::CLIENT_NAME_CHARS;
 use crate::setup::{MAX_EMAIL_BYTES, MAX_NAME_CHARS};
+use crate::time_zone_names::TIME_ZONE_NAMES;
 
 /// A name as `setup::valid_name` and `device::client_name` read it: space (Unicode `White_Space`, what `str::trim`
 /// removes) may surround it; inside, no control character (`char::is_control`: C0, DEL and C1); at least one
@@ -32,6 +33,107 @@ const EMAIL: &str = concat!(
     "^[^@\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\x00-\\x1F\\x7F-\\x9F]+",
     "@[^\\t\\n\\x0B\\x0C\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000\\x00-\\x1F\\x7F-\\x9F]+$",
 );
+
+/// The characters an organization's name may hold inside (`krishiv_platform_tenancy::org::org_name`: no control
+/// character, Cc, and no format character, Cf), as code point ranges of the Basic Multilingual Plane only. A JSON
+/// Schema pattern is ECMA-262 and the release's API scan reads it with Python's `re`: the two share no escape for a
+/// character past U+FFFF, so the pattern admits none (a subset: the check itself takes them).
+pub const ORG_NAME_INSIDE: &[(char, char)] = &[
+    ('\u{20}', '\u{7E}'),
+    ('\u{A0}', '\u{AC}'),
+    ('\u{AE}', '\u{5FF}'),
+    ('\u{606}', '\u{61B}'),
+    ('\u{61D}', '\u{6DC}'),
+    ('\u{6DE}', '\u{70E}'),
+    ('\u{710}', '\u{88F}'),
+    ('\u{892}', '\u{8E1}'),
+    ('\u{8E3}', '\u{180D}'),
+    ('\u{180F}', '\u{200A}'),
+    ('\u{2010}', '\u{2029}'),
+    ('\u{202F}', '\u{205F}'),
+    ('\u{2065}', '\u{2065}'),
+    ('\u{2070}', '\u{D7FF}'),
+    ('\u{E000}', '\u{FEFE}'),
+    ('\u{FF00}', '\u{FFF8}'),
+    ('\u{FFFC}', '\u{FFFD}'),
+];
+
+/// [`ORG_NAME_INSIDE`] without white space (what `str::trim` removes): the first and the last character. The check
+/// trims surrounding space; the pattern admits none (a subset).
+pub const ORG_NAME_EDGE: &[(char, char)] = &[
+    ('\u{21}', '\u{7E}'),
+    ('\u{A1}', '\u{AC}'),
+    ('\u{AE}', '\u{5FF}'),
+    ('\u{606}', '\u{61B}'),
+    ('\u{61D}', '\u{6DC}'),
+    ('\u{6DE}', '\u{70E}'),
+    ('\u{710}', '\u{88F}'),
+    ('\u{892}', '\u{8E1}'),
+    ('\u{8E3}', '\u{167F}'),
+    ('\u{1681}', '\u{180D}'),
+    ('\u{180F}', '\u{1FFF}'),
+    ('\u{2010}', '\u{2027}'),
+    ('\u{2030}', '\u{205E}'),
+    ('\u{2065}', '\u{2065}'),
+    ('\u{2070}', '\u{2FFF}'),
+    ('\u{3001}', '\u{D7FF}'),
+    ('\u{E000}', '\u{FEFE}'),
+    ('\u{FF00}', '\u{FFF8}'),
+    ('\u{FFFC}', '\u{FFFD}'),
+];
+
+/// The longest organization name, in characters (`krishiv_platform_tenancy::org::MAX_NAME_CHARS` checks against it).
+pub const MAX_ORG_NAME_CHARS: usize = 100;
+
+/// A regex class of `ranges`, every code point as `\uXXXX` (all are in the Basic Multilingual Plane).
+fn class(ranges: &[(char, char)]) -> String {
+    let code = |c: char| format!("\\u{:04X}", u32::from(c));
+    let inner: String = ranges
+        .iter()
+        .map(|&(a, b)| {
+            if a == b {
+                code(a)
+            } else {
+                format!("{}-{}", code(a), code(b))
+            }
+        })
+        .collect();
+    format!("[{inner}]")
+}
+
+/// The pattern of an organization's name: an edge character, then optionally inside characters and an edge one.
+#[must_use]
+pub fn org_name_pattern() -> String {
+    let (edge, inside) = (class(ORG_NAME_EDGE), class(ORG_NAME_INSIDE));
+    format!("^{edge}(?:{inside}*{edge})?$")
+}
+
+/// An organization's new name (`PATCH /api/v1/org`).
+#[must_use]
+pub fn org_name() -> RefOr<Schema> {
+    read(serde_json::json!({
+        "type": "string",
+        "description": "The organization's name: 1 to 100 characters after surrounding space is dropped, no control or \
+            format characters.",
+        "minLength": 1,
+        "maxLength": MAX_ORG_NAME_CHARS,
+        "pattern": org_name_pattern(),
+    }))
+}
+
+/// A person's new name (`PATCH /api/v1/me`, `setup::valid_name`).
+#[must_use]
+pub fn me_name() -> RefOr<Schema> {
+    read(serde_json::json!({
+        "type": "string",
+        "description": "A person's new name: 1 to 255 characters after surrounding space is dropped, no control \
+            character. A service principal's is `403 name_admin_only` (an admin renames it); `null` is `400`. The \
+            address is the organization admin's to change, never the person's.",
+        "minLength": 1,
+        "maxLength": MAX_NAME_CHARS,
+        "pattern": NAME,
+    }))
+}
 
 /// A person's or an organization's name (`setup::valid_name`).
 #[must_use]
@@ -92,6 +194,20 @@ pub fn client_name() -> RefOr<Schema> {
     }))
 }
 
+/// A person's time zone in a patch (`PATCH /api/v1/me`, `profile::update`): a listed name or `null`. The check also
+/// takes a name only the database knows, so the list is a subset (`time_zone_names`).
+#[must_use]
+pub fn me_time_zone() -> RefOr<Schema> {
+    let mut names: Vec<serde_json::Value> = TIME_ZONE_NAMES.iter().map(|&n| n.into()).collect();
+    names.push(serde_json::Value::Null);
+    read(serde_json::json!({
+        "type": ["string", "null"],
+        "description": "The time zone: an IANA name, or `null` to follow the browser again. Every listed name is \
+            taken; another name is taken when the server's database knows it, otherwise it is `400 time_zone`.",
+        "enum": names,
+    }))
+}
+
 fn read(value: serde_json::Value) -> RefOr<Schema> {
     // Every value above is a fixed, valid schema; the test below proves each one reads.
     serde_json::from_value(value).unwrap_or_else(|_| RefOr::T(Schema::Object(Object::new())))
@@ -109,10 +225,33 @@ mod tests {
             email(),
             new_password(),
             client_name(),
+            org_name(),
+            me_name(),
+            me_time_zone(),
         ] {
             let text = serde_json::to_string(&schema).unwrap_or_default();
             assert!(text.contains("description"), "{text}");
         }
+    }
+
+    /// The edge set is the inside set without white space, and the pattern is built from both.
+    #[test]
+    fn org_name_classes_agree() {
+        let within = |c: char, set: &[(char, char)]| set.iter().any(|&(a, b)| (a..=b).contains(&c));
+        for c in ('\u{0}'..='\u{FFFF}').filter(|c| within(*c, ORG_NAME_INSIDE)) {
+            assert_eq!(
+                within(c, ORG_NAME_EDGE),
+                !c.is_whitespace(),
+                "{:04X}",
+                u32::from(c)
+            );
+        }
+        for c in ('\u{0}'..='\u{FFFF}').filter(|c| within(*c, ORG_NAME_EDGE)) {
+            assert!(within(c, ORG_NAME_INSIDE), "{:04X}", u32::from(c));
+        }
+        let pattern = org_name_pattern();
+        assert!(pattern.starts_with("^[\\u0021-\\u007E"), "{pattern}");
+        assert!(pattern.contains("\\u2065\\u2070"), "{pattern}");
     }
 
     /// The values the patterns admit pass the checks they describe.
