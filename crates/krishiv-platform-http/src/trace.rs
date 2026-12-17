@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Traces at the public root: every request starts its own trace, whose
 //! trace id is the support id; a caller's ids are checked before anything stores them and are kept beside ours,
 //! never continued; an outbound call continues our trace; and the mark that keeps an error's trace, within a
