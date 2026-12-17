@@ -89,6 +89,9 @@ krishiv-platform-types = { path = "crates/krishiv-platform-types" }
 libc = { version = "0.2.191", default-features = false }
 # `cargo xtask log-calls` reads sources as tokens, with their lines.
 proc-macro2 = { version = "1.0", default-features = false, features = ["span-locations"] }
+# Benchmarks only (`benches/`, dev-dependency): divan's API through CodSpeed's compatibility layer, so the same
+# benchmarks run with `cargo bench` and are measured by CodSpeed in CI (`.github/workflows/codspeed.yml`).
+divan = { package = "codspeed-divan-compat", version = "6.1.0", default-features = false }
 # Property tests (money rounding).
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 # The one exact decimal for prices (numeric(20,12)); serde is ours, as strings.
