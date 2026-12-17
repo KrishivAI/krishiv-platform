@@ -323,6 +323,11 @@ async fn candidate(
     org_id: Uuid,
     email: &str,
 ) -> Result<Option<Candidate>, sqlx::Error> {
+    // Postgres text holds no NUL (SQLSTATE 22021, a 500), and no stored address has one: setup and invitations
+    // refuse control characters. Such an address is unknown, as any other, so the caller still runs argon2.
+    if email.contains('\0') {
+        return Ok(None);
+    }
     let row: Option<CandidateRow> = sqlx::query_as(
         "SELECT p.id, c.id, c.secret, coalesce(p.enrol_until > clock_timestamp(), false) \
          FROM principals p \

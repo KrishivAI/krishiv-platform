@@ -58,6 +58,12 @@ password. If the passkey was stolen and not just lost, stop the install (`./kris
 
 ## What this form does not do
 
+- **For production, use an external managed Postgres.** The `postgres` container is the publisher's official image as
+  it ships, for trying the platform on one machine. With a managed Postgres, its security updates, backups and failover
+  are the provider's work. The 0.1 installer does not set up an external database yet: until it does, use this form
+  for trials, not for data you cannot lose. Each release's notes list the known issues in the third-party images it
+  names.
+
 - **Computes are not separated from the platform.** They run as the same operating system user as `platformd`, in the
   same container. A process of that user can read `platformd`'s keys and the files of every other compute. Run only
   the engine's own SQL on this form, as 0.1 does: it has no Python functions from users.

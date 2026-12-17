@@ -260,5 +260,25 @@ async fn a_patch_refuses_a_stale_version_a_bad_zone_or_name_and_a_service_rename
         update(&db.store, org, Uuid::new_v4(), &none, &patch("{}")?).await?,
         None
     );
+
+    // Every name the schema lists is taken (the release's API scan sends them), whatever Postgres's tzdata holds.
+    for zone in krishiv_platform_identity::time_zone_names::TIME_ZONE_NAMES {
+        let json = format!(r#"{{"time_zone":"{zone}"}}"#);
+        let set = update(&db.store, org, asha, &none, &patch(&json)?)
+            .await?
+            .ok_or("Asha")?;
+        assert_eq!(set.time_zone.as_deref(), Some(*zone));
+    }
+    // A name only Postgres knows is still taken (Debian 13's postgres:16 keeps the link `Asia/Istanbul`).
+    let known = update(
+        &db.store,
+        org,
+        asha,
+        &none,
+        &patch(r#"{"time_zone":"Asia/Istanbul"}"#)?,
+    )
+    .await?
+    .ok_or("Asha")?;
+    assert_eq!(known.time_zone.as_deref(), Some("Asia/Istanbul"));
     Ok(())
 }
