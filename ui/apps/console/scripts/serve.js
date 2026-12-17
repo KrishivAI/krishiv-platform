@@ -11,6 +11,11 @@ const root = resolve(process.argv[2] ?? "build");
 const port = Number(process.env.PORT ?? 4173);
 const { "script-src": hashes } = JSON.parse(readFileSync(join(root, "csp-script-hashes.json"), "utf8"));
 
+// The browser features the console may use (passkeys, copying a secret); every other powerful feature is off.
+// The same text as PERMISSIONS_POLICY in crates/krishiv-platform-api/src/console.rs (a unit test there checks).
+export const permissionsPolicy =
+  "publickey-credentials-get=(self), publickey-credentials-create=(self), clipboard-write=(self), camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), screen-wake-lock=(), xr-spatial-tracking=()";
+
 export const policy = [
   "default-src 'none'",
   `script-src 'self' ${hashes.join(" ")}`,
@@ -77,6 +82,9 @@ createServer((req, res) => {
   }
   res.setHeader("Content-Security-Policy", policy);
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", permissionsPolicy);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
   if (path.startsWith("/api/")) {

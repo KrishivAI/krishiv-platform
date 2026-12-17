@@ -157,4 +157,13 @@ mod tests {
         }
         assert_eq!(class("systems"), None);
     }
+
+    /// The workspace name's schema (in the identity crate, which this crate builds on) leaves out these names.
+    #[test]
+    fn the_schema_leaves_out_the_reserved_names() {
+        assert_eq!(
+            krishiv_platform_identity::tenancy::RESERVED_WORKSPACE_NAMES,
+            RESERVED
+        );
+    }
 }
