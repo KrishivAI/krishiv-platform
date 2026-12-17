@@ -29,6 +29,11 @@ pub const OPENAPI_VERSION: &str = "3.1.0";
 /// The open-value marker.
 pub const OPEN_MARK: &str = "x-krishiv-open";
 
+/// The extension a schema carries its JSON Schema `not` in: `utoipa`'s schema model has no `not` keyword and drops
+/// it, but keeps `x-` extensions, so a `schema_with` function writes `x-krishiv-not` and [`document`] renames it to
+/// `not` (a workspace name: not a reserved name, not the form of an id).
+pub const NOT_MARK: &str = "x-krishiv-not";
+
 /// The component schemas a document collects, by name.
 #[derive(Default)]
 pub struct Schemas {
@@ -269,6 +274,11 @@ pub fn document(table: &RouteTable, surface: Surface) -> Result<Value, Vec<DocPr
         },
         "paths": paths.into_iter().map(|(p, ops)| (p.to_owned(), Value::Object(ops))).collect::<Map<_, _>>(),
         "components": {"schemas": components},
+    });
+    visit_schema(&mut document, &mut |map| {
+        if let Some(not) = map.remove(NOT_MARK) {
+            map.insert("not".to_owned(), not);
+        }
     });
     mark_open(&mut document);
     Ok(document)
