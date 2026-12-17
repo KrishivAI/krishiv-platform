@@ -3532,6 +3532,34 @@
         "properties": {
           "name": {
             "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name.",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^[sS][yY][sS][tT][eE][mM]$"
+                },
+                {
+                  "pattern": "^[aA][dD][mM][iI][nN]$"
+                },
+                {
+                  "pattern": "^[uU][sS][eE][rR][sS]$"
+                },
+                {
+                  "pattern": "^[dD][eE][fF][aA][uU][lL][tT]$"
+                },
+                {
+                  "pattern": "^[kK][rR][iI][sS][hH][iI][vV]$"
+                },
+                {
+                  "pattern": "^[wW][oO][rR][kK][sS][pP][aA][cC][eE]$"
+                },
+                {
+                  "pattern": "^[mM][eE]$"
+                },
+                {
+                  "pattern": "^[A-Za-z]+_[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{26}$"
+                }
+              ]
+            },
             "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
             "type": "string"
           }
