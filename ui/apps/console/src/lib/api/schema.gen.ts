@@ -3531,6 +3531,8 @@ export interface components {
       file?: string | null;
       /** @description Keys of the tasks this one runs after. */
       after?: string[];
+      /** @description How the tasks of `after` must have ended for this one to run; `all_succeeded` by default. */
+      run_if?: string;
       retries?: number;
       retry_backoff_seconds?: number;
       timeout_seconds?: number | null;
@@ -3554,7 +3556,7 @@ export interface components {
         [key: string]: string;
       };
       timeout_seconds?: number | null;
-      /** @description `auto` or a compute's name. */
+      /** @description `auto`, `shared:<name>` or `job:<size>`. */
       compute?: string;
     };
     /** @description `PATCH /jobs/{job}`: a JSON merge patch; a new `definition` makes a new version. */

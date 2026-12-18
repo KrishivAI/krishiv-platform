@@ -86,13 +86,13 @@ const DETAIL: Overrides = {
 test("a job's runs, tasks, schedule and code; Run now queues one", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs", {
     ...DETAIL,
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats:run": {
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats:run": {
       status: 202,
       json: fullRun(213, "queued"),
     },
   });
   await page.getByRole("link", { name: "daily_device_stats" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/daily_device_stats$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("daily_device_stats");
   await expect(page.getByText("Version 3")).toBeVisible();
   const runs = page.getByRole("region", { name: "Runs of this job" });
@@ -104,13 +104,13 @@ test("a job's runs, tasks, schedule and code; Run now queues one", async ({ page
       (s) =>
         s.method === "GET" &&
         s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs" &&
-        s.request.url().includes("job=daily_device_stats"),
+        s.request.url().includes("job=job_daily_device_stats"),
     ),
   ).toBe(true);
 
   await page.getByRole("button", { name: "Run now" }).click();
   await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
-  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs/daily_device_stats:run"));
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs/job_daily_device_stats:run"));
   expect(post?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
 
   await page.getByRole("tab", { name: "Tasks" }).click();
@@ -180,7 +180,7 @@ test("versions of a job; an unknown job says so", async ({ page }) => {
 test("a failed run names its failing task and error first; each attempt links its queries", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
   await page.getByRole("link", { name: "run_212" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/daily_device_stats\/runs\/run_212$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats\/runs\/run_212$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run run_212");
   const failure = page.getByRole("region", { name: "What failed" });
   // The last attempt of the failing task, never the task that only failed because of it.
@@ -229,4 +229,63 @@ test("an unknown run says so and links back to its job", async ({ page }) => {
     "href",
     "/w/acme/jobs/daily_device_stats",
   );
+});
+
+test("a job named with slashes opens by its id; Run now asks for its parameters and sends the changed ones", async ({
+  page,
+}) => {
+  const odd = {
+    ...DAILY,
+    name: "/etl/new",
+    recent_runs: undefined,
+    definition: { ...DAILY.definition, parameters: { day: "today", region: "eu" } },
+  };
+  const stubs = await open(page, "/w/acme/jobs", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { json: { items: [odd] } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": { json: odd },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats:run": {
+      status: 202,
+      json: fullRun(213, "queued"),
+    },
+  });
+  await page.getByRole("link", { name: "/etl/new" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("/etl/new");
+  await page.getByRole("button", { name: "Run now" }).click();
+  const form = page.getByRole("form", { name: "Parameters of this run" });
+  await expect(form.getByLabel("region")).toHaveValue("eu");
+  await form.getByLabel("day").fill("2026-11-27");
+  await form.getByRole("button", { name: "Start the run" }).click();
+  await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
+  await expect(form).toHaveCount(0);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith(":run"));
+  expect(post?.request.postDataJSON()).toEqual({ parameters: { day: "2026-11-27" } });
+});
+
+test("when a run ends, its attempts are read once more, every page of them", async ({ page }) => {
+  const at = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_213";
+  const running = fullRun(213, "running", { ended_at: null });
+  const first = { ...RUN_212_TASKS.items[0], state: "running", ended_at: null, error_class: null };
+  const overrides: Overrides = {
+    ...DETAIL,
+    [`GET ${at}`]: { json: running },
+    [`GET ${at}/tasks`]: { json: { items: [first] } },
+  };
+  await page.clock.install({ time: new Date(NOW) });
+  await stubApi(page, overrides);
+  let pages = false;
+  await page.route(`**${at}/tasks*`, async (route) => {
+    if (!pages) return route.fallback();
+    const second = new URL(route.request().url()).searchParams.get("page_token") === "p2";
+    await route.fulfill({
+      json: second ? { items: [RUN_212_TASKS.items[1]] } : { items: [RUN_212_TASKS.items[0]], next_page_token: "p2" },
+    });
+  });
+  await page.goto("/w/acme/jobs/job_daily_device_stats/runs/run_213");
+  const grid = page.getByRole("region", { name: "Task attempts" });
+  await expect(grid.getByRole("row")).toHaveCount(2);
+  pages = true;
+  overrides[`GET ${at}`] = { json: fullRun(213, "failed") };
+  await page.clock.runFor(10_000);
+  await expect(page.getByRole("region", { name: "What failed" })).toBeVisible();
+  await expect(grid.getByRole("row")).toHaveCount(3);
 });

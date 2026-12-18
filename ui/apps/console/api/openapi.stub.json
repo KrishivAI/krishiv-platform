@@ -13253,6 +13253,11 @@
             },
             "description": "Keys of the tasks this one runs after."
           },
+          "run_if": {
+            "type": "string",
+            "x-krishiv-open": true,
+            "description": "How the tasks of `after` must have ended for this one to run; `all_succeeded` by default."
+          },
           "retries": {
             "type": "integer",
             "minimum": 0
@@ -13321,7 +13326,7 @@
           },
           "compute": {
             "type": "string",
-            "description": "`auto` or a compute's name."
+            "description": "`auto`, `shared:<name>` or `job:<size>`."
           }
         },
         "required": ["tasks"]

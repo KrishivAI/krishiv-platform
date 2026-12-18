@@ -4,7 +4,7 @@
 // events refresh it through the `job` root once the stream carries them.
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
-import type { Job, JobFire, Run } from "./model.ts";
+import type { Attempt, Job, JobFire, JobVersion, Run } from "./model.ts";
 
 const PAGE_SIZE = 50;
 
@@ -30,6 +30,7 @@ export const jobsQuery = (ws: string, failing: boolean) => ({
   getNextPageParam: (last: JobPage) => last.next_page_token ?? undefined,
 });
 
+export type VersionPage = { items: JobVersion[]; next_page_token?: string | null };
 export type RunPage = { items: Run[]; next_page_token?: string | null };
 
 export const jobQuery = (ws: string, job: string) => ({
@@ -39,7 +40,7 @@ export const jobQuery = (ws: string, job: string) => ({
   retry: false,
 });
 
-/** A job's runs, newest first, a page at a time; read again while one of them still moves. */
+/** A job's runs (`job` is its id: the server takes no name here), newest first, a page at a time; read again while one of them still moves. */
 export const jobRunsQuery = (ws: string, job: string) => ({
   queryKey: keys.jobRuns(ws, job),
   queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<RunPage> =>
@@ -57,12 +58,17 @@ export const jobRunsQuery = (ws: string, job: string) => ({
 
 export const jobVersionsQuery = (ws: string, job: string, enabled: boolean) => ({
   queryKey: keys.jobVersions(ws, job),
-  queryFn: async () =>
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<VersionPage> =>
     body(
       await api.GET("/api/v1/w/{ws}/jobs/{job}/versions", {
-        params: { path: { ws, job }, query: { page_size: PAGE_SIZE } },
+        params: {
+          path: { ws, job },
+          query: { page_size: PAGE_SIZE, ...(pageParam ? { page_token: pageParam } : {}) },
+        },
       }),
     ),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: VersionPage) => last.next_page_token ?? undefined,
   enabled,
 });
 
@@ -73,9 +79,20 @@ export const runQuery = (ws: string, run: string) => ({
   retry: false,
 });
 
+/** All of a run's attempts: the newest repair pass comes last, so a cut list would miss what failed now. */
 export const runTasksQuery = (ws: string, run: string) => ({
   queryKey: keys.runTasks(ws, run),
-  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/runs/{run}/tasks", { params: { path: { ws, run } } })),
+  queryFn: async (): Promise<Attempt[]> => {
+    const all: Attempt[] = [];
+    let token: string | null | undefined;
+    do {
+      const query = { page_size: 1000, ...(token ? { page_token: token } : {}) };
+      const page = body(await api.GET("/api/v1/w/{ws}/runs/{run}/tasks", { params: { path: { ws, run }, query } }));
+      all.push(...page.items);
+      token = page.next_page_token;
+    } while (token);
+    return all;
+  },
 });
 
 /** The farthest the server lists fires ahead (`KRISHIV_JOB_FIRES_RANGE_INVALID` past it). */

@@ -11,8 +11,8 @@ import {
   patchOf,
   problemsUnder,
   removeTask,
-  renameKey,
   serverProblems,
+  settleKeys,
   type JobFormValues,
   zoneChoices,
   zoneName,
@@ -199,8 +199,38 @@ describe("task list edits", () => {
   it("keep the graph when a key is renamed", () => {
     const v = form();
     v.tasks[0]!.key = "load";
-    renameKey(v, "extract", "load");
+    settleKeys(v);
     expect(v.tasks[1]?.after).toEqual(["load"]);
+  });
+  it("leave the lists alone while two tasks have one key, and follow once that is corrected", () => {
+    const v = form();
+    v.tasks.push({ ...structuredClone(v.tasks[1]!), key: "check", known: "check", after: ["aggregate"] });
+    v.tasks[0]!.key = "aggregate";
+    settleKeys(v);
+    expect(v.tasks.map((t) => t.after)).toEqual([[], ["extract"], ["aggregate"]]);
+    v.tasks[0]!.key = "load";
+    settleKeys(v);
+    expect(v.tasks.map((t) => t.after)).toEqual([[], ["load"], ["aggregate"]]);
+    // A second rename in a row follows too.
+    v.tasks[0]!.key = "fetch";
+    settleKeys(v);
+    expect(v.tasks[1]?.after).toEqual(["fetch"]);
+  });
+  it("keep the other tasks' lists when a task with a key typed twice is removed", () => {
+    const v = form();
+    v.tasks.push({ ...structuredClone(v.tasks[1]!), key: "extract", known: "check", after: [] });
+    settleKeys(v);
+    removeTask(v, 2);
+    expect(v.tasks[1]?.after).toEqual(["extract"]);
+  });
+  it("send back a task's run_if, which the form does not show, while it follows a task", () => {
+    const saved = structuredClone(JOB);
+    saved.definition.tasks[1]!.run_if = "any_failed";
+    const v = jobForm(saved);
+    v.tasks[0]!.retries = "2";
+    expect(patchOf(v, saved).definition?.tasks[1]?.run_if).toBe("any_failed");
+    v.tasks[1]!.after = [];
+    expect(definitionOf(v).tasks[1]).not.toHaveProperty("run_if");
   });
   it("drop a removed task from every after list", () => {
     const v = form();
