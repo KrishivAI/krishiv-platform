@@ -1,1 +1,2 @@
-- Webhooks: the store keeps a record of each delivery attempt for 7 days and lets the sender read, per endpoint, its own workspace's events of the types it asked for.
+- Internal: the store keeps a record of each delivery attempt for 7 days and lets the sender read, per endpoint, its own workspace's events of the types it asked for.
+- Upgrade: a migration adds `webhook_endpoints.failing_since` and grants; nothing to do.

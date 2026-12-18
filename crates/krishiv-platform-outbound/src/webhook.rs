@@ -23,7 +23,7 @@ pub const TIMESTAMP: HeaderName = HeaderName::from_static("krishiv-timestamp");
 /// The header with the signature.
 pub const SIGNATURE: HeaderName = HeaderName::from_static("krishiv-signature");
 
-/// How long an event is retried, from its first attempt.
+/// How long a failing receiver is retried, from the first failed attempt since its last `2xx`.
 pub const RETRY_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The waits after the first failures; every later one is the last.
@@ -93,7 +93,7 @@ pub fn headers(
 }
 
 /// How long to wait after the `failures`th failure in a row of one event (from 1), when `since_first` has passed
-/// since its first attempt. `None` ends the retries: the endpoint is then `failing`.
+/// since the receiver began to fail. `None` ends the retries: the endpoint is then `failing`.
 ///
 /// The last wait is shortened so that one attempt is made at the end of the window.
 #[must_use]

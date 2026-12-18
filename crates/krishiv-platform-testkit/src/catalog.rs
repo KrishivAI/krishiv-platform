@@ -379,6 +379,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (updated_at)",
         why: "with the state (api.md section 8a)",
     },
+    XorgGrant {
+        table: "webhook_endpoints",
+        privilege: "UPDATE (failing_since)",
+        why: "where the sender's retry window starts and ends, under the endpoint's workspace (api.md section 8a)",
+    },
     // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
     XorgGrant {
         table: "idempotency_keys",

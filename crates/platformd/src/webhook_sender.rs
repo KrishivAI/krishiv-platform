@@ -125,13 +125,7 @@ impl Sender {
     }
 
     async fn endpoint(&self, endpoint: &Endpoint, report: &mut Report) -> Result<(), StoreError> {
-        let owner = Caller {
-            org_id: endpoint.org_id,
-            principal_id: endpoint.owner_id,
-        };
-        let standing = RoleCheck::new(self.store.clone())
-            .standing(&owner, endpoint.workspace_id)
-            .await?;
+        let standing = self.standing(endpoint).await?;
         if standing == Standing::Gone {
             return self.halt(endpoint, Halt::OwnerGone, report).await;
         }
@@ -145,31 +139,66 @@ impl Sender {
                 }
             }
         }
-        self.advance(endpoint, pending.through).await
+        self.advance(endpoint, pending.through).await?;
+        Ok(())
     }
 
-    /// Sends `event` if it is due; `false` when the endpoint is not to go past it.
+    async fn standing(&self, endpoint: &Endpoint) -> Result<Standing, StoreError> {
+        let owner = Caller {
+            org_id: endpoint.org_id,
+            principal_id: endpoint.owner_id,
+        };
+        RoleCheck::new(self.store.clone())
+            .standing(&owner, endpoint.workspace_id)
+            .await
+    }
+
+    /// Sends `event` if it is due; `false` when the endpoint's turn ends here.
+    ///
+    /// The endpoint and its owner are read again for each event: a pause, a new address or an owner who lost the
+    /// workspace stops the rest of the batch.
     async fn event(
         &self,
-        endpoint: &Endpoint,
+        read: &Endpoint,
         event: &Event,
         report: &mut Report,
     ) -> Result<bool, StoreError> {
         let mut tx = self.store.cross_organization().await?;
-        let progress = webhooks::progress(&mut tx, endpoint, event.id).await?;
+        let current = webhooks::current(&mut tx, read).await?;
+        let progress = webhooks::progress(&mut tx, read, event.id).await?;
         tx.commit().await?;
-        let (attempts, since_first) = match progress {
-            None => (0, std::time::Duration::ZERO),
+        let Some(current) = current else {
+            return Ok(false);
+        };
+        let endpoint = &current.endpoint;
+        // A new address, new types or a new owner take effect in the next pass, from a fresh read.
+        if endpoint.url != read.url
+            || endpoint.event_types != read.event_types
+            || endpoint.owner_id != read.owner_id
+        {
+            return Ok(false);
+        }
+        match self.standing(endpoint).await? {
+            Standing::Admin => {}
+            Standing::Gone => {
+                self.halt(endpoint, Halt::OwnerGone, report).await?;
+                return Ok(false);
+            }
+            _ => return Ok(false),
+        }
+        let failing_for = current.failing_for.unwrap_or_default();
+        let attempts = match progress {
+            None => 0,
             Some(p) => {
                 // The wait was decided when the last attempt failed.
-                let at_last = p.since_first.saturating_sub(p.since_last);
+                let at_last = failing_for.saturating_sub(p.since_last);
                 match webhook::retry_after(p.attempts, at_last) {
                     None => {
                         self.halt(endpoint, Halt::Failing, report).await?;
                         return Ok(false);
                     }
                     Some(wait) if p.since_last < wait => return Ok(false),
-                    Some(_) => (p.attempts, p.since_first),
+                    Some(_) => p.attempts,
                 }
             }
         };
@@ -187,11 +216,10 @@ impl Sender {
         tx.commit().await?;
         if status.is_some_and(|s| (200..300).contains(&s)) {
             report.delivered += 1;
-            self.advance(endpoint, event.position).await?;
-            return Ok(true);
+            return self.advance(endpoint, event.position).await;
         }
         report.failed += 1;
-        if webhook::retry_after(number, since_first).is_none() {
+        if webhook::retry_after(number, failing_for).is_none() {
             self.halt(endpoint, Halt::Failing, report).await?;
         }
         Ok(false)
@@ -223,11 +251,12 @@ impl Sender {
         Some(status.as_u16())
     }
 
-    async fn advance(&self, endpoint: &Endpoint, position: i64) -> Result<(), StoreError> {
+    /// `false` when the endpoint did not move: it is no longer `active`, or another sender moved it.
+    async fn advance(&self, endpoint: &Endpoint, position: i64) -> Result<bool, StoreError> {
         let mut tx = self.store.cross_organization().await?;
-        webhooks::advance(&mut tx, endpoint, position).await?;
+        let moved = webhooks::advance(&mut tx, endpoint, position).await?;
         tx.commit().await?;
-        Ok(())
+        Ok(moved)
     }
 
     async fn halt(

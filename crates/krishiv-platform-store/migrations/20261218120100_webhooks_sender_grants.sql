@@ -5,5 +5,11 @@
 -- still writes nothing. The catalog check lists these lines in `XORG_GRANTS`.
 SET lock_timeout = '5s';
 
+-- When the receiver last began to fail: the first failed attempt since the last `2xx`, where the retry window
+-- starts. Per endpoint, not per event, so that a dead receiver becomes `failing` although the outbox drops its
+-- events at the same 24 hours. Null while it is not `active`: resuming starts a new window.
+ALTER TABLE webhook_endpoints ADD COLUMN failing_since timestamptz
+    CHECK (state = 'active' OR failing_since IS NULL);
+
 GRANT INSERT ON webhook_deliveries TO krishiv_platform_xorg;
-GRANT UPDATE (position, state, state_reason, version, updated_at) ON webhook_endpoints TO krishiv_platform_xorg;
+GRANT UPDATE (position, state, state_reason, version, updated_at, failing_since) ON webhook_endpoints TO krishiv_platform_xorg;

@@ -84,10 +84,18 @@ pub struct Pending {
 pub struct Progress {
     /// The number of the last attempt.
     pub attempts: u32,
-    /// How long ago the first was recorded, by the database's clock: the retry window starts there.
-    pub since_first: Duration,
     /// How long ago the last was recorded, by the database's clock.
     pub since_last: Duration,
+}
+
+/// An `active` endpoint as it is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Current {
+    /// The endpoint.
+    pub endpoint: Endpoint,
+    /// How long ago the first failed attempt since the last `2xx` was recorded, by the database's clock: the
+    /// retry window starts there. `None` after a `2xx`, and before the first failure.
+    pub failing_for: Option<Duration>,
 }
 
 /// One attempt to record.
@@ -128,6 +136,47 @@ pub async fn active_endpoints(tx: &mut CrossOrgTx) -> Result<Vec<Endpoint>, Stor
     .fetch_all(&mut **tx)
     .await?;
     Ok(endpoints)
+}
+
+/// `endpoint` as it is now; `None` when it is no longer `active`.
+///
+/// # Errors
+/// The database.
+pub async fn current(
+    tx: &mut CrossOrgTx,
+    endpoint: &Endpoint,
+) -> Result<Option<Current>, StoreError> {
+    let row = sqlx::query!(
+        "SELECT url, event_types, secret_ref, \
+                CASE WHEN previous_secret_until > statement_timestamp() THEN previous_secret_ref END \
+                    AS previous_secret_ref, \
+                position, owner_id, \
+                (extract(epoch FROM statement_timestamp() - failing_since) * 1000000)::bigint AS failing_us \
+         FROM webhook_endpoints \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'active'",
+        endpoint.org_id,
+        endpoint.workspace_id,
+        endpoint.id,
+    )
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.map(|r| Current {
+        endpoint: Endpoint {
+            url: r.url,
+            event_types: r.event_types,
+            secret_ref: r.secret_ref,
+            previous_secret_ref: r.previous_secret_ref,
+            position: r.position,
+            owner_id: r.owner_id,
+            ..endpoint.clone()
+        },
+        failing_for: r.failing_us.map(age),
+    }))
+}
+
+/// The time since a stamp; one made after the statement began counts as just made.
+fn age(us: i64) -> Duration {
+    Duration::from_micros(u64::try_from(us).unwrap_or(0))
 }
 
 /// Up to `limit` events `endpoint` has not been sent.
@@ -190,7 +239,6 @@ pub async fn progress(
 ) -> Result<Option<Progress>, StoreError> {
     let row = sqlx::query!(
         "SELECT max(attempt) AS attempts, \
-                (extract(epoch FROM statement_timestamp() - min(at)) * 1000000)::bigint AS since_first_us, \
                 (extract(epoch FROM statement_timestamp() - max(at)) * 1000000)::bigint AS since_last_us \
          FROM webhook_deliveries \
          WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4",
@@ -201,17 +249,12 @@ pub async fn progress(
     )
     .fetch_one(&mut **tx)
     .await?;
-    let (Some(attempts), Some(first), Some(last)) =
-        (row.attempts, row.since_first_us, row.since_last_us)
-    else {
+    let (Some(attempts), Some(last)) = (row.attempts, row.since_last_us) else {
         return Ok(None);
     };
-    // A record stamped after this statement began counts as just made.
-    let age = |us: i64| Duration::from_micros(u64::try_from(us).unwrap_or(0));
     Ok(Some(Progress {
         attempts: u32::try_from(attempts)
             .map_err(|_| StoreError::Refused("webhooks: a negative attempt number".into()))?,
-        since_first: age(first),
         since_last: age(last),
     }))
 }
@@ -229,7 +272,7 @@ async fn hold(tx: &mut CrossOrgTx, org: &str, workspace: &str) -> Result<(), Sto
     Ok(())
 }
 
-/// Records one attempt.
+/// Records one attempt, and starts or ends the endpoint's retry window with its outcome.
 ///
 /// # Errors
 /// The database: a repeated attempt number among them.
@@ -257,6 +300,16 @@ pub async fn record(
         number,
         attempt.status.map(i32::from),
         attempt.duration_ms,
+    )
+    .execute(&mut **tx)
+    .await?;
+    let delivered = attempt.status.is_some_and(|s| (200..300).contains(&s));
+    sqlx::query!(
+        "UPDATE webhook_endpoints SET failing_since = \
+             CASE WHEN $2 THEN NULL ELSE coalesce(failing_since, statement_timestamp()) END \
+         WHERE id = $1 AND state = 'active'",
+        endpoint.id,
+        delivered,
     )
     .execute(&mut **tx)
     .await?;
@@ -308,7 +361,7 @@ pub async fn halt(tx: &mut CrossOrgTx, endpoint: &Endpoint, why: Halt) -> Result
     .await?;
     let done = sqlx::query!(
         "UPDATE webhook_endpoints SET state = $2, state_reason = $3, version = version + 1, \
-             updated_at = statement_timestamp() \
+             failing_since = NULL, updated_at = statement_timestamp() \
          WHERE id = $1 AND state = 'active'",
         endpoint.id,
         state,

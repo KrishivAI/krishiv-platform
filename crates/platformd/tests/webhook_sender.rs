@@ -23,6 +23,7 @@ use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::Secret;
 use platformd::webhook_sender::{OpenFuture, Report, SecretsUnavailable, Sender, SigningSecrets};
 use sqlx::Row as _;
+use sqlx::postgres::PgConnection;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
@@ -68,6 +69,8 @@ impl SigningSecrets for Fixed {
 /// request.
 #[derive(Clone, Default)]
 struct Receiver {
+    /// Run as the database's admin when the next request arrives, before it is answered.
+    on_request: Arc<tokio::sync::Mutex<Option<(PgConnection, &'static str)>>>,
     statuses: Arc<Mutex<VecDeque<u16>>>,
     requests: Arc<Mutex<Vec<String>>>,
 }
@@ -107,6 +110,11 @@ impl Receiver {
                 })
                 .unwrap_or(0);
             if body.len() >= length {
+                if let Some((mut admin, sql)) = self.on_request.lock().await.take()
+                    && sqlx::query(sql).execute(&mut admin).await.is_err()
+                {
+                    return; // No answer: the test sees a failed delivery.
+                }
                 if let Ok(mut requests) = self.requests.lock() {
                     requests.push(text);
                 }
@@ -251,10 +259,27 @@ impl World {
         Ok(sender.pass().await?)
     }
 
+    async fn run(&self, sql: &'static str) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        sqlx::query(sql).execute(&mut admin).await?;
+        Ok(())
+    }
+
+    /// Runs `sql` while the receiver holds its next request.
+    async fn during_the_next_request(&self, sql: &'static str) -> TestResult {
+        let admin = self.db.connect_admin().await?;
+        *self.receiver.on_request.lock().await = Some((admin, sql));
+        Ok(())
+    }
+
     /// Moves every recorded attempt `seconds` into the past.
     async fn age(&self, seconds: i32) -> TestResult {
         let mut admin = self.db.connect_admin().await?;
         sqlx::query("UPDATE webhook_deliveries SET at = at - make_interval(secs => $1)")
+            .bind(f64::from(seconds))
+            .execute(&mut admin)
+            .await?;
+        sqlx::query("UPDATE webhook_endpoints SET failing_since = failing_since - make_interval(secs => $1)")
             .bind(f64::from(seconds))
             .execute(&mut admin)
             .await?;
@@ -396,5 +421,60 @@ async fn a_deactivated_owner_pauses_the_endpoint() -> TestResult {
         w.state().await?,
         ("paused".into(), Some("owner_gone".into()), false)
     );
+    Ok(())
+}
+
+/// A pause or an owner's end while the first of two events is at the receiver: the second is not sent.
+async fn stops_after_the_first(sql: &'static str, state: &str, reason: Option<&str>) -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    w.publish(2).await?;
+    w.during_the_next_request(sql).await?;
+    w.pass(true).await?;
+    assert_eq!(w.receiver.requests().len(), 1);
+    assert_eq!(
+        w.state().await?,
+        (state.into(), reason.map(String::from), false)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_endpoint_paused_during_a_pass_is_sent_no_more() -> TestResult {
+    stops_after_the_first(
+        "UPDATE webhook_endpoints SET state = 'paused'",
+        "paused",
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_owner_deactivated_during_a_pass_is_sent_no_more() -> TestResult {
+    stops_after_the_first(
+        "UPDATE principals SET state = 'deactivated'",
+        "paused",
+        Some("owner_gone"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_retry_window_is_the_endpoints_and_a_resume_starts_a_new_one() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[500, 500, 500]);
+    w.publish(1).await?;
+    assert_eq!(w.pass(true).await?.failed, 1);
+    // The outbox drops the failing event; the next one does not start the window again.
+    w.run("DELETE FROM outbox").await?;
+    w.publish(2).await?;
+    w.age(24 * 60 * 60).await?;
+    assert_eq!(w.pass(true).await?.halted, [(w.endpoint, Halt::Failing)]);
+    w.run("UPDATE webhook_endpoints SET state = 'active', state_reason = NULL")
+        .await?;
+    w.age(60 * 60).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.failed, report.halted), (1, vec![]));
+    assert_eq!(w.state().await?.0, "active");
     Ok(())
 }
