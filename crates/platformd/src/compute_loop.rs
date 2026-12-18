@@ -44,6 +44,7 @@ use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, LocalEngine, MemberCredentials, PlatformSpecs};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::{error_text, log_error};
+use crate::notebooks_mount::SignerSlot;
 use crate::serve::{ServeError, log};
 
 /// The engine binary `local` members run; set, `serve` runs the compute loop.
@@ -222,19 +223,37 @@ pub(crate) async fn publish(store: &Store, signer: &Signer) -> Result<Vec<String
     Ok(retired)
 }
 
+/// Who waits for the install's signer.
+pub(crate) struct SignerUsers {
+    /// The compute-internal listener's verifier's key set: asked to reload, so a member's first token is known.
+    pub(crate) keys: Option<PlatformKeys>,
+    /// The notebook tickets' signer.
+    pub(crate) tickets: SignerSlot,
+}
+
+impl SignerUsers {
+    /// The signer is there and its key is published.
+    fn announce(&self, signer: &Arc<Signer>) {
+        if let Some(keys) = &self.keys {
+            keys.reload_soon();
+        }
+        self.tickets.fill(signer);
+    }
+}
+
 /// Runs the compute loop until `stop` (see the module doc). Every failure before the executor serves (no install
 /// yet, the signer, its publish, the install id, the backend's start) is logged and tried again after
 /// [`WAIT_INSTALL`]; it never ends the process, and a fixed cause (a cgroup delegated, a volume mounted) is picked up
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
-/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `keys` is that listener's
-/// verifier's key set: asked to reload once the signer's key is published, so a member's first token is known.
+/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `users` learn of the
+/// signer once its key is published.
 /// `storage_folder` is the managed storage root's folder; `None` when `serve` has none.
 pub(crate) async fn run(
     store: Store,
     authority: Arc<InstallAuthority>,
     computes: LocalComputes,
     compute_internal: Option<String>,
-    keys: Option<PlatformKeys>,
+    users: SignerUsers,
     storage_folder: Option<PathBuf>,
     stop: impl Future<Output = ()> + Send,
 ) {
@@ -249,9 +268,7 @@ pub(crate) async fn run(
         .await
         {
             Ok(Some(ready)) => {
-                if let Some(keys) = &keys {
-                    keys.reload_soon();
-                }
+                users.announce(&ready.1);
                 break ready;
             }
             Ok(None) => {}

@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! What the routes of this crate share: the module's state, the ids of a path, a person's name and the audit record.
+
+use std::fmt;
+use std::sync::Arc;
+
+use axum::Extension;
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_api::{Caller, HttpError, not_a_workspace_id, store_error};
+use krishiv_platform_store::records::audit::{
+    self, AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable,
+};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::clock::Clock;
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, FileId, KernelId, NotebookSessionId, PersonId, PlatformId,
+    ServicePrincipalId, WorkspaceId,
+};
+use uuid::Uuid;
+
+use crate::seams::{Computes, FileFacts, Files, TicketMint};
+use crate::shapes::NotebookPerson;
+
+/// The SQL of a time bound as microseconds since 1970.
+macro_rules! at {
+    ($param:literal) => {
+        concat!("to_timestamp(", $param, "::bigint / 1000000.0)")
+    };
+}
+/// The SQL of a time column as microseconds since 1970.
+macro_rules! micros {
+    ($column:literal) => {
+        concat!("(extract(epoch FROM ", $column, ") * 1000000)::bigint")
+    };
+}
+pub(crate) use {at, micros};
+
+/// The notebook routes' state.
+#[derive(Clone)]
+pub struct Notebooks {
+    pub(crate) store: Store,
+    pub(crate) holds: Arc<dyn HoldsCheck>,
+    pub(crate) files: Arc<dyn Files>,
+    pub(crate) computes: Arc<dyn Computes>,
+    pub(crate) mint: Arc<dyn TicketMint>,
+    pub(crate) clock: Arc<dyn Clock>,
+}
+
+impl fmt::Debug for Notebooks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Notebooks")
+            .field("store", &self.store)
+            .field("clock", &self.clock)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Notebooks {
+    /// The module over the store, the role check and the three seams.
+    #[must_use]
+    pub fn new(
+        store: Store,
+        holds: Arc<dyn HoldsCheck>,
+        files: Arc<dyn Files>,
+        computes: Arc<dyn Computes>,
+        mint: Arc<dyn TicketMint>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            store,
+            holds,
+            files,
+            computes,
+            mint,
+            clock,
+        }
+    }
+
+    pub(crate) async fn tx(&self, caller: &Caller, workspace: Uuid) -> Result<TenantTx, ApiError> {
+        self.store
+            .workspace(caller.org_id, workspace)
+            .await
+            .map_err(store_error)
+    }
+
+    /// The file, when the caller may read it, else 404.
+    pub(crate) async fn file(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        workspace: Uuid,
+        file: Uuid,
+    ) -> Result<FileFacts, ApiError> {
+        self.files
+            .files(tx, caller, workspace, &[file])
+            .await?
+            .into_iter()
+            .find(|facts| facts.id == file)
+            .ok_or_else(ApiError::not_found)
+    }
+}
+
+pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, HttpError> {
+    caller
+        .map(|Extension(caller)| caller)
+        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+}
+
+pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<WorkspaceId>()
+        .map(|id| id.as_uuid())
+        .map_err(|_| ApiError::not_found().with_cause(not_a_workspace_id(text)))
+}
+
+pub(crate) fn session_of(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<NotebookSessionId>()
+        .map(|id| id.as_uuid())
+        .map_err(|_| ApiError::not_found())
+}
+
+pub(crate) fn kernel_of(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<KernelId>()
+        .map(|id| id.as_uuid())
+        .map_err(|_| ApiError::not_found())
+}
+
+/// The file id of a path.
+pub(crate) fn file_of(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<FileId>()
+        .map(|id| id.as_uuid())
+        .map_err(|_| ApiError::not_found())
+}
+
+/// The file id of a request body.
+pub(crate) fn file_field(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<FileId>().map(|id| id.as_uuid()).map_err(|_| {
+        invalid(
+            "The notebook's file id is not valid.",
+            "file_id",
+            "not a file id",
+        )
+    })
+}
+
+/// The kernel id of a request body.
+pub(crate) fn kernel_field(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<KernelId>()
+        .map(|id| id.as_uuid())
+        .map_err(|_| {
+            invalid(
+                "The kernel id is not valid.",
+                "kernel_id",
+                "not a kernel id",
+            )
+        })
+}
+
+pub(crate) fn invalid(message: &str, field: &str, problem: &str) -> ApiError {
+    ApiError::invalid_fields(
+        message,
+        vec![FieldProblem {
+            field: field.to_owned(),
+            problem: problem.to_owned(),
+        }],
+    )
+}
+
+pub(crate) fn sql(error: sqlx::Error) -> ApiError {
+    store_error(error.into())
+}
+
+/// `now` less `age`, in microseconds since 1970: the cut of "older than".
+pub(crate) fn before(now: Timestamp, age: SignedDuration) -> i64 {
+    now.as_microsecond()
+        .saturating_sub(i64::try_from(age.as_micros()).unwrap_or(i64::MAX))
+}
+
+/// A row of `principals`, as its name and the public form of its id.
+#[derive(Debug, Clone)]
+pub(crate) struct Principal {
+    pub(crate) id: String,
+    pub(crate) kind: PrincipalKind,
+    pub(crate) name: String,
+}
+
+impl Principal {
+    /// From the row's kind and name; both absent when the row is gone.
+    pub(crate) fn of(id: Uuid, kind: Option<&str>, name: Option<String>) -> Self {
+        let (text, kind) = match kind {
+            Some("service") => (
+                ServicePrincipalId::from_uuid(id).to_string(),
+                PrincipalKind::Service,
+            ),
+            Some("agent") => (
+                ServicePrincipalId::from_uuid(id).to_string(),
+                PrincipalKind::Agent,
+            ),
+            _ => (PersonId::from_uuid(id).to_string(), PrincipalKind::Person),
+        };
+        Self {
+            id: text,
+            kind,
+            name: name.unwrap_or_else(|| "Removed person".to_owned()),
+        }
+    }
+
+    pub(crate) fn person(self) -> NotebookPerson {
+        NotebookPerson {
+            id: self.id,
+            name: self.name,
+        }
+    }
+}
+
+pub(crate) async fn principal(tx: &mut TenantTx, id: Uuid) -> Result<Principal, sqlx::Error> {
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT kind, name FROM principals WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?;
+    let (kind, name) = row.unzip();
+    Ok(Principal::of(id, kind.as_deref(), name))
+}
+
+/// Who made a change.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum By<'a> {
+    /// The caller of a request.
+    Caller(Uuid, Option<&'a str>),
+    /// The platform itself, for this reason.
+    System(&'static str),
+}
+
+/// Writes the audit record of a change to one session or kernel.
+pub(crate) async fn record(
+    tx: &mut TenantTx,
+    action: &'static str,
+    kind: &'static str,
+    id: &str,
+    by: By<'_>,
+    details: &[(&str, &str)],
+) -> Result<(), StoreError> {
+    let mut record = AuditRecord::new(
+        Uuid::now_v7(),
+        RecordTable::Workspace,
+        action,
+        Outcome::Allowed,
+    );
+    record.object = Some(Object {
+        kind,
+        id: Some(id),
+        name: None,
+    });
+    let mut all = details.to_vec();
+    let who = match by {
+        By::Caller(person, support_id) => {
+            record.support_id = support_id;
+            Some(principal(tx, person).await?)
+        }
+        By::System(reason) => {
+            all.extend([("actor", "system"), ("reason", reason)]);
+            None
+        }
+    };
+    record.principal = who.as_ref().map(|p| Party {
+        id: &p.id,
+        name: None,
+        kind: p.kind,
+    });
+    record.details = &all;
+    audit::write_record(tx, &record).await
+}

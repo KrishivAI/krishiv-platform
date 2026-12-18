@@ -62,6 +62,36 @@ const OPERATION_STATE: &[AuditField] = &[AuditField {
 /// The registry, in order of [`AuditAction::action`].
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     AuditAction {
+        action: "kernel.stop",
+        operations: &["stop_kernel", "delete_notebook_session"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "notebook_session.create",
+        operations: &["create_notebook_session"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "notebook_session.delete",
+        operations: &["delete_notebook_session"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "notebook_session.expire",
+        operations: &["create_notebook_session"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "notebook_session.switch_compute",
+        operations: &["switch_notebook_compute"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
         action: "operation.cancel",
         operations: &["cancel_operation"],
         audited_read: false,
