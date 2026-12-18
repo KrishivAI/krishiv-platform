@@ -39,6 +39,10 @@ export const liveEmpty = (): string => msg("queries", "liveEmpty", "Nothing is r
 export const liveMeta = (values: { person: string | number; source: string | number; compute: string | number }): string => msg("queries", "liveMeta", "{person}, {source}, on {compute}", values);
 export const elapsedLine = (values: { elapsed: string | number }): string => msg("queries", "elapsedLine", "{elapsed} elapsed", values);
 export const queuedLine = (): string => msg("queries", "queuedLine", "Waiting to start");
+export const cancel = (): string => msg("queries", "cancel", "Cancel");
+export const cancelName = (values: { query: string | number }): string => msg("queries", "cancelName", "Cancel the query {query}", values);
+export const cancelFailed = (values: { reason: string | number }): string => msg("queries", "cancelFailed", "Could not cancel the query: {reason}", values);
+export const cancelFinished = (): string => msg("queries", "cancelFinished", "The query had already finished.");
 export const runAgain = (): string => msg("queries", "runAgain", "Run again");
 export const runAgainName = (values: { query: string | number }): string => msg("queries", "runAgainName", "Open the query {query} in the SQL editor to run it again", values);
 export const runAgainFailed = (values: { reason: string | number }): string => msg("queries", "runAgainFailed", "Could not open the query in the SQL editor: {reason}", values);

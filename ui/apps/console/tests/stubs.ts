@@ -892,6 +892,8 @@ export const QUERIES = [
     source: "other",
     statement_text: "SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
     submitted_at: "2026-11-28T17:40:40Z",
+    // Asha's console statement runs it: its `:cancel` stops the query.
+    statement_id: "stmt_01jdf2qk7m9x4v8c3n5b6t0wz1",
   }),
   q({
     query_id: "q_7f3a91",

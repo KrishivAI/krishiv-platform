@@ -31,6 +31,7 @@ uuid = { workspace = true, features = ["v4", "v7"] }
 
 [dev-dependencies]
 axum = { workspace = true, features = ["http1", "tokio"] }
+divan = { workspace = true }
 http-body = { workspace = true }
 krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
@@ -39,6 +40,10 @@ tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+
+[[bench]]
+name = "catalog"
+harness = false
 
 [lints]
 workspace = true

@@ -51,6 +51,18 @@ pub fn check_console(value: &str) -> Result<String, InitError> {
     }
 }
 
+/// The console's origin from `env`: [`CONSOLE_URL`], checked, or [`DEFAULT_CONSOLE_URL`] when it is unset or empty.
+/// `serve`, `init` and `status` all read it here, so they cannot name different addresses.
+///
+/// # Errors
+/// [`InitError::Failed`] when the value is not an origin ([`check_console`]).
+pub fn console_url(env: impl Fn(&str) -> Option<String>) -> Result<String, InitError> {
+    match env(CONSOLE_URL).filter(|url| !url.is_empty()) {
+        Some(url) => check_console(&url),
+        None => Ok(DEFAULT_CONSOLE_URL.to_owned()),
+    }
+}
+
 /// Builds the store `init` uses and the console's origin from `env` (a variable's value by name).
 ///
 /// Only the cross-organization pool is used; the store connects lazily, so the other three pools, given the same
@@ -61,11 +73,7 @@ pub fn check_console(value: &str) -> Result<String, InitError> {
 /// [`InitError::Failed`] when the variable is missing, the file cannot be read or holds no URL, or the console's
 /// origin is not one.
 pub fn init_store(env: &dyn Fn(&str) -> Option<String>) -> Result<(Store, String), InitError> {
-    // An empty value is unset, as for `serve`.
-    let console = match env(CONSOLE_URL).filter(|url| !url.is_empty()) {
-        Some(value) => check_console(&value)?,
-        None => DEFAULT_CONSOLE_URL.to_owned(),
-    };
+    let console = console_url(env)?;
     let path = env(DATABASE_URL_FILE)
         .filter(|p| !p.is_empty())
         .ok_or_else(|| {

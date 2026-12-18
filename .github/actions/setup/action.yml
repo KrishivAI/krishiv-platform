@@ -8,7 +8,9 @@
 # workspace crate as fresh (path crates hash the same on every branch; `rust`, run 48582075327, failed on a
 # type its own head defines), and a light job's build waited silently behind another job's lock. target-cap.sh keeps
 # each folder under a cap without clearing it under a running job. On a GitHub-hosted runner (a fork's pull request,
-# ci.yml) the image's own rustup, Node and Docker are used and the target folder stays in the workspace.
+# ci.yml) the image's own rustup, Node and Docker are used and the target folder stays in the workspace. A Celesto
+# microVM (a light job of a trusted run, ci.yml; named celesto-*, one job each, deleted after it) is set up the same
+# way, and first gets rustup, pinned by version and checksum, when its image has none.
 name: setup
 description: runner set-up (PATH, the runner's own target folder and Docker host on vps2)
 runs:
@@ -20,7 +22,24 @@ runs:
       run: | # zizmor: ignore[github-env]
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-        if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+        hosted=false
+        case "${RUNNER_ENVIRONMENT:-}/${RUNNER_NAME:-}" in
+          github-hosted/*) hosted=true ;;
+          */celesto-*)
+            hosted=true
+            if ! command -v rustup >/dev/null 2>&1 && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+              # No toolchain: rust-toolchain.toml picks it on first use.
+              init=$(mktemp)
+              curl --proto '=https' --tlsv1.2 -sSfL -o "$init" \
+                https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-unknown-linux-gnu/rustup-init
+              echo "20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c  $init" | sha256sum -c --quiet -
+              chmod +x "$init"
+              "$init" -y --profile minimal --default-toolchain none --no-modify-path >/dev/null
+              rm -f "$init"
+            fi
+            ;;
+        esac
+        if [ "$hosted" = true ]; then
           # The image has rustup, Node and Docker but not cargo-nextest or uv, which vps2's runner user has
           # (`rust` runs nextest; `workflow-lint` and `semgrep` run uvx). Both are pinned by digest in ci-tool.sh;
           # `uvx` is `uv tool run` (ci-tool.sh unpacks `uv` alone).
