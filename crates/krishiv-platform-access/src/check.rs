@@ -17,6 +17,9 @@
 //! registering a resolver is the only way a route moves to the full decision, and a route nobody resolves keeps
 //! today's answer.
 //!
+//! **The verb `create`** is decided as `CREATE <kind>` on the workspace for the kinds made directly in it
+//! ([`created_in_workspace`]), whether or not the kind has a resolver: the new object has no path yet.
+//!
 //! **The kind `object`** ([`BODY_OBJECT`]) names an object the request's body or query gives, which the gate
 //! cannot read: on a `{ws}` route it is decided as `use` on the workspace, whatever the route's verb, and the
 //! handler decides that verb on the object itself, uncached ([`crate::grant_routes`]).
@@ -36,7 +39,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{Caller, RouteEntry};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
@@ -121,8 +124,8 @@ pub fn stand_in(workspace: Uuid, resource_kind: &str, params: &[(String, String)
     ]
 }
 
-/// The decision's verb for a route's verb word, when it has one. `CREATE <kind>` is not a route verb today (a
-/// create route asks `manage` or `use`), so it maps to none.
+/// The decision's verb for a route's verb word, when it has one. `create` needs the route's kind as well
+/// ([`created_in_workspace`]), so it maps to none here.
 #[must_use]
 pub fn verb_of(word: &str) -> Option<Verb> {
     Some(match word {
@@ -133,6 +136,26 @@ pub fn verb_of(word: &str) -> Option<Verb> {
         "run_code" => Verb::RunCode,
         "manage" => Verb::Manage,
         _ => return None,
+    })
+}
+
+/// The kind a route with the verb `create` makes directly in the workspace: the decision is `CREATE <kind>` on the
+/// workspace's node, since the new object has no path yet. `None` for a word that names no such kind (an object of
+/// a catalog or a schema is made by a grant on that parent, which the route's kind alone does not name).
+#[must_use]
+pub fn created_in_workspace(resource_kind: &str) -> Option<Kind> {
+    Kind::from_word(resource_kind).filter(|kind| {
+        matches!(
+            kind,
+            Kind::Catalog
+                | Kind::Connection
+                | Kind::Compute
+                | Kind::Job
+                | Kind::Pipeline
+                | Kind::Alert
+                | Kind::App
+                | Kind::Project
+        )
     })
 }
 
@@ -179,10 +202,9 @@ impl DecisionCheck {
         &self,
         verb: &str,
         resource_kind: &str,
-        entry: &RouteEntry,
         params: &[(String, String)],
     ) -> Option<(&Arc<dyn Resolve>, Verb, String)> {
-        if is_org_route(entry.path) || resource_kind == "principal" {
+        if resource_kind == "principal" {
             return None;
         }
         let (_, ws) = params.iter().find(|(name, _)| name == "ws")?;
@@ -190,8 +212,64 @@ impl DecisionCheck {
             let resolver = self.resolvers.get("workspace")?;
             return Some((resolver, Verb::Use, ws.clone()));
         }
+        if verb == "create" {
+            let kind = created_in_workspace(resource_kind)?;
+            return Some((
+                self.resolvers.get("workspace")?,
+                Verb::Create(kind),
+                ws.clone(),
+            ));
+        }
         let resolver = self.resolvers.get(resource_kind)?;
         Some((resolver, verb_of(verb)?, ws.clone()))
+    }
+}
+
+/// What the full decision answers on one object.
+enum Answer {
+    /// No such object, or it is hidden from the caller.
+    Absent,
+    /// Visible, and the verb is not held (or the principal is not active).
+    Denied,
+    /// The verb is held.
+    Allowed,
+}
+
+impl DecisionCheck {
+    /// Decides `verb` on the object `resolver` finds, at the cost the module doc promises for an absent one.
+    async fn decide(
+        &self,
+        caller: &Caller,
+        resolver: &Arc<dyn Resolve>,
+        verb: Verb,
+        workspace: Uuid,
+        resource_kind: &str,
+        params: &[(String, String)],
+    ) -> Result<Answer, ApiError> {
+        let found = resolver
+            .resolve(&self.store, caller.org_id, workspace, params)
+            .await
+            .map_err(|e| failure(&e))?;
+        let absent = found.is_none();
+        let path = found.unwrap_or_else(|| stand_in(workspace, resource_kind, params));
+        let decisions = self
+            .cache
+            .decide_many(
+                &self.store,
+                caller.org_id,
+                workspace,
+                caller.principal_id,
+                verb,
+                &[path.as_slice()],
+            )
+            .await
+            .map_err(|e| failure(&e))?;
+        Ok(match decisions.first().map(|d| d.outcome) {
+            _ if absent => Answer::Absent,
+            Some(Outcome::Allowed) => Answer::Allowed,
+            Some(Outcome::Denied | Outcome::Inactive(_)) => Answer::Denied,
+            Some(Outcome::Hidden) | None => Answer::Absent,
+        })
     }
 }
 
@@ -204,7 +282,12 @@ impl AccessCheck for DecisionCheck {
         entry: &'static RouteEntry,
         params: &'a [(String, String)],
     ) -> CheckFuture<'a> {
-        let Some((resolver, verb, ws)) = self.full(verb, resource_kind, entry, params) else {
+        let full = if is_org_route(entry.path) {
+            None
+        } else {
+            self.full(verb, resource_kind, params)
+        };
+        let Some((resolver, verb, ws)) = full else {
             return self.roles.check(caller, verb, resource_kind, entry, params);
         };
         Box::pin(async move {
@@ -212,36 +295,57 @@ impl AccessCheck for DecisionCheck {
                 .parse::<WorkspaceId>()
                 .map(|ws| ws.as_uuid())
                 .map_err(|_| ApiError::not_found())?;
-            let found = resolver
-                .resolve(&self.store, caller.org_id, workspace, params)
-                .await
-                .map_err(|e| failure(&e))?;
-            let absent = found.is_none();
-            let path = found.unwrap_or_else(|| stand_in(workspace, resource_kind, params));
-            let decisions = self
-                .cache
-                .decide_many(
-                    &self.store,
-                    caller.org_id,
-                    workspace,
-                    caller.principal_id,
-                    verb,
-                    &[path.as_slice()],
-                )
-                .await
-                .map_err(|e| failure(&e))?;
-            if absent {
-                return Err(ApiError::not_found());
-            }
-            match decisions.first().map(|d| d.outcome) {
-                Some(Outcome::Allowed) => Ok(()),
-                Some(Outcome::Denied | Outcome::Inactive(_)) => Err(ApiError::new(
+            match self
+                .decide(caller, resolver, verb, workspace, resource_kind, params)
+                .await?
+            {
+                Answer::Allowed => Ok(()),
+                Answer::Denied => Err(ApiError::new(
                     ErrorCode::PermissionDenied,
                     "You do not have the access this needs.",
                 )
                 .with_hint("Ask an admin of the workspace or the organization.")),
-                Some(Outcome::Hidden) | None => Err(ApiError::not_found()),
+                Answer::Absent => Err(ApiError::not_found()),
             }
+        })
+    }
+}
+
+/// The same decision as [`AccessCheck::check`], as a handler's question: grants and teams count, and a hidden
+/// object, a malformed id or no `ws` is `false`. What [`AccessCheck::check`] leaves to [`RoleCheck`] is asked there.
+impl HoldsCheck for DecisionCheck {
+    fn holds<'a>(
+        &'a self,
+        caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        // `object` stands for an object only the handler knows, and its gate answer is `use` on the workspace: as an
+        // answer to a question about another verb it would be wrong.
+        let full = if resource_kind == BODY_OBJECT {
+            None
+        } else {
+            self.full(verb, resource_kind, params)
+        };
+        let Some((resolver, verb, ws)) = full else {
+            return self.roles.holds(caller, verb, resource_kind, params);
+        };
+        Box::pin(async move {
+            let Ok(workspace) = ws.parse::<WorkspaceId>() else {
+                return Ok(false);
+            };
+            let answer = self
+                .decide(
+                    caller,
+                    resolver,
+                    verb,
+                    workspace.as_uuid(),
+                    resource_kind,
+                    params,
+                )
+                .await?;
+            Ok(matches!(answer, Answer::Allowed))
         })
     }
 }

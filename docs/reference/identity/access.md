@@ -19,7 +19,7 @@ no deny rules.
 | `READ` | Read | table, view, volume (`SELECT`, `READ FILES`) | job and pipeline definitions and runs; a secret (use it, never see the value) |
 | `WRITE` | Change content | table, volume (`MODIFY`, `WRITE FILES`) | job, pipeline (edit) |
 | `RUN` | Execute | function (`EXECUTE`) | job, pipeline, compute (run queries on it), app |
-| `CREATE <kind>` | Create children | catalog, schema | workspace: `CREATE CATALOG`, `CREATE COMPUTE`, `CREATE JOB`, `CREATE CONNECTION`, `CREATE APP` |
+| `CREATE <kind>` | Create children | catalog, schema | workspace: `CREATE CATALOG`, `CREATE COMPUTE`, `CREATE JOB`, `CREATE CONNECTION`, `CREATE APP`, `CREATE PROJECT` |
 | `MANAGE` | Grant, configure, delete | every object | every object |
 | `RUN CODE` | Use the code sandbox (agents only) | none | the workspace only |
 
