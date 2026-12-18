@@ -241,7 +241,7 @@ pub struct CreateAgent {
 
 /// `PATCH /org/agents/{agent}`, with `If-Match`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields, default)]
+#[serde(deny_unknown_fields)]
 pub struct ChangeAgent {
     /// The new purpose.
     #[schema(nullable = false)]
