@@ -12,13 +12,19 @@
 //! - [`pod`]: the object's one Pod and one Service.
 //! - [`reconcile`]: one pass of one object, pure: the new `status` and the one call to make.
 //!
-//! The reconcile loop and the `krishiv-operator --config <file>` binary come in later steps. The loop decodes each
-//! object on its own (a `DynamicObject` list, then one decode per object), so an object that does not decode is
-//! reported alone and every other member keeps being reconciled.
+//! - [`cluster`], [`kube_cluster`]: the API calls, and kube-rs behind them.
+//! - [`pass`]: one object's reads and writes in order; [`run`]: the watch loop of `krishiv-operator --config <file>`.
+//!
+//! Each object is decoded on its own (undecoded watch, then one decode per object), so an object that does not
+//! decode is reported alone and every other member keeps being reconciled.
 
 pub mod admit;
+pub mod cluster;
 pub mod config;
 pub mod fetch;
+pub mod kube_cluster;
+pub mod pass;
 pub mod pod;
 pub mod reconcile;
+pub mod run;
 pub mod settings;
