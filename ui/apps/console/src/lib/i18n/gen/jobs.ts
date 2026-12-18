@@ -17,6 +17,8 @@ export const colLast = (): string => msg("jobs", "colLast", "Last run");
 export const colNext = (): string => msg("jobs", "colNext", "Next run");
 export const colOwner = (): string => msg("jobs", "colOwner", "Owner");
 export const paused = (): string => msg("jobs", "paused", "Paused");
+export const managed = (): string => msg("jobs", "managed", "Managed by a project");
+export const projects = (): string => msg("jobs", "projects", "Projects");
 export const noRuns = (): string => msg("jobs", "noRuns", "No runs yet");
 export const noNext = (): string => msg("jobs", "noNext", "Not scheduled");
 export const nextFar = (): string => msg("jobs", "nextFar", "More than 31 days away");

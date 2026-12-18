@@ -2117,6 +2117,91 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/projects": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The projects and targets the caller may use, one item for each target; for an admin all of them. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    get: operations["list_project_targets"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/projects/{project}/targets/{target}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One target with its current deployment; for an admin also who has a row of it. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    get: operations["get_project_target"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The deployments of a target without their resources, newest first. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    get: operations["list_project_deployments"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One deployment of a target, with how far each of its resources is. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    get: operations["get_project_deployment"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The files of a deployment, as the tar that was uploaded. `410` once they were removed to make room. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    get: operations["get_project_deployment_bundle"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4161,6 +4246,132 @@ export interface components {
     /** @description The attempts of a run. */
     AttemptList: {
       items: components["schemas"]["Attempt"][];
+    };
+    /** @description A person or service principal of a project. */
+    ProjectPrincipal: {
+      /** @description `usr_…` or `sp_…`. */
+      id: string;
+      /** @description The name. */
+      name: string;
+      /** @description Whether it may still sign in. The runs of a deployment whose people are not may fail. */
+      active: boolean;
+    };
+    /** @description A target of a project, as the list shows it. */
+    ProjectTargetItem: {
+      /** @description The project's name. */
+      project: string;
+      /** @description The target's name. */
+      target: string;
+      /** @description Whether each person has a row of their own (`isolate: per-user`). */
+      per_person: boolean;
+      owner: components["schemas"]["ProjectPrincipal"] | null;
+      /** @description The deployment in force: of the caller's own row on a per-person target. Null before the first. */
+      current_deployment: string | null;
+      /**
+       * Format: int64
+       * @description For an admin, on a per-person target: how many people have a row.
+       */
+      people: number | null;
+      /**
+       * Format: int64
+       * @description For an admin, on a per-person target: how many of them are no longer active.
+       */
+      inactive_people: number | null;
+    };
+    /** @description A target of a project. */
+    ProjectTarget: {
+      /** @description The project's name. */
+      project: string;
+      /** @description The target's name. */
+      target: string;
+      /** @description Whether each person has a row of their own (`isolate: per-user`). */
+      per_person: boolean;
+      owner: components["schemas"]["ProjectPrincipal"] | null;
+      current: components["schemas"]["ProjectDeployment"] | null;
+      /** @description For an admin, on a per-person target: who has a row, by name, at most 1000. */
+      people: components["schemas"]["ProjectTargetPerson"][] | null;
+      /** @description Whether there are more people than `people` holds. */
+      people_truncated: boolean;
+    };
+    /** @description A person with a row of a per-person target. */
+    ProjectTargetPerson: {
+      /** @description Who. */
+      person: components["schemas"]["ProjectPrincipal"];
+      /** @description Their deployment in force. */
+      current_deployment: string | null;
+    };
+    /** @description A deployment of a target. */
+    ProjectDeployment: {
+      /** @description The deployment's id. */
+      id: string;
+      /** @description `sha256:` and the hash of the bundle. */
+      version: string;
+      /** @description The deployment in force before it. */
+      previous: string | null;
+      /** @description `applying`, `done`, `partial`, `cancelled` or `superseded`. */
+      state: string;
+      /** @description How its own apply ended: `done`, `partial`, `cancelled`, or `applying` while it goes on. */
+      outcome: string;
+      /** @description Whether its files and resources are still stored, so that a rollback can go back to it. */
+      stored: boolean;
+      /** @description The name of who deployed it. */
+      by: string;
+      /** @description The id of who deployed it. */
+      by_id: string;
+      run_as: components["schemas"]["ProjectPrincipal"] | null;
+      /** @description For a rollback, the deployment it went back to. */
+      rollback_to: string | null;
+      /** @description When it was made (RFC 3339). */
+      created_at: string;
+      /** @description When its apply ended. */
+      ended_at: string | null;
+      /** @description Whether its cancel was asked for. */
+      cancel_asked: boolean;
+    };
+    /** @description A deployment with its resources. */
+    ProjectDeploymentDetail: {
+      /** @description The deployment's id. */
+      id: string;
+      /** @description `sha256:` and the hash of the bundle. */
+      version: string;
+      /** @description The deployment in force before it. */
+      previous: string | null;
+      /** @description `applying`, `done`, `partial`, `cancelled` or `superseded`. */
+      state: string;
+      /** @description How its own apply ended: `done`, `partial`, `cancelled`, or `applying` while it goes on. */
+      outcome: string;
+      /** @description Whether its files and resources are still stored, so that a rollback can go back to it. */
+      stored: boolean;
+      /** @description The name of who deployed it. */
+      by: string;
+      /** @description The id of who deployed it. */
+      by_id: string;
+      run_as: components["schemas"]["ProjectPrincipal"] | null;
+      /** @description For a rollback, the deployment it went back to. */
+      rollback_to: string | null;
+      /** @description When it was made (RFC 3339). */
+      created_at: string;
+      /** @description When its apply ended. */
+      ended_at: string | null;
+      /** @description Whether its cancel was asked for. */
+      cancel_asked: boolean;
+      /** @description Its resources, in the order they are applied. */
+      resources: components["schemas"]["ProjectDeploymentResource"][];
+    };
+    /** @description How far one resource of a deployment is. */
+    ProjectDeploymentResource: {
+      /** @description `kind/name`. */
+      address: string;
+      /** @description `create`, `update` or `delete`. */
+      action: string;
+      /** @description The object it made or changed: `job_…` for a job, `tbl_…` for a table. */
+      object_id: string | null;
+      /** @description `pending`, `done`, `failed` or `not_run`. */
+      state: string;
+      /** @description What went wrong. */
+      error: string | null;
+      /** @description The error's class. */
+      error_class: string | null;
     };
     /** @description `GET /runs/{run}/comparison?with={run}`: two runs side by side. */
     RunComparison: {
@@ -10274,6 +10485,237 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Run"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_project_targets: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`. Items come in the order project, target. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of targets. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["ProjectTargetItem"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_project_target: {
+    parameters: {
+      query?: {
+        /** @description On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person. */
+        person?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The project's name. */
+        project: string;
+        /** @description The target's name. */
+        target: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The target. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectTarget"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_project_deployments: {
+    parameters: {
+      query?: {
+        /** @description On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person. */
+        person?: string;
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`. Items come in the order created_at, newest first, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The project's name. */
+        project: string;
+        /** @description The target's name. */
+        target: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page of deployments. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["ProjectDeployment"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_project_deployment: {
+    parameters: {
+      query?: {
+        /** @description On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person. */
+        person?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The project's name. */
+        project: string;
+        /** @description The target's name. */
+        target: string;
+        /** @description The deployment's id. */
+        deployment: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The deployment. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ProjectDeploymentDetail"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_project_deployment_bundle: {
+    parameters: {
+      query?: {
+        /** @description On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person. */
+        person?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The project's name. */
+        project: string;
+        /** @description The target's name. */
+        target: string;
+        /** @description The deployment's id. */
+        deployment: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The tar. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/x-tar": string;
         };
       };
       /** @description An error: `code` is what a program branches on. */

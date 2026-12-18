@@ -119,6 +119,13 @@
 .jb-form legend {
   padding: 0;
 }
+/* Around the whole form: a job that a project deploys is shown, not changed. */
+.jb-readonly {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
 .jb-add {
   justify-self: start;
 }

@@ -9,3 +9,6 @@
   Cancel.
 - Added: console, Compare runs (`/w/{ws}/jobs/{job}/compare`, opened from a run): what differs between two runs of a
   job in one sentence, the runs and their tasks side by side, and the changed lines of the definition.
+- Added: console, Projects (`/w/{ws}/projects`): what each project deployed to each target, its deployments, and one
+  deployment's resources with what failed first and its files to download. A job that a project deploys says so, and its
+  Edit page is read-only.
