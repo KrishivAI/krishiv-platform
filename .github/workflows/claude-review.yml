@@ -15,8 +15,8 @@ name: Claude review
 # last step posts that file as one review, unless it contains the API key or the job token.
 #
 # It also runs as a fallback when CodeRabbit's comment says "Review skipped" or "Review limit reached". CodeRabbit
-# writes the latter by EDITING its comment, hence `edited`. On that path only: no draft, fork or Dependabot PR (an
-# outsider's PR must not spend the key), and one attempt per head commit.
+# writes the latter by EDITING its comment, hence `edited`. No fork PR on either path (the
+# action refuses it). On the fallback path also no draft, Dependabot or Renovate PR, and one attempt per head commit.
 
 on:
   issue_comment: # zizmor: ignore[dangerous-triggers] trusted authors and CodeRabbit only; no PR code is run
@@ -35,7 +35,8 @@ jobs:
       && (contains(github.event.comment.body, 'Review limit reached')
       || contains(github.event.comment.body, 'Review skipped'))))
     concurrency:
-      group: claude-review-${{ github.event.issue.number }}
+      # The trigger kind is in the group: CodeRabbit's edits must not replace a waiting @claude run.
+      group: claude-review-${{ github.event.issue.number }}-${{ github.event.comment.user.login == 'coderabbitai[bot]' }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -57,18 +58,19 @@ jobs:
           FALLBACK: ${{ github.event.comment.user.login == 'coderabbitai[bot]' }}
         run: |
           skip=""
-          if [ "$FALLBACK" = true ]; then
-            pull=$(gh api "repos/$GH_REPO/pulls/$PR")
-            sha=$(jq -r .head.sha <<<"$pull")
-            echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          pull=$(gh api "repos/$GH_REPO/pulls/$PR")
+          sha=$(jq -r .head.sha <<<"$pull")
+          author=$(jq -r .user.login <<<"$pull")
+          echo "sha=$sha" >>"$GITHUB_OUTPUT"
+          if [ "$(jq -r .head.repo.full_name <<<"$pull")" != "$GH_REPO" ]; then
+            skip="from a fork"
+          elif [ "$FALLBACK" = true ]; then
             if [ "$(jq -r .state <<<"$pull")" != open ]; then
               skip="not open"
             elif [ "$(jq -r .draft <<<"$pull")" = true ]; then
               skip="a draft"
-            elif [ "$(jq -r .head.repo.full_name <<<"$pull")" != "$GH_REPO" ]; then
-              skip="from a fork"
-            elif [ "$(jq -r .user.login <<<"$pull")" = "dependabot[bot]" ]; then
-              skip="by Dependabot"
+            elif [ "$author" = "dependabot[bot]" ] || [ "$author" = "renovate[bot]" ]; then
+              skip="by $author"
             else
               bodies=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/reviews" \
                 --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
@@ -134,7 +136,8 @@ jobs:
           gh pr review "$PR" --comment --body-file .review/post.md
       # Without this a failing fallback would start again on each of CodeRabbit's edits.
       - name: Record a failed fallback review
-        if: failure() && github.event.comment.user.login == 'coderabbitai[bot]' && steps.gate.outputs.sha != ''
+        # !success(): a run cancelled at the time limit is recorded too.
+        if: ${{ !success() && github.event.comment.user.login == 'coderabbitai[bot]' && steps.gate.outputs.sha != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.gate.outputs.sha }}
