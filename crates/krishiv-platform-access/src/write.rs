@@ -62,6 +62,8 @@ pub struct GrantWrite<'a> {
     pub kind: Kind,
     /// The object's id (`grants.object_id`).
     pub object_id: &'a str,
+    /// The object's id as the API names it, for the audit records: a refused or failed call's record has no other.
+    pub object_wire: &'a str,
     /// The rows to add.
     pub adds: &'a [Entry],
     /// The rows to remove.
@@ -451,7 +453,7 @@ async fn record(
     record.outcome = krishiv_platform_store::records::audit::Outcome::Allowed;
     record.object = Some(Object {
         kind: call.kind.word(),
-        id: Some(call.object_id),
+        id: Some(call.object_wire),
         name: None,
     });
     record.privilege = Some(verb);
