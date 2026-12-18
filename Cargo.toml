@@ -100,6 +100,7 @@ krishiv-platform-dashboards = { path = "crates/krishiv-platform-dashboards" }
 krishiv-platform-projects = { path = "crates/krishiv-platform-projects" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
 krishiv-platform-sandbox-backend = { path = "crates/krishiv-platform-sandbox-backend" }
+krishiv-platform-sandboxes = { path = "crates/krishiv-platform-sandboxes" }
 krishiv-platform-store = { path = "crates/krishiv-platform-store" }
 krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }
 krishiv-platform-tenancy = { path = "crates/krishiv-platform-tenancy" }
