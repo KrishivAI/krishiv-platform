@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The audit record of a change: a handler takes [`Recorder`] from the
 //! request and calls [`Recorder::record`] in the change's own transaction, so a change that commits has its record
 //! and one that rolls back has none. A record that cannot be written fails the change.

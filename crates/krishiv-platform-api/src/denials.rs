@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The audit record of a refused call: the access check in front of
 //! every [`crate::Credential::Needs`] entry writes one for each `403` of an entry that makes records, whether the
 //! check, the token's limits, the sign-in stage or the handler refused. One place, so a new route has it without a

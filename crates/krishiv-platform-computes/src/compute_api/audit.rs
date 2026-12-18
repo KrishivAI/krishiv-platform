@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The audit record of a compute's change, written in the change's own transaction. The record of an operation's end
 //! is [`crate::operations`]'.
 
