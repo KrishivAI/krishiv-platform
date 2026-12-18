@@ -821,6 +821,27 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "api_tokens",
         &["org_id", "id", "principal_id", "expires_at"],
     ),
+    // The secret's hash and the client id stay out.
+    (
+        "agent_credentials",
+        &["org_id", "id", "agent_id", "expires_at"],
+    ),
+    // Never the summary, the target or the payload.
+    (
+        "proposals",
+        &[
+            "org_id",
+            "workspace_id",
+            "id",
+            "kind",
+            "state",
+            "expires_at",
+            "apply_by",
+            "lease_until",
+            "lease_epoch",
+        ],
+    ),
+    ("context_items", &["org_id", "workspace_id", "id"]),
     (
         "device_requests",
         &["org_id", "id", "principal_id", "expires_at"],
