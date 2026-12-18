@@ -555,7 +555,8 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         .w
         .send("POST", &path, Some(run.who), keyed().extra, &etl)
         .await?;
-    assert_eq!((status, run.w.new_records().await?), (201, Vec::new()));
+    // Only the call's own records: an earlier operation's end may land meanwhile, and `ends` holds those.
+    assert_eq!((status, run.w.of_the_call().await?), (201, Vec::new()));
     run.fails("create_compute", with("", etl.clone())).await?;
     run.made("update_compute", with("etl", json!({"idle_timeout": 120})))
         .await?;
