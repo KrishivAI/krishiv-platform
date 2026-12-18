@@ -33,6 +33,7 @@
 //! the operator binary; the exit codes are [`crate::pod::fetch_exit`].
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -145,11 +146,8 @@ pub fn unpack(
             })
         }
     });
-    match outcome {
-        Ok(()) => {
-            fs::rename(&staging, &target)?;
-            Ok(target)
-        }
+    match outcome.and_then(|()| Ok(fs::rename(&staging, &target)?)) {
+        Ok(()) => Ok(target),
         Err(e) => {
             // The first error is the one reported; a failed removal leaves `env`, which no container reads.
             let _ = remove_staging(&staging);
@@ -213,8 +211,23 @@ impl<R: Read> Read for Allowance<R> {
 
 /// Unpacks into `staging` and returns the stream's sha-256 (lowercase hex), read to its end.
 fn unpack_into(archive: impl Read, staging: &Path, limits: Limits) -> Result<String, FetchError> {
+    // What the decoder may take from the archive: a little over all the stream may decode to, so that blocks that
+    // decode to nothing end too.
+    let decoded = limits
+        .unpacked_bytes
+        .saturating_add(limits.max_entries.saturating_mul(HEADER_ALLOWANCE))
+        .saturating_add(MAX_TAIL_BYTES);
+    let raw_spent = Rc::new(Cell::new(false));
     let hashing = Hashing {
-        inner: archive,
+        inner: Allowance {
+            inner: archive,
+            left: Rc::new(Cell::new(
+                decoded
+                    .saturating_add(decoded / 8)
+                    .saturating_add(MAX_TAIL_BYTES),
+            )),
+            spent: Rc::clone(&raw_spent),
+        },
         hasher: Sha256::new(),
     };
     let decoder = StreamingDecoder::new_with_max_window_size(hashing, MAX_WINDOW_BYTES)
@@ -230,9 +243,13 @@ fn unpack_into(archive: impl Read, staging: &Path, limits: Limits) -> Result<Str
         limits,
         bytes: 0,
         entries: 0,
+        dirs: HashSet::new(),
     };
     let walked = walk(&mut tar, staging, &mut counts, &left);
     // An allowance ran out: whatever tar made of the cut stream (an error or an early end), it is over size.
+    if raw_spent.get() {
+        return Err(FetchError::OverSize("compressed bytes"));
+    }
     if spent.get() {
         return Err(FetchError::OverSize("decompressed allowance"));
     }
@@ -241,6 +258,9 @@ fn unpack_into(archive: impl Read, staging: &Path, limits: Limits) -> Result<Str
     drain_tail(&mut decoder, "decompressed tail")?;
     let mut hashing = decoder.into_inner();
     drain_tail(&mut hashing, "tail after the zstd frame")?;
+    if raw_spent.get() {
+        return Err(FetchError::OverSize("compressed bytes"));
+    }
     Ok(hashing
         .hasher
         .finalize()
@@ -277,6 +297,8 @@ struct Counts {
     limits: Limits,
     bytes: u64,
     entries: u64,
+    /// The directories that had an entry of their own (not only made as a parent).
+    dirs: HashSet<PathBuf>,
 }
 
 impl Counts {
@@ -345,9 +367,13 @@ fn write_entry<R: Read>(
     let exists = fs::symlink_metadata(&at);
     match kind {
         EntryType::Directory => match exists {
-            Ok(m) if m.file_type().is_dir() => Ok(()),
+            Ok(m) if m.file_type().is_dir() && counts.dirs.insert(at.clone()) => Ok(()),
             Ok(_) => Err(invalid(format!("{} is written twice", path.display()))),
-            Err(_) => Ok(DirBuilder::new().mode(0o755).create(&at)?),
+            Err(_) => {
+                DirBuilder::new().mode(0o755).create(&at)?;
+                counts.dirs.insert(at);
+                Ok(())
+            }
         },
         _ if exists.is_ok() => Err(invalid(format!("{} is written twice", path.display()))),
         EntryType::Regular | EntryType::Continuous => {
