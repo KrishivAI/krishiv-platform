@@ -287,6 +287,8 @@ ids! {
     /// An agent's credential: a client id and a secret (the prefix is ours). An agent itself is a service principal,
     /// `sp_...`.
     AgentCredentialId => "agc", "agent credential";
+    /// A program that registered itself to sign a person in to MCP (the prefix is ours).
+    McpClientId => "mcpc", "MCP client";
     /// A proposal (the prefix is ours).
     ProposalId => "prp", "proposal";
     /// A term, relationship or verified query of a workspace's context (the prefix is ours).

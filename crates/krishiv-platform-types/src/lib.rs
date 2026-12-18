@@ -27,9 +27,10 @@ pub use audit::{AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, audit_
 pub use error::{ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem};
 pub use id::{
     AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, GrantId, ID_ALPHABET,
-    ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, OidcProviderId, OperationId,
-    OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId, RunId, ServicePrincipalId,
-    SessionId, StatementId, TableId, TeamId, TokenId, VolumeId, WorkspaceId, has_id_form,
+    ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, McpClientId, OidcProviderId,
+    OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId, RunId,
+    ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, VolumeId, WorkspaceId,
+    has_id_form,
 };
 pub use money::{
     CREDIT_MS_MILLI_PER_CREDIT, CREDIT_MS_MILLI_PER_MICRO_CREDIT, Cents, CreditMsMilli, Currency,

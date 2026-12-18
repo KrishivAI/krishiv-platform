@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Sign-in of an MCP client, store side: OAuth 2.1's authorization code with PKCE. The routes and the token's mint are
-//! not here yet.
+//! Sign-in of an MCP client, store side: OAuth 2.1's authorization code with PKCE. The routes are in
+//! [`crate::mcp_routes`]; the token's mint is not here yet.
 //!
 //! - [`register`]: a client names itself and its redirect addresses, which must be loopback ones ([`loopback`]).
 //!   Nothing about it is verified, so a person consents **every time**.
@@ -46,6 +46,8 @@ const UNUSED_CLIENT_SECONDS: f64 = 86_400.0;
 
 /// The most redirect addresses of one client.
 pub const MAX_REDIRECTS: usize = 8;
+/// The longest redirect address.
+const REDIRECT_BYTES: usize = 2048;
 
 const CODE_DOMAIN: &[u8] = b"krishiv.mcp_code.v1\0";
 const REFRESH_DOMAIN: &[u8] = b"krishiv.mcp_refresh.v1\0";
@@ -54,19 +56,20 @@ const REFRESH_DOMAIN: &[u8] = b"krishiv.mcp_refresh.v1\0";
 /// `localhost`, and no user, password or fragment.
 #[must_use]
 pub fn loopback(text: &str) -> bool {
-    Url::parse(text).is_ok_and(|url| {
-        let local = match url.host() {
-            Some(Host::Ipv4(ip)) => IpAddr::from(ip).is_loopback(),
-            Some(Host::Ipv6(ip)) => IpAddr::from(ip).is_loopback(),
-            Some(Host::Domain(name)) => name == "localhost",
-            None => false,
-        };
-        local
-            && url.scheme() == "http"
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.fragment().is_none()
-    })
+    text.len() <= REDIRECT_BYTES
+        && Url::parse(text).is_ok_and(|url| {
+            let local = match url.host() {
+                Some(Host::Ipv4(ip)) => IpAddr::from(ip).is_loopback(),
+                Some(Host::Ipv6(ip)) => IpAddr::from(ip).is_loopback(),
+                Some(Host::Domain(name)) => name == "localhost",
+                None => false,
+            };
+            local
+                && url.scheme() == "http"
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.fragment().is_none()
+        })
 }
 
 /// Whether `asked` is one of a client's `registered` addresses: equal in everything but the port, which a program on

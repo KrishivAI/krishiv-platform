@@ -84,6 +84,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &me::DEVICE_REQUEST,
         &me::DEVICE_APPROVE,
         &me::DEVICE_DENY,
+        &me::CLIENT_CONSENT,
+        &me::CLIENT_DECIDE,
     ]
 }
 
@@ -111,6 +113,7 @@ where
         .mount(&me::SESSIONS_REVOKE_ALL, revoke_all)?
         .mount(&me::RECOVERY_REGENERATE, regenerate_recovery)
         .and_then(crate::device_routes::mount_me)
+        .and_then(crate::mcp_routes::mount_me)
 }
 
 /// The access check of the `/me/` routes until the decision (ID1-6) is composed: `use` on `principal` (the

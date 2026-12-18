@@ -223,6 +223,57 @@ pub struct IssuedToken {
     pub expires_in: u64,
 }
 
+/// `POST /api/v1/auth/clients`: an MCP client registers itself (RFC 7591 section 2). Client libraries send more than
+/// this reads (`scope`, `grant_types`, `logo_uri`); the RFC has a server ignore what it does not use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClientRegistration {
+    /// The client's name, shown on the consent page as not verified.
+    #[schema(schema_with = crate::field_schema::client_name)]
+    pub client_name: String,
+    /// Where the client is answered: 1 to 8 `http` addresses on the person's own machine (`127.0.0.1`, `[::1]` or
+    /// `localhost`). The port may differ at each sign-in.
+    #[schema(min_items = 1, max_items = 8)]
+    pub redirect_uris: Vec<String>,
+}
+
+/// A registered client (RFC 7591 section 3.2.1). It has no secret: PKCE proves it at each sign-in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct RegisteredClient {
+    /// Its id.
+    pub client_id: krishiv_platform_types::McpClientId,
+    /// Its name, as it stated it.
+    pub client_name: String,
+    /// Where it is answered.
+    pub redirect_uris: Vec<String>,
+    /// `none`.
+    pub token_endpoint_auth_method: String,
+    /// `authorization_code` and `refresh_token`.
+    pub grant_types: Vec<String>,
+    /// `code`.
+    pub response_types: Vec<String>,
+}
+
+/// An MCP client's request to sign a person in (RFC 6749 section 4.1.1, RFC 7636, RFC 8707): the query of
+/// `GET /api/v1/auth/authorize`, which the consent page passes on unchanged. A missing field is answered as the
+/// RFCs say, and a field not named here is ignored.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct ClientRequest {
+    /// `code`.
+    pub response_type: Option<String>,
+    /// The client's id.
+    pub client_id: Option<String>,
+    /// One of the client's registered addresses, with any port.
+    pub redirect_uri: Option<String>,
+    /// The `S256` challenge.
+    pub code_challenge: Option<String>,
+    /// `S256`.
+    pub code_challenge_method: Option<String>,
+    /// The MCP address of one workspace.
+    pub resource: Option<String>,
+    /// Sent back unchanged; at most 2,048 bytes.
+    pub state: Option<String>,
+}
+
 /// An OIDC provider as the sign-in page offers it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct OidcChoice {
@@ -461,6 +512,44 @@ pub static OIDC_CALLBACK: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `POST /api/v1/auth/clients`.
+pub static CLIENTS: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/auth/clients",
+    PUBLIC,
+    Audit::Action("client.register"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "register_mcp_client",
+    summary: "An MCP client registers itself (RFC 7591), with addresses on the person's own machine only. One that nobody allows within a day is removed.",
+    request: Some(schema::<ClientRegistration>),
+    answers: &[Answer::json(
+        201,
+        "Registered.",
+        schema::<RegisteredClient>,
+    )],
+});
+
+/// `GET /api/v1/auth/authorize`.
+pub static AUTHORIZE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/auth/authorize",
+    PUBLIC,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "authorize_mcp_client",
+    summary: "Where an MCP client sends the browser (RFC 6749, with PKCE `S256` and one workspace's MCP address as `resource`).",
+    request: None,
+    answers: &[Answer::empty(
+        303,
+        "To the console's consent page, or to the client's redirect address with `error`. An unknown client or \
+         redirect address is a `400` and is never sent on.",
+    )],
+});
+
 /// `POST /api/v1/auth/device`.
 pub static DEVICE: RouteEntry = RouteEntry::new(
     Method::Post,
@@ -575,7 +664,7 @@ pub static KEYS: RouteEntry = RouteEntry::new(
 });
 
 /// The sign-in entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 15] {
+pub(crate) fn entries() -> [&'static RouteEntry; 17] {
     [
         &SETUP,
         &SETUP_LINK,
@@ -587,6 +676,8 @@ pub(crate) fn entries() -> [&'static RouteEntry; 15] {
         &OIDC_CALLBACK,
         &DEVICE,
         &TOKEN,
+        &CLIENTS,
+        &AUTHORIZE,
         &SIGN_OUT,
         &METHODS,
         &INVITATION,
