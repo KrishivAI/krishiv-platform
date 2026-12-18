@@ -10,9 +10,9 @@
   import { chooseCompute, storedChoice } from "#lib/computes/current.svelte.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
   import { computeSizesQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import { price, stateView } from "#lib/computes/model.ts";
+  import { price, stateView } from "#lib/computes/state.ts";
   import Dropdown from "#lib/frame/Dropdown.svelte";
-  import * as m from "#lib/i18n/gen/compute.ts";
+  import * as m from "#lib/i18n/gen/compute-state.ts";
   import Icon from "#lib/ui/Icon.svelte";
 
   // `compact`: the SQL editor's toolbar, where the state shows by its dot and the price sits beside the button.

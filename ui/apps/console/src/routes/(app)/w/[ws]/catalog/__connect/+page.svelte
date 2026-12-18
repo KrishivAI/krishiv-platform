@@ -25,7 +25,7 @@
   } from "#lib/catalog/external.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
-  import { keys } from "#lib/query.ts";
+  import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";

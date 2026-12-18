@@ -1,0 +1,1 @@
+- Internal: the console's npm dependencies move to their latest minor and patch releases.
