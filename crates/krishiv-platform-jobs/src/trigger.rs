@@ -108,7 +108,12 @@ impl Due {
         let mut at = if first >= cutoff {
             Some(first)
         } else {
-            after(cutoff - SignedDuration::from_secs(1)).filter(|at| *at >= cutoff)
+            // `next_after` drops the fraction of a second, so it can answer a fire just before the cutoff.
+            let mut at = after(cutoff - SignedDuration::from_secs(1));
+            while let Some(early) = at.filter(|at| *at < cutoff) {
+                at = after(early);
+            }
+            at
         };
         let mut latest = None;
         while let Some(fire) = at.filter(|at| *at <= now) {
@@ -582,6 +587,17 @@ mod tests {
         let due = Due::new(&daily, first, at("2026-12-01T03:00:01Z")?);
         assert_eq!((due.latest, due.missed), (None, vec![first]));
         assert_eq!(due.next, Some(at("2026-12-02T02:00:00Z")?));
+        Ok(())
+    }
+
+    #[test]
+    fn a_fire_in_the_second_before_the_window_does_not_hide_the_later_ones()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let hourly = Schedule::parse("0 * * * *", "UTC")?;
+        let first = at("2026-12-01T01:00:00Z")?;
+        let due = Due::new(&hourly, first, at("2026-12-01T05:00:00.4Z")?);
+        assert_eq!(due.latest, Some(at("2026-12-01T05:00:00Z")?));
+        assert_eq!(due.missed.len(), 4);
         Ok(())
     }
 

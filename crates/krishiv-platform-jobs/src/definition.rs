@@ -18,6 +18,8 @@ use crate::model::{OverlapPolicy, RunIf, TaskKind};
 pub const MAX_TASKS: usize = 100;
 /// Most retries of one task.
 pub const MAX_RETRIES: u32 = 10;
+/// Most triggers of one job.
+pub const MAX_TRIGGERS: usize = 10;
 
 /// One job version's definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +43,13 @@ pub struct JobDefinition {
 
 fn auto() -> String {
     String::from("auto")
+}
+
+fn compute_ok(compute: &str) -> bool {
+    compute == "auto"
+        || ["shared:", "job:"]
+            .iter()
+            .any(|p| compute.strip_prefix(p).is_some_and(|name| !name.is_empty()))
 }
 
 /// One task.
@@ -146,6 +155,24 @@ impl JobDefinition {
                 format!("a job has at most {MAX_TASKS} tasks"),
             ));
         }
+        if self.triggers.len() > MAX_TRIGGERS {
+            problems.push(Problem::at(
+                String::from("/triggers"),
+                format!("a job has at most {MAX_TRIGGERS} triggers"),
+            ));
+        }
+        if self.timeout_seconds == Some(0) {
+            problems.push(Problem::at(
+                String::from("/timeout_seconds"),
+                "a timeout is at least 1 second",
+            ));
+        }
+        if !compute_ok(&self.compute) {
+            problems.push(Problem::at(
+                String::from("/compute"),
+                "`compute` is `auto`, `shared:<name>` or `job:<size>`",
+            ));
+        }
         let mut seen = BTreeSet::new();
         for (i, task) in self.tasks.iter().enumerate() {
             if !key_ok(&task.key) {
@@ -164,6 +191,18 @@ impl JobDefinition {
                 problems.push(Problem::at(
                     format!("/tasks/{i}/retries"),
                     format!("at most {MAX_RETRIES} retries"),
+                ));
+            }
+            if task.timeout_seconds == Some(0) {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/timeout_seconds"),
+                    "a timeout is at least 1 second",
+                ));
+            }
+            if task.kind == TaskKind::Python {
+                problems.push(Problem::at(
+                    format!("/tasks/{i}/kind"),
+                    "`python` tasks are not run yet",
                 ));
             }
             if task.after.is_empty() && task.run_if != RunIf::default() {
@@ -377,6 +416,33 @@ mod tests {
             .collect();
         assert_eq!(pointers(job(many)), ["/tasks"]);
 
+        let mut bounds = sql("a", &[]);
+        bounds.timeout_seconds = Some(0);
+        let mut unbounded = job(vec![bounds]);
+        unbounded.timeout_seconds = Some(0);
+        unbounded.compute = String::from("shared:");
+        unbounded.triggers = vec![
+            TriggerDefinition::Cron {
+                expression: String::from("0 * * * *"),
+                time_zone: String::from("UTC"),
+                overlap: OverlapPolicy::Skip,
+            };
+            MAX_TRIGGERS + 1
+        ];
+        assert_eq!(
+            unbounded
+                .check()
+                .into_iter()
+                .map(|p| p.pointer)
+                .collect::<Vec<_>>(),
+            [
+                "/triggers",
+                "/timeout_seconds",
+                "/compute",
+                "/tasks/0/timeout_seconds"
+            ]
+        );
+
         let mut retries = sql("a", &[]);
         retries.retries = MAX_RETRIES + 1;
         let mut sql_with_file = sql("b", &[]);
@@ -390,6 +456,7 @@ mod tests {
                 "/tasks/0/retries",
                 "/tasks/1/statements",
                 "/tasks/1/file",
+                "/tasks/2/kind",
                 "/tasks/2/file",
                 "/tasks/2/statements",
                 "/tasks/3/after/0",

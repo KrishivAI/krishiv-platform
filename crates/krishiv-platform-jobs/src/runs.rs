@@ -364,6 +364,8 @@ impl Jobs {
             ));
         }
         let definition = stored_definition(&row.definition)?;
+        let asked = serde_json::to_value(&body.parameters)
+            .map_err(|_| internal("run parameters do not serialize"))?;
         let parameters = parameters_of(&definition.parameters, body.parameters)?;
         let id = Uuid::now_v7();
         let inserted: Option<Uuid> = sqlx::query_scalar(
@@ -426,14 +428,25 @@ impl Jobs {
                 id
             }
             // The key made a run before: answer that one.
-            None => {
-                sqlx::query_scalar("SELECT id FROM runs WHERE job_id = $1 AND idempotency_key = $2")
-                    .bind(row.id)
-                    .bind(&key)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map_err(sql_error)?
-            }
+            // Only to the same caller, asking for the same values.
+            None => sqlx::query_scalar(
+                "SELECT id FROM runs WHERE job_id = $1 AND idempotency_key = $2 AND actor_principal = $3 \
+                                       AND parameters @> $4",
+            )
+            .bind(row.id)
+            .bind(&key)
+            .bind(caller.principal_id)
+            .bind(&asked)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(sql_error)?
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::IdempotencyMismatch,
+                    "This Idempotency-Key started another run of the job.",
+                )
+                .with_hint("Send a new key.")
+            })?,
         };
         let run = Self::find_run(&mut tx, run_id)
             .await?
