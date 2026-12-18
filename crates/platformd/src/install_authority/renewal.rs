@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The renewal of the install authority's issuing certificates as `serve` runs it (HQ1-2c).
 //!
 //! **When:** [`AuthorityRenewal`] is hourly housekeeping work, so one `platformd` of the install at a time asks for

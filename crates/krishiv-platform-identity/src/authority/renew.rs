@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Renewal of the two issuing certificates from the root (HQ1-2c).
 //!
 //! The program issuing and server-certificate CAs live [`ISSUER_LIFE`]. With less than [`ISSUER_RENEW_LEFT`] left on

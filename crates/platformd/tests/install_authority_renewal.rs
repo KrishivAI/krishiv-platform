@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The renewal of the install authority's issuing certificates as `serve` runs it (HQ1-2c): who sees the renewed
 //! certificates, the record written from the state, and a failure's metric. The authorities here are made in the
 //! past, so their issuing certificates are near (or past) their end now.
