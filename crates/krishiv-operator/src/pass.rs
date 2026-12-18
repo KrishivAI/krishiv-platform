@@ -165,13 +165,16 @@ async fn service<C: Cluster>(
     };
     if error.code() == Some(409) {
         let name = service.metadata.name.as_deref().unwrap_or_default();
-        let found = cluster.service(name).await?;
-        let ours =
-            found.is_some_and(|s| {
-                s.metadata.owner_references.iter().flatten().any(|o| {
-                    o.controller == Some(true) && Some(&o.uid) == obj.metadata.uid.as_ref()
-                })
-            });
+        // Gone between the two calls: the next pass creates it.
+        let Some(found) = cluster.service(name).await? else {
+            return Err(error);
+        };
+        let ours = found
+            .metadata
+            .owner_references
+            .iter()
+            .flatten()
+            .any(|o| o.controller == Some(true) && Some(&o.uid) == obj.metadata.uid.as_ref());
         return Ok((!ours).then_some(CreateOutcome::AlreadyExists(PodView::Absent)));
     }
     match refused(&error) {
@@ -191,7 +194,7 @@ fn refused(error: &ApiError) -> Option<CreateOutcome> {
             code: 400 | 403 | 422,
             message,
         } => Some(CreateOutcome::Rejected(message.clone())),
-        ApiError::Status { .. } | ApiError::Lost(_) => None,
+        ApiError::Status { .. } | ApiError::Lost(_) | ApiError::Unsent(_) => None,
     }
 }
 
@@ -283,6 +286,8 @@ mod tests {
         writes: Cell<u32>,
         create_pod: Option<ApiError>,
         service_of_another: bool,
+        /// The Service's create answers 409 and its read finds none.
+        service_gone: bool,
         /// What a create of the Service answers.
         create_service: Option<ApiError>,
         /// What the next read of the ConfigMap fails with.
@@ -361,7 +366,7 @@ mod tests {
             if let Some(e) = &self.create_service {
                 return Err(e.clone());
             }
-            if self.service_of_another {
+            if self.service_of_another || self.service_gone {
                 return Err(ApiError::Status {
                     code: 409,
                     message: "exists".to_owned(),
@@ -372,7 +377,7 @@ mod tests {
 
         async fn service(&self, _: &str) -> Result<Option<Service>, ApiError> {
             self.saw("get service");
-            Ok(Some(Service::default()))
+            Ok((!self.service_gone).then(Service::default))
         }
 
         async fn create_pod(&self, pod: &Pod) -> Result<Pod, ApiError> {
@@ -556,6 +561,17 @@ mod tests {
         );
         assert!(looked.is_empty());
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_service_gone_after_its_conflict_is_another_pass() {
+        let fake = Fake {
+            service_gone: true,
+            ..Fake::default()
+        };
+        assert!(pass_of(&fake, &mut HashSet::new()).await.is_err());
+        assert!(!fake.calls().contains(&"create pod"));
+        assert_eq!(fake.ended().1, None);
     }
 
     #[tokio::test]
