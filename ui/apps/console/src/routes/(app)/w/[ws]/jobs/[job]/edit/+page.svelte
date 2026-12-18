@@ -17,6 +17,7 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
+  import { jobSegment } from "#lib/jobs/address.ts";
   import { jobForm, patchOf, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import type { Job } from "#lib/jobs/model.ts";
@@ -84,7 +85,7 @@
     onSuccess: async (j: Job) => {
       client.setQueryData(keys.job(ws, j.name), j);
       await client.invalidateQueries({ queryKey: keys.jobs(ws) });
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.name }));
+      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobSegment(j) }));
     },
   }));
 

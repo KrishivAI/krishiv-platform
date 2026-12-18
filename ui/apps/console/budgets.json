@@ -35,6 +35,7 @@
     "/(app)/w/[ws]/jobs": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]": "home-or-list",
     "/(app)/w/[ws]/jobs/new": "home-or-list",
+    "/(app)/w/[ws]/jobs/schedule": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]/edit": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]/runs/[run]": "home-or-list",
     "/(app)/w/[ws]/sql/[...file]": "editor",

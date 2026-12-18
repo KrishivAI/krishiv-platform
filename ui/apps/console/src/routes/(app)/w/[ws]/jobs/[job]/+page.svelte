@@ -17,6 +17,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { jobSegment } from "#lib/jobs/address.ts";
   import {
     definitionText,
     lastRun,
@@ -146,7 +147,7 @@
   <nav class="qy-crumb" aria-label={frame.productName()}>
     <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.crumb()}</a>
     <span aria-hidden="true">/</span>
-    <span>{name}</span>
+    <span>{j?.name ?? name}</span>
   </nav>
 
   {#if job.isPending}
@@ -185,7 +186,7 @@
         {:else}
           <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate("pause")}>{m.pause()}</button>
         {/if}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.name })}>{m.editJob()}</a>
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: jobSegment(j) })}>{m.editJob()}</a>
       </div>
     </div>
     <div role="status">

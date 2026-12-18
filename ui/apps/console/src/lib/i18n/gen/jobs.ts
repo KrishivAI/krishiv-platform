@@ -136,3 +136,4 @@ export const waitApproval = (): string => msg("jobs", "waitApproval", "an approv
 export const waitComputeUnreachable = (): string => msg("jobs", "waitComputeUnreachable", "the compute, which does not answer");
 export const newJob = (): string => msg("jobs", "newJob", "New job");
 export const editJob = (): string => msg("jobs", "editJob", "Edit");
+export const scheduleLink = (): string => msg("jobs", "scheduleLink", "Schedule");

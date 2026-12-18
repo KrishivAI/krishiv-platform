@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The Schedule page's week: the server's coming fires (`GET …/jobs/fires`) put in the days and hours of the person's
+// own zone. One trigger's fires of a day are one entry with a count, so a job that runs every minute is one entry.
+import type { JobFire } from "./model.ts";
+
+/** The days the page shows, today first. */
+export const WEEK_DAYS = 7;
+
+/** One trigger's fires of one day. */
+export type Planned = {
+  key: string;
+  jobId: string;
+  jobName: string;
+  /** The day's first fire (RFC 3339) and how many the day has. */
+  at: string;
+  count: number;
+  paused: boolean;
+  /** The trigger's zone, and the first fire's time of day in it. */
+  zone: string;
+  zoneTime: string;
+  /** The asked time of day of a fire that moved, because the clocks skipped it. */
+  movedFrom?: string;
+  /** A fire's time of day comes twice that day, and this is the first. */
+  firstOfTwo: boolean;
+};
+
+export type WeekDay = {
+  start: number;
+  /** How much longer (or, below 0, shorter) than 24 hours the day is: the clocks change on it. */
+  shift: number;
+  planned: Planned[];
+  /** All of the day's fires are read; a later page may hold more when not. */
+  complete: boolean;
+};
+
+const DAY_MS = 86_400_000;
+
+/** The local midnights from today's to the one that ends the last day: one more than there are days. */
+export function weekBounds(now: number): number[] {
+  const d = new Date(now);
+  return Array.from({ length: WEEK_DAYS + 1 }, (_, i) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate() + i).getTime(),
+  );
+}
+
+/**
+ * The days between `bounds` with their fires, each day's soonest first. `fires` come oldest first; those before `now`
+ * are left out. `more` says the server has a next page, so a day the last fire read does not pass is not complete.
+ */
+export function weekOf(fires: readonly JobFire[], bounds: readonly number[], now: number, more: boolean): WeekDay[] {
+  const last = fires.at(-1);
+  const readTo = !more ? Infinity : last ? Date.parse(last.fire_time) : -Infinity;
+  return bounds.slice(0, -1).map((start, i) => {
+    const end = bounds[i + 1] ?? start;
+    const planned = new Map<string, Planned>();
+    for (const f of fires) {
+      const t = Date.parse(f.fire_time);
+      if (t < now || t < start || t >= end) continue;
+      const seen = planned.get(f.trigger_id);
+      const entry: Planned = seen ?? {
+        key: f.trigger_id,
+        jobId: f.job_id,
+        jobName: f.job_name,
+        at: f.fire_time,
+        count: 0,
+        paused: f.paused,
+        zone: f.time_zone,
+        zoneTime: f.local_time.slice(11, 16),
+        firstOfTwo: false,
+      };
+      entry.count += 1;
+      if (f.dst === "gap_moved" && f.asked_local_time) entry.movedFrom ??= f.asked_local_time.slice(11, 16);
+      if (f.dst === "overlap_first") entry.firstOfTwo = true;
+      if (!seen) planned.set(f.trigger_id, entry);
+    }
+    return { start, shift: end - start - DAY_MS, planned: [...planned.values()], complete: readTo >= end };
+  });
+}
+
+/** The local hours in which an entry starts, in order: the calendar's rows. */
+export function weekHours(days: readonly WeekDay[], hourOf: (at: string) => number): number[] {
+  return [...new Set(days.flatMap((d) => d.planned.map((p) => hourOf(p.at))))].sort((a, b) => a - b);
+}

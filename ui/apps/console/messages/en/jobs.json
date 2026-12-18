@@ -128,5 +128,6 @@
   "waitApproval": "an approval",
   "waitComputeUnreachable": "the compute, which does not answer",
   "newJob": "New job",
-  "editJob": "Edit"
+  "editJob": "Edit",
+  "scheduleLink": "Schedule"
 }

@@ -107,6 +107,25 @@ export const jobFiresQuery = (ws: string, job?: string) => ({
   staleTime: 60_000,
 });
 
+export type FirePage = { items: JobFire[]; next_page_token?: string | null };
+
+/** All the jobs' fires between two instants, 1,000 at a time: the Schedule page's week. A `from` in the past is now. */
+export const weekFiresQuery = (ws: string, from: string, to: string) => ({
+  queryKey: [...keys.jobFires(ws), from, to] as const,
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<FirePage> =>
+    body(
+      await api.GET("/api/v1/w/{ws}/jobs/fires", {
+        params: {
+          path: { ws },
+          query: { from, to, page_size: 1000, ...(pageParam ? { page_token: pageParam } : {}) },
+        },
+      }),
+    ),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: FirePage) => last.next_page_token ?? undefined,
+  staleTime: 60_000,
+});
+
 /** The next five fires of a schedule not saved yet, from the server's own cron evaluator. */
 export const firePreviewQuery = (ws: string, expression: string, zone: string) => ({
   queryKey: keys.firePreview(ws, expression, zone),

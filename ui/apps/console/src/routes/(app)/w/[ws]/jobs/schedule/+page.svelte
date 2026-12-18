@@ -1,0 +1,189 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- Schedule, `/w/{ws}/jobs/schedule`: the next 7 days of the jobs' scheduled runs (`GET …/jobs/fires`: the server's
+     own computation, the console evaluates no cron), in the browser's zone. A calendar with a row for each hour that
+     has a run; a list by day on a screen too narrow for seven columns. One schedule's runs of a day are one entry.
+     Paused jobs are greyed and say so, and a day on which the clocks change is marked. -->
+<script lang="ts">
+  import "#lib/queries/queries.css";
+  import "#lib/jobs/jobs.css";
+  import { MediaQuery } from "svelte/reactivity";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createInfiniteQuery } from "@tanstack/svelte-query";
+  import { badgeClass } from "#lib/computes/model.ts";
+  import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as sm from "#lib/i18n/gen/jobs-schedule.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { jobSegment } from "#lib/jobs/address.ts";
+  import { lastRun, otherTriggers, runStateView } from "#lib/jobs/model.ts";
+  import { jobsQuery, weekFiresQuery } from "#lib/jobs/queries.ts";
+  import { weekBounds, weekHours, weekOf, type Planned, type WeekDay } from "#lib/jobs/schedule.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+
+  const ws = $derived(page.params.ws ?? "");
+  const narrow = new MediaQuery("(max-width: 1023px)");
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+
+  let now = $state(Date.now());
+  $effect(() => {
+    const timer = setInterval(() => (now = Date.now()), 60_000);
+    return () => clearInterval(timer);
+  });
+  // The range moves at midnight only, so a passing minute asks nothing again.
+  const today = $derived(weekBounds(now)[0] ?? now);
+  const bounds = $derived(weekBounds(today));
+  const iso = (t: number | undefined) => new Date(t ?? 0).toISOString();
+
+  const fires = createInfiniteQuery(() => weekFiresQuery(ws, iso(bounds[0]), iso(bounds.at(-1))));
+  const read = $derived(fires.data?.pages.flatMap((p) => p.items) ?? []);
+  const days = $derived(weekOf(read, bounds, now, fires.hasNextPage));
+  const hourOf = (at: string) => new Date(at).getHours();
+  const hours = $derived(weekHours(days, hourOf));
+
+  // The job list adds each job's last state and the triggers that are no schedule; the week shows without it.
+  const jobs = createInfiniteQuery(() => jobsQuery(ws, false));
+  const jobList = $derived(jobs.data?.pages.flatMap((p) => p.items) ?? []);
+  const lastStates = $derived(new Map(jobList.map((j) => [j.id, lastRun(j)?.state])));
+  const others = $derived(otherTriggers(jobList));
+
+  const timeText = $derived(new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit" }));
+  const dayText = $derived(new Intl.DateTimeFormat(locale(), { weekday: "short", month: "short", day: "numeric" }));
+  const cutText = $derived(
+    new Intl.DateTimeFormat(locale(), { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+  );
+  const time = (at: string) => timeText.format(new Date(at));
+  const hourLabel = (hour: number) => timeText.format(new Date(2026, 0, 1, hour));
+</script>
+
+{#snippet dayMarks(day: WeekDay)}
+  {#if day.shift !== 0}
+    <span class="k-badge k-badge--warn k-badge--nodot">{day.shift < 0 ? sm.clocksForward() : sm.clocksBack()}</span>
+  {/if}
+{/snippet}
+
+{#snippet entry(p: Planned)}
+  {@const state = lastStates.get(p.jobId)}
+  <li class="jb-plan" class:jb-plan--paused={p.paused}>
+    <span class="jb-plan-time">
+      {p.count > 1 ? sm.times({ count: p.count, time: time(p.at) }) : time(p.at)}
+    </span>
+    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobSegment({ id: p.jobId, name: p.jobName }) })}>
+      {p.jobName}
+    </a>
+    {#if p.paused}<span class="k-badge">{sm.paused()}</span>{/if}
+    {#if state}
+      {@const v = runStateView(state)}
+      <span class="jb-plan-last">
+        <span class="jb-quiet">{sm.lastRun()}</span>
+        <span class={badgeClass(v.tone)}>{v.word}</span>
+      </span>
+    {/if}
+    {#if p.zone !== here}<span class="jb-quiet">{sm.zoneTime({ time: p.zoneTime, zone: p.zone })}</span>{/if}
+    {#if p.movedFrom}
+      <span class="jb-quiet">
+        {p.count > 1 ? sm.movedOne({ time: p.movedFrom }) : sm.moved({ time: p.movedFrom })}
+      </span>
+    {/if}
+    {#if p.firstOfTwo}<span class="jb-quiet">{p.count > 1 ? sm.firstOfTwoOne() : sm.firstOfTwo()}</span>{/if}
+  </li>
+{/snippet}
+
+<svelte:head><title>{sm.title()} · {m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<div class="k-page">
+  <nav class="qy-crumb" aria-label={frame.productName()}>
+    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.crumb()}</a>
+    <span aria-hidden="true">/</span>
+    <span>{sm.title()}</span>
+  </nav>
+  <div class="k-page-head">
+    <div>
+      <h1>{sm.title()}</h1>
+      <p class="sub">{sm.intro({ ws, zone: here })}</p>
+    </div>
+  </div>
+
+  {#if fires.isPending}
+    <Loading lines={6} />
+  {:else if fires.isError && read.length === 0}
+    <ErrorState read error={fires.error} onRetry={() => fires.refetch()} />
+  {:else if hours.length === 0 && !fires.hasNextPage}
+    <Empty title={sm.emptyTitle()} body={sm.emptyBody()} icon="jobs">
+      {#snippet actions()}
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{sm.allJobs()}</a>
+      {/snippet}
+    </Empty>
+  {:else if narrow.current}
+    {#each days as day, i (day.start)}
+      <section class="jb-day" aria-labelledby="day-{i}">
+        <h2 id="day-{i}">
+          {dayText.format(day.start)}
+          {#if i === 0}<span class="jb-quiet">{sm.today()}</span>{/if}
+          {@render dayMarks(day)}
+        </h2>
+        {#if day.planned.length > 0}
+          <ul class="jb-plans">
+            {#each day.planned as p (p.key)}{@render entry(p)}{/each}
+          </ul>
+        {:else}
+          <p class="jb-quiet">{day.complete ? sm.noneThatDay() : sm.notRead()}</p>
+        {/if}
+      </section>
+    {/each}
+  {:else}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={sm.calendarLabel()}>
+      <table class="k-grid jb-week">
+        <thead>
+          <tr>
+            <th class="jb-hour" scope="col">{sm.colHour()}</th>
+            {#each days as day, i (day.start)}
+              <th scope="col">
+                <span>{dayText.format(day.start)}</span>
+                {#if i === 0}<span class="jb-quiet">{sm.today()}</span>{/if}
+                {@render dayMarks(day)}
+                {#if !day.complete && day.planned.length === 0}<span class="jb-quiet">{sm.notRead()}</span>{/if}
+              </th>
+            {/each}
+          </tr>
+        </thead>
+        <tbody>
+          {#each hours as hour (hour)}
+            <tr>
+              <th class="jb-hour" scope="row">{hourLabel(hour)}</th>
+              {#each days as day (day.start)}
+                {@const planned = day.planned.filter((p) => hourOf(p.at) === hour)}
+                <td>
+                  {#if planned.length > 0}
+                    <ul class="jb-plans">
+                      {#each planned as p (p.key)}{@render entry(p)}{/each}
+                    </ul>
+                  {/if}
+                </td>
+              {/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/if}
+
+  {#if fires.hasNextPage}
+    {@const last = read.at(-1)}
+    <p class="k-callout jb-cut">
+      {#if last}<span>{sm.cut({ time: cutText.format(new Date(last.fire_time)) })}</span>{/if}
+      <button class="k-btn k-btn--sm" disabled={fires.isFetchingNextPage} onclick={() => fires.fetchNextPage()}>
+        {sm.showLater()}
+      </button>
+    </p>
+  {/if}
+  {#if fires.isFetchNextPageError}<ErrorState read error={fires.error} onRetry={() => fires.fetchNextPage()} />{/if}
+  {#if others > 0}
+    <p class="jb-quiet">
+      {jobs.hasNextPage ? sm.otherTriggersLeast({ count: others }) : sm.otherTriggers({ count: others })}
+    </p>
+  {/if}
+</div>

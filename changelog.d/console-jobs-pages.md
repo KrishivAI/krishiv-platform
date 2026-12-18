@@ -7,3 +7,5 @@
   schedules with the next five runs; Edit keeps what you typed when someone saved in between.
 - Added: console, Run (`/w/{ws}/jobs/{job}/runs/{run}`): what failed first, each task's attempts and their queries, and
   Cancel.
+- Added: console, Schedule (`/w/{ws}/jobs/schedule`): the next 7 days of scheduled runs in your time zone, with paused
+  jobs greyed and the days on which the clocks change marked.
