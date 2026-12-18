@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A connection's test (U1.5, J15.3): what the last one found, each answer with the server's reason and fix, and the
+<!-- A connection's test: what the last one found, each answer with the server's reason and fix, and the
      button that runs it again. The test runs on a compute, so it takes a moment; leaving the page stops only the
      waiting. -->
 <script lang="ts">

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A registered database, `/w/{ws}/catalog/__database/{catalog}[/{schema}[/{table}]]` (U1.5, journey J15.3): its
+<!-- A registered database, `/w/{ws}/catalog/__database/{catalog}[/{schema}[/{table}]]`: its
      schemas, a schema's tables and a table's columns, listed live by the database through a compute and filtered by
      the caller's grants. With no compute to ask, the page says so and leads to one. Nothing here is a copy, so there
      is no comment, history or Recently deleted. -->

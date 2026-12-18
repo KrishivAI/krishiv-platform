@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Register a database, `/w/{ws}/catalog/__connect` (U1.5, journey J15.3). Step 1 picks a connection or makes one
+<!-- Register a database, `/w/{ws}/catalog/__connect`. Step 1 picks a connection or makes one
      (its password is a secret's name, never typed here); the connection is then kept in the address, so a reload
      loses nothing. Step 2 tests it and gives the database its catalog name; the server decides what is allowed, so a
      test that says no does not block the button. It ends on the database's own page. -->

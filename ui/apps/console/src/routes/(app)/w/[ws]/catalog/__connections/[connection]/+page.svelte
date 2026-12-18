@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A connection's page, `/w/{ws}/catalog/__connections/{connection}` (U1.5; external databases): where it signs in,
+<!-- A connection's page, `/w/{ws}/catalog/__connections/{connection}` (external databases): where it signs in,
      what its last test found, its read limits, and who holds sessions on the database (people who manage it only). -->
 <script lang="ts">
   import { resolve } from "$app/paths";

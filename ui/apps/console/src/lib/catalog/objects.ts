@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Catalog explorer's object pages and Recently deleted (U1: UI1-8, UNDROP). The address holds names (`/w/{ws}/catalog/{cat}/{sch}/{obj}`), the API takes ids: a page reads the lookup
+// The Catalog explorer's object pages and Recently deleted (UNDROP). The address holds names (`/w/{ws}/catalog/{cat}/{sch}/{obj}`), the API takes ids: a page reads the lookup
 // first, then the object by id. Shapes marked "not yet in openapi.json" in
 // api/openapi.stub.json are drafts until platformd serves them.
 import { api, body, ifMatch, type ApiError } from "#lib/api/client.ts";
@@ -283,7 +283,7 @@ export function nameParts(name: string): string[] {
   return parts;
 }
 
-/** PURGE now (J17 "PURGE one"): not undoable. Once answered it is gone for every reader; its files go after it. */
+/** PURGE now: not undoable. Once answered it is gone for every reader; its files go after it. */
 export async function purge(ws: string, item: Pick<DroppedObject, "id" | "kind">): Promise<PurgeAnswer> {
   return body(
     item.kind === "catalog"

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Table from a file (U1, J15.2; features UP3-UP4): the statements the page shows and sends, the
+// Table from a file: the statements the page shows and sends, the
 // column types it offers, and the check of the first 1,000 rows against a chosen type. No DOM, no calls. The page
-// writes one ordinary statement on the person's compute (UP4): `SELECT * FROM read_files(...) LIMIT 1000` to
+// writes one ordinary statement on the person's compute: `SELECT * FROM read_files(...) LIMIT 1000` to
 // preview, then `CREATE TABLE ... AS`, `INSERT INTO ... BY NAME` or `CREATE OR REPLACE TABLE ... AS` with the same
 // `read_files(...)`. Nothing is coerced silently: a type that turns sampled values into NULL is a choice the person
 // makes, and the cast it writes (`try_cast`, `try_to_date`) is the one that choice names.
@@ -59,7 +59,7 @@ export function sqlString(text: string): string {
 /** A path inside a volume: no `.` or `..` part, which would name a file outside it. */
 export const insideVolume = (path: string): boolean => !path.split("/").some((part) => part === "." || part === "..");
 
-/** A volume file's path as statements name it: `/Volumes/<catalog>/<schema>/<volume>/<path>` (features UP5). */
+/** A volume file's path as statements name it: `/Volumes/<catalog>/<schema>/<volume>/<path>`. */
 export function volumePath(volume: readonly string[], path: string): string {
   return `/Volumes/${[...volume, ...path.split("/").filter(Boolean)].join("/")}`;
 }
@@ -160,7 +160,8 @@ export function badValues(values: readonly (string | null)[], type: string, date
   let count = 0;
   let example: BadValues["example"];
   values.forEach((v, i) => {
-    if (v === null || v.trim() === "" || fits(v, type, dates)) return;
+    // A text of only spaces is not NULL: a strict `CAST` to a number or a date fails on it.
+    if (v === null || fits(v, type, dates)) return;
     count += 1;
     example ??= { value: v, row: i + 1 };
   });
@@ -173,24 +174,41 @@ const SUGGEST_MISS = 0.05;
 /**
  * The type the page proposes for a column the engine read as text: the first of bigint, decimal, double, boolean,
  * date and timestamp that at least 95% of its non-empty values fit. Otherwise the engine's type. A proposal with
- * misses is raised to the person before anything is written.
+ * misses is raised to the person before anything is written. A number that the type would change without a word
+ * is not proposed as one: a leading plus sign (a phone number) and more digits than a double keeps stay text.
  */
 export function suggestType(values: readonly (string | null)[], engineType: string, dates: DatePattern): string {
   if (engineType !== "string") return engineType;
   const present = values.filter((v): v is string => v !== null && v.trim() !== "");
-  if (present.length === 0) return engineType;
+  if (present.length === 0 || present.some((v) => /^\s*\+/.test(v))) return engineType;
   const share = (type: string) => present.filter((v) => fits(v, type, dates)).length / present.length;
   const enough = (type: string) => share(type) >= 1 - SUGGEST_MISS;
   if (enough("bigint")) return "bigint";
   if (enough("double")) {
     const decimal = decimalFor(present);
-    return decimal !== undefined && enough(decimal) ? decimal : "double";
+    if (decimal !== undefined && enough(decimal)) return decimal;
+    return present.some((v) => significantDigits(v) > DOUBLE_DIGITS) ? engineType : "double";
   }
   for (const type of ["boolean", "date", "timestamp"]) if (enough(type)) return type;
   return engineType;
 }
 
-/** `decimal(p,s)` for plain decimal numbers: the most digits after the point (at most 18), at least 10 in all. */
+/** The decimal digits every double keeps. */
+const DOUBLE_DIGITS = 15;
+
+/** The digits of a number that carry its value: no sign, point, exponent or zeros at either end. */
+function significantDigits(value: string): number {
+  const digits = value
+    .trim()
+    .replace(/[eE].*$/, "")
+    .replace(/\D/g, "");
+  return digits.replace(/^0+|0+$/g, "").length;
+}
+
+/**
+ * `decimal(p,s)` for plain numbers, whole ones past bigint too: the most digits after the point (at most 18), at
+ * least 10 in all.
+ */
 function decimalFor(values: readonly string[]): string | undefined {
   let whole = 1;
   let scale = 0;
@@ -200,7 +218,7 @@ function decimalFor(values: readonly string[]): string | undefined {
     whole = Math.max(whole, n[1]!.replace(/^0+/, "").length);
     scale = Math.max(scale, (n[2] ?? "").length);
   }
-  if (scale === 0 || scale > 18 || whole + scale > 38) return undefined;
+  if (scale > 18 || whole + scale > 38) return undefined;
   return `decimal(${Math.min(38, Math.max(10, whole + scale))},${scale})`;
 }
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// J15.3 (U1.5): register an external Postgres and browse it, against stubs of the draft shapes
+// Register an external Postgres and browse it, against stubs of the draft shapes
 // (api/openapi.stub.json). Querying it in place waits for the engine's Postgres reader and is not tested here.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
@@ -89,7 +89,7 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
   return stubs;
 }
 
-test.describe("J15.3: register an external Postgres and browse it", () => {
+test.describe("register an external Postgres and browse it", () => {
   test("a new connection, its test, the catalog, then the database's schemas", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__connect", {
       ...CREATOR,

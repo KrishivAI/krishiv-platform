@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Catalog explorer, `/w/{ws}/catalog` (U1.3, UI1-8): the catalogs the person may USE (X8:
+<!-- Catalog explorer, `/w/{ws}/catalog`: the catalogs the person may USE (hidden means absent:
      hidden means absent), each a link to its page, and "Go to" by dotted name through the lookup (alias rules are
      the server's), so a known table is one name away. Recently deleted is linked from here. -->
 <script lang="ts">

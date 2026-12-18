@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A catalog's or a schema's page under the lookup (U1.3): its owner, comment and
+<!-- A catalog's or a schema's page under the lookup: its owner, comment and
      creation, then what it holds (a catalog's schemas, a schema's objects), each a link to its own page. The lists
-     are already what the caller may USE or READ (X8: hidden means absent), so the page shows each answer as it is.
-     Its grants follow (GrantsView, its own chunk); storage of a folder lands with U2. -->
+     are already what the caller may USE or READ (hidden means absent), so the page shows each answer as it is.
+     Its grants follow (GrantsView, its own chunk); storage of a folder comes later. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -20,7 +20,7 @@
 
   const catalog = createQuery(() => ({ ...catalogQuery(ws, id), enabled: kind === "catalog", retry: false }));
   const schema = createQuery(() => ({ ...schemaQuery(ws, id), enabled: kind === "schema", retry: false }));
-  // A registered database has no ids below its catalog: its own page lists it (U1.5).
+  // A registered database has no ids below its catalog: its own page lists it.
   const foreign = $derived(catalog.data?.kind === "foreign");
   $effect(() => {
     if (foreign)

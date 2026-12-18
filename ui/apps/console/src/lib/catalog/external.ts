@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// External Postgres databases (U1.5, journey J15.3): connections, their test, and a registered database as a catalog
+// External Postgres databases: connections, their test, and a registered database as a catalog
 // whose schemas and tables the database lists live through a compute. Shapes marked "not yet in openapi.json" in
 // api/openapi.stub.json are the console's proposal until the server routes them. The console holds no password: a
 // connection names a secret.

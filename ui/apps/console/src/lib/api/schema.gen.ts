@@ -1960,6 +1960,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** An open upload: the parts the store holds, and a new URL for each of the others. */
+    get: operations["read_upload"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/home": {
     parameters: {
       query?: never;
@@ -4223,6 +4240,21 @@ export interface components {
       file: components["schemas"]["FileEntry"];
       /** @description GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes. */
       url: string;
+    };
+    /** @description An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json. */
+    UploadState: {
+      /**
+       * Format: date-time
+       * @description When the handle ends, RFC 3339. Reading the upload does not move it.
+       */
+      expires_at: string;
+      file_id: string;
+      handle: string;
+      missing: components["schemas"]["UploadPartUrl"][];
+      parts: components["schemas"]["UploadPart"][];
+      /** @description The file's path in the volume. */
+      path: string;
+      stored: components["schemas"]["CompletedPart"][];
     };
     /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. */
     ConnectionOptions: {
@@ -9740,6 +9772,40 @@ export interface operations {
           [name: string]: unknown;
         };
         content?: never;
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  read_upload: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        /** @description The volume's id. */
+        vol: string;
+        handle: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The upload. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["UploadState"];
+        };
       };
       /** @description The error object (TA4.6). */
       default: {

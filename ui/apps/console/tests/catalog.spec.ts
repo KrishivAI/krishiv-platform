@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The catalog pages of platform 0.2: the journey steps of
-// J15 (data in) and J17 (recover and copy) that run in the console, and the spec's page tests. Draft: Recently
+// data in, and recover and copy, that run in the console, and the spec's page tests. Draft: Recently
 // deleted runs against stubs of the catalog API's draft routes (api/openapi.stub.json); every other test
 // is `fixme` and names the step it will check, so the list is the bundle's test plan.
 import AxeBuilder from "@axe-core/playwright";
@@ -94,8 +94,8 @@ const refusal = (status: number, code: string) => ({
 const row = (page: Page, name: string) =>
   page.getByRole("list", { name: "Recently deleted" }).getByRole("listitem").filter({ hasText: name }).first();
 
-test.describe("J17: recover a dropped schema", () => {
-  test("J17.2 find it in Recently deleted: the schema with its table under it, days left", async ({ page }) => {
+test.describe("recover a dropped schema", () => {
+  test("find it in Recently deleted: the schema with its table under it, days left", async ({ page }) => {
     await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
     });
@@ -111,7 +111,7 @@ test.describe("J17: recover a dropped schema", () => {
     await expect(rows.nth(1)).not.toContainText(" by ");
   });
 
-  test("J17.3 UNDROP the schema: one call by id, the tree and its grants come back", async ({ page }) => {
+  test("UNDROP the schema: one call by id, the tree and its grants come back", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:undrop": {
@@ -130,7 +130,7 @@ test.describe("J17: recover a dropped schema", () => {
     await expect(status.getByRole("link", { name: "Open it" })).toHaveAttribute("href", "/w/acme/catalog/main/sales");
   });
 
-  test("J17.3 children past their own period stay deleted, and the page says how many", async ({ page }) => {
+  test("children past their own period stay deleted, and the page says how many", async ({ page }) => {
     await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:undrop": {
@@ -143,7 +143,7 @@ test.describe("J17: recover a dropped schema", () => {
     );
   });
 
-  test("J17.3 UNDROP ... AS: a reused name opens the new-name dialog, which sends as_name", async ({ page }) => {
+  test("UNDROP ... AS: a reused name opens the new-name dialog, which sends as_name", async ({ page }) => {
     await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(409, "conflict"),
@@ -174,7 +174,7 @@ test.describe("J17: recover a dropped schema", () => {
     );
   });
 
-  test("J17.3 the new-name dialog cancels without a second call", async ({ page }) => {
+  test("the new-name dialog cancels without a second call", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(409, "conflict"),
@@ -189,7 +189,7 @@ test.describe("J17: recover a dropped schema", () => {
     await expect(dialog).toBeVisible();
   });
 
-  test("J17.3 past purge_after: a 404 says it can no longer come back and reads the list again", async ({ page }) => {
+  test("past purge_after: a 404 says it can no longer come back and reads the list again", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(404, "not_found"),
@@ -203,9 +203,7 @@ test.describe("J17: recover a dropped schema", () => {
     await expect.poll(reads).toBeGreaterThan(before);
   });
 
-  test("J17.3 a table whose schema is still deleted says to undrop the schema first (409 not_ready)", async ({
-    page,
-  }) => {
+  test("a table whose schema is still deleted says to undrop the schema first (409 not_ready)", async ({ page }) => {
     await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(409, "not_ready"),
@@ -217,7 +215,7 @@ test.describe("J17: recover a dropped schema", () => {
     );
   });
 
-  test("J17.3 a 403 (no create right in the parent) says who to ask", async ({ page }) => {
+  test("a 403 (no create right in the parent) says who to ask", async ({ page }) => {
     await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(403, "permission_denied"),
@@ -233,7 +231,7 @@ test.describe("J17: recover a dropped schema", () => {
     json: { id, kind, purged_rows, purged_bytes },
   });
 
-  test("J17.4 PURGE one: Delete now asks first with what goes, then purges by id", async ({ page }) => {
+  test("PURGE one: Delete now asks first with what goes, then purges by id", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:purge": purged("tbl_tmp", "table", 1, 512),
@@ -256,7 +254,7 @@ test.describe("J17: recover a dropped schema", () => {
     await expect.poll(reads).toBeGreaterThan(before);
   });
 
-  test("J17.4 a schema's purge counts everything in the trash under it", async ({ page }) => {
+  test("a schema's purge counts everything in the trash under it", async ({ page }) => {
     await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:purge": purged("sch_sales", "schema", 2, 2048),
@@ -275,7 +273,7 @@ test.describe("J17: recover a dropped schema", () => {
     ["409 past the safety stop", refusal(409, "KRISHIV_PURGE_TOO_LARGE"), /^This is too much to delete at once/],
     ["403 for files", refusal(403, "permission_denied"), /^Only a workspace admin can delete this now/],
   ] as const) {
-    test(`J17.4 a refused purge (${why}) says why on the row, which stays`, async ({ page }) => {
+    test(`a refused purge (${why}) says why on the row, which stays`, async ({ page }) => {
       await open(page, "/w/acme/catalog/__deleted", {
         "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
         "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales:purge": answer,
@@ -288,7 +286,7 @@ test.describe("J17: recover a dropped schema", () => {
     });
   }
 
-  test("J17.4 a purge of a row no longer in the trash (404) says so and reads the list again", async ({ page }) => {
+  test("a purge of a row no longer in the trash (404) says so and reads the list again", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:purge": refusal(404, "not_found"),
@@ -310,12 +308,12 @@ test.describe("J17: recover a dropped schema", () => {
     await expect(page.getByText("Nothing deleted")).toBeVisible();
   });
 
-  test.fixme("J17.3 the undropped schema's table page lists its grants as before the drop", () => {});
-  test.fixme("J17.5 CLONE a table from the table page's statement (C2 shapes)", () => {});
-  test.fixme("J17.6 branch a table and discard the branch (C2 shapes)", () => {});
+  test.fixme("the undropped schema's table page lists its grants as before the drop", () => {});
+  test.fixme("CLONE a table from the table page's statement", () => {});
+  test.fixme("branch a table and discard the branch", () => {});
 });
 
-test.describe("J17.3 Recently deleted filters", () => {
+test.describe("Recently deleted filters", () => {
   const droppedCalls = (stubs: Awaited<ReturnType<typeof open>>) =>
     stubs.sent
       .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped")
@@ -339,6 +337,25 @@ test.describe("J17.3 Recently deleted filters", () => {
     await expect(page).toHaveURL(/\/catalog\/__deleted$/);
     await expect(page.getByRole("list", { name: "Recently deleted" }).getByRole("listitem")).toHaveCount(2);
     expect(droppedCalls(stubs).every((c) => c.within === null)).toBe(true);
+  });
+
+  test("Show more brings the older drops, the ones nearest their purge", async ({ page }) => {
+    const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
+    const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
+    await open(page, "/w/acme/catalog/__deleted");
+    await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
+      const next = new URL(route.request().url()).searchParams.get("page_token") === "p2";
+      return route.fulfill({
+        json: { retention_days: 7, items: [next ? older : first], ...(next ? {} : { next_page_token: "p2" }) },
+      });
+    });
+    await page.reload();
+    const rows = page.getByRole("list", { name: "Recently deleted" }).getByRole("listitem");
+    await expect(rows).toHaveCount(1);
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.last()).toContainText("main.raw.older");
+    await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
   });
 
   test("an unknown kind in the address is ignored", async ({ page }) => {
@@ -406,7 +423,7 @@ test.describe("J17.3 Recently deleted filters", () => {
   });
 });
 
-test.describe("UI1-8: Catalog explorer and object pages", () => {
+test.describe("Catalog explorer and object pages", () => {
   const ORDER_PAGE = "/w/acme/catalog/main/sales/order";
   const LOOKUP = {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -844,10 +861,10 @@ test.describe("UI1-8: Catalog explorer and object pages", () => {
     await expect(page.getByRole("alert")).toHaveText("The table main.sales.order cannot be found.");
   });
   test.fixme("Details: snapshots and the time-travel period once the catalog API names their fields", () => {});
-  test.fixme("schema and catalog pages: storage and quotas (U2, A-module shapes)", () => {});
+  test.fixme("schema and catalog pages: storage and quotas", () => {});
 });
 
-test.describe("J15: data in", () => {
+test.describe("data in", () => {
   // A volume's Files tab on the files API's draft shapes.
   const VOLUME_PAGE = "/w/acme/catalog/main/raw/landing";
   const VOL = "vol_landing";
@@ -973,7 +990,7 @@ test.describe("J15: data in", () => {
     ]);
   });
 
-  test("J15.1 upload a file to a volume: one PUT a part to the store with no cookie, then :complete with its ETag", async ({
+  test("upload a file to a volume: one PUT a part to the store with no cookie, then :complete with its ETag", async ({
     page,
   }) => {
     const puts = await store(page, [200]);
@@ -1032,7 +1049,7 @@ test.describe("J15: data in", () => {
     await expect.poll(folder).toBeGreaterThan(before);
   });
 
-  test("J15.1 a failed upload offers 'Upload again' and sends :abort", async ({ page }) => {
+  test("a failed upload offers 'Upload again' and sends :abort", async ({ page }) => {
     const puts = await store(page, [503, 200]);
     const stubs = await openVolume(page);
     await page
@@ -1049,6 +1066,40 @@ test.describe("J15: data in", () => {
     expect(puts).toHaveLength(2);
     expect(sentTo(stubs, `${FILES_API}:upload`)).toHaveLength(2);
     expect(sentTo(stubs, `${FILES_API}:complete`)).toHaveLength(1);
+  });
+
+  test("a part whose URL has ended is sent again to a new one from the open upload", async ({ page }) => {
+    const puts = await store(page, [403, 200]);
+    const opened = `${FILES_API.replace(/files$/, "uploads")}/fwh_1`;
+    const stubs = await openVolume(page, {
+      ...VOLUME,
+      [`GET ${opened}`]: {
+        json: {
+          handle: "fwh_1",
+          file_id: "fil_2",
+          path: "abc.txt",
+          expires_at: "2026-12-13T08:00:00Z",
+          parts: [{ number: 1, size: 3, sha256: ABC_SHA }],
+          stored: [],
+          missing: [
+            {
+              number: 1,
+              url: `${STORE}/lake/abc.txt?X-Amz-Signature=new`,
+              headers: [["x-amz-checksum-sha256", ABC_SHA]],
+            },
+          ],
+        },
+      },
+    });
+    const again = page.waitForRequest((r) => r.method() === "PUT" && r.url().includes("X-Amz-Signature=new"));
+    await page
+      .getByLabel("Upload files")
+      .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
+    await again;
+    await expect(page.getByRole("list", { name: "Uploads" }).getByRole("status")).toHaveText("Uploaded");
+    expect(puts.map((p) => p.body)).toEqual(["abc", "abc"]);
+    expect(sentTo(stubs, `${FILES_API}:upload`)).toHaveLength(1);
+    expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
   });
 
   test("a part whose ETag the store's CORS rules hide stops the upload and sends :abort", async ({ page }) => {
@@ -1165,30 +1216,29 @@ test.describe("J15: data in", () => {
     await expect(page.getByRole("alert")).toHaveText("The server gave a download address the console does not open.");
     await expect(page).toHaveURL(new RegExp(`${VOLUME_PAGE}$`));
   });
-  test.fixme("J15.4 metric views: the page follows the server's shapes", () => {});
+  test.fixme("metric views: the page follows the server's shapes", () => {});
 });
 
-test.describe("UI1-11: Home (Usage is in usage.spec.ts)", () => {
+test.describe("Home", () => {
   test.fixme("Home: first run offers the sample query, upload a file, connect from a laptop (GET …/home)", () => {});
   test.fixme("Home: a returning person sees their last three items and failed runs", () => {});
 });
 
-// U2, the second part of T13 (governance, cost and admin pages): its journeys' console steps, `fixme` until A3 (T3)
-// and G1 (T10) put their shapes in their drafts.
-test.describe("U2 J16: governed access (A1, A3)", () => {
-  test.fixme("J16.1 tag a column PII from the table page's Columns tab", () => {});
-  test.fixme("J16.2 a tag-based mask and a row filter: create, then the Columns tab says 'masked for you'", () => {});
-  test.fixme("J16.3 a time-bound grant: the Grants tab shows its end and drops it after", () => {});
-  test.fixme("J16.4 hidden means absent: an object without USE is not in the tree, the search or a 404 page", () => {});
+// The second part (governance, cost and admin pages): `fixme` until the API's shapes are there.
+test.describe("governed access", () => {
+  test.fixme("tag a column PII from the table page's Columns tab", () => {});
+  test.fixme("a tag-based mask and a row filter: create, then the Columns tab says 'masked for you'", () => {});
+  test.fixme("a time-bound grant: the Grants tab shows its end and drops it after", () => {});
+  test.fixme("hidden means absent: an object without USE is not in the tree, the search or a 404 page", () => {});
 });
 
-test.describe("U2 J18: cost control (G1)", () => {
-  test.fixme("J18.1 a team budget with a webhook: set it, see spend against it, the fired alert listed", () => {});
-  test.fixme("J18.2 cost per team and per query_tag on the Usage page", () => {});
+test.describe("cost control", () => {
+  test.fixme("a team budget with a webhook: set it, see spend against it, the fired alert listed", () => {});
+  test.fixme("cost per team and per query_tag on the Usage page", () => {});
   test.fixme("admin H2 secrets, H3 compute policies (a size refused), H4 notifications, H6 system health", () => {});
 });
 
-test.describe("J15.2: Table from a file", () => {
+test.describe("Table from a file", () => {
   const PAGE = "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv";
   const READ =
     "SELECT * FROM read_files('/Volumes/main/raw/landing/incoming/orders.csv', format => 'csv', header => true, sep => ',', encoding => 'UTF-8') LIMIT 1000";
@@ -1262,7 +1312,7 @@ test.describe("J15.2: Table from a file", () => {
     expect(found.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
   }
 
-  test("J15.2 preview: read_files(...) LIMIT 1000 on the person's compute, types proposed, 2 rows that are not dates raised", async ({
+  test("preview: read_files(...) LIMIT 1000 on the person's compute, types proposed, 2 rows that are not dates raised", async ({
     page,
   }) => {
     const { runs } = await openPage(page);
@@ -1295,7 +1345,38 @@ test.describe("J15.2: Table from a file", () => {
     await expect(page.getByRole("button", { name: "Read again with these options" })).toBeVisible();
   });
 
-  test("J15.2 create the table: the statement shown is the one sent, with an Idempotency-Key; ends on its page", async ({
+  test("reading again with other options shows the new columns, not the first read's", async ({ page }) => {
+    const { runs } = await openPage(page, {
+      // The second statement's id in these stubs is st-write.
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-write/result": {
+        json: { columns: [{ name: "only", type: "string" }], rows: [["  "], ["12"], ["13"]] },
+      },
+    });
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await expect(typeOf(page, "order_id")).toBeVisible();
+    await page.getByLabel("Separator").selectOption({ label: "Semicolon" });
+    await page.getByRole("button", { name: "Read again with these options" }).click();
+    await expect(typeOf(page, "only")).toHaveValue("bigint");
+    await expect(typeOf(page, "order_id")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: /1 row in only does not read as bigint/ })).toBeVisible();
+    expect((runs[1]?.postDataJSON() as { text: string }).text).toContain("sep => ';'");
+  });
+
+  test("another date pattern asks again instead of keeping the old choice", async ({ page }) => {
+    await openPage(page);
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    const empty = page.getByLabel(/Keep the column date; those \d+ become empty/);
+    await empty.check();
+    await page.getByLabel("Dates look like").selectOption("dd/MM/yyyy");
+    await expect(page.getByRole("group", { name: /50 rows in placed_on do not read as date/ })).toBeVisible();
+    await expect(empty).not.toBeChecked();
+    await page.getByLabel("Dates look like").selectOption("yyyy-MM-dd");
+    await expect(page.getByRole("group", { name: /2 rows in placed_on do not read as date/ })).toBeVisible();
+    await expect(empty).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "Next: where it goes" })).toBeDisabled();
+  });
+
+  test("create the table: the statement shown is the one sent, with an Idempotency-Key; ends on its page", async ({
     page,
   }) => {
     const { runs } = await openPage(page);
@@ -1327,7 +1408,7 @@ test.describe("J15.2: Table from a file", () => {
     expect(runs[1]?.headers()["idempotency-key"]).toBeTruthy();
   });
 
-  test("J15.2 a failed write shows the engine's sentence and stays on the page", async ({ page }) => {
+  test("a failed write shows the engine's sentence and stays on the page", async ({ page }) => {
     await openPage(page, {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-write": {
         json: {
@@ -1354,7 +1435,7 @@ test.describe("J15.2: Table from a file", () => {
     await expect(page).toHaveURL(/__new-table/);
   });
 
-  test("J15.2 upload a file to a volume, then preview it", async ({ page }) => {
+  test("upload a file to a volume, then preview it", async ({ page }) => {
     const STORE = "http://store.test:9000";
     await page.route(`${STORE}/**`, async (route) => {
       const cors = {
@@ -1406,7 +1487,7 @@ test.describe("J15.2: Table from a file", () => {
     expect([...new Set(kinds)]).toEqual(["volume"]);
   });
 
-  test("J15.2 a link to a file outside the volume, or to no volume, goes back to step 1 and reads nothing", async ({
+  test("a link to a file outside the volume, or to no volume, goes back to step 1 and reads nothing", async ({
     page,
   }) => {
     const { runs } = await openPage(page);
@@ -1422,7 +1503,7 @@ test.describe("J15.2: Table from a file", () => {
     expect(runs).toHaveLength(0);
   });
 
-  test("J15.2 a name that is not a volume is refused before anything is sent", async ({ page }) => {
+  test("a name that is not a volume is refused before anything is sent", async ({ page }) => {
     await openPage(page);
     await page.goto("/w/acme/catalog/__new-table");
     await page.getByLabel("Volume", { exact: true }).fill("main.raw.orders");

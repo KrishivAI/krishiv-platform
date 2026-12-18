@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The Grants tab of a catalog page (U1.2): who holds which verb on this object and
+<!-- The Grants tab of a catalog page: who holds which verb on this object and
      where each row comes from, the access page's GrantsTab with the object fixed. Grant and revoke show only to a
      person who holds MANAGE on it (asked once with `access:explain` about the caller); a viewer sees the rows only.
      Its own chunk: the catalog page loads it when the tab opens. -->
