@@ -38,6 +38,7 @@
 mod connect;
 mod engine;
 mod housekeeping;
+mod params;
 mod read;
 mod refusals;
 mod rows;
@@ -81,7 +82,7 @@ pub use rows::convert_all;
 pub use rows::{ResultTypes, STORED_TYPES_MAX};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
-    StatementFailure, StatementPosition, WireState,
+    StatementFailure, StatementPosition, WireParameters, WireState,
 };
 
 use crate::start::Outside;

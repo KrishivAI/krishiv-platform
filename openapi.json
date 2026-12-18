@@ -2741,14 +2741,14 @@
             "type": "string"
           },
           "parameters": {
-            "additionalProperties": {},
-            "description": "Named parameter values; not taken yet: a request with any is refused.",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": [
-              "object",
-              "null"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WireParameters",
+                "description": "The statement's parameters, bound by the engine as values (never spliced into the text): an object binds\n`:name` markers by name, an array binds `?` markers in order."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "schema": {
@@ -3449,6 +3449,24 @@
           "deprecated"
         ],
         "type": "object"
+      },
+      "WireParameters": {
+        "description": "`RunRequest.parameters`: by name or by position, never both.",
+        "oneOf": [
+          {
+            "additionalProperties": {},
+            "description": "Each `:name` marker's value under its name (`[A-Za-z_][A-Za-z0-9_]*`).",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          {
+            "description": "The `?` markers' values, in order.",
+            "items": {},
+            "type": "array"
+          }
+        ]
       },
       "WireState": {
         "anyOf": [
