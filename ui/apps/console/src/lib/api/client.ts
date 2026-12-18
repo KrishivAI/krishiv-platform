@@ -188,13 +188,14 @@ export async function openStream(
 export async function dataPlane(
   url: string,
   ticket: string,
-  init: { method: "GET" | "PUT"; body?: string; headers?: Record<string, string> },
-  options: { fetch?: typeof globalThis.fetch } = {},
+  init: { method: "GET" | "PUT" | "POST" | "DELETE"; body?: string; headers?: Record<string, string> },
+  options: { fetch?: typeof globalThis.fetch; scheme?: "Ticket" | "Bearer" } = {},
 ): Promise<Response> {
   const target = new URL(url, globalThis.location?.origin);
   if (globalThis.location && target.origin !== globalThis.location.origin) throw new ApiError(0, undefined);
   const headers = new Headers(init.headers);
-  headers.set("Authorization", `Ticket ${ticket}`);
+  // Files tickets are `Ticket`; the notebook relay's are `Bearer`.
+  headers.set("Authorization", `${options.scheme ?? "Ticket"} ${ticket}`);
   const request = new Request(target, {
     method: init.method,
     headers,
@@ -205,6 +206,16 @@ export async function dataPlane(
   const response = await (options.fetch ?? globalThis.fetch)(request);
   if (!response.ok) throw await toApiError(response);
   return response;
+}
+
+/**
+ * Opens a data-plane socket (the notebook's kernel socket) on the console's own origin
+ * only. Its ticket is the first message the caller sends, never in the address and never a cookie.
+ */
+export function dataPlaneSocket(url: string, protocol: string): WebSocket {
+  const target = new URL(url, globalThis.location?.origin);
+  if (globalThis.location && target.host !== globalThis.location.host) throw new ApiError(0, undefined);
+  return new WebSocket(target, protocol);
 }
 
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.

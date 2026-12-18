@@ -1017,6 +1017,82 @@ export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boo
 });
 
 /** Every request to the API, in order, for the tests that check what was sent. */
+/** The notebook page (): a file id, its `.ipynb` with a Markdown, a SQL and a Python cell, the person's notebook
+ * session, and the relay's read of it (the console's proposed envelope, `#lib/notebooks/calls.ts`). */
+export const NB_FILE = "fil_01jf0nbdaily";
+export const NOTEBOOK = {
+  nbformat: 4,
+  nbformat_minor: 5,
+  metadata: { kernelspec: { name: "python3", display_name: "Python 3" } },
+  cells: [
+    { cell_type: "markdown", id: "intro", metadata: {}, source: "# Late devices" },
+    {
+      cell_type: "code",
+      id: "q1",
+      metadata: { language: "sql" },
+      source: "SELECT device_id FROM samples.fleet.devices",
+      outputs: [],
+      execution_count: null,
+    },
+    { cell_type: "code", id: "py1", metadata: {}, source: "df = spark.table('t')", outputs: [], execution_count: null },
+  ],
+};
+export const NOTEBOOK_SESSION = {
+  id: "nbs_1",
+  file_id: NB_FILE,
+  compute: "default",
+  connect_session_id: "cs-7f3a",
+  kernels: [],
+  created_at: NOW,
+};
+export const relayNotebook = (token = "v1") => ({
+  file_id: NB_FILE,
+  volume: "me.files",
+  path: "reports/late devices.ipynb",
+  version_token: token,
+  size: 900,
+  notebook: NOTEBOOK,
+});
+
+/** The notebook's kept versions (catalog `list_file_versions`), newest first: the head, Bea's earlier save and a write
+ * from outside the platform. Volume and path go as one segment each. */
+export const NB_VERSIONS_PATH =
+  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/me.files/files/reports%2Flate%20devices.ipynb/versions";
+export const NB_VERSIONS = {
+  versions: [
+    {
+      version: "s14",
+      kind: "save",
+      committed_at: "2026-11-28T17:30:00Z",
+      size: 900,
+      written_by: { kind: "person", id: "p-1", name: "Asha Rao" },
+    },
+    {
+      version: "s9",
+      kind: "save",
+      committed_at: "2026-11-27T09:12:00Z",
+      size: 640,
+      written_by: { kind: "person", id: "usr_bea", name: "Bea Lindqvist" },
+    },
+    { version: "x7f2c", kind: "outside", committed_at: "2026-11-20T16:05:00Z", size: 512 },
+  ],
+};
+/** Bea's earlier version `s9`, as the relay's `?version=` read gives it. */
+export const NOTEBOOK_S9 = {
+  ...NOTEBOOK,
+  cells: [
+    { cell_type: "markdown", id: "intro", metadata: {}, source: "# Late devices (draft)" },
+    {
+      cell_type: "code",
+      id: "q1",
+      metadata: { language: "sql" },
+      source: "SELECT * FROM samples.fleet.devices",
+      outputs: [],
+      execution_count: null,
+    },
+  ],
+};
+
 export type Sent = { method: string; path: string; request: Request };
 
 export type Stubs = {
@@ -1255,6 +1331,22 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     }
   });
 
+  // The notebook relay (data plane, never `/api/`): the notebook's read and the caller's stored outputs (none); a
+  // page test answers saves and kernels itself.
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${NB_FILE}`,
+    (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("version")
+          ? { ...relayNotebook("s9"), size: 640, notebook: NOTEBOOK_S9, read_only: true }
+          : relayNotebook(),
+      }),
+  );
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
+    (route) => route.fulfill({ json: { cells: [] } }),
+  );
+
   async function reply(route: Route, method: string, url: URL) {
     const override = overrides[`${method} ${url.pathname}`];
     if (override) {
@@ -1294,6 +1386,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     }
     // A service principal and its tokens: a delete is a 204; a name another has (any case) is a 409.
     if (method === "DELETE" && /^\/api\/v1\/org\/service-principals\/[^/]+(\/tokens\/[^/]+)?$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
+    if (method === "DELETE" && /^\/api\/v1\/w\/[^/]+\/notebook-presence\/[^/]+$/.test(url.pathname)) {
       await route.fulfill({ status: 204 });
       answer(url);
       return;
@@ -1617,6 +1714,14 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (method === "POST" && path === "/api/v1/me/credentials/totp:finish")
     return { credential: { id: "cred_01jde6x3rgf8xsrbaebxn7q34f", kind: "totp", created_at: NOW }, recovery_codes: [] };
 
+  // The notebook page: an `edit` (or `read`) ticket, and the person's notebook session.
+  if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-tickets") {
+    const r = (request.postDataJSON() as { right: string }).right;
+    return { ticket: `nbt-${r}`, right: r, generation: 3, expires_at: "2026-12-13T18:00:00Z" };
+  }
+  if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions")
+    return NOTEBOOK_SESSION;
+  if (method === "GET" && path === NB_VERSIONS_PATH) return NB_VERSIONS;
   // The SQL editor's completion and parse-error call (a page test answers it itself): nothing to offer, no error.
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:complete")
     return { from: 0, items: [], parse_error: null };

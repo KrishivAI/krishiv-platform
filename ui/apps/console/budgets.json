@@ -38,6 +38,7 @@
     "/(app)/w/[ws]/jobs/[job]/edit": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]/runs/[run]": "home-or-list",
     "/(app)/w/[ws]/sql/[...file]": "editor",
+    "/(app)/w/[ws]/notebooks/[file]": "editor",
     "/(app)/w/[ws]/queries": "home-or-list",
     "/(app)/w/[ws]/queries/[id]": "query-and-profile",
     "/(app)/w/[ws]/onboarding": "home-or-list"
