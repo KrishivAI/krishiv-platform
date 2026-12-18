@@ -453,7 +453,20 @@ impl JobOf {
             OverlapPolicy::Queue => (None, Some("queued")),
             OverlapPolicy::Replace => {
                 let stopping = Self::replace(tx, key).await?;
-                (None, stopping.then_some("queued"))
+                // A cancelled run stays active until its attempt stops, so the job may still be full.
+                let full = stopping
+                    && sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+                        "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
+                    )))
+                    .bind(key.job_id)
+                    .fetch_one(&mut **tx)
+                    .await?
+                        >= MAX_ACTIVE_RUNS;
+                if full {
+                    (Some(OVERLAP), Some("skipped"))
+                } else {
+                    (None, stopping.then_some("queued"))
+                }
             }
         })
     }
