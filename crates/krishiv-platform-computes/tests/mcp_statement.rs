@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
@@ -134,7 +135,7 @@ impl StatementAccess for Unasked {
     fn run<'a>(
         &'a self,
         _caller: &'a krishiv_platform_api::Caller,
-        _support: Option<&'a str>,
+        _recorder: &'a Recorder,
         _workspace_id: Uuid,
         _compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
