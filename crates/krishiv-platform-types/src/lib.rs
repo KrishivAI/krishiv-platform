@@ -23,8 +23,12 @@ mod revocation;
 mod secret;
 mod support;
 
-pub use audit::{AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, audit_action};
-pub use error::{ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem};
+pub use audit::{
+    AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, AuditRecords, audit_action,
+};
+pub use error::{
+    ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem, Hidden, HiddenObject,
+};
 pub use id::{
     AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, GrantId, ID_ALPHABET,
     ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, OidcProviderId, OperationId,
