@@ -41,6 +41,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::auth::{self, KeySet, PasswordSignIn, Setup, SetupLink, SignIn, SignInState};
+use crate::compute_token::{ComputeRun, SignerSlot};
 use crate::credential::passkey::Party as PasskeyParty;
 use crate::credential::password as pw;
 use crate::oidc_callback;
@@ -73,6 +74,7 @@ pub struct AuthApi {
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
+    compute_tokens: Option<(Arc<dyn ComputeRun>, SignerSlot)>,
 }
 
 impl AuthApi {
@@ -92,6 +94,7 @@ impl AuthApi {
             clock: Arc::new(SystemClock),
             passkeys: None,
             setup_compute: None,
+            compute_tokens: None,
         }
     }
 
@@ -100,6 +103,14 @@ impl AuthApi {
     #[must_use]
     pub fn with_setup_compute(mut self, maker: Arc<dyn SetupCompute>) -> Self {
         self.setup_compute = Some(maker);
+        self
+    }
+
+    /// The same state with what [`crate::compute_token`]'s routes need: who may run on a compute, and the place the
+    /// signer is put in; without them those routes answer `503`.
+    #[must_use]
+    pub fn with_compute_tokens(mut self, run: Arc<dyn ComputeRun>, signer: SignerSlot) -> Self {
+        self.compute_tokens = Some((run, signer));
         self
     }
 
@@ -153,6 +164,18 @@ impl AuthApi {
     pub fn with_device_limits(mut self, limits: DeviceLimits) -> Self {
         self.device_limits = Arc::new(limits);
         self
+    }
+
+    /// The clock's time.
+    pub(crate) fn now(&self) -> Timestamp {
+        self.clock.now()
+    }
+
+    /// What [`crate::compute_token`]'s routes need, when the install has it.
+    pub(crate) fn compute_tokens(&self) -> Option<(&dyn ComputeRun, &SignerSlot)> {
+        self.compute_tokens
+            .as_ref()
+            .map(|(run, signer)| (run.as_ref(), signer))
     }
 
     /// The store the handlers and the authentication layer read.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The `platform` issuer's token signer, key-file form, and the one mint that uses it so far: the compute-internal
-//! token of a compute's member (the internal-token row).
+//! The `platform` issuer's token signer, key-file form, and the mints that use it: the compute-internal token of a
+//! compute's member (the internal-token row), the compute token and the page's statement token.
 //!
 //! **The key.** One P-256 key in [`SIGNER_FILE`] beside the install authority's keys (the authority directory,
 //! owner-only), written under a fresh name and put in place without replacing, as the authority's file is; a file
@@ -15,6 +15,8 @@
 //! numbers. [`Signer::compute_internal_token`] is the compute manager's mint (here because the claims type lives with
 //! the verifier's check): audience [`COMPUTE_INTERNAL_AUDIENCE`], kind `compute`, the member, workspace and
 //! organisation, no workload (a compute a person or a job starts has none), [`COMPUTE_TOKEN_LIFE`].
+//! [`Signer::compute_token`] and [`Signer::statement_token`] are the mints of [`crate::compute_token`]'s routes, over
+//! [`WorkspaceClaims`], [`WORKSPACE_TOKEN_LIFE`]: one function a kind, and neither can set a sandbox's claims.
 //!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
@@ -26,7 +28,10 @@ use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::Timestamp;
 use krishiv_platform_api::internal::{Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims};
+use krishiv_platform_api::workspace_token::{Subject, WorkspaceClaims};
+use krishiv_platform_types::Secret;
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
@@ -48,6 +53,9 @@ pub const SIGNER_VERSION: u32 = 1;
 pub const PLATFORM_ISSUER: &str = "platform";
 /// A compute-internal token's life (renewed at half).
 pub const COMPUTE_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
+/// The life of a compute token and of a statement token. Neither is renewed or recalled: the holder asks for a new
+/// one, which is decided again, so this is also how long one outlives its holder's `RUN`.
+pub const WORKSPACE_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
 /// The internal token's caller kind of a compute's member.
 pub const KIND_COMPUTE: &str = "compute";
 
@@ -60,6 +68,15 @@ struct SignerFile {
     key: String,
     /// Unix seconds.
     not_before: u64,
+}
+
+/// A signed token and its end.
+#[derive(Debug)]
+pub struct Minted {
+    /// The compact JWS.
+    pub token: Secret,
+    /// Its `exp`.
+    pub expires_at: Timestamp,
 }
 
 /// The `platform` issuer's key (see the module doc). The key is never in `Debug`.
@@ -311,5 +328,54 @@ impl Signer {
             other: registered,
         };
         self.sign(&serde_json::to_value(&claims).map_err(build_err)?)
+    }
+
+    /// The compute token of `subject` (section 3a rule 4): good at every compute of its workspace, issued at `now` for
+    /// [`WORKSPACE_TOKEN_LIFE`].
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn compute_token(
+        &self,
+        subject: Subject,
+        now: SystemTime,
+    ) -> Result<Minted, AuthorityError> {
+        self.workspace_token(&WorkspaceClaims::compute(subject), now)
+    }
+
+    /// The page's statement token of `subject` for the compute `compute_id` (section 3a rule 4a), issued at `now` for
+    /// [`WORKSPACE_TOKEN_LIFE`].
+    ///
+    /// # Errors
+    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
+    pub fn statement_token(
+        &self,
+        subject: Subject,
+        compute_id: Uuid,
+        now: SystemTime,
+    ) -> Result<Minted, AuthorityError> {
+        self.workspace_token(&WorkspaceClaims::statement(subject, compute_id), now)
+    }
+
+    /// `claims` with `iss`, `iat`, `exp` and a fresh `jti`, signed. Private: a caller names the kind it mints.
+    fn workspace_token(
+        &self,
+        claims: &WorkspaceClaims,
+        now: SystemTime,
+    ) -> Result<Minted, AuthorityError> {
+        let iat = unix_secs(now);
+        let exp = iat + WORKSPACE_TOKEN_LIFE.as_secs();
+        let expires_at = i64::try_from(exp)
+            .map_err(build_err)
+            .and_then(|s| Timestamp::from_second(s).map_err(build_err))?;
+        let mut claims = serde_json::to_value(claims).map_err(build_err)?;
+        claims["iss"] = Value::from(PLATFORM_ISSUER);
+        claims["iat"] = Value::from(iat);
+        claims["exp"] = Value::from(exp);
+        claims["jti"] = Value::from(Uuid::new_v4().to_string());
+        Ok(Minted {
+            token: Secret::new(self.sign(&claims)?),
+            expires_at,
+        })
     }
 }

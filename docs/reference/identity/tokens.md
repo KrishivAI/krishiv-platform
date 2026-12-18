@@ -5,7 +5,8 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 # Tokens and drivers
 
 > **Draft.** Personal tokens (`/api/v1/me/tokens`) and CLI tokens (the device sign-in, `krishiv login`) are
-> issued and checked. Service principal and compute tokens have their routes and shapes only. Lifetimes marked
+> issued and checked, and compute tokens are issued. The computes that the platform starts do not accept a compute
+> token yet. Service principal tokens have their routes and shapes only. Lifetimes marked
 > *(design)* are not fixed yet. This page becomes final with the remaining token handlers.
 
 ## Which token for what
@@ -42,7 +43,8 @@ credential or approve a device sign-in.
 | `DELETE /api/v1/me/tokens/current` | Ends the token the request presents (the CLI's sign-out). Needs scope `write`: a `read` or `run` token gets `403` `KRISHIV_TOKEN_SCOPE` (delete it from the console's My tokens page). A console session gets `400` `KRISHIV_NOT_A_TOKEN`. |
 | `GET /api/v1/me/sessions`; `DELETE .../{session}`; `POST /api/v1/me/sessions:revoke-all` | Your sessions; sign out everywhere. |
 | `/api/v1/org/service-principals/{service_principal}/tokens` | A service principal's tokens (organization admins). |
-| `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute. |
+| `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute, and a console session or a token with scope `write`: a compute token has no scope, so a `read` or `run` token cannot get one. `503` when the server has no signing key, which it makes when computes are set up. |
+| `POST /api/v1/w/{ws}/computes/{compute}/statement-tokens` with `{}` | A statement token: a compute token for this one compute. The same rules. |
 
 ## Revocation and its bounds
 

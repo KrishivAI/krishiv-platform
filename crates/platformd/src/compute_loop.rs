@@ -35,6 +35,7 @@ use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::{PLATFORM_ISSUER, Signer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::{Store, StoreError};
@@ -228,7 +229,8 @@ pub(crate) async fn publish(store: &Store, signer: &Signer) -> Result<Vec<String
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
 /// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `keys` is that listener's
 /// verifier's key set: asked to reload once the signer's key is published, so a member's first token is known.
-/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none.
+/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none. `signer` is where the public
+/// listener's token routes find the signer, from its publish on.
 pub(crate) async fn run(
     store: Store,
     authority: Arc<InstallAuthority>,
@@ -236,6 +238,7 @@ pub(crate) async fn run(
     compute_internal: Option<String>,
     keys: Option<PlatformKeys>,
     storage_folder: Option<PathBuf>,
+    signer_slot: SignerSlot,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
@@ -245,6 +248,7 @@ pub(crate) async fn run(
             &authority,
             &computes.local,
             compute_internal.as_deref(),
+            &signer_slot,
         )
         .await
         {
@@ -352,6 +356,7 @@ async fn start(
     authority: &InstallAuthority,
     local: &LocalConfig,
     compute_internal: Option<&str>,
+    signer_slot: &SignerSlot,
 ) -> Result<Option<Started>, String> {
     let Some((certificate, signer)) = prepare(store, authority)
         .await
@@ -359,6 +364,7 @@ async fn start(
     else {
         return Ok(None);
     };
+    signer_slot.put(Arc::clone(&signer));
     let install = Uuid::parse_str(certificate.authority().install())
         .map(InstallId)
         .map_err(|_| "the install authority's install is not an id".to_owned())?;

@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The `platform` signer's key file and the compute-internal mint (`signer.rs`): the file is made once, owner-only,
 //! and read back as the same key; one open to others or naming another key's `kid` stops the start; a token
-//! verifies under the JWKS it publishes and passes the compute-internal listener's claims check as this member.
+//! verifies under the JWKS it publishes and passes the compute-internal listener's claims check as this member. The two
+//! workspace tokens carry their kind's claims and no other.
 
 use std::error::Error;
 use std::fs;
@@ -13,11 +14,15 @@ use std::time::{Duration, SystemTime};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_api::internal::{InternalClaims, TokenKind};
+use krishiv_platform_api::workspace_token::Subject;
 use krishiv_platform_identity::authority::AuthorityError;
-use krishiv_platform_identity::signer::{COMPUTE_TOKEN_LIFE, PLATFORM_ISSUER, SIGNER_FILE, Signer};
+use krishiv_platform_identity::signer::{
+    COMPUTE_TOKEN_LIFE, PLATFORM_ISSUER, SIGNER_FILE, Signer, WORKSPACE_TOKEN_LIFE,
+};
+use krishiv_platform_types::{PlatformId as _, WorkspaceId};
 use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -182,5 +187,65 @@ fn a_compute_internal_token_verifies_under_the_jwks_and_is_this_members() -> Tes
         token,
         signer.compute_internal_token(org, workspace, member, now)?
     );
+    Ok(())
+}
+
+/// The whole payload is compared, so a claim too many fails: neither kind may look like a sandbox's identity, and only
+/// the statement token names a compute.
+#[test]
+fn the_two_workspace_tokens_carry_their_kinds_claims_and_no_other() -> TestResult {
+    let dir = Dir::new()?;
+    let now = SystemTime::now();
+    let (signer, _) = Signer::load_or_create(&dir.0, now)?;
+    let (org, workspace, person, compute) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
+    let subject = Subject {
+        org_id: org,
+        workspace_id: WorkspaceId::from_uuid(workspace),
+        principal_id: person,
+    };
+    let key = VerifyingKey::from_sec1_bytes(&signer.public_key())?;
+    let mut ids = Vec::new();
+    for (minted, compute_id) in [
+        (signer.compute_token(subject, now)?, None),
+        (
+            signer.statement_token(subject, compute, now)?,
+            Some(compute),
+        ),
+    ] {
+        let parts: Vec<&str> = minted.token.expose().split('.').collect();
+        let [header, claims, signature] = parts.as_slice() else {
+            return Err(format!("not a compact JWS: {} parts", parts.len()).into());
+        };
+        let signature = Signature::from_slice(&decode(signature)?)?;
+        key.verify(format!("{header}.{claims}").as_bytes(), &signature)?;
+        assert_eq!(part(header)?["kid"], signer.kid());
+        let claims = part(claims)?;
+        let iat = claims["iat"].as_u64().ok_or("iat")?;
+        let exp = iat + WORKSPACE_TOKEN_LIFE.as_secs();
+        let jti = claims["jti"].as_str().ok_or("jti")?.to_owned();
+        let mut want = json!({
+            "iss": "platform",
+            "aud": format!("krishiv:ws:{}", WorkspaceId::from_uuid(workspace)),
+            "sub": person.to_string(),
+            "org_id": org,
+            "workspace_id": workspace,
+            "role": "user",
+            "iat": iat,
+            "exp": exp,
+            "jti": jti,
+        });
+        if let Some(id) = compute_id {
+            want["compute_id"] = json!(id);
+        }
+        assert_eq!(claims, want);
+        assert_eq!(minted.expires_at.as_second(), i64::try_from(exp)?);
+        ids.push(jti);
+    }
+    assert_ne!(ids[0], ids[1]);
     Ok(())
 }

@@ -303,6 +303,16 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         "no compute id when hidden: {answer}"
     );
 
+    // The token routes ask the same decision (this `serve` has no signer, so past it the answer is `503`).
+    let tokens = format!(
+        "/api/v1/w/{}/computes/etl/tokens",
+        WorkspaceId::from_uuid(ws)
+    );
+    let (status, answer) = post(public, &tokens, &bearer, "").await?;
+    assert_eq!(status, 503, "an admin is past the decision: {answer}");
+    let (status, answer) = post(public, &tokens, &member_bearer, "").await?;
+    assert_eq!(status, 404, "a plain member gets no token: {answer}");
+
     // The same member as a workspace `viewer`: the role gives `RUN` on a compute.
     exec(
         &db,
@@ -362,6 +372,12 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     assert!(
         past_access(status, &answer),
         "RUN through a team runs: {status} {answer}"
+    );
+    // No workspace role, only the grant on this one compute: the route's own check must not refuse it.
+    let (status, answer) = post(public, &tokens, &member_bearer, "").await?;
+    assert_eq!(
+        status, 503,
+        "RUN through a team is past the decision: {answer}"
     );
 
     // Setup's person with the workspace `admin` role revoked stays the organization admin, whose `MANAGE` shows the
@@ -493,6 +509,9 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     updated?;
     let (status, answer) = refused?;
     assert_eq!(status, 403, "{answer}");
+    let (status, answer) = post(public, &tokens, &bearer, "").await?;
+    assert_eq!(status, 403, "no token without `RUN`: {answer}");
+    assert!(answer.contains("chain"), "{answer}");
 
     // Its own compute: the owner holds `RUN`.
     let (status, answer) = post(public, &path, &bearer, &body("mine")).await?;

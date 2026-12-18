@@ -63,6 +63,8 @@ use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision, StatementAccess};
+use krishiv_platform_computes::statements::compute_named;
+use krishiv_platform_identity::compute_token::ComputeRun;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Outcome as RecordOutcome, Party, RecordTable,
@@ -336,6 +338,34 @@ impl StatementAccess for DecisionStatements {
                 org_certificate_issued: true,
                 in_operations_workspace: operations,
             })
+        })
+    }
+}
+
+/// The token routes' `RUN` (identity section 3a rules 4 and 4a): the same decision and the same record of a refusal as a
+/// statement's, on the compute the path names.
+impl ComputeRun for DecisionStatements {
+    fn run<'a>(
+        &'a self,
+        caller: &'a Caller,
+        support: Option<&'a str>,
+        workspace_id: Uuid,
+        compute: &'a str,
+    ) -> BoxFuture<'a, Result<Uuid, ApiError>> {
+        Box::pin(async move {
+            let key = names::name_key(compute);
+            let (id, _) = compute_named(&self.store, caller.org_id, workspace_id, &key)
+                .await
+                .map_err(|e| failure(&e))?
+                .ok_or_else(ApiError::not_found)?;
+            match self.decide(caller, support, workspace_id, id).await? {
+                RunDecision::Allowed => Ok(id),
+                RunDecision::Hidden => Err(ApiError::not_found()),
+                RunDecision::Denied { chain } => Err(ApiError::permission_denied(
+                    "You may not run statements on this compute.",
+                    chain,
+                )),
+            }
         })
     }
 }
