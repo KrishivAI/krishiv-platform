@@ -217,6 +217,103 @@ test("a running run: how long it has run, Cancel moves it to cancelling", async 
   ).toBe(true);
 });
 
+const RUN_PAGE = "/w/acme/jobs/daily_device_stats/runs/run_212";
+const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+/** The bodies of the POSTs to `path`. */
+const posted = (stubs: Awaited<ReturnType<typeof open>>, path: string) =>
+  stubs.sent.filter((s) => s.method === "POST" && s.path === `${API}${path}`).map((s) => s.request.postDataJSON());
+
+test("Repair re-runs only failed tasks: the dialog lists them, the run is queued again", async ({ page }) => {
+  const [first, second, third] = RUN_212_TASKS.items;
+  // extract succeeded at its second attempt, so only aggregate has to run.
+  const items = [first, { ...second, state: "succeeded", error_class: null }, { ...third, state: "failed" }];
+  const queued = fullRun(212, "queued", { repair_pass: 1, ended_at: null });
+  const stubs = await open(page, RUN_PAGE, {
+    [`GET ${API}/runs/run_212/tasks`]: { json: { items } },
+    [`POST ${API}/runs/run_212:repair`]: { status: 202, json: queued },
+  });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const list = dialog.getByRole("region", { name: "Tasks that will run" });
+  await expect(list.getByRole("listitem")).toHaveText([/^aggregate\s+Failed$/]);
+  await expect(dialog.getByRole("radio")).toHaveCount(0); // the job still has the run's version
+  await dialog.getByRole("button", { name: "Run 1 task" }).click();
+  await expect(dialog).toBeHidden();
+  const status = page.getByRole("status").filter({ hasText: "Repair queued" });
+  await expect(status).toContainText("repair pass 1");
+  await expect(status).toBeFocused();
+  await expect(page.getByRole("button", { name: "Repair", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Cancel run" })).toBeVisible();
+  expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "current" }]);
+});
+
+test("Repair of a job changed since: either version, each with its own tasks; a refusal stays in the dialog", async ({
+  page,
+}) => {
+  const tasks = [...DAILY.definition.tasks, { key: "report", kind: "sql", statements: ["SELECT 3"] }];
+  const changed = { ...DAILY, current_version: 4, definition: { ...DAILY.definition, tasks } };
+  const made = { created_at: "2026-11-20T02:00:00Z", created_by: ASHA };
+  const stubs = await open(page, RUN_PAGE, {
+    [`GET ${API}/jobs/job_daily_device_stats`]: { json: changed },
+    [`GET ${API}/jobs/job_daily_device_stats/versions`]: {
+      json: {
+        items: [
+          { number: 4, definition: changed.definition, ...made },
+          { number: 3, definition: DAILY.definition, ...made },
+        ],
+      },
+    },
+    [`POST ${API}/runs/run_212:repair`]: {
+      status: 409,
+      json: {
+        error: {
+          code: "conflict",
+          message: "This run was repaired 20 times.",
+          error_class: "KRISHIV_JOB_LIMIT_EXCEEDED",
+          support_id: "s-2",
+        },
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const items = dialog.getByRole("region", { name: "Tasks that will run" }).getByRole("listitem");
+  await expect(items).toHaveText([/^extract\s+Failed$/, /^aggregate\s+Upstream failed$/, /^report\s+Not run yet$/]);
+  await dialog.getByRole("radio", { name: "Version 3, the one this run started with" }).check();
+  await expect(items).toHaveCount(2);
+  await dialog.getByRole("button", { name: "Run 2 tasks" }).click();
+  await expect(dialog).toContainText("The run was not repaired");
+  await expect(dialog).toContainText("This run was repaired 20 times.");
+  expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
+});
+
+test("Replay from a task: what runs and what keeps its result, then a link to the new run", async ({ page }) => {
+  const replayed = fullRun(214, "succeeded", { replay_of: "run_212", trigger_kind: "manual" });
+  const stubs = await open(page, RUN_PAGE, {
+    [`POST ${API}/runs/run_212:replay`]: { status: 202, json: replayed },
+    [`GET ${API}/runs/run_214`]: { json: replayed },
+    [`GET ${API}/runs/run_214/tasks`]: {
+      json: { items: [{ ...RUN_212_TASKS.items[0], state: "succeeded", error_class: null, replayed: true }] },
+    },
+  });
+  await page.getByRole("button", { name: "Replay from a task" }).click();
+  const dialog = page.getByRole("dialog", { name: "Replay run run_212" });
+  const from = dialog.getByLabel("Start at task");
+  await expect(from).toHaveValue("extract"); // the task that failed
+  await from.selectOption("aggregate");
+  await expect(dialog.getByRole("definition")).toHaveText(["aggregate", "extract"]);
+  await expect(dialog.getByRole("term")).toHaveText(["Runs", "Keeps its result from this run"]);
+  await dialog.getByRole("button", { name: "Start the replay" }).click();
+  await page.getByRole("link", { name: "Open run run_214" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("run_214");
+  expect(posted(stubs, "/runs/run_212:replay")).toEqual([{ from_task: "aggregate" }]);
+  // The new run names the one it replays, marks the kept result, and has nothing to repair.
+  await expect(page.getByRole("link", { name: "run_212" })).toHaveAttribute("href", RUN_PAGE);
+  await expect(page.getByRole("region", { name: "Task attempts" })).toContainText("Result kept from the replayed run");
+  await expect(page.getByRole("button", { name: "Repair", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Replay queued")).toHaveCount(0);
+});
+
 test("an unknown run says so and links back to its job", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_9", {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_9": {

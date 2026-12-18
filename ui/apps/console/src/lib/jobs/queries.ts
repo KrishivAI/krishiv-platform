@@ -72,6 +72,24 @@ export const jobVersionsQuery = (ws: string, job: string, enabled: boolean) => (
   enabled,
 });
 
+/** One version of a job by its number, or `null` when the job no longer lists it; a version never changes. */
+export const jobVersionQuery = (ws: string, job: string, n: number, enabled: boolean) => ({
+  queryKey: keys.jobVersion(ws, job, n),
+  queryFn: async (): Promise<JobVersion | null> => {
+    let token: string | null | undefined;
+    do {
+      const query = { page_size: 1000, ...(token ? { page_token: token } : {}) };
+      const page = body(await api.GET("/api/v1/w/{ws}/jobs/{job}/versions", { params: { path: { ws, job }, query } }));
+      const found = page.items.find((v) => v.number === n);
+      if (found) return found;
+      token = page.next_page_token;
+    } while (token);
+    return null;
+  },
+  enabled,
+  staleTime: Infinity,
+});
+
 export const runQuery = (ws: string, run: string) => ({
   queryKey: keys.run(ws, run),
   queryFn: async (): Promise<Run> =>

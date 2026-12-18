@@ -5,6 +5,9 @@ import {
   attemptStateView,
   firstFailure,
   orderedAttempts,
+  repairTasks,
+  replaySplit,
+  type TaskDef,
   waitReasonText,
   type Attempt,
   definitionText,
@@ -189,5 +192,30 @@ describe("a run's attempts", () => {
     // A repair pass that succeeded hides the failures of the pass before it.
     expect(firstFailure([attempt("x", 1, "failed"), attempt("x", 1, "succeeded", { repair_pass: 1 })])).toBeUndefined();
     expect(firstFailure([])).toBeUndefined();
+  });
+  const task = (key: string, ...after: string[]): TaskDef => ({ key, kind: "sql", after });
+  it("repairs the tasks that did not succeed, those never started, and every task after them", () => {
+    const tasks = [task("a"), task("b", "a"), task("c", "b"), task("d", "a"), task("new")];
+    const ran = [
+      attempt("a", 1, "failed"),
+      attempt("a", 2, "succeeded"),
+      attempt("b", 1, "failed"),
+      attempt("c", 1, "succeeded"),
+      attempt("d", 1, "excluded"),
+    ];
+    expect(repairTasks(tasks, ran)).toEqual([
+      { key: "b", state: "failed" },
+      { key: "c", state: "succeeded" },
+      { key: "new", state: undefined },
+    ]);
+    // The newest pass a task ran in counts, also when another task has a newer one.
+    const again = [...ran, attempt("b", 1, "succeeded", { repair_pass: 1 }), attempt("new", 1, "failed")];
+    expect(repairTasks(tasks, again)).toEqual([{ key: "new", state: "failed" }]);
+  });
+  it("splits a replay into what runs, what keeps its result and what is left out", () => {
+    const tasks = [task("a"), task("side"), task("b", "a"), task("other"), task("c", "b", "side")];
+    expect(replaySplit(tasks, "b")).toEqual({ runs: ["b", "c"], keeps: ["a", "side"], rest: ["other"] });
+    expect(replaySplit(tasks, "other")).toEqual({ runs: ["other"], keeps: [], rest: ["a", "side", "b", "c"] });
+    expect(replaySplit(tasks, "gone").runs).toEqual([]);
   });
 });

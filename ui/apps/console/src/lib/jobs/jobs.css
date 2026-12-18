@@ -202,3 +202,43 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* ---------- Repair and Replay (Rerun.svelte) ---------- */
+.jb-pick {
+  border: 0;
+  margin-inline: 0;
+  padding: 0;
+  min-width: 0;
+}
+.jb-pick legend {
+  padding: 0;
+}
+.jb-pick .c-radios {
+  display: grid;
+}
+/* Fifty tasks scroll inside the dialog, so its buttons stay in sight. */
+.jb-rerun {
+  margin-top: var(--space-1);
+  max-height: 240px;
+  overflow: auto;
+}
+.jb-rerun ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.jb-rerun li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+.jb-rerun code {
+  overflow-wrap: anywhere;
+}
+.jb-said {
+  display: flex;
+  flex-wrap: wrap;
+}

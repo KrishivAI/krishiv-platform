@@ -88,9 +88,11 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // UI-C's (BP4 statements).
   "POST /api/v1/w/{ws}/statements",
   "POST /api/v1/w/{ws}/samples:install",
-  // A job, and Run now.
+  // A job, Run now, and a finished run's Repair and Replay.
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:run",
+  "POST /api/v1/w/{ws}/runs/{run}:repair",
+  "POST /api/v1/w/{ws}/runs/{run}:replay",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
