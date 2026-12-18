@@ -55,6 +55,11 @@ use krishiv_platform_store::roles::Role;
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, Executor, PgConnection, Row};
 
+mod positioned;
+
+pub use positioned::RELAY_COLUMNS;
+use positioned::fold_content;
+
 /// One install-wide table: its row-security state and the exact privileges each role has (table-level privileges
 /// as `SELECT`, column-level as `SELECT (col)`). The migration owner owns every table and is not listed.
 #[derive(Debug, Clone, Copy)]
@@ -1919,39 +1924,6 @@ fn policies_of(all: &BTreeMap<i64, Vec<Policy>>, oid: i64, org_col: &str) -> Vec
             p
         })
         .collect()
-}
-
-/// The columns the relay alone writes on a positioned table.
-pub const RELAY_COLUMNS: [&str; 3] = ["insert_order", "position", "positioned_at"];
-
-/// A positioned table's application role may insert exactly its content columns (every column but
-/// [`RELAY_COLUMNS`]), which differ per table: that set of column grants is written as one `INSERT (<content>)`, so
-/// the comparison with the helper's scratch table holds. Any other set is left as it is and fails the comparison.
-async fn fold_content(
-    conn: &mut PgConnection,
-    oid: i64,
-    grants: BTreeSet<(String, String)>,
-) -> Result<BTreeSet<(String, String)>, sqlx::Error> {
-    let columns: Vec<String> = sqlx::query_scalar(
-        "SELECT attname::text FROM pg_attribute WHERE attrelid = $1::bigint::oid AND attnum > 0 \
-         AND NOT attisdropped ORDER BY attnum",
-    )
-    .bind(oid)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut folded = grants;
-    for role in [APP, XORG] {
-        let content: BTreeSet<(String, String)> = columns
-            .iter()
-            .filter(|c| !RELAY_COLUMNS.contains(&c.as_str()))
-            .map(|c| (role.to_owned(), format!("INSERT ({c})")))
-            .collect();
-        if content.is_subset(&folded) {
-            folded = folded.difference(&content).cloned().collect();
-            folded.insert((role.to_owned(), "INSERT (<content>)".to_owned()));
-        }
-    }
-    Ok(folded)
 }
 
 /// What the helper writes for one kind of table.
