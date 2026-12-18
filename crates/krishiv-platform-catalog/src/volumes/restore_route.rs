@@ -5,12 +5,13 @@
 //! file as `list_files` gives it, and stores that answer under the request's `Idempotency-Key` in the change's own
 //! transaction. Its body runs as a task of its own, as an upload's calls do.
 //!
-//! **Not here yet:** the `file.restore` audit record (the one-record-per-change helper, AU-T5).
+//! It leaves `file.restore` in that transaction, or a `failed` one when an allowed restore does not happen.
 
 use axum::Extension;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{
@@ -27,7 +28,7 @@ use crate::volumes::handles::HandleError;
 use crate::volumes::restore::{Restore, RestoreError, restore_open};
 use crate::volumes::route::{Files, path_refusal, refused};
 use crate::volumes::upload_route::{
-    Call, classed, refusal as write_refusal, to_its_end, unavailable,
+    Call, classed, record_of, refusal as write_refusal, to_its_end, unavailable,
 };
 use crate::volumes::versions::VersionName;
 
@@ -63,8 +64,31 @@ impl<B: StorageBackend> Files<B> {
         path: &str,
         body: RestoreRequest,
         reservation: Option<&Reservation>,
+        recorder: &Recorder,
     ) -> Result<Response, ApiError> {
         let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
+        match self
+            .restore_at(call, &path, body, reservation, recorder)
+            .await
+        {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                let of = (None, Some(path.as_str()));
+                Err(self
+                    .unchanged(call, recorder, &RESTORE_FILE, of, error)
+                    .await)
+            }
+        }
+    }
+
+    async fn restore_at(
+        &self,
+        call: &Call,
+        path: &FilePath,
+        body: RestoreRequest,
+        reservation: Option<&Reservation>,
+        recorder: &Recorder,
+    ) -> Result<Response, ApiError> {
         let version = VersionName::parse(&body.version).ok_or_else(|| {
             refused(
                 "The version is not a version's name.",
@@ -75,7 +99,7 @@ impl<B: StorageBackend> Files<B> {
         self.opening(call, None).await?;
         let restore = Restore {
             volume_id: call.volume_id,
-            path: &path,
+            path,
             file_id: body.file_id.map(|id| id.as_uuid()),
             version: &version,
             if_version: body.if_version,
@@ -91,6 +115,7 @@ impl<B: StorageBackend> Files<B> {
         .await
         .map_err(refusal)?;
         let answer = StoredAnswer::new(StatusCode::OK, call.file_answer(&mut tx, file_id).await?);
+        record_of(&mut tx, call, recorder, &RESTORE_FILE, file_id).await?;
         idempotency::commit(tx, reservation, &answer).await?;
         Ok(answer.into_response())
     }
@@ -141,12 +166,13 @@ where
         &RESTORE_FILE,
         move |caller: Option<Extension<Caller>>,
               Path((ws, vol, path)): Path<(String, String, String)>,
+              recorder: Recorder,
               IdempotentRequest(reservation): IdempotentRequest,
               ApiJson(body): ApiJson<RestoreRequest>| async move {
             let call = Call::new(caller, &ws, &vol).map_err(HttpError)?;
             to_its_end(async move {
                 files
-                    .restore(&call, &path, body, reservation.as_ref())
+                    .restore(&call, &path, body, reservation.as_ref(), &recorder)
                     .await
             })
             .await

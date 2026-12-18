@@ -31,8 +31,10 @@ use uuid::Uuid;
     reason = "these tests put nothing in the store (`Folder::put`)"
 )]
 mod common;
+mod records;
 
 use common::{Folder, TestResult, Vol, volume};
+use records::{count, records};
 
 /// Allows `read` and `write` on a volume and nothing else.
 struct Writes;
@@ -258,6 +260,16 @@ async fn minio_an_upload_completes_once_and_its_key_replays_the_file() -> TestRe
     let mut next = plan("raw/big.csv", &[b"x"]);
     next["if_version"] = json!(file.version);
     started(&app, &v, "k6", &next).await?;
+    // A replay leaves no record.
+    let records = records(&v).await?;
+    assert_eq!(count(&records, "file.upload", "allowed"), 2, "{records:?}");
+    assert_eq!(count(&records, "file.commit", "allowed"), 1, "{records:?}");
+    assert_eq!(count(&records, "file.commit", "failed"), 1, "{records:?}");
+    assert_eq!(
+        count(&records, "file.upload_abort", "failed"),
+        1,
+        "{records:?}"
+    );
     Ok(())
 }
 
@@ -288,6 +300,12 @@ async fn minio_an_upload_key_stores_no_url_and_starts_again() -> TestResult {
     let again = post(&app, &v, "abort", "x", &abort).await?;
     assert!(again.replayed && again.status == StatusCode::NO_CONTENT);
     assert_eq!(handles(&v).await?, ["void", "open"]);
+    let records = records(&v).await?;
+    assert_eq!(
+        count(&records, "file.upload_abort", "allowed"),
+        1,
+        "{records:?}"
+    );
     Ok(())
 }
 
@@ -407,6 +425,9 @@ async fn a_folder_store_takes_no_upload_and_keeps_no_handle_open() -> TestResult
         Some("KRISHIV_UPLOAD_UNAVAILABLE"),
     );
     assert_eq!(handles(&v).await?, ["void"]);
+    // The handle was cut with its record, then the store refused the upload.
+    let records = records(&v).await?;
+    assert_eq!(count(&records, "file.upload", "allowed"), 1, "{records:?}");
     Ok(())
 }
 
@@ -486,5 +507,10 @@ async fn minio_a_file_is_read_from_its_url_as_a_download() -> TestResult {
             .map_err(|e| -> Box<dyn Error> { e })?;
         assert_eq!(got.status, 403);
     }
+    let records = records(&v).await?;
+    assert!(
+        count(&records, "file.download", "allowed") >= 1,
+        "{records:?}"
+    );
     Ok(())
 }

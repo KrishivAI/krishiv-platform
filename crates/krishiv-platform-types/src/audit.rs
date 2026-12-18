@@ -186,6 +186,15 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "rename_my_credential",
         ],
     ),
+    action("file.commit", &["complete_file_upload"]),
+    action("file.delete", &["delete_file"]),
+    AuditAction {
+        audited_read: true,
+        ..action("file.download", &["read_file"])
+    },
+    action("file.restore", &["restore_file"]),
+    action("file.upload", &["start_file_upload"]),
+    action("file.upload_abort", &["abort_file_upload"]),
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),

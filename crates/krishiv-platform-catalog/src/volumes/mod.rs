@@ -11,6 +11,7 @@ pub mod files;
 pub mod handles;
 pub mod hidden;
 pub mod path;
+mod records;
 pub mod restore;
 pub mod restore_route;
 pub mod route;

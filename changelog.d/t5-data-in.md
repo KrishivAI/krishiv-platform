@@ -18,3 +18,6 @@
   makes room.
 - Added: an upload to a volume that is not completed within 24 hours is aborted, and the object store drops its parts.
   Objects an ended upload left in a volume's `.staging/` folder are deleted a day later.
+- Added: starting, completing, aborting, deleting, restoring and downloading a file in a volume leave an audit record
+  (`file.upload`, `file.commit`, `file.upload_abort`, `file.delete`, `file.restore`, `file.download`) that names the
+  file and its volume, never its path.

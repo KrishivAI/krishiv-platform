@@ -36,7 +36,8 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     ApiError, ComputeId, CredentialId, ErrorCode, HiddenObject, OidcProviderId, OperationId, OrgId,
-    PersonId, PlatformId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, WorkspaceId,
+    PersonId, PlatformId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, VolumeId,
+    WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -60,6 +61,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("statement", "statement"),
     ("team", "team"),
     ("token", "token"),
+    ("vol", "volume"),
     ("ws", "workspace"),
 ];
 
@@ -331,6 +333,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "statement" => id::<StatementId>(text),
         "team" => id::<TeamId>(text),
         "token" => id::<TokenId>(text),
+        "vol" => id::<VolumeId>(text),
         "ws" => id::<WorkspaceId>(text),
         _ => None,
     }

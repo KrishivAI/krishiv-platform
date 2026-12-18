@@ -16,8 +16,10 @@
 //! no file at the path (`404`), or a newer one whose token is another (`409`), and deletes nothing.
 //!
 //! The process that mounts these routes must run the [copy loop](crate::volumes::copy_loop): it alone moves an
-//! uploaded file to its path and clears a deleted one's. `platformd` does both (`volume_files`). The
-//! `file.download` and `file.delete` audit records (AU-T5) follow.
+//! uploaded file to its path and clears a deleted one's. `platformd` does both (`volume_files`).
+//!
+//! A read leaves `file.download`, committed before its URL goes out, and every route that changes a file leaves its
+//! action's record in the change's transaction, or a `failed` one when an allowed change does not happen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -25,6 +27,7 @@ use std::time::Duration;
 
 use axum::extract::{Path, RawQuery};
 use axum::{Extension, Json};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
@@ -49,7 +52,7 @@ use crate::volumes::files::{self, File};
 use crate::volumes::handles::{self, HandleError};
 use crate::volumes::upload_route::uploader_of;
 use crate::volumes::upload_route::{self, NO_PUBLIC_ADDRESS_HINT, storage_refusal};
-use crate::volumes::{FilePath, VolumePathError, restore_route, versions_route};
+use crate::volumes::{FilePath, VolumePathError, records, restore_route, versions_route};
 
 /// The error class of a read from a store that gives no URLs (a folder).
 pub const FILE_URL_UNAVAILABLE_CLASS: &str = "KRISHIV_FILE_URL_UNAVAILABLE";
@@ -103,7 +106,7 @@ pub static READ_FILE: RouteEntry = RouteEntry::new(
         verb: "read",
         resource_kind: "volume",
     },
-    Audit::AuditedRead("file.download"),
+    Audit::AuditedRead(READ_ACTION),
 )
 .phase(2)
 .doc(Doc {
@@ -185,11 +188,16 @@ const COPY_WAITS: [Duration; 6] = [
     Duration::from_millis(650),
 ];
 
+/// What a read's record says was done.
+const READ_ACTION: &str = "file.download";
+
 /// What a read answers from.
 struct ToRead {
     file: File,
     writers: BTreeMap<Uuid, PrincipalRef>,
     reader: PrincipalRef,
+    /// The reader's kind, as its row says.
+    reader_kind: String,
     /// The head's bytes are not at the file's path yet.
     copy_pending: bool,
 }
@@ -321,6 +329,7 @@ impl<B: StorageBackend> Files<B> {
         Ok(ToRead {
             copy_pending: file.head_object != at_path,
             reader: principal(caller.principal_id, &kind, name).map_err(failed)?,
+            reader_kind: kind,
             file,
             writers,
         })
@@ -332,6 +341,7 @@ impl<B: StorageBackend> Files<B> {
         workspace_id: Uuid,
         volume_id: Uuid,
         path: &str,
+        recorder: &Recorder,
     ) -> Result<FileRead, ApiError> {
         let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
         // The copy worker deletes the staged object once it is copied, which ends a URL of it. So a read right
@@ -348,6 +358,7 @@ impl<B: StorageBackend> Files<B> {
             file,
             writers,
             reader,
+            reader_kind,
             ..
         } = found;
         // The head's own key: the path, or the staged object of a copy that takes longer.
@@ -383,6 +394,20 @@ impl<B: StorageBackend> Files<B> {
                 .with_hint(NO_PUBLIC_ADDRESS_HINT),
                 e => storage_refusal(&e),
             })?;
+        let of = records::Of {
+            volume_id,
+            file_id: Some(file.file_id),
+            path: Some(path.as_str()),
+        };
+        records::read(
+            &self.store,
+            (caller.org_id, workspace_id),
+            recorder,
+            READ_ACTION,
+            (caller.principal_id, &reader_kind),
+            of,
+        )
+        .await?;
         Ok(FileRead {
             file: entry(file, &writers),
             url: url.into_string(),
@@ -396,8 +421,38 @@ impl<B: StorageBackend> Files<B> {
         volume_id: Uuid,
         path: &str,
         if_version: Uuid,
+        recorder: &Recorder,
     ) -> Result<DeleteAnswer, ApiError> {
         let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
+        match self
+            .delete_at(caller, workspace_id, volume_id, &path, if_version, recorder)
+            .await
+        {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                let of = records::Of {
+                    volume_id,
+                    file_id: None,
+                    path: Some(path.as_str()),
+                };
+                let tenant = (caller.org_id, workspace_id);
+                Err(
+                    records::change_failed(&self.store, tenant, recorder, &DELETE_FILE, of, error)
+                        .await,
+                )
+            }
+        }
+    }
+
+    async fn delete_at(
+        &self,
+        caller: Caller,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+        path: &FilePath,
+        if_version: Uuid,
+        recorder: &Recorder,
+    ) -> Result<DeleteAnswer, ApiError> {
         let mut tx = self
             .store
             .workspace(caller.org_id, workspace_id)
@@ -409,7 +464,7 @@ impl<B: StorageBackend> Files<B> {
             .ok_or_else(ApiError::not_found)?;
         uploader_of(&mut tx, caller.principal_id).await?;
         let deleted =
-            match files::delete(&mut tx, volume_id, &path, if_version, caller.principal_id).await {
+            match files::delete(&mut tx, volume_id, path, if_version, caller.principal_id).await {
                 Ok(deleted) => deleted,
                 Err(HandleError::Changed) => {
                     let refusal = ApiError::new(
@@ -426,6 +481,12 @@ impl<B: StorageBackend> Files<B> {
                 // No such file. The others are a write's, not a delete's.
                 Err(_) => return Err(ApiError::not_found()),
             };
+        let of = records::Of {
+            volume_id,
+            file_id: Some(deleted.file_id),
+            path: Some(path.as_str()),
+        };
+        records::changed(&mut tx, recorder, &DELETE_FILE, of).await?;
         tx.commit().await.map_err(failed)?;
         Ok(DeleteAnswer {
             file_id: FileId::from_uuid(deleted.file_id),
@@ -545,7 +606,8 @@ where
         &DELETE_FILE,
         move |caller: Option<Extension<Caller>>,
               Path((ws, vol, path)): Path<(String, String, String)>,
-              ApiQuery(query): ApiQuery<DeleteQuery>| async move {
+              ApiQuery(query): ApiQuery<DeleteQuery>,
+              recorder: Recorder| async move {
             let caller = signed_in(caller).map_err(HttpError)?;
             let workspace_id = workspace_of(&ws).map_err(HttpError)?;
             let volume: VolumeId = vol.parse().map_err(|e| HttpError(ApiError::from(e)))?;
@@ -556,6 +618,7 @@ where
                     volume.as_uuid(),
                     &path,
                     query.if_version,
+                    &recorder,
                 )
                 .await
                 .map(Json)
@@ -565,12 +628,13 @@ where
     let router = router.mount(
         &READ_FILE,
         move |caller: Option<Extension<Caller>>,
-              Path((ws, vol, path)): Path<(String, String, String)>| async move {
+              Path((ws, vol, path)): Path<(String, String, String)>,
+              recorder: Recorder| async move {
             let caller = signed_in(caller).map_err(HttpError)?;
             let workspace_id = workspace_of(&ws).map_err(HttpError)?;
             let volume: VolumeId = vol.parse().map_err(|e| HttpError(ApiError::from(e)))?;
             reads
-                .read(caller, workspace_id, volume.as_uuid(), &path)
+                .read(caller, workspace_id, volume.as_uuid(), &path, &recorder)
                 .await
                 .map(Json)
                 .map_err(HttpError)

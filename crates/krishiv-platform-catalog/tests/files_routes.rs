@@ -32,8 +32,10 @@ use uuid::Uuid;
     reason = "these tests put nothing in the store (`Folder::put`)"
 )]
 mod common;
+mod records;
 
 use common::{Folder, TestResult, Vol, volume};
+use records::{count, records};
 
 /// Allows one verb on the one volume it names, as the platform's check would from a grant.
 struct Grants(&'static str, String);
@@ -473,6 +475,10 @@ async fn a_delete_takes_the_version_the_caller_read_and_frees_the_path() -> Test
     let second = write(&v, "raw/a.csv").await?;
     assert_ne!(second.file_id, first.file_id);
     assert_eq!(delete("raw%2Fa.csv", &token).await?.0, StatusCode::CONFLICT);
+    // One record of the delete that happened; each that found nothing or a change since left a failed one.
+    let records = records(&v).await?;
+    assert_eq!(count(&records, "file.delete", "allowed"), 1, "{records:?}");
+    assert!(count(&records, "file.delete", "failed") >= 2, "{records:?}");
     Ok(())
 }
 
