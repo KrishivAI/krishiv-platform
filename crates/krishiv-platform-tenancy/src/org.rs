@@ -14,10 +14,12 @@
 use axum::Extension;
 use axum::extract::{FromRef, State};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError};
 use krishiv_platform_identity::field_schema::MAX_ORG_NAME_CHARS;
 use krishiv_platform_identity::tenancy::{ORG, ORG_UPDATE, OrgNamed, Organization};
 use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, FieldProblem, OrgId, PlatformId};
 use serde_json::json;
@@ -148,25 +150,49 @@ async fn get(
 async fn rename(
     State(store): State<Store>,
     who: Option<Extension<Caller>>,
+    recorder: Recorder,
     if_match: IfMatch,
     ApiJson(body): ApiJson<OrgNamed>,
 ) -> Result<Response, HttpError> {
     let caller = caller(who)?;
     let (name, key) = org_name(&body.name)?;
-    let mut tx = store
+    let tx = store
         .organization(caller.org_id)
         .await
         .map_err(store_error)?;
-    if !is_org_admin(&mut tx, caller.principal_id).await? {
+    let org = OrgId::from_uuid(caller.org_id).to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = rename_in(attempt.tx(), caller, &if_match, (&name, &key), &recorder).await;
+    let on = Changed {
+        table: RecordTable::Organization,
+        object: Object {
+            kind: "organization",
+            id: Some(&org),
+            name: None,
+        },
+        changes: &[],
+        details: &[],
+        compute_id: None,
+    };
+    attempt.end(&recorder, &ORG_UPDATE, &on, made).await
+}
+
+/// The rename, in its transaction. The name it has already changes nothing and leaves no record.
+async fn rename_in(
+    tx: &mut TenantTx,
+    caller: Caller,
+    if_match: &IfMatch,
+    (name, key): (&str, &str),
+    recorder: &Recorder,
+) -> Result<Response, HttpError> {
+    if !is_org_admin(tx, caller.principal_id).await? {
         return Err(denied("rename the organization"));
     }
-    let current = read(&mut tx, caller.org_id).await?;
+    let current = read(tx, caller.org_id).await?;
     let expected = current.version;
     if_match.check(u64::try_from(expected).map_err(out_of_range)?)?;
     if current.name == name {
-        let response = answer(&mut tx, caller.org_id, &current).await?;
-        tx.rollback().await.map_err(store_error)?;
-        return Ok(response);
+        return answer(tx, caller.org_id, &current).await;
     }
     let row = sqlx::query_as!(
         Row,
@@ -178,12 +204,12 @@ async fn rename(
         key,
         expected,
     )
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await
     .map_err(sql_error)?
     .ok_or_else(|| HttpError(ApiError::stale_version()))?;
     outbox::append(
-        &mut tx,
+        tx,
         &NewEvent {
             id: Uuid::now_v7(),
             kind: "organization.renamed".to_owned(),
@@ -198,9 +224,30 @@ async fn rename(
     )
     .await
     .map_err(store_error)?;
-    let response = answer(&mut tx, caller.org_id, &row).await?;
-    tx.commit().await.map_err(store_error)?;
-    Ok(response)
+    let org = OrgId::from_uuid(caller.org_id).to_string();
+    recorder
+        .record(
+            tx,
+            &ORG_UPDATE,
+            &Changed {
+                table: RecordTable::Organization,
+                object: Object {
+                    kind: "organization",
+                    id: Some(&org),
+                    name: Some(&row.name),
+                },
+                changes: &[Change {
+                    field: "name",
+                    before: Some(&current.name),
+                    after: Some(&row.name),
+                    secret: false,
+                }],
+                details: &[],
+                compute_id: None,
+            },
+        )
+        .await?;
+    answer(tx, caller.org_id, &row).await
 }
 
 #[cfg(test)]

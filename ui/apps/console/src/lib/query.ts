@@ -191,4 +191,8 @@ export const keys = {
   // Two runs side by side (`GET …/runs/{a}/comparison?with={b}`): a change of either one changes it.
   runComparison: (ws: string, a: string, b: string) => ["w", ws, "run", "comparison", a, b] as const,
   runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
+  // What projects deployed: the targets, then everything of one target (`person`: another person's row, for an admin).
+  projects: (ws: string) => ["w", ws, "project", "list"] as const,
+  projectTarget: (ws: string, project: string, target: string, person = "") =>
+    ["w", ws, "project", "target", project, target, person] as const,
 };
