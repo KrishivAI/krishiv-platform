@@ -4,7 +4,7 @@
 // for a table's columns. Every list is already filtered to what the caller may USE or READ (hidden means
 // absent), so the tree shows each answer as it is. Shared by the SQL editor's side tree and the Catalog explorer.
 import { api, body } from "#lib/api/client.ts";
-import { keys } from "#lib/query.ts";
+import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 
 export type CatalogSummary = components["schemas"]["CatalogItem"];

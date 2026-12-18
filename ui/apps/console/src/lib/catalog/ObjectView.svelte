@@ -14,7 +14,7 @@
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as s from "#lib/i18n/gen/states.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { keys } from "#lib/query.ts";
+  import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -200,7 +200,7 @@
       {#await import("./FilesView.svelte")}
         <Loading />
       {:then { default: FilesView }}
-        <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} />
+        <FilesView {ws} vol={o.id} name={o.name} />
       {/await}
     {:else if tab === "columns"}
       {#if (o.columns ?? []).length === 0}

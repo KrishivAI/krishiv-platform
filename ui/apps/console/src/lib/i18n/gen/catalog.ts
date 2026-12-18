@@ -150,8 +150,6 @@ export const filesFailedComplete = (): string => msg("catalog", "filesFailedComp
 export const filesUploadAgain = (): string => msg("catalog", "filesUploadAgain", "Upload again");
 export const filesUploadsLabel = (): string => msg("catalog", "filesUploadsLabel", "Uploads");
 export const filesActions = (): string => msg("catalog", "filesActions", "Actions");
-export const filesMakeTable = (): string => msg("catalog", "filesMakeTable", "Make a table");
-export const filesMakeTableOf = (values: { file: string | number }): string => msg("catalog", "filesMakeTableOf", "Make a table from {file}", values);
 export const filesDownload = (values: { name: string | number }): string => msg("catalog", "filesDownload", "Download {name}", values);
 export const filesDownloadShort = (): string => msg("catalog", "filesDownloadShort", "Download");
 export const filesDownloadFolderStore = (): string => msg("catalog", "filesDownloadFolderStore", "This volume's storage gives out no download links. Copy the file with krishiv fs cp.");

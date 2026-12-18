@@ -30,7 +30,7 @@ import {
 const PAGES: {
   path: string;
   ready: string;
-  longReady?: string;
+  longReady?: string | RegExp;
   controls: number;
   part?: string;
   overrides?: Overrides;
@@ -52,12 +52,12 @@ const PAGES: {
   },
   { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
   { path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login", controls: 2 },
-  { path: "/w/acme", ready: "Home", controls: 15 },
+  { path: "/w/acme", ready: "Home", controls: 16 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   {
     path: "/w/acme/onboarding",
     ready: "Set up with your agent",
-    controls: 25,
+    controls: 26,
     // With the right to create a connection, so the connection form's entry is audited too.
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
@@ -66,28 +66,28 @@ const PAGES: {
       },
     },
   },
-  { path: "/w/acme/computes", ready: "Computes", controls: 24 },
-  { path: "/w/acme/usage", ready: "Usage", controls: 18, part: ".k-stats" },
+  { path: "/w/acme/computes", ready: "Computes", controls: 25 },
+  { path: "/w/acme/usage", ready: "Usage", controls: 19, part: ".k-stats" },
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
-    controls: 22,
+    controls: 23,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
-  { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 22, part: "#advisor-h" },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 29 },
+  { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 23, part: "#advisor-h" },
   {
     path: "/w/acme/computes/etl-m?tab=workload",
     ready: "etl-m",
     longReady: "etl-m",
-    controls: 20,
+    controls: 21,
     part: "#workload-h",
   },
-  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
-  { path: "/w/acme/access", ready: "Access", controls: 31 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 24 },
-  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
-  { path: "/w/acme/settings", ready: "Settings", controls: 20 },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 22 },
+  { path: "/w/acme/access", ready: "Access", controls: 32 },
+  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 25 },
+  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 21 },
+  { path: "/w/acme/settings", ready: "Settings", controls: 21 },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 25 },
@@ -102,14 +102,14 @@ const PAGES: {
     controls: 17,
   },
   { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
-  { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
+  { path: "/w/acme/sql", ready: "SQL editor", controls: 23 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Catalog", controls: 19 },
+  { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
     longReady: "main.sales",
-    controls: 25,
+    controls: 26,
     part: "form h2",
     overrides: SCHEMA_PAGE,
   },
@@ -117,23 +117,23 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 17,
+    controls: 18,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "main.raw.landing",
     longReady: "main.raw.landing",
-    controls: 21,
+    controls: 22,
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
   },
-  { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
-  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
+  { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 22, overrides: DROPPED_PAGE },
+  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 18 },
   {
     path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
     ready: "Table from a file",
-    controls: 23,
+    controls: 24,
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
@@ -144,7 +144,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect",
     ready: "Register a database",
-    controls: 22,
+    controls: 23,
     part: "[id$='-secret']",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
@@ -156,7 +156,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect?connection=con_crm",
     ready: "Register a database",
-    controls: 20,
+    controls: 21,
     part: "[id$='-schemas']",
     overrides: EXTERNAL,
   },
@@ -164,7 +164,7 @@ const PAGES: {
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 17,
+    controls: 18,
     part: "table",
     overrides: EXTERNAL,
   },
@@ -173,7 +173,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 23,
+    controls: 24,
     part: "[role=tabpanel] form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -183,6 +183,33 @@ const PAGES: {
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
     },
   },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
+  {
+    path: "/w/acme/jobs/daily_device_stats",
+    ready: "daily_device_stats",
+    longReady: "daily_device_stats",
+    controls: 24,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/runs/run_212",
+    ready: "Run run_212",
+    longReady: /run_212/,
+    controls: 24,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    controls: 28,
+  },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 32 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 21 },
+  {
+    path: "/w/acme/jobs/daily_device_stats/edit",
+    ready: "Edit daily_device_stats",
+    longReady: /daily_device_stats/,
+    controls: 50,
+  },
+  { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 37 },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 const LONG_TEXT_WIDTHS = [390, 1440];
