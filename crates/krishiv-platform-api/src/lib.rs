@@ -13,6 +13,7 @@ pub mod access;
 pub mod console;
 mod db;
 pub mod forwarded;
+pub mod git;
 pub mod home;
 pub mod housekeeping;
 pub mod idempotency;
