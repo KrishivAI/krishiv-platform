@@ -5,7 +5,7 @@
 // no access, and one status that fails alone.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { BUDGETS, NOW, stubApi, TEAMS, type Overrides } from "./stubs";
+import { BUDGET_STATUS, BUDGETS, NOW, stubApi, TEAMS, type Overrides } from "./stubs";
 
 const PAGE = "/w/acme/usage/budgets";
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/budgets";
@@ -143,12 +143,14 @@ test("a name taken, and what the server refuses, stay in the form", async ({ pag
   await form.getByRole("button", { name: "Create budget" }).click();
   await expect(form.getByRole("alert")).toHaveText("This workspace already has a budget named Whole workspace.");
   await expect(form.getByLabel("Name")).toHaveValue("Whole workspace");
+  await form.getByLabel("Name").fill("Another name");
+  await expect(form.getByRole("alert")).toHaveText("This workspace already has a budget named Whole workspace.");
   overrides[`POST ${API}`] = {
     status: 400,
     json: ERROR("invalid_request", [{ field: "unit", problem: "The size XL has no rate." }]),
   };
   await form.getByRole("button", { name: "Create budget" }).click();
-  await expect(form.getByRole("alert")).toHaveText("The size XL has no rate.");
+  await expect(form.getByRole("alert")).toHaveText("Unit: The size XL has no rate.");
   overrides[`POST ${API}`] = { status: 403, json: ERROR("forbidden") };
   await form.getByRole("button", { name: "Create budget" }).click();
   await expect(form.getByRole("alert")).toHaveText("Only an admin of this workspace can do this.");
@@ -167,6 +169,11 @@ test("a change names its version; one made meanwhile is said, and its values are
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form.getByRole("alert")).toContainText("Someone else changed this budget after you opened it.");
 
+  overrides[`GET ${API}`] = { status: 400, json: ERROR("invalid_request") };
+  await form.getByRole("button", { name: "Load the current values" }).click();
+  await expect(form.getByRole("alert")).toContainText("The current values could not be read:");
+  await expect(form.getByLabel("Amount for a month")).toHaveValue("2500");
+  await expect(card(page, "Whole workspace")).toBeVisible();
   overrides[`GET ${API}`] = {
     json: { items: BUDGETS.items.map((b) => (b.id === TEAM.id ? { ...b, amount: 2200, version: 4 } : b)) },
   };
@@ -203,6 +210,23 @@ test("Delete asks first, and the card goes", async ({ page }) => {
   await expect(page.getByRole("button", { name: "New budget" })).toBeFocused();
   const sent = sentTo(stubs, "DELETE", `${API}/${TEAM.id}`);
   expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"']);
+});
+
+test("an alert of last month says its month", async ({ page }) => {
+  const at = (month: string, percent: number) => ({
+    month,
+    kind: "threshold",
+    threshold: percent,
+    sent: false,
+    at: "2026-11-01T00:20:00Z",
+  });
+  const now = BUDGET_STATUS.find((s) => s.budget_id === TEAM.id);
+  await open(page, {
+    [`GET ${API}/${TEAM.id}/status`]: { json: { ...now, alerts: [at("2026-11", 50), at("2026-10", 100)] } },
+  });
+  const alerts = card(page, "Team data-eng").getByRole("listitem");
+  await expect(alerts.nth(0).locator("span")).toHaveText("Passed 50% of the amount");
+  await expect(alerts.nth(1).locator("span")).toHaveText("Passed 100% of the amount (October 2026)");
 });
 
 test("no budgets yet is said", async ({ page }) => {

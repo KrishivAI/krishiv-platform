@@ -53,6 +53,8 @@
   "saveFailed": "The budget was not saved",
   "changedMeanwhile": "Someone else changed this budget after you opened it.",
   "loadCurrent": "Load the current values",
+  "loadFailed": "The current values could not be read: {reason}",
+  "fieldProblem": "{field}: {problem}",
   "mayNot": "Only an admin of this workspace can do this.",
   "edit": "Edit",
   "editNamed": "Edit {name}",
@@ -88,5 +90,6 @@
   "alertForecast": "On its way past the amount",
   "alertAnomaly": "An unusual day",
   "alertAnomalyOn": "An unusual day: {day}",
+  "alertOfMonth": "{alert} ({month})",
   "alertIncomplete": "The use could not be worked out"
 }

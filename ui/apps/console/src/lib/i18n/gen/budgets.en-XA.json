@@ -53,6 +53,8 @@
   "saveFailed": "[Thé büdgét wáš ñöt šávéd ········]",
   "changedMeanwhile": "[Šöméöñé élšé çháñgéd thîš büdgét áftér ýöü öpéñéd ît. ····················]",
   "loadCurrent": "[Löád thé çürréñt válüéš ········]",
+  "loadFailed": "[Thé çürréñt válüéš çöüld ñöt bé réád: {reason} ·················]",
+  "fieldProblem": "[{field}: {problem} ······]",
   "mayNot": "[Öñlý áñ ádmîñ öf thîš wörkšpáçé çáñ dö thîš. ················]",
   "edit": "[Édît ·]",
   "editNamed": "[Édît {name} ···]",
@@ -88,5 +90,6 @@
   "alertForecast": "[Öñ îtš wáý pášt thé ámöüñt ·········]",
   "alertAnomaly": "[Åñ üñüšüál dáý ····]",
   "alertAnomalyOn": "[Åñ üñüšüál dáý: {day} ·······]",
+  "alertOfMonth": "[{alert} ({month}) ·····]",
   "alertIncomplete": "[Thé üšé çöüld ñöt bé wörkéd öüt ···········]"
 }

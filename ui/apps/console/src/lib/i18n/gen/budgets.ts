@@ -60,6 +60,8 @@ export const editTitle = (values: { name: string | number }): string => msg("bud
 export const saveFailed = (): string => msg("budgets", "saveFailed", "The budget was not saved");
 export const changedMeanwhile = (): string => msg("budgets", "changedMeanwhile", "Someone else changed this budget after you opened it.");
 export const loadCurrent = (): string => msg("budgets", "loadCurrent", "Load the current values");
+export const loadFailed = (values: { reason: string | number }): string => msg("budgets", "loadFailed", "The current values could not be read: {reason}", values);
+export const fieldProblem = (values: { field: string | number; problem: string | number }): string => msg("budgets", "fieldProblem", "{field}: {problem}", values);
 export const mayNot = (): string => msg("budgets", "mayNot", "Only an admin of this workspace can do this.");
 export const edit = (): string => msg("budgets", "edit", "Edit");
 export const editNamed = (values: { name: string | number }): string => msg("budgets", "editNamed", "Edit {name}", values);
@@ -95,4 +97,5 @@ export const alertThreshold = (values: { percent: string | number }): string => 
 export const alertForecast = (): string => msg("budgets", "alertForecast", "On its way past the amount");
 export const alertAnomaly = (): string => msg("budgets", "alertAnomaly", "An unusual day");
 export const alertAnomalyOn = (values: { day: string | number }): string => msg("budgets", "alertAnomalyOn", "An unusual day: {day}", values);
+export const alertOfMonth = (values: { alert: string | number; month: string | number }): string => msg("budgets", "alertOfMonth", "{alert} ({month})", values);
 export const alertIncomplete = (): string => msg("budgets", "alertIncomplete", "The use could not be worked out");

@@ -17,6 +17,7 @@
     changeBudget,
     createBudget,
     createOf,
+    type Draft,
     draftOf,
     type Field,
     patchOf,
@@ -63,13 +64,16 @@
   );
 
   const save = createMutation(() => ({
-    mutationFn: () => (base ? changeBudget(ws, base.id, base.version, patchOf(d)) : createBudget(ws, createOf(d))),
+    mutationFn: (sent: Draft) =>
+      base ? changeBudget(ws, base.id, base.version, patchOf(sent)) : createBudget(ws, createOf(sent)),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: usageKeys.budgets(ws) });
       onclose();
     },
   }));
-  const refused = $derived(save.isError ? refusal(save.error, d.name.trim()) : undefined);
+  // The name that was sent: typing another one must not change what was refused.
+  const refused = $derived(save.isError ? refusal(save.error, save.variables.name.trim()) : undefined);
+  let unread = $state("");
 
   function submit(e: SubmitEvent) {
     e.preventDefault();
@@ -79,13 +83,19 @@
       queueMicrotask(() => form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
       return;
     }
-    save.mutate();
+    unread = "";
+    save.mutate($state.snapshot(d));
   }
 
   async function reload() {
-    const all = await client.fetchQuery({ ...budgetsQuery(ws), staleTime: 0 }).catch(() => undefined);
-    if (!all) return;
-    const now = all.find((b) => b.id === base?.id);
+    unread = "";
+    let now: Budget | undefined;
+    try {
+      now = (await client.fetchQuery({ ...budgetsQuery(ws), staleTime: 0 })).find((b) => b.id === base?.id);
+    } catch (e) {
+      unread = m.loadFailed({ reason: reason(e) });
+      return;
+    }
     if (!now) return onclose();
     base = now;
     d = draftOf(now);
@@ -106,6 +116,7 @@
       <Icon name="warn" />
       <div>
         <p>{refused.text}</p>
+        {#if unread}<p>{unread}</p>{/if}
         {#if refused.stale}<button type="button" class="k-btn" onclick={reload}>{m.loadCurrent()}</button>{/if}
       </div>
     </div>

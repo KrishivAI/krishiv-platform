@@ -134,7 +134,14 @@ describe("a refused save", () => {
     expect(refusal(error(403), "a")?.stale).toBe(false);
   });
   it("says what the server found wrong, or its message when it names nothing", () => {
-    expect(refusal(error(400, [{ field: "amount", problem: "Too large." }]), "a")?.text).toBe("Too large.");
+    expect(refusal(error(400, [{ field: "amount", problem: "Too large." }]), "a")?.text).toBe(
+      "Amount for a month: Too large.",
+    );
+    expect(refusal(error(400, [{ field: "scope.id", problem: "Unknown." }]), "a")?.text).toBe(
+      "What it counts: Unknown.",
+    );
+    expect(refusal(error(400, [{ field: "owner", problem: "Unknown." }]), "a")?.text).toBe("owner: Unknown.");
+    expect(refusal(error(400, [{ problem: "Too many." }]), "a")?.text).toBe("Too many.");
     expect(refusal(error(400), "a")?.text).toBe("refused");
   });
   it("leaves any other failure to the page", () => {

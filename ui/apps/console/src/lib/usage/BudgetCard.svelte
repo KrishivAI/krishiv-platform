@@ -35,6 +35,7 @@
   // A budget's month and its days are in UTC, whatever the reader's time zone.
   const day = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", dateStyle: "medium" }));
   const month = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", month: "long", year: "numeric" }));
+  const monthOf = (of: string) => month.format(new Date(`${of}-01T00:00:00Z`));
   const badge = { over: "k-badge--err", heading: "k-badge--warn", under: "k-badge--ok", incomplete: "k-badge--warn" };
   const word = { over: m.over, heading: m.heading, under: m.under, incomplete: m.incomplete };
 
@@ -94,7 +95,7 @@
       <ErrorState read error={status.error} onRetry={() => status.refetch()} />
     {:else}
       {@const s = status.data}
-      <p class="bu-quiet">{month.format(new Date(`${s.month}-01T00:00:00Z`))}</p>
+      <p class="bu-quiet">{monthOf(s.month)}</p>
       {#if standing(b, s) === "incomplete" || s.spent == null}
         <p>{m.amountIs({ amount: amountText(b.amount, b.unit, nf) })}</p>
         {#if s.cores_missing_sizes.length > 0}
@@ -128,7 +129,11 @@
         <ul class="bu-alerts">
           {#each all ? s.alerts : s.alerts.slice(0, FEW) as a, i (i)}
             <li>
-              <span>{alertText(a, day)}</span>
+              <span>
+                {a.month === s.month
+                  ? alertText(a, day)
+                  : m.alertOfMonth({ alert: alertText(a, day), month: monthOf(a.month) })}
+              </span>
               <time datetime={a.at}>{day.format(new Date(a.at))}</time>
             </li>
           {/each}

@@ -141,6 +141,20 @@ export const patchOf = (d: Draft) => ({
 });
 export const createOf = (d: Draft): BudgetCreate => ({ ...patchOf(d), scope: scopeOf(d), unit: d.unit });
 
+/** A server's problem after its field, as the form labels it; a field the form does not have keeps the server's name. */
+function named(field: unknown, problem: string): string {
+  if (typeof field !== "string" || !field) return problem;
+  const labels: Record<string, () => string> = {
+    name: m.name,
+    scope: m.scope,
+    unit: m.unit,
+    amount: m.amount,
+    thresholds: m.thresholds,
+  };
+  const label = labels[field.split(/[.[]/, 1)[0] ?? ""];
+  return m.fieldProblem({ field: label ? label() : field, problem });
+}
+
 /** Our words for a refused save, and whether newer values are there to load. */
 export function refusal(error: unknown, name: string): { text: string; stale: boolean } | undefined {
   if (!(error instanceof ApiError)) return undefined;
@@ -150,7 +164,9 @@ export function refusal(error: unknown, name: string): { text: string; stale: bo
   if (error.status !== 400) return undefined;
   const details: unknown = error.body?.details;
   const said = Array.isArray(details)
-    ? details.map((d: { problem?: unknown }) => d.problem).filter((p): p is string => typeof p === "string")
+    ? details
+        .filter((d: { problem?: unknown }) => typeof d.problem === "string")
+        .map((d: { field?: unknown; problem: string }) => named(d.field, d.problem))
     : [];
   return { text: said.length > 0 ? said.join(" ") : error.message, stale: false };
 }
