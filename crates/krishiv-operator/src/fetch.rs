@@ -410,12 +410,13 @@ fn check_link_target(target: &Path, depth: usize) -> Result<(), &'static str> {
 }
 
 #[cfg(test)]
-#[expect(
-    clippy::expect_used,
-    clippy::panic,
-    reason = "tests: a failed setup step or an unexpected unpack ends the test with its message"
-)]
 mod tests {
+    #![expect(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "tests: a failed setup step or an unexpected unpack ends the test with its message"
+    )]
+
     use super::*;
 
     use ruzstd::encoding::{CompressionLevel, compress_to_vec};

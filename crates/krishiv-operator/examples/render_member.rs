@@ -5,7 +5,8 @@
 //! server-side dry-runs the other three (`kubectl apply -f - --dry-run=server`) in a namespace enforcing Pod Security
 //! `restricted`.
 //!
-//! `cargo run -p krishiv-operator --example render_member -- <namespace> [<unpacked env bytes>]`
+//! `KRISHIV_SMOKE_NAMESPACE=<namespace> [KRISHIV_SMOKE_ENV_BYTES=<bytes>] cargo run -p krishiv-operator --example
+//! render_member`
 
 use std::collections::BTreeMap;
 use std::time::SystemTime;
@@ -34,11 +35,13 @@ engine_min_version = "0.4.0"
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let namespace = args
-        .next()
-        .ok_or("usage: render_member <namespace> [<unpacked env bytes>]")?;
-    let env = args.next().map(|b| b.parse::<u64>()).transpose()?;
+    let namespace = std::env::var("KRISHIV_SMOKE_NAMESPACE")
+        .map_err(|_| "set KRISHIV_SMOKE_NAMESPACE to the namespace to render for")?;
+    let env = std::env::var("KRISHIV_SMOKE_ENV_BYTES")
+        .ok()
+        .filter(|b| !b.is_empty())
+        .map(|b| b.parse::<u64>())
+        .transpose()?;
     let mut obj = KrishivCompute::new(
         "m-smoke",
         KrishivComputeSpec {

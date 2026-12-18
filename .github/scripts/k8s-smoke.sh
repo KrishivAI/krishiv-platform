@@ -38,11 +38,11 @@ render="${CARGO_TARGET_DIR:-$root/target}/debug/examples/render_member"
 
 for env in "" 1073741824; do
   step "member${env:+ with a ${env}-byte environment}: object created, Pod and Service dry-run"
-  "$render" "$ns" $env >"$tmp/list.json"
+  KRISHIV_SMOKE_NAMESPACE="$ns" KRISHIV_SMOKE_ENV_BYTES="$env" "$render" >"$tmp/list.json"
   jq '.items[0]' "$tmp/list.json" >"$tmp/object.json"
   kubectl apply -f "$tmp/object.json" 2>"$tmp/obj.err" || { cat "$tmp/obj.err" >&2; exit 1; }
   uid="$(kubectl -n "$ns" get krishivcompute m-smoke -o jsonpath='{.metadata.uid}')"
-  KRISHIV_SMOKE_UID="$uid" "$render" "$ns" $env >"$tmp/list.json"
+  KRISHIV_SMOKE_UID="$uid" KRISHIV_SMOKE_NAMESPACE="$ns" KRISHIV_SMOKE_ENV_BYTES="$env" "$render" >"$tmp/list.json"
   jq '{apiVersion: "v1", kind: "List", items: .items[1:]}' "$tmp/list.json" >"$tmp/member.json"
   # Pod Security answers a refusal with a warning on a dry run of a namespace's enforce level: fail on any.
   kubectl apply --dry-run=server -f "$tmp/member.json" 2>"$tmp/member.err"
