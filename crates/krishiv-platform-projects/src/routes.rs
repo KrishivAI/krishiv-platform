@@ -12,7 +12,9 @@ use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Path, RawQuery, Request};
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::project_kind::ProjectKind;
@@ -228,6 +230,39 @@ pub static PLAN: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The plan.", schema::<ProjectPlan>)],
 });
 
+/// `POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments`. It takes an `Idempotency-Key`: the same key
+/// again answers the first `202` and the same deployment.
+pub static DEPLOY: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::Action(deploy::ACCEPT),
+)
+.phase(2)
+.query(PERSON)
+.doc(Doc {
+    operation_id: "create_project_deployment",
+    summary: "Deploys a stored plan of the caller's: checks the rights again, and that neither the target nor an \
+              object it changes moved since the plan, then starts the deployment. `409` names what moved.",
+    request: Some(schema::<DeployRequest>),
+    answers: &[Answer::json(
+        202,
+        "The deployment, applying (or done at once when the plan changes nothing).",
+        schema::<ProjectDeploymentDetail>,
+    )],
+});
+
+/// The body of [`DEPLOY`].
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeployRequest {
+    /// The plan to deploy (`ppl_...`), as `deployments:plan` answered it.
+    pub plan: String,
+}
+
 /// The entries of this module.
 #[must_use]
 pub fn project_entries() -> Vec<&'static RouteEntry> {
@@ -240,6 +275,7 @@ pub fn project_entries() -> Vec<&'static RouteEntry> {
         &GET_DEPLOYMENT,
         &GET_BUNDLE,
         &PLAN,
+        &DEPLOY,
     ]
 }
 
@@ -588,6 +624,62 @@ impl Projects {
         })
     }
 
+    /// Deploys the plan of `request` on `at`: see [`crate::deploy`]. The answer is stored under the request's
+    /// `Idempotency-Key` in the same transaction.
+    async fn deploy(
+        &self,
+        caller: &Caller,
+        at: &TargetPath,
+        person: Option<&str>,
+        request: DeployRequest,
+        reservation: Option<&Reservation>,
+    ) -> Result<StoredAnswer, ApiError> {
+        let workspace = workspace_of(&at.ws)?.as_uuid();
+        let plan = request
+            .plan
+            .parse::<ProjectPlanId>()
+            .map_err(|_| invalid("The plan is not valid.", "plan", "is not the id of a plan"))?
+            .as_uuid();
+        let (mut tx, _, found) = self.find(caller, at, person).await?;
+        let Some(target) = found.row else {
+            return Err(deploy::plan_gone());
+        };
+        let accept = deploy::Accept {
+            org: caller.org_id,
+            workspace,
+            ws: &at.ws,
+            target,
+            plan,
+        };
+        let id = deploy::accept(
+            &mut tx,
+            (&self.kinds, &*self.holds),
+            caller,
+            accept,
+            self.limits,
+        )
+        .await
+        .map_err(|e| match e {
+            planned::NotStored::Full(full) => self.full(full),
+            planned::NotStored::Refused(e) => e,
+        })?;
+        let id = ProjectDeploymentId::from_uuid(id).to_string();
+        let detail = reads::one_deployment(&mut tx, &found, &id).await?;
+        let body = serde_json::to_value(&detail)
+            .map_err(|_| store_error(plan::odd("a deployment that is not JSON")))?;
+        let mut location = format!(
+            "/api/v1/w/{}/projects/{}/targets/{}/deployments/{id}",
+            at.ws, at.project, at.target
+        );
+        if let Some(person) = person {
+            location.push_str("?person=");
+            location.push_str(person);
+        }
+        let answer = StoredAnswer::new(StatusCode::ACCEPTED, body).location(location);
+        idempotency::commit(tx, reservation, &answer).await?;
+        Ok(answer)
+    }
+
     /// The `400` of a request with problems, with the names among its checked resources that another object holds
     /// added, so that one answer lists every problem. Finding those needs the target; a refusal of that (`404`,
     /// `403`, `409`) gives the problems found so far, as before, and a store failure is answered as one.
@@ -788,6 +880,27 @@ where
                 .plan(&signed_in(caller)?, &at, request)
                 .await
                 .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )?;
+    let deployer = projects.clone();
+    let router = router.mount(
+        &DEPLOY,
+        move |caller: Option<Extension<Caller>>,
+              IdempotentRequest(reservation): IdempotentRequest,
+              Path(at): Path<TargetPath>,
+              ApiQuery(query): ApiQuery<TargetQuery>,
+              ApiJson(request): ApiJson<DeployRequest>| async move {
+            deployer
+                .deploy(
+                    &signed_in(caller)?,
+                    &at,
+                    query.person.as_deref(),
+                    request,
+                    reservation.as_ref(),
+                )
+                .await
+                .map(IntoResponse::into_response)
                 .map_err(HttpError)
         },
     )?;

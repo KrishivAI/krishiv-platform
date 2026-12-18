@@ -383,7 +383,7 @@ fn hash_of(bytes: &[u8]) -> Result<Hash, ApiError> {
     Hash::try_from(bytes).map_err(|_| store_error(plan::odd("a hash that is not 32 bytes")))
 }
 
-fn plan_gone() -> ApiError {
+pub(crate) fn plan_gone() -> ApiError {
     ApiError::new(ErrorCode::Conflict, "This plan is no longer there.")
         .with_class(PLAN_GONE, None)
         .with_hint("Plan again, then deploy the new plan.")

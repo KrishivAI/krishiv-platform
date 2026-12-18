@@ -18,13 +18,13 @@ use super::*;
 
 /// Schemas kept in memory, by name: an id and the managed fields. `create` on a name needs `blocked` to be off.
 #[derive(Default)]
-struct Schemas {
+pub(super) struct Schemas {
     objects: Mutex<BTreeMap<String, (Uuid, ManagedFields)>>,
-    blocked: Mutex<bool>,
+    pub(super) blocked: Mutex<bool>,
 }
 
 impl Schemas {
-    fn put(&self, name: &str, id: Uuid, fields: Value) {
+    pub(super) fn put(&self, name: &str, id: Uuid, fields: Value) {
         let fields = fields.as_object().cloned().unwrap_or_default();
         if let Ok(mut objects) = self.objects.lock() {
             objects.insert(name.to_owned(), (id, fields.into_iter().collect()));
@@ -93,7 +93,12 @@ impl ProjectKind for Schemas {
     }
 }
 
-fn app_kinds(w: &World, who: Uuid, access: Access, kinds: &Arc<Schemas>) -> TestResult<Router> {
+pub(super) fn app_kinds(
+    w: &World,
+    who: Uuid,
+    access: Access,
+    kinds: &Arc<Schemas>,
+) -> TestResult<Router> {
     let access = Arc::new(access);
     let table = RouteTable::new(project_entries()).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
@@ -107,13 +112,13 @@ fn app_kinds(w: &World, who: Uuid, access: Access, kinds: &Arc<Schemas>) -> Test
     Ok(mount_projects(router, &projects)?.finish((), FrameConfig::default())?)
 }
 
-const MAKER_ANN: fn(&World) -> Access = |w| Access {
+pub(super) const MAKER_ANN: fn(&World) -> Access = |w| Access {
     maker: Some(w.ann),
     admin: None,
 };
 
 /// Asks `app` for a plan of `target` in `sales`.
-async fn plan(
+pub(super) async fn plan(
     w: &World,
     app: &Router,
     target: &str,
@@ -132,12 +137,12 @@ async fn plan(
 }
 
 /// The body of a plan of the bundle `tar` with `resources`.
-fn body(tar: &[u8], resources: Value) -> Value {
+pub(super) fn body(tar: &[u8], resources: Value) -> Value {
     json!({"bundle": version(tar), "params": {"env": "prod"}, "resources": resources})
 }
 
 /// How many of each are stored: projects, target names, targets, plans.
-async fn counts(w: &World) -> TestResult<[i64; 4]> {
+pub(super) async fn counts(w: &World) -> TestResult<[i64; 4]> {
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     let mut out = [0; 4];
     for (slot, count) in out.iter_mut().zip([
@@ -152,7 +157,7 @@ async fn counts(w: &World) -> TestResult<[i64; 4]> {
     Ok(out)
 }
 
-async fn actions(w: &World) -> TestResult<Vec<String>> {
+pub(super) async fn actions(w: &World) -> TestResult<Vec<String>> {
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     let actions = sqlx::query_scalar("SELECT action FROM audit_records ORDER BY action")
         .fetch_all(&mut *tx)
