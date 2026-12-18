@@ -191,18 +191,22 @@ jobs:
           files=$(cat deploy/images/postgres-{image.sh,packages.txt,fixes.txt} | sha256sum | cut -c1-16)
           ours="krishiv-platform-postgres:$files"
           if ! docker image inspect "$ours" > /dev/null 2>&1; then
+            # Kept for later runs only once its own test has passed.
             CRANE="$(.github/scripts/ci-tool.sh crane)" SOURCE_DATE_EPOCH=0 deploy/images/postgres-image.sh \
-              "$RUNNER_TEMP/postgres-layout" "$ours" ci "$GITHUB_SHA" amd64
+              "$RUNNER_TEMP/postgres-layout" "$ours-$GITHUB_RUN_ID" ci "$GITHUB_SHA" amd64
             tar -C "$RUNNER_TEMP/postgres-layout" -c . | docker load
+            deploy/images/postgres-image-test.sh "$ours-$GITHUB_RUN_ID"
+            docker tag "$ours-$GITHUB_RUN_ID" "$ours"
+            docker image rm "$ours-$GITHUB_RUN_ID" > /dev/null
           fi
-          deploy/images/postgres-image-test.sh "$ours"
           # pgTAP for the row-security suite (`crates/krishiv-platform-store/tests/pgtap.rs`, which fails without
           # it), from the official image's own signed PGDG repository; the suite asserts version 1 or later. Installed
           # in a first stage, since our image has no apt; only pgTAP's files (SQL, no library) are copied into the
           # run-owned image, so the server under test is ours to the byte.
           # Not pinned: PGDG's index carries only the newest build, so a pin would break the gate on their next
           # release. The install layer is cached on the runner, so the versions are those of the first build until
-          # the cache is pruned; the version is printed so a change is visible in the log. The label gives each run's image its own id and the sweep above its real age.
+          # the cache is pruned; the version is printed so a change is visible in the log. The label gives each
+          # run's image its own id and the sweep above its real age.
           image="$name-image"
           echo "PG_IMAGE=$image" >> "$GITHUB_ENV"
           docker build -q --label "krishiv-ci-made=$(date -u +%s)" -t "$image" - >/dev/null <<EOF
@@ -776,6 +780,8 @@ jobs:
         run: .github/scripts/third-party-scan-test.sh
       - name: compute image cases
         run: deploy/images/compute-image-test.sh
+      - name: postgres image cases
+        run: deploy/images/postgres-image-cases.sh
       - name: sample bundle check cases
         run: deploy/samples/check-test.sh
       - name: scorecard result cases
