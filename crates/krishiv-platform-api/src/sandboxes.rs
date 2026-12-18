@@ -57,9 +57,15 @@ pub enum RequestedBy {
     },
 }
 
+/// The most a request's secret files may hold, names and contents together. They all go in one frame of the control
+/// channel, because the first one lets the code start; text that JSON has to escape still fits it at this size.
+pub const MAX_SECRET_FILES: usize = 128 * 1024;
+
 /// A request for a sandbox.
 #[derive(Debug, Clone)]
 pub struct CreateSandbox {
+    /// The new sandbox's id, chosen by the caller ([`SandboxService::create`] says why).
+    pub id: SandboxId,
     /// The organization.
     pub org: OrgId,
     /// The workspace.
@@ -83,7 +89,8 @@ pub struct CreateSandbox {
     /// Folders put into it. The caller has checked that the owner may read (and write) them.
     pub mounts: Vec<Mount>,
     /// Secrets, as files of the identity directory. They go to the sandbox over its control channel only: no
-    /// backend, row or log sees them. A name of [`FileName::PLATFORM`] is refused.
+    /// backend, row or log sees them. A name of [`FileName::PLATFORM`] is refused, and so is more than
+    /// [`MAX_SECRET_FILES`].
     pub secret_files: BTreeMap<FileName, Secret>,
     /// A task's timeout. The profile's hard limit caps it.
     pub deadline: Option<Duration>,
@@ -135,6 +142,15 @@ pub enum StopReason {
     BackendLost,
 }
 
+/// Why a sandbox was refused or did not start, for whoever asked for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxProblem {
+    /// The error class (`KRISHIV_SANDBOX_NO_BACKEND`).
+    pub class: &'static str,
+    /// What is wrong, in words: what each backend lacks, which limit is reached. Never a secret or an output.
+    pub message: String,
+}
+
 /// A sandbox as its caller sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxView {
@@ -149,6 +165,9 @@ pub struct SandboxView {
     pub end: Option<End>,
     /// Why the platform ended it; `None` when its code ended by itself.
     pub stop: Option<StopReason>,
+    /// Why, in [`SandboxState::Refused`] and [`SandboxState::Failed`], and on one that was `Failed` before it was
+    /// [`SandboxState::Destroyed`].
+    pub problem: Option<SandboxProblem>,
     /// When it ended.
     pub finished_at: Option<Timestamp>,
 }
@@ -160,10 +179,15 @@ pub type SandboxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>>
 /// them; the manager checks the limits and the policy.
 pub trait SandboxService: Send + Sync + 'static {
     /// Make a sandbox. The answer comes as soon as it is written down, in [`SandboxState::Requested`]; it runs
-    /// later, or is refused.
+    /// later, or is refused ([`SandboxView::problem`] says why).
+    ///
+    /// **A repeat is safe.** The caller chooses the id and stores it before it calls. When the answer is lost it
+    /// calls again with the same request, or asks with [`get`](Self::get): an id that exists answers the sandbox as
+    /// it is now and starts nothing. So one attempt of a task never runs in two sandboxes.
     ///
     /// # Errors
-    /// `invalid_request` for a request that cannot be right, and the store's errors.
+    /// `invalid_request` for a request that cannot be right, or an id that exists for another owner, workspace or
+    /// [`RequestedBy`]; and the store's errors.
     fn create(&self, request: CreateSandbox) -> SandboxFuture<'_, SandboxView>;
 
     /// Say that the sandbox is still wanted: it lives for [`LEASE`] from now. Call it every [`KEEP_EVERY`].
@@ -222,6 +246,7 @@ mod tests {
                     endpoint: None,
                     end: None,
                     stop: None,
+                    problem: None,
                     finished_at: None,
                 })
             })
@@ -240,6 +265,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let manager: std::sync::Arc<dyn SandboxService> = std::sync::Arc::new(Refuses);
         let request = CreateSandbox {
+            id: SandboxId::from_uuid(Uuid::nil()),
             org: OrgId::from_uuid(Uuid::nil()),
             workspace: WorkspaceId::from_uuid(Uuid::nil()),
             owner: SandboxOwner::Person(PersonId::from_uuid(Uuid::nil())),
@@ -272,6 +298,30 @@ mod tests {
         );
         let view = manager.get(org, id).await.map_err(|e| format!("{e:?}"))?;
         assert!(!view.state.is_final());
+        Ok(())
+    }
+
+    /// The worst content: every byte becomes six in JSON. The platform's own files come on top.
+    #[test]
+    fn the_most_secret_files_fit_one_frame() -> Result<(), Box<dyn std::error::Error>> {
+        use krishiv_sandbox_protocol::{
+            ControlRequest, IdentityFile, PutIdentity, Sensitive, encode,
+        };
+        let file = |name: &str, byte: &str, len: usize| -> Result<_, Box<dyn std::error::Error>> {
+            Ok(IdentityFile {
+                name: name.parse()?,
+                content: Sensitive::new(byte.repeat(len)),
+            })
+        };
+        let files = vec![
+            file("secret", "\u{1}", MAX_SECRET_FILES)?,
+            file("token", "t", 8 * 1024)?,
+            file("trust.pem", "c", 64 * 1024)?,
+        ];
+        encode(&ControlRequest::PutIdentity(PutIdentity {
+            files,
+            remove: Vec::new(),
+        }))?;
         Ok(())
     }
 

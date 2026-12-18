@@ -57,6 +57,7 @@ fn control_replies() -> Vec<ControlReply> {
         Some(End::Signalled(9)),
         Some(End::OutOfMemory),
         Some(End::Deadline),
+        Some(End::Unknown),
     ] {
         all.push(ControlReply::Status(Status {
             state: end.map_or(UserState::Ready, |_| UserState::Ended),
@@ -261,6 +262,23 @@ fn a_newer_side_can_add_a_field_or_a_refusal_code() -> Result<(), Failure> {
             message: "m".into()
         })
     );
+    // A new way to end, with and without a value, and a new state: the rest of the report is still read.
+    for end in [
+        r#""evicted""#,
+        r#"{"evicted":3}"#,
+        r#"{"evicted":{"by":"x"}}"#,
+    ] {
+        let json = format!(r#"{{"state":"later","end":{end},"ended_at_ms":5,"busy":false}}"#);
+        let (reply, _) = decode::<ControlReply>(&frame(0x21, &json))?.ok_or("no frame")?;
+        let ControlReply::Status(status) = reply else {
+            return Err(format!("{reply:?}").into());
+        };
+        assert_eq!(
+            (status.state, status.end, status.ended_at_ms),
+            (UserState::Unknown, Some(End::Unknown), Some(5)),
+            "{end}"
+        );
+    }
     Ok(())
 }
 

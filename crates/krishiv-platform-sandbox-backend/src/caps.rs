@@ -78,6 +78,24 @@ impl fmt::Display for EgressEnforcement {
     }
 }
 
+/// The two kinds of [`crate::Image`]. A backend runs one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ImageKind {
+    /// The machine's own programs.
+    Host,
+    /// A pinned container image.
+    Pinned,
+}
+
+impl fmt::Display for ImageKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Host => "the machine's own programs",
+            Self::Pinned => "a container image",
+        })
+    }
+}
+
 /// What a backend can do. The default claims nothing, so a capability nobody set is absent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[expect(
@@ -85,6 +103,8 @@ impl fmt::Display for EgressEnforcement {
     reason = "one flag per capability of the spec's list"
 )]
 pub struct SandboxCaps {
+    /// The kind of image it runs; `None`: none.
+    pub image: Option<ImageKind>,
     /// The isolation class.
     pub isolation: Isolation,
     /// What keeps the class from being higher, for the person who has to change it ("Linux 6.8 has no Landlock

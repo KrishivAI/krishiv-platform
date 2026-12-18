@@ -13,7 +13,7 @@ use krishiv_platform_types::{OrgId, PlatformId, SandboxId, WorkspaceId};
 use sha2::{Digest, Sha256};
 
 use crate::InstallId;
-use crate::caps::EgressEnforcement;
+use crate::caps::{EgressEnforcement, ImageKind};
 
 /// What a sandbox is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -50,6 +50,17 @@ pub enum Image {
         /// `sha256:` and 64 lower-case hex digits: what runs, whatever the name points at now.
         digest: String,
     },
+}
+
+impl Image {
+    /// Its kind.
+    #[must_use]
+    pub const fn kind(&self) -> ImageKind {
+        match self {
+            Self::Host => ImageKind::Host,
+            Self::Pinned { .. } => ImageKind::Pinned,
+        }
+    }
 }
 
 /// The size a sandbox runs at.
@@ -202,9 +213,9 @@ pub struct SandboxSpec {
     pub ingress_from: Option<IngressRole>,
     /// What the control channel opens with the first time.
     pub bootstrap: BootstrapCredential,
-    /// How long it may be idle. The manager enforces it.
+    /// How long it may be idle, in whole seconds. The manager enforces it.
     pub idle_limit: Option<Duration>,
-    /// When it ends whatever happens. The agent enforces it, also while `platformd` is down.
+    /// When it ends whatever happens, in whole microseconds. The agent enforces it, also while `platformd` is down.
     pub hard_limit_at: Timestamp,
     /// The operating-system user it runs as (`sandboxes.local_uid`, from `sandbox.local_users`). Only
     /// `local-process` takes one. A row keeps one user for its whole life, so it is in the hash.
@@ -246,6 +257,12 @@ pub enum SpecProblem {
     /// A session nobody may reach, or a task somebody may.
     #[error("a session names who reaches it and a task nobody")]
     Ingress,
+    /// An in-cell endpoint with port 0, or with the name of another one.
+    #[error("the in-cell endpoint `{0}` has no port or is named twice")]
+    Endpoint(String),
+    /// A limit finer than the row keeps it: the spec made again from the row would have another hash.
+    #[error("a limit is finer than it is stored")]
+    Precision,
     /// The user root.
     #[error("a sandbox never runs as root")]
     Root,
@@ -294,6 +311,7 @@ impl SandboxSpec {
         }
         self.validate_mounts()?;
         self.validate_network()?;
+        self.validate_limits()?;
         if self.ingress_from.is_some() != (self.profile == Profile::Session) {
             return Err(SpecProblem::Ingress);
         }
@@ -342,13 +360,30 @@ impl SandboxSpec {
                 }
             }
         }
-        match self
-            .in_cell_endpoints
-            .iter()
-            .find(|e| !is_host_name(&e.name))
-        {
-            Some(bad) => Err(SpecProblem::Host(bad.name.clone())),
-            None => Ok(()),
+        let mut names = BTreeSet::new();
+        for endpoint in &self.in_cell_endpoints {
+            if !is_host_name(&endpoint.name) {
+                return Err(SpecProblem::Host(endpoint.name.clone()));
+            }
+            // It leads to a name or an address (`127.0.0.1` under `local-process`).
+            if !is_host_name(&endpoint.host) && endpoint.host.parse::<IpAddr>().is_err() {
+                return Err(SpecProblem::Host(endpoint.host.clone()));
+            }
+            if endpoint.port == 0 || !names.insert(&endpoint.name) {
+                return Err(SpecProblem::Endpoint(endpoint.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// The row keeps the idle limit in seconds and the hard limit in microseconds.
+    fn validate_limits(&self) -> Result<(), SpecProblem> {
+        let whole = self.idle_limit.is_none_or(|l| l.subsec_nanos() == 0)
+            && self.hard_limit_at.as_nanosecond() % 1000 == 0;
+        if whole {
+            Ok(())
+        } else {
+            Err(SpecProblem::Precision)
         }
     }
 
@@ -790,6 +825,50 @@ mod tests {
         ] {
             assert!(!range(bad, prefix).is_exact(), "{bad}/{prefix}");
         }
+    }
+
+    #[test]
+    fn an_endpoint_has_a_host_a_port_and_a_name_of_its_own() {
+        let with = |change: fn(&mut SandboxSpec)| {
+            let mut spec = session();
+            change(&mut spec);
+            spec.validate()
+        };
+        for host in ["", "a b", "router:443", "HOST", "10.0.0.256"] {
+            let mut spec = session();
+            spec.in_cell_endpoints[0].host = host.into();
+            assert_eq!(spec.validate(), Err(SpecProblem::Host(host.into())));
+        }
+        for host in ["127.0.0.1", "::1", "router.krishiv.svc"] {
+            let mut spec = session();
+            spec.in_cell_endpoints[0].host = host.into();
+            assert_eq!(spec.validate(), Ok(()), "{host}");
+        }
+        let name = session().in_cell_endpoints[0].name.clone();
+        assert_eq!(
+            with(|s| s.in_cell_endpoints[0].port = 0),
+            Err(SpecProblem::Endpoint(name.clone()))
+        );
+        assert_eq!(
+            with(|s| {
+                let mut twice = s.in_cell_endpoints[0].clone();
+                twice.port = 1;
+                s.in_cell_endpoints.push(twice);
+            }),
+            Err(SpecProblem::Endpoint(name))
+        );
+    }
+
+    #[test]
+    fn a_limit_is_no_finer_than_its_row() {
+        let mut spec = session();
+        spec.idle_limit = Some(Duration::from_millis(1500));
+        assert_eq!(spec.validate(), Err(SpecProblem::Precision));
+        let mut spec = session();
+        spec.hard_limit_at = Timestamp::from_nanosecond(1_001).unwrap_or_default();
+        assert_eq!(spec.validate(), Err(SpecProblem::Precision));
+        spec.hard_limit_at = Timestamp::from_nanosecond(1_000).unwrap_or_default();
+        assert_eq!(spec.validate(), Ok(()));
     }
 
     #[test]

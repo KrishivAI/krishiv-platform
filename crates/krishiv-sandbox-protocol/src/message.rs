@@ -116,6 +116,9 @@ impl From<FileName> for String {
 #[serde(rename_all = "snake_case")]
 pub enum Credential {
     /// The one given at create, good for the first connection only. With it comes the credential that replaces it.
+    ///
+    /// When the answer to that connection is lost, the sender cannot know whether the agent took `control`. It tries
+    /// `Bootstrap` again and, on [`RefusalCode::NotAllowed`], [`Self::Control`].
     Bootstrap {
         /// The credential given at create.
         bootstrap: Sensitive,
@@ -196,11 +199,14 @@ pub enum UserState {
     Ready,
     /// The sandbox's command has ended.
     Ended,
+    /// A state of a newer agent. It says nothing about the code: the reader keeps the state it knew.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How the user code ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", from = "WireEnd")]
 pub enum End {
     /// It exited with this code.
     Exited(i32),
@@ -210,6 +216,38 @@ pub enum End {
     OutOfMemory,
     /// The hard deadline ended it.
     Deadline,
+    /// It ended in a way only a newer agent knows, or one that cannot be read. Never a success.
+    Unknown,
+}
+
+/// [`End`] as it is read: whatever is not one of the known ends is [`End::Unknown`], so that a newer agent's word for
+/// it does not cost the whole report. (`serde(other)` takes a bare word only, not one with a value.)
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireEnd {
+    Known(KnownEnd),
+    Other(serde::de::IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum KnownEnd {
+    Exited(i32),
+    Signalled(i32),
+    OutOfMemory,
+    Deadline,
+}
+
+impl From<WireEnd> for End {
+    fn from(read: WireEnd) -> Self {
+        match read {
+            WireEnd::Known(KnownEnd::Exited(code)) => Self::Exited(code),
+            WireEnd::Known(KnownEnd::Signalled(signal)) => Self::Signalled(signal),
+            WireEnd::Known(KnownEnd::OutOfMemory) => Self::OutOfMemory,
+            WireEnd::Known(KnownEnd::Deadline) => Self::Deadline,
+            WireEnd::Other(_) => Self::Unknown,
+        }
+    }
 }
 
 /// The agent's report.

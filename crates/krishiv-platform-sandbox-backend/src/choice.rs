@@ -6,7 +6,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use crate::caps::{EgressEnforcement, Isolation, SandboxCaps};
+use crate::caps::{EgressEnforcement, ImageKind, Isolation, SandboxCaps};
 use crate::spec::{Egress, Profile};
 
 /// Whether one person or several use the install.
@@ -55,6 +55,9 @@ impl Policy {
 pub struct Need<'a> {
     /// Its profile.
     pub profile: Profile,
+    /// The kind of the image the request names. `None` when it names none: it then gets the chosen backend's own
+    /// default.
+    pub image: Option<ImageKind>,
     /// Its outbound network policy.
     pub egress: &'a Egress,
     /// How long it may live at most.
@@ -73,6 +76,9 @@ pub struct Candidate<'a> {
 /// One thing a backend lacks. Its text is for an admin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Missing {
+    /// It does not run this kind of image. A backend that runs the machine's own programs must never take a request
+    /// for an image: it would run something else than was asked for.
+    Image(ImageKind),
     /// The isolation class.
     Isolation {
         /// The least class accepted.
@@ -111,6 +117,7 @@ pub enum Missing {
 impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Image(asked) => write!(f, "it does not run {asked}"),
             Self::Isolation {
                 least,
                 offered,
@@ -202,6 +209,11 @@ pub fn choose(
 /// Everything `caps` lacks.
 fn missing(policy: &Policy, need: &Need<'_>, caps: &SandboxCaps) -> Vec<Missing> {
     let mut missing = Vec::new();
+    if let Some(asked) = need.image
+        && caps.image != Some(asked)
+    {
+        missing.push(Missing::Image(asked));
+    }
     let least = policy.least_isolation();
     if caps.isolation < least {
         missing.push(Missing::Isolation {
@@ -260,6 +272,7 @@ mod tests {
     /// A backend that has everything, in class `isolation`.
     fn full(isolation: Isolation) -> SandboxCaps {
         SandboxCaps {
+            image: Some(ImageKind::Pinned),
             isolation,
             isolation_limit: None,
             data_channel: true,
@@ -275,6 +288,7 @@ mod tests {
     /// `local-process` on a person's machine: usable, and it enforces nothing it cannot.
     fn local(isolation: Isolation) -> SandboxCaps {
         SandboxCaps {
+            image: Some(ImageKind::Host),
             isolation,
             data_channel: true,
             port: true,
@@ -294,6 +308,7 @@ mod tests {
             .collect();
         let need = Need {
             profile,
+            image: None,
             egress,
             lifetime: DAY,
         };
@@ -302,6 +317,43 @@ mod tests {
 
     fn hosts() -> Egress {
         Egress::Allowlist(["pypi.org".to_owned()].into())
+    }
+
+    #[test]
+    fn an_image_never_goes_to_a_backend_that_runs_something_else() -> Result<(), NoBackend> {
+        let (host, docker) = (local(Isolation::Process), full(Isolation::Gvisor));
+        let both = [
+            Candidate {
+                kind: "local-process",
+                caps: &host,
+            },
+            Candidate {
+                kind: "docker",
+                caps: &docker,
+            },
+        ];
+        let policy = Policy::new(InstallKind::SinglePerson, None);
+        let need = |image| Need {
+            profile: Profile::Task,
+            image,
+            egress: &Egress::DenyAll,
+            lifetime: DAY,
+        };
+        assert_eq!(choose(&policy, &need(None), &both)?, 0);
+        assert_eq!(choose(&policy, &need(Some(ImageKind::Host)), &both)?, 0);
+        assert_eq!(choose(&policy, &need(Some(ImageKind::Pinned)), &both)?, 1);
+        let refused = choose(&policy, &need(Some(ImageKind::Pinned)), &both[..1]);
+        assert_eq!(
+            refused.map_err(|e| e.to_string()),
+            Err("no configured sandbox backend can run this; local-process: it does not run a container image".into())
+        );
+        // A backend that declared nothing runs nothing that is named.
+        let silent = [Candidate {
+            kind: "x",
+            caps: &SandboxCaps::default(),
+        }];
+        assert!(choose(&policy, &need(Some(ImageKind::Host)), &silent).is_err());
+        Ok(())
     }
 
     #[test]
