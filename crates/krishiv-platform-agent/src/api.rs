@@ -192,6 +192,37 @@ pub enum AgentState {
     Suspended,
 }
 
+/// What an agent's owner may be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentOwnerKind {
+    /// A person (`usr_...`).
+    Person,
+    /// A team of people (`team_...`).
+    Team,
+}
+
+impl AgentOwnerKind {
+    /// The kind as the database keeps it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Team => "team",
+        }
+    }
+}
+
+/// The owner a request names: an agent owns nothing, so only a person or a team.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentOwner {
+    /// Its kind.
+    pub kind: AgentOwnerKind,
+    /// Its id, with the kind's prefix.
+    pub id: String,
+}
+
 /// `POST /org/agents`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -199,7 +230,7 @@ pub struct CreateAgent {
     /// Unique among the organization's live agents; fixed.
     pub name: String,
     /// A person or a team.
-    pub owner: PrincipalRef,
+    pub owner: AgentOwner,
     /// One line: what it is for.
     pub purpose: String,
     /// What runs it, as stated.
@@ -225,7 +256,7 @@ pub struct ChangeAgent {
 #[serde(deny_unknown_fields)]
 pub struct TransferAgent {
     /// The new owner.
-    pub owner: PrincipalRef,
+    pub owner: AgentOwner,
 }
 
 /// `POST /org/agents/{agent}:suspend`.

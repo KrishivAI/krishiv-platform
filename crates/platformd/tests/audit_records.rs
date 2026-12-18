@@ -616,7 +616,7 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let late = json!({"expires_at": "2001-01-01T00:00:00Z"});
     run.fails("create_agent_credential", with(&agent, late))
         .await?;
-    let credential = text(&credential["credential"], "id")?;
+    let credential = text(&credential, "id")?;
     run.made(
         "delete_agent_credential",
         to(&format!("{agent} {credential}")),
