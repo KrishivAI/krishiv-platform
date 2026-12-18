@@ -122,6 +122,9 @@ export const ICONS = {
   cmd: [["path", { d: "M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z" }]],
   refresh: [["path", { d: "M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" }]],
   book: [["path", { d: "M4 19V5a2 2 0 0 1 2-2h14v14H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h14" }]],
+  // Drawn for the notebook page on the same grid: a "more" menu and a cell's "clear output".
+  more: [["path", { d: "M5 12h.01M12 12h.01M19 12h.01", "stroke-width": "3" }]],
+  erase: [["path", { d: "M8 20h12M5.5 14.5l8-8 5 5-6.5 6.5H9.5z" }]],
 } as const satisfies Record<string, readonly IconElement[]>;
 
 export type IconName = keyof typeof ICONS;

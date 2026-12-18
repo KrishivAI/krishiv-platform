@@ -1,0 +1,294 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+import { describe, expect, it } from "vitest";
+import {
+  afterChoices,
+  check,
+  definitionOf,
+  emptyJobForm,
+  emptyTask,
+  jobForm,
+  patchOf,
+  problemsUnder,
+  removeTask,
+  serverProblems,
+  unclaimed,
+  settleKeys,
+  type JobFormValues,
+  zoneChoices,
+  zoneName,
+} from "./form";
+import type { Job } from "./model";
+
+const JOB: Job = {
+  id: "job_1",
+  name: "daily_device_stats",
+  current_version: 3,
+  version: 7,
+  paused: false,
+  owner: { kind: "person", id: "usr_1" },
+  run_as: { kind: "person", id: "usr_1" },
+  managed_by: "",
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: "2026-12-01T00:00:00Z",
+  definition: {
+    tasks: [
+      { key: "extract", kind: "sql", statements: ["SELECT 1", "SELECT 2"] },
+      {
+        key: "aggregate",
+        kind: "python",
+        file: "jobs/aggregate.py",
+        after: ["extract"],
+        retries: 1,
+        timeout_seconds: 3600,
+      },
+    ],
+    triggers: [{ kind: "cron", expression: "0 2 * * *", time_zone: "Asia/Kolkata", overlap: "skip" }],
+    parameters: { "run.date": "yesterday" },
+  },
+};
+
+const form = (edit: (v: JobFormValues) => void = () => {}): JobFormValues => {
+  const v = jobForm(JOB);
+  edit(v);
+  return v;
+};
+
+describe("jobForm and definitionOf", () => {
+  it("read a job's definition and send it back the same, with the server's defaults spelled out", () => {
+    expect(definitionOf(jobForm(JOB))).toEqual({
+      tasks: [
+        {
+          key: "extract",
+          kind: "sql",
+          statements: ["SELECT 1", "SELECT 2"],
+          after: [],
+          retries: 0,
+          retry_backoff_seconds: 30,
+          timeout_seconds: null,
+        },
+        {
+          key: "aggregate",
+          kind: "python",
+          file: "jobs/aggregate.py",
+          after: ["extract"],
+          retries: 1,
+          retry_backoff_seconds: 30,
+          timeout_seconds: 3600,
+        },
+      ],
+      triggers: [{ kind: "cron", expression: "0 2 * * *", time_zone: "Asia/Kolkata", overlap: "skip" }],
+      parameters: { "run.date": "yesterday" },
+      timeout_seconds: null,
+      compute: "auto",
+    });
+  });
+  it("show a time limit in minutes and send it in seconds", () => {
+    expect(jobForm(JOB).tasks[1]?.timeoutMin).toBe("60");
+    expect(definitionOf(form((v) => (v.timeoutMin = "1.5"))).timeout_seconds).toBe(90);
+  });
+  it("leave out a SQL task's empty statement boxes", () => {
+    const v = form((v) => v.tasks[0]?.statements.push("  "));
+    expect(definitionOf(v).tasks[0]?.statements).toEqual(["SELECT 1", "SELECT 2"]);
+  });
+  it("start a new job with one SQL task, no schedule and the automatic compute", () => {
+    expect(emptyJobForm()).toMatchObject({ tasks: [{ key: "main", kind: "sql" }], triggers: [], compute: "auto" });
+  });
+});
+
+describe("check", () => {
+  it("finds nothing in a saved job", () => {
+    expect(check(jobForm(JOB))).toEqual({});
+  });
+  it("puts each problem at the server's pointer", () => {
+    const p = check(
+      form((v) => {
+        v.name = " ";
+        v.tasks[0]!.key = "Extract";
+        v.tasks[0]!.retries = "11";
+        v.tasks[1]!.file = "";
+        v.tasks[1]!.timeoutMin = "0";
+      }),
+    );
+    expect(Object.keys(p).sort()).toEqual([
+      "/definition/tasks/0/key",
+      "/definition/tasks/0/retries",
+      "/definition/tasks/1/after/0",
+      "/definition/tasks/1/file",
+      "/definition/tasks/1/timeout_seconds",
+      "/name",
+    ]);
+  });
+  it("names a key used twice at the later task, and a task that follows itself", () => {
+    const p = check(
+      form((v) => {
+        v.tasks[1]!.key = "extract";
+        v.tasks[1]!.after = ["extract"];
+      }),
+    );
+    expect(Object.keys(p)).toEqual(["/definition/tasks/1/key", "/definition/tasks/1/after/0"]);
+  });
+  it("stops at more than 10 schedules and at a compute the server cannot read", () => {
+    const p = check(
+      form((v) => {
+        for (let i = 0; i < 10; i++) v.triggers.push({ ...v.triggers[0]! });
+        v.compute = "shared:";
+      }),
+    );
+    expect(Object.keys(p)).toEqual(["/definition/triggers", "/definition/compute"]);
+    for (const compute of ["", "auto", " shared:etl ", "job:small"])
+      expect(check(form((v) => (v.compute = compute)))).toEqual({});
+  });
+  it("finds a cycle only once the rest is valid", () => {
+    const loop = form((v) => (v.tasks[0]!.after = ["aggregate"]));
+    expect(Object.keys(check(loop))).toEqual(["/definition/tasks/0/after"]);
+    loop.name = "";
+    expect(Object.keys(check(loop))).toEqual(["/name"]);
+  });
+  it("asks for a statement, a schedule's text and parameter names, but leaves cron to the server", () => {
+    const p = check(
+      form((v) => {
+        v.tasks[0]!.statements = [" "];
+        v.triggers[0]!.expression = "";
+        v.triggers.push({ expression: "0 25 * * *", timeZone: "Mars/Olympus", overlap: "skip" });
+        v.parameters.push({ name: "run.date", value: "today" }, { name: "", value: "x" });
+      }),
+    );
+    expect(Object.keys(p)).toEqual([
+      "/definition/tasks/0/statements",
+      "/definition/triggers/0/expression",
+      "/definition/parameters/1",
+      "/definition/parameters/2",
+    ]);
+  });
+});
+
+describe("server problems", () => {
+  it("are read by pointer, a bare field as a pointer too, and anything else is skipped", () => {
+    expect(
+      serverProblems([
+        { field: "/definition/triggers/0/time_zone", problem: "unknown time zone" },
+        { field: "name", problem: "is taken" },
+        { field: 3 },
+        "x",
+      ]),
+    ).toEqual({ "/definition/triggers/0/time_zone": "unknown time zone", "/name": "is taken" });
+    expect(serverProblems({ limit: 3 })).toEqual({});
+  });
+  it("of a list field include those of its items", () => {
+    const p = { "/definition/tasks/1/after/0": "a", "/definition/tasks/1/after": "b", "/definition/tasks/10/key": "c" };
+    expect(problemsUnder(p, "/definition/tasks/1/after")).toEqual(["a", "b"]);
+  });
+});
+
+describe("unclaimed", () => {
+  it("is every problem the form has no field for", () => {
+    const v = form(() => undefined);
+    const drawn = [
+      "/name",
+      "/definition/tasks",
+      "/definition/tasks/0/kind",
+      "/definition/tasks/0/statements/1",
+      "/definition/tasks/1/file",
+      "/definition/tasks/1/after/0",
+      "/definition/triggers",
+      "/definition/triggers/0/time_zone",
+      "/definition/compute",
+    ];
+    const not = [
+      "/definition",
+      "/run_as",
+      "/definition/tasks/0/file",
+      "/definition/tasks/1/run_if",
+      "/definition/tasks/7/key",
+      "/definition/triggers/0/overlap",
+      "/definition/parameters/run.date",
+    ];
+    const p = Object.fromEntries([...drawn, ...not].map((k) => [k, "x"]));
+    expect(unclaimed(p, v).map(([k]) => k)).toEqual(not);
+  });
+});
+
+describe("patchOf", () => {
+  it("sends nothing when nothing changed", () => {
+    expect(patchOf(jobForm(JOB), JOB)).toEqual({});
+  });
+  it("sends a rename alone, so it makes no version", () => {
+    expect(
+      patchOf(
+        form((v) => (v.name = "device_stats")),
+        JOB,
+      ),
+    ).toEqual({ name: "device_stats" });
+  });
+  it("sends a changed definition whole", () => {
+    const patch = patchOf(
+      form((v) => (v.tasks[0]!.retries = "2")),
+      JOB,
+    );
+    expect(Object.keys(patch)).toEqual(["definition"]);
+    expect(patch.definition?.tasks).toHaveLength(2);
+  });
+});
+
+describe("task list edits", () => {
+  it("offer every other valid key to run after", () => {
+    const v = form((v) => v.tasks.push(emptyTask("Bad key")));
+    expect(afterChoices(v, 0)).toEqual(["aggregate"]);
+  });
+  it("keep the graph when a key is renamed", () => {
+    const v = form();
+    v.tasks[0]!.key = "load";
+    settleKeys(v);
+    expect(v.tasks[1]?.after).toEqual(["load"]);
+  });
+  it("leave the lists alone while two tasks have one key, and follow once that is corrected", () => {
+    const v = form();
+    v.tasks.push({ ...structuredClone(v.tasks[1]!), key: "check", known: "check", after: ["aggregate"] });
+    v.tasks[0]!.key = "aggregate";
+    settleKeys(v);
+    expect(v.tasks.map((t) => t.after)).toEqual([[], ["extract"], ["aggregate"]]);
+    v.tasks[0]!.key = "load";
+    settleKeys(v);
+    expect(v.tasks.map((t) => t.after)).toEqual([[], ["load"], ["aggregate"]]);
+    // A second rename in a row follows too.
+    v.tasks[0]!.key = "fetch";
+    settleKeys(v);
+    expect(v.tasks[1]?.after).toEqual(["fetch"]);
+  });
+  it("keep the other tasks' lists when a task with a key typed twice is removed", () => {
+    const v = form();
+    v.tasks.push({ ...structuredClone(v.tasks[1]!), key: "extract", known: "check", after: [] });
+    settleKeys(v);
+    removeTask(v, 2);
+    expect(v.tasks[1]?.after).toEqual(["extract"]);
+  });
+  it("send back a task's run_if, which the form does not show, while it follows a task", () => {
+    const saved = structuredClone(JOB);
+    saved.definition.tasks[1]!.run_if = "any_failed";
+    const v = jobForm(saved);
+    v.tasks[0]!.retries = "2";
+    expect(patchOf(v, saved).definition?.tasks[1]?.run_if).toBe("any_failed");
+    v.tasks[1]!.after = [];
+    expect(definitionOf(v).tasks[1]).not.toHaveProperty("run_if");
+  });
+  it("drop a removed task from every after list", () => {
+    const v = form();
+    removeTask(v, 0);
+    expect(v.tasks.map((t) => [t.key, t.after])).toEqual([["aggregate", []]]);
+  });
+});
+
+describe("time zones", () => {
+  it("read by today's IANA names, UTC first, a saved zone kept", () => {
+    expect(zoneName("Asia/Calcutta")).toBe("Asia/Kolkata");
+    expect(zoneName("Europe/Berlin")).toBe("Europe/Berlin");
+    expect(zoneChoices(["Europe/Kiev", "Asia/Calcutta", "UTC", "Africa/Abidjan"], ["Mars/Olympus"])).toEqual([
+      "UTC",
+      "Africa/Abidjan",
+      "Asia/Kolkata",
+      "Europe/Kyiv",
+      "Mars/Olympus",
+    ]);
+  });
+});
