@@ -101,6 +101,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and
+    // touch text, `&'static str` constants the modules register at compile time (catalog's and computes'
+    // `OWNED_KINDS`); every value is a `$n` placeholder, never text in the statement.
+    (
+        "crates/krishiv-platform-store/src/owned.rs",
+        "AssertSqlSafe",
+    ),
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
     ("crates/platformd/src/serve.rs", ".cross_organization()"),
@@ -367,14 +374,32 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 
 /// The tables of the access decision that have one writer ("One writer"; the permission version), each with the
 /// files that may write it. A new writer fails [`access_tables_have_their_listed_writers_only`] until it is added
-/// here, so it is seen in review. The purge and a principal's removal, the spec's two other writers of `grants`, add
-/// their lines when they are built.
+/// here, so it is seen in review. The purge, the spec's other writer of `grants`, adds its line when it is built.
+/// A principal's removal is a team's delete (`identity/src/team.rs`): a grant whose grantee is removed goes with the
+/// principal's rows, and nothing is read before a removal deletes the principal's rows, so it deletes the team's
+/// `grants`, `role_bindings` and `org_grants` rows in its own transaction, no `grant_write`, raises the
+/// `grant_versions` row of each object a deleted grant was on (a share dialog's `If-Match` read before goes stale)
+/// and every workspace's version through `principal_state::announce`. Both run `principal_state::GRANTS_DELETE`,
+/// the one statement that deletes the `grants` a principal holds and raises those versions. A service principal's
+/// delete refuses while it holds any grant or binding in a workspace that is not deleted. It deletes the
+/// `org_grants` whose object it is (`MANAGE` on the service principal, as a team's delete does for the team): a
+/// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it
+/// deletes too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
     // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version.
-    ("grants", &["crates/krishiv-platform-access/src/write.rs"]),
+    (
+        "grants",
+        &[
+            "crates/krishiv-platform-access/src/write.rs",
+            "crates/krishiv-platform-identity/src/principal_state.rs",
+        ],
+    ),
     (
         "grant_versions",
-        &["crates/krishiv-platform-access/src/write.rs"],
+        &[
+            "crates/krishiv-platform-access/src/write.rs",
+            "crates/krishiv-platform-identity/src/principal_state.rs",
+        ],
     ),
     // The role-binding routes, setup's first organization admin (ID1-1: the install's one admin binding), and
     // the `workspace.create` runner's creator binding (`admin`, only while the workspace is `creating`).
@@ -384,22 +409,31 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/role_routes.rs",
             "crates/krishiv-platform-identity/src/setup.rs",
             "crates/krishiv-platform-tenancy/src/runner.rs",
+            "crates/krishiv-platform-identity/src/team.rs",
+            "crates/krishiv-platform-identity/src/service_principal.rs",
         ],
     ),
     // Raised by a changed grant and by a changed workspace role binding; `read::lock_permissions` takes the row
-    // (an upsert that leaves the version as it is) before a decide-then-write.
+    // (an upsert that leaves the version as it is) before a decide-then-write. A principal's state change
+    // (deactivate, reactivate, remove) raises every workspace's version by one
+    // in its transaction (`principal_state::raise_versions`); it writes no grant or binding.
     (
         "workspace_permission_versions",
         &[
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-access/src/role_routes.rs",
             "crates/krishiv-platform-access/src/read.rs",
+            "crates/krishiv-platform-identity/src/principal_state.rs",
         ],
     ),
     // `org_grant_write`, the `/org/grants` routes' one writer.
     (
         "org_grants",
-        &["crates/krishiv-platform-access/src/org_grant_routes.rs"],
+        &[
+            "crates/krishiv-platform-access/src/org_grant_routes.rs",
+            "crates/krishiv-platform-identity/src/team.rs",
+            "crates/krishiv-platform-identity/src/service_principal.rs",
+        ],
     ),
 ];
 

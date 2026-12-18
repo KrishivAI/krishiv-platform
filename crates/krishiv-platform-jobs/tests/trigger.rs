@@ -322,27 +322,73 @@ async fn overlap_replace_ends_a_waiting_run_and_marks_a_running_one() -> TestRes
         ]
     );
 
-    exec(
-        &db,
-        &w,
-        "UPDATE runs SET state = 'running' WHERE state = 'queued'",
-    )
-    .await?;
+    let started = "UPDATE runs SET state = 'running' WHERE state = 'queued'";
+    exec(&db, &w, started).await?;
+    // A running run whose only attempt is not yet claimed ends at once, and nothing holds the new one.
     trigger::pass(&db.store, &metrics, "2026-12-01T01:02:00Z".parse()?).await?;
     assert_eq!(
         texts(&db, &w, RUNS).await?[1..],
-        ["01 01:01 running replaced", "01 01:02 queued queued"]
+        ["01 01:01 cancelled replaced", "01 01:02 queued"]
     );
-    // The running one has not ended.
-    assert_counted(&metrics, CANCELLED, 1);
+
+    // One with a running attempt is marked, and the new run waits behind it.
+    exec(&db, &w, started).await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE task_attempts SET state = 'running' WHERE state = 'pending'",
+    )
+    .await?;
+    trigger::pass(&db.store, &metrics, "2026-12-01T01:03:00Z".parse()?).await?;
+    assert_eq!(
+        texts(&db, &w, RUNS).await?[2..],
+        ["01 01:02 cancelling replaced", "01 01:03 queued queued"]
+    );
+    // The one that ended at once is counted; the one still running has not ended.
+    assert_counted(&metrics, CANCELLED, 2);
     assert_eq!(
         texts(
             &db,
             &w,
-            "SELECT state FROM runs WHERE cancel_requested_at IS NOT NULL"
+            "SELECT state FROM runs WHERE cancel_requested_at IS NOT NULL ORDER BY fire_time"
         )
         .await?,
-        ["running"]
+        ["cancelled", "cancelling"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn overlap_replace_skips_while_the_job_is_full_of_runs_still_stopping() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, "w").await?;
+    job(&db, &w, &[cron("* * * * *", "replace")], FIRE).await?;
+    trigger::pass(&db.store, &Metrics::new(), FIRE.parse()?).await?;
+    exec(&db, &w, "UPDATE runs SET state = 'running'").await?;
+    exec(&db, &w, "UPDATE task_attempts SET state = 'running'").await?;
+    // Up to the limit of 50, each with an attempt that has to stop.
+    exec(
+        &db,
+        &w,
+        "WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, \
+                                      trigger_kind, run_as_principal) \
+                    SELECT org_id, workspace_id, gen_random_uuid(), job_id, job_name, job_version_id, 'running', \
+                           'manual', run_as_principal FROM runs, generate_series(1, 49) \
+                    RETURNING org_id, workspace_id, id, job_version_id) \
+         INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, \
+                                    job_version_id) \
+         SELECT org_id, workspace_id, id, 'load', 0, 1, 'running', 'sql', job_version_id FROM r",
+    )
+    .await?;
+    trigger::pass(&db.store, &Metrics::new(), "2026-12-01T01:01:00Z".parse()?).await?;
+    assert_eq!(
+        texts(
+            &db,
+            &w,
+            "SELECT concat_ws(' ', state, count(*)) FROM runs GROUP BY state ORDER BY state"
+        )
+        .await?,
+        ["cancelling 50", "skipped 1"]
     );
     Ok(())
 }

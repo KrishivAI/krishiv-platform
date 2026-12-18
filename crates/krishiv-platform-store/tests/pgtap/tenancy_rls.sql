@@ -45,17 +45,22 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         WHEN 'ub' THEN '00000000-0000-4000-8000-0000000000d3'
         WHEN 'qa' THEN '00000000-0000-4000-8000-0000000000c4'
         WHEN 'qb' THEN '00000000-0000-4000-8000-0000000000d4'
+        WHEN 'ga' THEN '00000000-0000-4000-8000-0000000000c5'
+        WHEN 'gb' THEN '00000000-0000-4000-8000-0000000000d5'
         -- The computes' rows (CM-T1), one per workspace `w`: `cm_<w>` a compute, `mb_<w>` its member.
         -- The catalog's rows (CT-T1), one set per workspace `w`: `ca_<w>` a catalog, `sc_<w>` a schema in it,
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
         -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `vo_<w>`, `vos_<w>`
-        -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`. The jobs module: `job_<w>` a job,
-        -- `jobv_<w>` its version, `run_<w>` a run.
+        -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
+        -- The project deployments' rows: `pj_<w>` a project, `tn_<w>` its shared target name, `pt_<w>` the target
+        -- and `pd_<w>` its deployment.
+        -- The jobs module: `job_<w>` a job, `jobv_<w>` its version, `run_<w>` a run.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
-                           ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('job', 'e'), ('jobv', 'f'),
-                           ('run', '10')) AS k (p, n),
+                           ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
+                           ('pt', '10'), ('pd', '11'),
+                           ('job', '12'), ('jobv', '13'), ('run', '14')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -262,6 +267,40 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('principals', 'org_id', 'organization',
          'INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ({org}, gen_random_uuid(), ''service'', ''x'', ''x'')',
          'name = ''renamed''', false, NULL, false, NULL),
+        -- The agents module. An agent is a principal too, so its own-scope insert makes both; the rows of one agent
+        -- name the fixture's by its literal id.
+        ('agents', 'org_id', 'organization',
+         'WITH p AS (INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ({org}, gen_random_uuid(), '
+         '''agent'', ''g1'', ''g1'') RETURNING id) INSERT INTO agents (org_id, id, name_key, owner_id, purpose, '
+         'created_by) SELECT {org}, id, ''g1'', ''00000000-0000-4000-8000-0000000000c1'', ''x'', gen_random_uuid() '
+         'FROM p',
+         'software = ''renamed''', false, NULL, false, NULL),
+        ('agent_credentials', 'org_id', 'organization',
+         'INSERT INTO agent_credentials (org_id, id, agent_id, client_id, secret_hash, created_by, expires_at) '
+         'VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c5'', ''own'', sha256(''s''), '
+         'gen_random_uuid(), now())',
+         'last_used_at = now()', false, NULL, false, NULL),
+        ('agent_suspensions', 'org_id', 'organization',
+         'INSERT INTO agent_suspensions (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at, resumed_at, '
+         'resumed_by) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c5'', ''request'', ''owner'', '
+         'gen_random_uuid(), now(), now(), gen_random_uuid())',
+         'reason = ''renamed''', false, NULL, false, NULL),
+        -- One row per agent and workspace, which the fixture already holds.
+        ('agent_workspace_limits', 'org_id', 'workspace',
+         'INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000000c5'', gen_random_uuid()) '
+         'ON CONFLICT (org_id, workspace_id, agent_id) DO UPDATE SET version = agent_workspace_limits.version + 1',
+         'allow_trigger_run = true', false, NULL, false, NULL),
+        ('proposals', 'org_id', 'workspace',
+         'INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target, '
+         'object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at) VALUES ({org}, {ws}, '
+         'gen_random_uuid(), ''api'', gen_random_uuid(), ''x'', ''mcp'', ''x'', ''x'', ''job'', ''x'', ''MANAGE'', '
+         '''{}'', sha256(''{}''), 2, now())',
+         'error_class = ''renamed''', false, NULL, false, NULL),
+        ('context_items', 'org_id', 'workspace',
+         'INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, source, created_by) VALUES '
+         '({org}, {ws}, gen_random_uuid(), ''term'', ''own'', ''own'', ''{}'', ''glossary'', gen_random_uuid())',
+         'state = ''published''', false, NULL, false, NULL),
         ('team_members', 'org_id', 'organization',
          'INSERT INTO team_members (org_id, team_id, principal_id) VALUES ({org}, ''00000000-0000-4000-8000-0000000000c3'', ''00000000-0000-4000-8000-0000000000c1'')',
          'added_at = now()', false, NULL, false, NULL),
@@ -307,6 +346,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) '
          'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
          'note = ''renamed''', false, NULL, false, NULL),
+        ('webhook_endpoints', 'org_id', 'workspace',
+         'INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', gen_random_uuid()::text, ''https://x'', ''{run.finished}'', ''env:X'', 0, gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        ('webhook_deliveries', 'org_id', 'workspace',
+         'INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) '
+         'VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)',
+         'attempt = 2', false, NULL, false, NULL),
         ('grants', 'org_id', 'workspace',
          'INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) VALUES ({org}, {ws}, gen_random_uuid(), ''compute'', ''y'', ''RUN'', '''', ''00000000-0000-4000-8000-0000000000c1'', ''00000000-0000-4000-8000-0000000000c1'')',
          'granted_at = now()', false, NULL, false, NULL),
@@ -345,6 +392,64 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, ''installing'', gen_random_uuid(), gen_random_uuid()) '
          'ON CONFLICT (org_id, workspace_id) DO UPDATE SET operation_id = excluded.operation_id',
          'updated_at = now()', false, NULL, false, NULL),
+        -- The project deployments. `project_storage` has one row a workspace, which the fixture fills, so its
+        -- own-scope insert takes the key's row; a target name has one shared target, so a target's makes its name too.
+        ('project_storage', 'org_id', 'workspace',
+         'INSERT INTO project_storage (org_id, workspace_id) VALUES ({org}, {ws}) ON CONFLICT (org_id, '
+         'workspace_id) DO UPDATE SET created_at = now()',
+         'created_at = now()', false, NULL, false, NULL),
+        ('project_blobs', 'org_id', 'workspace',
+         'INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size) VALUES ({org}, {ws}, '
+         'sha256(''x''), ''x'', 1)',
+         'stored_at = now()', false, 'size = 4', false, NULL),
+        ('projects', 'org_id', 'workspace',
+         'INSERT INTO projects (org_id, workspace_id, id, name, created_by) VALUES ({org}, {ws}, '
+         'gen_random_uuid(), ''x'', ''00000000-0000-4000-8000-0000000000c1'')',
+         'created_at = now()', false, 'name = ''lone''', false, NULL),
+        ('project_target_names', 'org_id', 'workspace',
+         'INSERT INTO project_target_names (org_id, workspace_id, id, project_id, name, per_person, '
+         'created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000000ea1'', '
+         '''x'', false, ''00000000-0000-4000-8000-0000000000c1'')',
+         'created_at = now()', false, 'name = ''lone''', false, NULL),
+        ('project_targets', 'org_id', 'workspace',
+         'WITH n AS (INSERT INTO project_target_names (org_id, workspace_id, id, project_id, name, '
+         'per_person, created_by) VALUES ({org}, {ws}, gen_random_uuid(), '
+         '''00000000-0000-4000-8000-000000000ea1'', ''y'', false, ''00000000-0000-4000-8000-0000000000c1'') '
+         'RETURNING id) INSERT INTO project_targets (org_id, workspace_id, id, target_name_id, '
+         'per_person, owner_id) SELECT {org}, {ws}, gen_random_uuid(), id, false, '
+         '''00000000-0000-4000-8000-0000000000c1'' FROM n',
+         'owner_gone_told_at = now()', false, 'per_person', false, NULL),
+        ('project_suffixes', 'org_id', 'workspace',
+         'INSERT INTO project_suffixes (org_id, workspace_id, person_id, suffix) VALUES ({org}, {ws}, '
+         '''00000000-0000-4000-8000-0000000000c4'', ''other'')',
+         'suffix = ''renamed''', false, NULL, false, NULL),
+        ('project_bundles', 'org_id', 'workspace',
+         'INSERT INTO project_bundles (org_id, workspace_id, id, project_name, uploaded_by, hash) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''00000000-0000-4000-8000-0000000000c1'', '
+         'sha256(''tar''))',
+         'uploaded_at = now()', false, NULL, false, NULL),
+        ('project_deployments', 'org_id', 'workspace',
+         'INSERT INTO project_deployments (org_id, workspace_id, id, target_id, bundle_hash, '
+         'resolved_hash, outcome, deployed_by, ended_at) VALUES ({org}, {ws}, gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000010a1'', sha256(''tar''), sha256(''set''), ''done'', '
+         '''00000000-0000-4000-8000-0000000000c1'', now())',
+         'cancel_asked_at = now()', false, NULL, false, NULL),
+        ('project_plans', 'org_id', 'workspace',
+         'INSERT INTO project_plans (org_id, workspace_id, id, target_id, bundle_hash, resolved_hash, '
+         'changes, drift, made_by, expires_at) VALUES ({org}, {ws}, gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000010a1'', sha256(''tar''), sha256(''set''), ''[]'', ''[]'', '
+         '''00000000-0000-4000-8000-0000000000c1'', now())',
+         'made_at = now()', false, NULL, false, NULL),
+        ('project_deployment_resources', 'org_id', 'workspace',
+         'INSERT INTO project_deployment_resources (org_id, workspace_id, deployment_id, address, '
+         'turn, action, seen_version, drift) VALUES ({org}, {ws}, '
+         '''00000000-0000-4000-8000-0000000011a1'', ''job/x'', 1, ''create'', '''', ''[]'')',
+         'attempts = 1', false, NULL, false, NULL),
+        ('managed_objects', 'org_id', 'workspace',
+         'INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, '
+         'address, hold, applied) VALUES ({org}, {ws}, ''job'', gen_random_uuid(), '
+         '''00000000-0000-4000-8000-0000000010a1'', ''job/x'', ''declared'', ''{}'')',
+         'applied = ''{}''', false, NULL, false, NULL),
         ('outbox', 'org_id', 'organization',
          'INSERT INTO outbox (org_id, id, type, subject_type, subject_id, seq, actor, data, schema) '
          'VALUES ({org}, gen_random_uuid(), ''x.made'', ''x'', gen_random_uuid(), 1, ''{}'', ''{}'', 1)',
@@ -620,6 +725,30 @@ BEGIN
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_settings (org_id, key, value)
     SELECT tap_tests.id(o), 'sign_in.methods', 'password_and_second_step' FROM unnest(ARRAY['a', 'b']) AS o;
+    -- The agents module: per organization an agent `ga`, `gb` with a credential and a suspension, per workspace its
+    -- limits, a proposal and a context item.
+    INSERT INTO principals (org_id, id, kind, name, name_key)
+    SELECT tap_tests.id(o), tap_tests.id('g' || o), 'agent', 'g' || o, 'g' || o FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO agents (org_id, id, name_key, owner_id, purpose, created_by)
+    SELECT tap_tests.id(o), tap_tests.id('g' || o), 'fixture', tap_tests.id('p' || o), 'x', tap_tests.id('p' || o)
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO agent_credentials (org_id, id, agent_id, client_id, secret_hash, created_by, expires_at)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('g' || o), o, sha256('s'), tap_tests.id('p' || o), now()
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO agent_suspensions (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('g' || o), 'request', 'owner', tap_tests.id('p' || o), now()
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('g' || o), tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target,
+                           object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'api', tap_tests.id('g' || o), w, 'mcp', 'x', 'x',
+           'job', 'x', 'MANAGE', '{}', sha256('{}'), 2, now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, source, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'term', w, w, '{}', 'glossary', tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('p' || o), tap_tests.id('p' || o)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -649,6 +778,14 @@ BEGIN
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author)
     SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position,
+                                   owner_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), 'x', 'x', 'https://x', '{run.finished}', 'env:X', 0,
+           tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), gen_random_uuid(), 1, 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -657,6 +794,54 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO sample_installs (org_id, workspace_id, state, operation_id, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'installing', gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The project deployments: per workspace a project with a shared target, its plan and its deployment of one
+    -- resource. For the counted deletes also what nothing references: the blob of 4 bytes, the project and the target
+    -- name `lone`, and the person's own target.
+    INSERT INTO project_storage (org_id, workspace_id)
+    SELECT tap_tests.id(o), tap_tests.id(w)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size)
+    SELECT tap_tests.id(o), tap_tests.id(w), sha256(convert_to(k.t, 'UTF8')), convert_to(k.t, 'UTF8'), octet_length(k.t)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w),
+         (VALUES ('tar'), ('set'), ('lone')) AS k (t);
+    INSERT INTO project_suffixes (org_id, workspace_id, person_id, suffix)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('p' || o), 'p'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO project_bundles (org_id, workspace_id, id, project_name, uploaded_by, hash)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'sales', tap_tests.id('p' || o), sha256('tar')
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO projects (org_id, workspace_id, id, name, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), k.id, k.n, tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w),
+         LATERAL (VALUES (tap_tests.id('pj_' || w), 'sales'), (gen_random_uuid(), 'lone')) AS k (id, n);
+    INSERT INTO project_target_names (org_id, workspace_id, id, project_id, name, per_person, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), k.id, tap_tests.id('pj_' || w), k.n, k.own, tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w),
+         LATERAL (VALUES (tap_tests.id('tn_' || w), 'staging', false), (gen_random_uuid(), 'dev', true),
+                         (gen_random_uuid(), 'lone', false)) AS k (id, n, own);
+    INSERT INTO project_targets (org_id, workspace_id, id, target_name_id, per_person, owner_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pt_' || w), tap_tests.id('tn_' || w), false,
+           tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO project_targets (org_id, workspace_id, id, target_name_id, per_person, person_id, owner_id)
+    SELECT n.org_id, n.workspace_id, gen_random_uuid(), n.id, true, n.created_by, n.created_by
+    FROM project_target_names AS n WHERE n.per_person;
+    INSERT INTO project_deployments (org_id, workspace_id, id, target_id, bundle_hash, resolved_hash, deployed_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pd_' || w), tap_tests.id('pt_' || w), sha256('tar'),
+           sha256('set'), tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO project_plans (org_id, workspace_id, id, target_id, bundle_hash, resolved_hash, changes, drift, made_by,
+                               expires_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pt_' || w), sha256('tar'), sha256('set'),
+           '[]', '[]', tap_tests.id('p' || o), now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO project_deployment_resources (org_id, workspace_id, deployment_id, address, turn, action, seen_version,
+                                              drift)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('pd_' || w), 'job/load', 0, 'create', '', '[]'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'job', gen_random_uuid(), tap_tests.id('pt_' || w), 'job/load', 'declared', '{}'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id(w), 'x.made', 'x', gen_random_uuid(), 1, '{}', '{}', 1

@@ -49,8 +49,11 @@
 //! The check is run on the migrated database by the test of every migration (CI), so a new table that skips the
 //! helper fails the PR that adds it.
 
+mod helper;
+
 use std::collections::{BTreeMap, BTreeSet};
 
+use helper::{Policy, grants, policies, policies_of};
 use krishiv_platform_store::roles::Role;
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, Executor, PgConnection, Row};
@@ -831,6 +834,27 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "api_tokens",
         &["org_id", "id", "principal_id", "expires_at"],
     ),
+    // The secret's hash and the client id stay out.
+    (
+        "agent_credentials",
+        &["org_id", "id", "agent_id", "expires_at"],
+    ),
+    // Never the summary, the target or the payload.
+    (
+        "proposals",
+        &[
+            "org_id",
+            "workspace_id",
+            "id",
+            "kind",
+            "state",
+            "expires_at",
+            "apply_by",
+            "lease_until",
+            "lease_epoch",
+        ],
+    ),
+    ("context_items", &["org_id", "workspace_id", "id"]),
     (
         "device_requests",
         &["org_id", "id", "principal_id", "expires_at"],
@@ -1820,83 +1844,6 @@ async fn helper_pinned(
 fn pairs(list: &[(&str, &str)]) -> BTreeSet<(String, String)> {
     list.iter()
         .map(|(r, p)| ((*r).to_owned(), (*p).to_owned()))
-        .collect()
-}
-
-/// Table- and column-level privileges of every role but the owner on each of `oids`; `PUBLIC` by that name.
-async fn grants(
-    conn: &mut PgConnection,
-    oids: &[i64],
-) -> Result<BTreeMap<i64, BTreeSet<(String, String)>>, sqlx::Error> {
-    let rows = sqlx::query(
-        "SELECT c.oid::bigint AS oid, CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END AS role, \
-                a.privilege_type::text || CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END \
-                    AS privilege \
-         FROM pg_class c, aclexplode(c.relacl) a \
-         WHERE c.oid = ANY ($1::bigint[]::oid[]) AND a.grantee <> c.relowner \
-         UNION ALL \
-         SELECT c.oid::bigint, CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee)::text END, \
-                a.privilege_type::text || ' (' || t.attname::text || ')' \
-                    || CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END \
-         FROM pg_attribute t JOIN pg_class c ON c.oid = t.attrelid, aclexplode(t.attacl) a \
-         WHERE t.attrelid = ANY ($1::bigint[]::oid[]) AND t.attacl IS NOT NULL AND a.grantee <> c.relowner",
-    )
-    .bind(oids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut out: BTreeMap<i64, BTreeSet<(String, String)>> = BTreeMap::new();
-    for r in &rows {
-        let held = out.entry(r.try_get("oid")?).or_default();
-        held.insert((r.try_get("role")?, r.try_get("privilege")?));
-    }
-    Ok(out)
-}
-
-/// Name, command, permissive or restrictive, roles, `USING` and `WITH CHECK`.
-type Policy = (String, String, bool, String, String, String);
-
-/// The policies of each of `oids`, by name, as Postgres writes them.
-async fn policies(
-    conn: &mut PgConnection,
-    oids: &[i64],
-) -> Result<BTreeMap<i64, Vec<Policy>>, sqlx::Error> {
-    let rows = sqlx::query(
-        "SELECT polrelid::bigint AS oid, polname::text AS name, polcmd::text AS cmd, polpermissive AS permissive, \
-                ARRAY(SELECT rolname::text FROM pg_roles WHERE oid = ANY (polroles) ORDER BY 1) AS roles, \
-                coalesce(pg_get_expr(polqual, polrelid), '') AS qual, \
-                coalesce(pg_get_expr(polwithcheck, polrelid), '') AS chk \
-         FROM pg_policy WHERE polrelid = ANY ($1::bigint[]::oid[]) ORDER BY 2",
-    )
-    .bind(oids)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut out: BTreeMap<i64, Vec<Policy>> = BTreeMap::new();
-    for p in &rows {
-        let roles: Vec<String> = p.try_get("roles")?;
-        out.entry(p.try_get("oid")?).or_default().push((
-            p.try_get("name")?,
-            p.try_get("cmd")?,
-            p.try_get("permissive")?,
-            roles.join(","),
-            p.try_get("qual")?,
-            p.try_get("chk")?,
-        ));
-    }
-    Ok(out)
-}
-
-/// One table's policies, with its tenancy column written as `<org>` where a policy compares it.
-fn policies_of(all: &BTreeMap<i64, Vec<Policy>>, oid: i64, org_col: &str) -> Vec<Policy> {
-    let org = format!("({org_col} = ");
-    all.get(&oid)
-        .into_iter()
-        .flatten()
-        .cloned()
-        .map(|mut p| {
-            p.4 = p.4.replace(&org, "(<org> = ");
-            p.5 = p.5.replace(&org, "(<org> = ");
-            p
-        })
         .collect()
 }
 

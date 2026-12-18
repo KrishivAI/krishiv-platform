@@ -81,8 +81,7 @@ jobs:
     env:
       PROJECT: krishiv
       BASE: http://127.0.0.1:8470
-      # renovate: datasource=docker depName=ghcr.io/zaproxy/zaproxy
-      ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af
+      ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,6 +95,8 @@ jobs:
           EXPECTED: ${{ inputs.bundle_files }}
         run: .github/scripts/artifact-digests.sh verify "$RUNNER_TEMP/bundle" "$EXPECTED"
       - uses: ./.github/actions/setup
+        with:
+          tools: uv
       - name: no krishiv compose project on this runner
         # The teardown below removes project `krishiv`: it runs only when this step found none, so it never
         # deletes an install this job did not make.
@@ -181,7 +182,7 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
           # renovate: datasource=pypi depName=schemathesis
-          SCHEMATHESIS_VERSION: 4.34.4
+          SCHEMATHESIS_VERSION: 4.35.3
         # --python: the runner's default interpreter may be free-threaded; pin the one ci.yml's semgrep uses.
         run: |
           auth=()
@@ -306,7 +307,7 @@ jobs:
       checks: ${{ steps.result.outputs.checks }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -321,7 +322,7 @@ jobs:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: ${{ github.ref == 'refs/heads/main' }}
-      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         if: github.ref_type != 'tag'
         with:
           sarif_file: scorecard.sarif
@@ -382,7 +383,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - name: open or update the scans issue

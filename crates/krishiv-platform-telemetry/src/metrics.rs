@@ -35,7 +35,7 @@ pub enum MetricKind {
     Counter,
     /// A distribution over [`BUCKETS`] or [`RUN_BUCKETS`].
     Histogram,
-    /// A number now.
+    /// A value as it is now.
     Gauge,
 }
 
@@ -131,6 +131,26 @@ pub static HTTP_REQUEST_DURATION: MetricDef = MetricDef {
     help: "Seconds from a request's arrival to its answer. Labels as for the requests counted.",
 };
 
+/// Failed runs of the install authority's renewal.
+pub static INSTALL_AUTHORITY_RENEWAL_FAILURES: MetricDef = MetricDef {
+    name: "krishiv_platform_install_authority_renewal_failures_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Result],
+    help: "Runs of the install authority's renewal that failed; `result` is why (`lock_timeout`, `io`, \
+           `unreadable`, `missing`, `mismatch`, `expired`, `not_yet_valid`, `clock`: this machine's clock is over an \
+           hour from the database's, `build`, `store`, `record`: renewed, only its record is not written, \
+           `internal`). Everything works until the issuing certificates end.",
+};
+
+/// When the install authority's issuing certificates end.
+pub static INSTALL_AUTHORITY_NOT_AFTER: MetricDef = MetricDef {
+    name: "krishiv_platform_install_authority_issuers_not_after_seconds",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "When the first of the install authority's certificates this process holds ends, in seconds since the \
+           epoch. Renewal starts 30 days before; past it no compute member starts.",
+};
+
 /// Job runs that ended.
 pub static JOBS_RUNS: MetricDef = MetricDef {
     name: "krishiv_platform_jobs_runs_total",
@@ -188,6 +208,8 @@ pub static JOBS_LEASES_TAKEN_OVER: MetricDef = MetricDef {
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
     &HTTP_REQUEST_DURATION,
+    &INSTALL_AUTHORITY_RENEWAL_FAILURES,
+    &INSTALL_AUTHORITY_NOT_AFTER,
     &JOBS_RUNS,
     &JOBS_RUN_DURATION,
     &JOBS_DISPATCH_LATENCY,
@@ -265,7 +287,15 @@ impl Default for JobSeries {
 #[derive(Debug, Default)]
 pub struct Metrics {
     requests: Mutex<Requests>,
+    authority: Mutex<InstallAuthority>,
     jobs: Mutex<JobSeries>,
+}
+
+/// The install authority's series.
+#[derive(Debug, Clone, Default)]
+struct InstallAuthority {
+    failures: BTreeMap<&'static str, u64>,
+    not_after: Option<u64>,
 }
 
 impl Metrics {
@@ -277,6 +307,22 @@ impl Metrics {
 
     fn requests(&self) -> MutexGuard<'_, Requests> {
         self.requests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn authority(&self) -> MutexGuard<'_, InstallAuthority> {
+        self.authority
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts a failed renewal of the install authority, by why it failed.
+    pub fn install_authority_renewal_failed(&self, result: &'static str) {
+        *self.authority().failures.entry(result).or_default() += 1;
+    }
+
+    /// Sets when the install authority's certificates end, in seconds since the epoch.
+    pub fn install_authority_not_after(&self, unix_seconds: u64) {
+        self.authority().not_after = Some(unix_seconds);
     }
 
     /// Counts one answered request: its route template, method and code, and how long it took.
@@ -339,6 +385,20 @@ impl Metrics {
         // Copies, so nothing that counts waits for the text.
         let requests = self.requests().clone();
         render_requests(&mut out, &requests);
+        let authority = self.authority().clone();
+        if !authority.failures.is_empty() {
+            let def = &INSTALL_AUTHORITY_RENEWAL_FAILURES;
+            header(&mut out, def);
+            for (result, count) in &authority.failures {
+                let labels = label_text(def.labels, &[result]);
+                number(&mut out, def.name, &labels, *count);
+            }
+        }
+        if let Some(end) = authority.not_after {
+            let def = &INSTALL_AUTHORITY_NOT_AFTER;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {end}", def.name);
+        }
         let jobs = self.jobs().clone();
         render_jobs(&mut out, &jobs);
         out
@@ -508,7 +568,8 @@ mod tests {
             let unit = match def.kind {
                 MetricKind::Counter => "_total",
                 MetricKind::Histogram => "_seconds",
-                MetricKind::Gauge => "_runs",
+                MetricKind::Gauge if def.name.ends_with("_runs") => "_runs",
+                MetricKind::Gauge => "_seconds",
             };
             assert!(def.name.ends_with(unit), "{}", def.name);
             assert!(
@@ -646,5 +707,23 @@ mod tests {
             "{}",
             metrics.render()
         );
+    }
+
+    #[test]
+    fn the_install_authority_series_render_without_any_request() {
+        let metrics = Metrics::new();
+        assert_eq!(metrics.render(), "");
+        metrics.install_authority_not_after(1_800_000_000);
+        metrics.install_authority_renewal_failed("io");
+        metrics.install_authority_renewal_failed("io");
+        let text = metrics.render();
+        for want in [
+            "# TYPE krishiv_platform_install_authority_renewal_failures_total counter",
+            "krishiv_platform_install_authority_renewal_failures_total{result=\"io\"} 2",
+            "# TYPE krishiv_platform_install_authority_issuers_not_after_seconds gauge",
+            "krishiv_platform_install_authority_issuers_not_after_seconds 1800000000",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
     }
 }

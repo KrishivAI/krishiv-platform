@@ -68,18 +68,22 @@ pub(crate) async fn workspace(
 pub(crate) async fn texts(
     db: &TestDb,
     w: Workspace,
-    sql: &'static str,
+    sql: &str,
 ) -> Result<Vec<String>, Box<dyn Error>> {
     let mut tx = db.store.workspace(w.org, w.ws).await?;
-    let rows = sqlx::query(sql).fetch_all(&mut *tx).await?;
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+        .fetch_all(&mut *tx)
+        .await?;
     rows.iter()
         .map(|r| Ok(r.try_get::<String, _>(0)?))
         .collect()
 }
 
-pub(crate) async fn exec(db: &TestDb, w: Workspace, sql: &'static str) -> TestResult {
+pub(crate) async fn exec(db: &TestDb, w: Workspace, sql: &str) -> TestResult {
     let mut tx = db.store.workspace(w.org, w.ws).await?;
-    sqlx::query(sql).execute(&mut *tx).await?;
+    sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(())
 }

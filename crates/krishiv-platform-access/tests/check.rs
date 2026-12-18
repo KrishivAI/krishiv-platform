@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::{
-    DecisionCheck, Resolve, ResolveFuture, verb_of, workspace_node,
+    DecisionCheck, Resolve, ResolveFuture, created_in_workspace, verb_of, workspace_node,
 };
 use krishiv_platform_access::decision::{Kind, Node, Verb};
-use krishiv_platform_api::access::AccessCheck;
+use krishiv_platform_api::access::{AccessCheck, HoldsCheck};
 use krishiv_platform_api::{Audit, Caller, Credential, Method, RouteEntry};
 use krishiv_platform_store::Store;
 use krishiv_platform_testkit::TestDb;
@@ -54,6 +54,20 @@ entry!(
     Get,
     "/api/v1/w/{ws}/computes/{compute}/x",
     "run",
+    "compute"
+);
+entry!(
+    PROJECT_CREATE,
+    Post,
+    "/api/v1/w/{ws}/projects-x",
+    "create",
+    "project"
+);
+entry!(
+    COMPUTE_CREATE,
+    Post,
+    "/api/v1/w/{ws}/computes-x",
+    "create",
     "compute"
 );
 entry!(ORG_USE, Get, "/api/v1/org/thing", "use", "organization");
@@ -286,6 +300,104 @@ async fn a_registered_resolver_moves_its_kind_to_the_full_decision() -> TestResu
     Ok(())
 }
 
+/// `CREATE PROJECT` and `CREATE COMPUTE` by a grant, through a team, by `MANAGE` and by role, as a route's check and as a
+/// handler's question; one kind's `CREATE` is not another's.
+#[tokio::test]
+async fn creating_in_a_workspace_goes_by_the_create_grant_of_the_kind() -> TestResult {
+    let w = world().await?;
+    let check = || DecisionCheck::new(w.db.store.clone(), Arc::new(Cache::default()));
+    let ws = [ws_param(&w)];
+    let params: Vec<(String, String)> = ws
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+        .collect();
+    let holds = async |who: Uuid, kind: &'static str| {
+        let caller = Caller {
+            org_id: w.org,
+            principal_id: who,
+        };
+        check().holds(&caller, "create", kind, &params).await
+    };
+    // A viewer sees the workspace and creates nothing; a stranger does not see it; `MANAGE` covers every `CREATE`.
+    assert_eq!(ask(&check(), &w, w.me, &PROJECT_CREATE, &ws).await?, "403");
+    assert_eq!(
+        ask(&check(), &w, w.stranger, &PROJECT_CREATE, &ws).await?,
+        "404"
+    );
+    assert_eq!(
+        ask(&check(), &w, w.granted, &PROJECT_CREATE, &ws).await?,
+        "ok"
+    );
+    assert!(!holds(w.me, "project").await?);
+    assert!(!holds(w.stranger, "project").await?);
+    assert!(holds(w.granted, "project").await?);
+
+    // The grant names the team `me` is in.
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+         SELECT $1, $2, gen_random_uuid(), 'workspace', $2::text, 'CREATE', 'project', team_id, principal_id \
+         FROM team_members WHERE principal_id = $3",
+        &[w.org, w.ws, w.me],
+    )
+    .await?;
+    assert_eq!(ask(&check(), &w, w.me, &PROJECT_CREATE, &ws).await?, "ok");
+    assert_eq!(ask(&check(), &w, w.me, &COMPUTE_CREATE, &ws).await?, "403");
+    assert!(holds(w.me, "project").await?);
+    assert!(!holds(w.me, "compute").await?);
+
+    // The operator role creates computes, not projects.
+    exec(
+        &w.db,
+        w.org,
+        Some(w.ws),
+        "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+         VALUES ($1, $2, $3, 'operator', $3)",
+        &[w.org, w.ws, w.stranger],
+    )
+    .await?;
+    assert_eq!(
+        ask(&check(), &w, w.stranger, &COMPUTE_CREATE, &ws).await?,
+        "ok"
+    );
+    assert_eq!(
+        ask(&check(), &w, w.stranger, &PROJECT_CREATE, &ws).await?,
+        "403"
+    );
+    Ok(())
+}
+
+/// A question about an object only the handler knows is never answered with the gate's `use` on the workspace, and a
+/// malformed workspace id is no right.
+#[tokio::test]
+async fn a_question_the_full_decision_cannot_answer_goes_to_the_roles() -> TestResult {
+    let w = world().await?;
+    let check = DecisionCheck::new(w.db.store.clone(), Arc::new(Cache::default()));
+    let me = Caller {
+        org_id: w.org,
+        principal_id: w.me,
+    };
+    let (key, ws) = ws_param(&w);
+    let ws = [(key.to_owned(), ws)];
+    assert!(check.holds(&me, "use", "workspace", &ws).await?);
+    assert!(!check.holds(&me, "manage", "object", &ws).await?);
+    let bad = [("ws".to_owned(), "nope".to_owned())];
+    assert!(!check.holds(&me, "use", "workspace", &bad).await?);
+    assert!(!check.holds(&me, "create", "project", &[]).await?);
+    Ok(())
+}
+
+#[test]
+fn only_a_kind_made_in_a_workspace_is_created_there() {
+    assert_eq!(created_in_workspace("project"), Some(Kind::Project));
+    assert_eq!(created_in_workspace("compute"), Some(Kind::Compute));
+    for word in ["table", "schema", "workspace", "thing"] {
+        assert_eq!(created_in_workspace(word), None, "{word}");
+    }
+}
+
 #[test]
 fn route_verb_words_map_to_the_decisions_verbs() {
     assert_eq!(verb_of("use"), Some(Verb::Use));
@@ -295,4 +407,5 @@ fn route_verb_words_map_to_the_decisions_verbs() {
     assert_eq!(verb_of("run_code"), Some(Verb::RunCode));
     assert_eq!(verb_of("manage"), Some(Verb::Manage));
     assert_eq!(verb_of("cancel"), None);
+    assert_eq!(verb_of("create"), None);
 }
