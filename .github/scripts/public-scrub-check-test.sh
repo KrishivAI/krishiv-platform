@@ -215,6 +215,26 @@ KRISHIV_SCRUB_TERMS="$term" GIT_CEILING_DIRECTORIES="$dir" expect 1 "a private t
 has "term link: reported" "private-term in the link target"
 lacks "term link: the term is not printed" "$term"
 
+# The hosted runner's home may be named where it starts a path; the paths are built from parts.
+H="/""home" U="/""Users"
+runners=0
+runner_case() {
+  local want=$1 label=$2 line=$3 t
+  runners=$((runners + 1))
+  t=$(tree "runner$runners")
+  printf '%s\n' "$line" >"$t/b.md"
+  KRISHIV_SCRUB_TERMS="$term" expect "$want" "$label" "$t"
+}
+runner_case 0 "the hosted runner's temp folder" "Read($H/runner/work/_temp/**)"
+runner_case 1 "a longer user name than runner" "$H/runnerx/y"
+runner_case 1 "the runner's home and a user's home on one line" "a $H/runner/ b $H/bob/c"
+runner_case 1 "a user's home right after the runner's" "$H/runner/$H/alice/"
+runner_case 1 "the runner's home inside a macOS home" "${U}$H/runner/x"
+runner_case 1 "a path that goes up from the runner's home" "$H/runner/../alice/x"
+t=$(tree runnerlink)
+ln -s "$H/runner/x" "$t/r"
+KRISHIV_SCRUB_TERMS="$term" expect 0 "a link into the hosted runner's home" "$t"
+
 # A home folder itself: a link to it, and the path at a line end.
 t=$(tree homeend)
 ln -s "/""home/someone" "$t/h"
