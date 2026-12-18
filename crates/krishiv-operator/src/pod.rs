@@ -3,8 +3,8 @@
 //! The one Pod and the one Service of a `KrishivCompute` object. Pure: the object and the operator's configuration in,
 //! the two objects out; the reconcile loop creates them.
 //!
-//! Everything about the Pod that is not a projection of `spec` is the operator's own and never comes from `spec`
-//! : the restart policy, the security context, the service account token, the volumes, the mount paths,
+//! Everything about the Pod that is not a projection of `spec` is the operator's own and never comes from
+//! `spec`: the restart policy, the security context, the service account token, the volumes, the mount paths,
 //! the ports and the probe.
 //!
 //! - **One process lifetime**: `restartPolicy: Never`, owned by the object (controller reference).
@@ -16,7 +16,7 @@
 //!   `max(init, sum of the others)`).
 //! - **Ephemeral volumes**: `env` is `unpackedBytes` plus 10%, rounded up; `spill` is `ephemeralStorageBytes`
 //!   less `env` and the collector's share.
-//! - **Secrets**: mounted as whole directories (never `subPath`, so 6.8's rewrites reach the Pod):
+//! - **Secrets**: mounted as whole directories (never `subPath`, so a rewritten Secret reaches the Pod):
 //!   `materialRef` and `memberTokenRef` in the engine, `collectorTokenRef` in the collector only, `memberTokenRef`
 //!   in the fetch only.
 //! - **Kueue**: `spec.queueName` becomes the Pod's `kueue.x-k8s.io/queue-name` label; the admission gate is
@@ -121,8 +121,8 @@ pub const COLLECTOR: Share = Share {
     ephemeral_bytes: 256 << 20,
 };
 
-/// Why no Pod is built for an object. `platformd`'s create refuses both before an object is written (
-/// `KRISHIV_COMPUTE_SIZE_INVALID`, `KRISHIV_COMPUTE_ENVIRONMENT_TOO_LARGE`), so here they mean a hand-written or
+/// Why no Pod is built for an object. `platformd`'s create refuses both before an object is written
+/// (`KRISHIV_COMPUTE_SIZE_INVALID`, `KRISHIV_COMPUTE_ENVIRONMENT_TOO_LARGE`), so here they mean a hand-written or
 /// stale object; the reconcile loop answers `Refused` and makes no Pod.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BuildError {
@@ -379,8 +379,8 @@ fn shares(spec: &KrishivComputeSpec) -> Result<(Share, u64, Option<u64>), BuildE
 }
 
 /// The engine's arguments: the ports, the TLS files and the spill directory are the operator's; `conf` (the
-/// member's settings from `engineConfigRef`) follows. Once the engine reads a settings directory (engine row
-/// reads a settings directory) the mounted ConfigMap takes `conf`'s place.
+/// member's settings from `engineConfigRef`) follows. Once the engine reads a settings directory the
+/// mounted ConfigMap takes `conf`'s place.
 fn engine_args(conf: &[String]) -> Vec<String> {
     let mut args: Vec<String> = ["server", "--host", "0.0.0.0", "--port"]
         .map(str::to_owned)

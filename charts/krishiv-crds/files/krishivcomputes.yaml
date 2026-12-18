@@ -47,7 +47,7 @@
             "description": "Auto-generated derived type for KrishivComputeSpec via `CustomResource`",
             "properties": {
               "spec": {
-                "description": "What `platformd` asks for one member. Every field is a projection of Postgres (TA2.4 rule 1).",
+                "description": "What `platformd` asks for one member. Every field is a projection of Postgres.",
                 "properties": {
                   "drainGraceSeconds": {
                     "description": "The grace the operator gives the Pod's delete once `suspend` is set.",
@@ -87,7 +87,7 @@
                     "type": "object"
                   },
                   "image": {
-                    "description": "The engine image as `<repository>:<version>@sha256:<digest>`: `platformd` writes the pair from its own image\ntable, the digest pins the bytes and the tag names the engine version the operator checks. The operator admits\nit only from its own allow-list (TA2.4 rule 3).",
+                    "description": "The engine image as `<repository>:<version>@sha256:<digest>`: `platformd` writes the pair from its own image\ntable, the digest pins the bytes and the tag names the engine version the operator checks. The operator admits\nit only from its own allow-list.",
                     "type": "string"
                   },
                   "managedBy": {
@@ -97,7 +97,7 @@
                     "type": "string"
                   },
                   "memberId": {
-                    "description": "The member's id (TA4.11 form), also the `krishiv.ai/member` label.",
+                    "description": "The member's id, also the `krishiv.ai/member` label.",
                     "type": "string"
                   },
                   "queueName": {
@@ -193,7 +193,7 @@
                 "type": "object"
               },
               "status": {
-                "description": "What the operator saw. Written by the operator only (TA2.4 rule 1); filled from the first pass.",
+                "description": "What the operator saw. Written by the operator only; filled from the first pass.",
                 "nullable": true,
                 "properties": {
                   "address": {
