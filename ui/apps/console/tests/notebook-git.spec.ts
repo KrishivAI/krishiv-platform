@@ -127,11 +127,14 @@ async function showPanel(page: Page): Promise<void> {
   await page.getByRole("menuitem", { name: "Git" }).click();
   await expect(panel(page).getByText("Branch main")).toBeVisible();
 }
-/** Opens the panel and waits for the check that opening starts; `asked` then holds only what the test asks for. */
+/**
+ * Opens the panel and waits for the check that opening starts (an empty status line is hidden); `asked` then holds only
+ * what the test asks for.
+ */
 async function openPanel(page: Page, git: Git): Promise<void> {
   await showPanel(page);
   await expect.poll(() => git.asked.map((a) => a.action)).toEqual(["status"]);
-  await expect(panel(page).getByRole("status")).toHaveText("");
+  await expect(panel(page).getByRole("status")).toHaveCount(0);
   git.asked.length = 0;
 }
 const press = (page: Page, name: string) => panel(page).getByRole("button", { name, exact: true }).click();
@@ -162,7 +165,7 @@ test("opening the panel checks the files once: what changed is listed and the op
   git.hold = false;
   await expect(p.getByRole("checkbox", { name: NB })).toBeChecked();
   await expect(p.getByRole("checkbox", { name: "lib/clean.py" })).not.toBeChecked();
-  await expect(p.getByRole("status")).toHaveText("");
+  await expect(p.getByRole("status")).toHaveCount(0);
   expect(git.asked.map((a) => a.action)).toEqual(["status"]);
 });
 
@@ -174,7 +177,7 @@ test("opening the panel during an operation follows it and starts no check", asy
   await expect(panel(page).getByRole("status")).toHaveText("Pushing…");
   git.copy = copyOf();
   git.hold = false;
-  await expect(panel(page).getByRole("status")).toHaveText("");
+  await expect(panel(page).getByRole("status")).toHaveCount(0);
   await expect(panel(page).getByText("Level with the remote")).toBeVisible();
   expect(git.asked).toEqual([]);
 });
