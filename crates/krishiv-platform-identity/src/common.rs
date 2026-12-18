@@ -226,6 +226,7 @@ pub struct Token {
 #[serde(deny_unknown_fields)]
 pub struct NewToken {
     /// Its name.
+    #[schema(schema_with = crate::field_schema::resource_name)]
     pub name: String,
     /// What it may do; `read` when absent.
     #[serde(default)]

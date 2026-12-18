@@ -586,11 +586,7 @@ pub(crate) fn token_refusal(refused: Refused) -> HttpError {
             "is not an RFC 3339 time with an offset",
             "The token's end is not a time.",
         ),
-        Refused::Name => field(
-            "name",
-            "must be 1 to 255 characters with no control character",
-            "The token's name is refused.",
-        ),
+        Refused::Name { name, why } => HttpError(why.into_api_error("token", "name", &name)),
         Refused::UnknownWorkspace { id } => field(
             "workspaces",
             &format!(

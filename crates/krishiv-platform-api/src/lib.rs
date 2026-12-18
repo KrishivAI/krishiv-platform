@@ -10,6 +10,7 @@
 //! and operations for long work ([`operation`]).
 
 pub mod access;
+pub mod catalog_names;
 pub mod console;
 mod db;
 pub mod forwarded;

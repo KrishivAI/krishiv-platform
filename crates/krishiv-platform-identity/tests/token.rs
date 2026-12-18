@@ -13,6 +13,7 @@ use krishiv_platform_identity::{Presented, TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::PlatformId as _;
+use krishiv_platform_types::names::ResourceNameError;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -425,13 +426,13 @@ async fn my_token_is_personal_answered_as_listed_and_found_by_its_secret() -> Te
         &db,
         org,
         asha,
-        serde_json::json!({"name": "  notebook\u{0065}\u{0301}  ", "scope": "run", "workspaces": [wid(ws), wid(ws)]}),
+        serde_json::json!({"name": "Notebook-1", "scope": "run", "workspaces": [wid(ws), wid(ws)]}),
     )
     .await?
     .map_err(|r| format!("{r:?}"))?;
     let token = &made.token;
     assert_eq!(token.kind, TokenKind::Personal);
-    assert_eq!(token.name, "notebook\u{e9}", "trimmed, NFC");
+    assert_eq!(token.name, "Notebook-1", "as asked");
     assert_eq!(token.scope, TokenScope::Run);
     assert_eq!(
         token
@@ -510,13 +511,24 @@ async fn my_token_refuses_a_bad_name_an_unknown_workspace_and_a_past_end() -> Te
     let db = TestDb::new().await?;
     let (org, asha) = person(&db).await?;
     let ws = default_workspace(&db, org).await?;
-    for name in ["", "   ", "a\u{7}b"] {
+    let long = "x".repeat(64);
+    let id_form = "tok_01arz3ndektsv4rrffq69g5fav";
+    for (name, why) in [
+        ("", ResourceNameError::Malformed),
+        ("two words", ResourceNameError::Malformed),
+        ("a\u{7}b", ResourceNameError::Malformed),
+        ("1st", ResourceNameError::Malformed),
+        (long.as_str(), ResourceNameError::Malformed),
+        (id_form, ResourceNameError::IdForm),
+        ("Default", ResourceNameError::Reserved),
+    ] {
         let refused = mine(&db, org, asha, serde_json::json!({"name": name})).await?;
-        assert_eq!(refused.err(), Some(Refused::Name), "{name:?}");
+        let expected = Refused::Name {
+            name: name.to_owned(),
+            why,
+        };
+        assert_eq!(refused.err(), Some(expected), "{name:?}");
     }
-    let long = "x".repeat(256);
-    let refused = mine(&db, org, asha, serde_json::json!({"name": long})).await?;
-    assert_eq!(refused.err(), Some(Refused::Name));
 
     let stranger = Uuid::new_v4();
     let refused = mine(

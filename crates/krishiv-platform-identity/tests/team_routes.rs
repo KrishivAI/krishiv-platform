@@ -437,7 +437,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_teams() -> TestResult {
 
     // A name another team has, by its fold, is 409; a blank one 400.
     let taken = w
-        .call(&t, "POST", BASE, None, Some(json!({"name": "  DATA "})))
+        .call(&t, "POST", BASE, None, Some(json!({"name": "DATA"})))
         .await?;
     assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
     assert_eq!(class(&taken.body), Some(TEAM_NAME_TAKEN));
@@ -523,12 +523,12 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_teams() -> TestResult {
             "PATCH",
             &format!("{BASE}/{id}"),
             Some("\"1\""),
-            Some(json!({"name": "Data eng"})),
+            Some(json!({"name": "Data-eng"})),
         )
         .await?;
     assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
     assert_eq!(renamed.etag.as_deref(), Some("\"2\""));
-    assert_eq!(renamed.body["name"], json!("Data eng"));
+    assert_eq!(renamed.body["name"], json!("Data-eng"));
     assert_eq!(w.records("team.update").await?.len(), 1);
 
     let gone = w
@@ -537,14 +537,14 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_teams() -> TestResult {
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
     assert_eq!(
         w.records("team.delete").await?,
-        [(Some(id.clone()), Some("Data eng".to_owned()))]
+        [(Some(id.clone()), Some("Data-eng".to_owned()))]
     );
     let after = w
         .call(&t, "GET", &format!("{BASE}/{id}"), None, None)
         .await?;
     assert_eq!(after.status, StatusCode::NOT_FOUND);
     // Its name is free again.
-    w.team(&t, "data eng").await?;
+    w.team(&t, "data-eng").await?;
     Ok(())
 }
 

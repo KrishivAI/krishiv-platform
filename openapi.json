@@ -1993,10 +1993,33 @@
       },
       "Named": {
         "additionalProperties": false,
-        "description": "The body that makes or renames a team, a service principal or an organization (a merge patch for a rename).",
+        "description": "The body that makes or renames a team or a service principal (a merge patch for a rename).",
         "properties": {
           "name": {
-            "description": "The name.",
+            "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name.",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^[sS][yY][sS][tT][eE][mM]$"
+                },
+                {
+                  "pattern": "^[aA][dD][mM][iI][nN]$"
+                },
+                {
+                  "pattern": "^[uU][sS][eE][rR][sS]$"
+                },
+                {
+                  "pattern": "^[dD][eE][fF][aA][uU][lL][tT]$"
+                },
+                {
+                  "pattern": "^[kK][rR][iI][sS][hH][iI][vV]$"
+                },
+                {
+                  "pattern": "^[A-Za-z]+_[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{26}$"
+                }
+              ]
+            },
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
             "type": "string"
           }
         },
@@ -2141,7 +2164,30 @@
             "type": "string"
           },
           "name": {
-            "description": "Its name.",
+            "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name.",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^[sS][yY][sS][tT][eE][mM]$"
+                },
+                {
+                  "pattern": "^[aA][dD][mM][iI][nN]$"
+                },
+                {
+                  "pattern": "^[uU][sS][eE][rR][sS]$"
+                },
+                {
+                  "pattern": "^[dD][eE][fF][aA][uU][lL][tT]$"
+                },
+                {
+                  "pattern": "^[kK][rR][iI][sS][hH][iI][vV]$"
+                },
+                {
+                  "pattern": "^[A-Za-z]+_[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{26}$"
+                }
+              ]
+            },
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
             "type": "string"
           },
           "scope": {
@@ -7566,88 +7612,6 @@
         }
       }
     },
-    "/api/v1/org/people/{person}:reset-credentials": {
-      "post": {
-        "operationId": "reset_person_credentials",
-        "parameters": [
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "person",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OneUseCode"
-                }
-              }
-            },
-            "description": "The reset code.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`.",
-        "x-krishiv-needs": {
-          "resource_kind": "organization",
-          "verb": "manage"
-        }
-      }
-    },
     "/api/v1/org/service-principals": {
       "get": {
         "operationId": "list_service_principals",
@@ -7884,7 +7848,7 @@
             }
           }
         },
-        "summary": "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships is `409 principal_in_use`.",
+        "summary": "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships, or owns objects, is `409 principal_in_use`. A deleted workspace does not count.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"

@@ -154,8 +154,8 @@ pub(super) fn bad_field(field: &str, message: impl Into<String>) -> HttpError {
     ))
 }
 
-/// A name is a DNS label (for Kubernetes object names): 1 to 63 lowercase ASCII letters, digits and inner
-/// hyphens.
+/// A name is a DNS label (for Kubernetes object names) that begins with a letter, as every resource's name does:
+/// 1 to 63 lowercase ASCII letters, digits and inner hyphens.
 fn dns_label(name: &str) -> bool {
     let bytes = name.as_bytes();
     !bytes.is_empty()
@@ -163,7 +163,7 @@ fn dns_label(name: &str) -> bool {
         && bytes
             .iter()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
-        && bytes.first() != Some(&b'-')
+        && bytes.first().is_some_and(u8::is_ascii_lowercase)
         && bytes.last() != Some(&b'-')
 }
 
@@ -254,7 +254,7 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
     if !dns_label(&body.name) {
         return Err(bad_field(
             "name",
-            "A compute name is 1 to 63 lowercase letters, digits and inner hyphens.",
+            "A compute name is 1 to 63 lowercase letters, digits and inner hyphens, beginning with a letter.",
         ));
     }
     let name_key = api.access.name_key(&body.name);
@@ -266,6 +266,9 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
             )
             .with_class(KRISHIV_COMPUTE_NAME_RESERVED, None),
         ));
+    }
+    if let Err(why) = krishiv_platform_types::names::resource_name_key(&body.name) {
+        return Err(HttpError(why.into_api_error("compute", "name", &body.name)));
     }
     let kind = match body.kind.as_deref() {
         None | Some("shared") => "shared",

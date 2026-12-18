@@ -1377,6 +1377,26 @@ async fn a_schema_this_release_may_not_run_on_stops_the_start() -> TestResult {
     Ok(())
 }
 
+/// Keys of names written under another fold cannot be compared with this release's: it does not start.
+#[tokio::test]
+async fn another_fold_version_stops_the_start() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    for change in [
+        "UPDATE install_settings SET value = '999' WHERE key = 'catalog.fold_version'",
+        "DELETE FROM install_settings WHERE key = 'catalog.fold_version'",
+    ] {
+        let done = sqlx::query(change).execute(&mut admin).await?;
+        assert_eq!(done.rows_affected(), 1, "{change}");
+        match start(&config(&db)?).await {
+            Err(ServeError::Names(_)) => {}
+            Err(other) => return Err(format!("{change}: not a fold refusal: {other}").into()),
+            Ok(_) => return Err(format!("{change}: started").into()),
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn readyz_follows_the_compatibility_row() -> TestResult {
     let db = TestDb::new().await?;
