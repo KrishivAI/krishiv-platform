@@ -22,7 +22,7 @@ fn step_3_admit_as_viewer() -> Result<(), &'static str> {
 }
 
 #[test]
-#[ignore = "limits set for the agent are in every compute's group document before the agent can open a session there"]
+#[ignore = "a compute refuses to open the agent's session, beside the check of RUN, until its group document holds the agent's limits"]
 fn step_4_limits_reach_the_compute() -> Result<(), &'static str> {
     Err("not built yet")
 }

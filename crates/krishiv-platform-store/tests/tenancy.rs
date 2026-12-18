@@ -392,19 +392,19 @@ const AGENT_ORG_ROWS: &str = "\
                SELECT {org}, id, 'report', {p}, 'x', {p} FROM p RETURNING id), \
          c AS (INSERT INTO agent_credentials (org_id, id, agent_id, client_id, secret_hash, created_by, expires_at) \
                SELECT {org}, gen_random_uuid(), id, 'c', sha256('s'), {p}, now() + interval '1 day' FROM a) \
-    INSERT INTO agent_suspensions (org_id, id, agent_id, cause, suspended_by, tokens_end_at) \
-    SELECT {org}, gen_random_uuid(), id, 'request', {p}, now() FROM a";
+    INSERT INTO agent_suspensions (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at) \
+    SELECT {org}, gen_random_uuid(), id, 'request', 'owner', {p}, now() FROM a";
 
 /// One row of every workspace table of the agents module, for the organization's agent.
 const AGENT_WORKSPACE_ROWS: &str = "\
     INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by) \
     SELECT {org}, {ws}, id, {p} FROM agents WHERE org_id = {org}; \
     INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target, \
-                           object_type, object_id, verb, payload_sha256, payload_bytes, expires_at) \
+                           object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'api', {p}, 'report', 'mcp', 'x', 'pause_job', 'job', 'x', 'MANAGE', \
-            sha256('x'), 0, now() + interval '1 day'); \
-    INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, created_by) \
-    VALUES ({org}, {ws}, gen_random_uuid(), 'term', 'w', 'w', '{}', {p})";
+            '{}', sha256('{}'), 2, now() + interval '1 day'); \
+    INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, source, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'term', 'w', 'w', '{}', 'glossary', {p})";
 
 /// The tables whose `tenancy` policy reads the workspace setting.
 async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error>> {

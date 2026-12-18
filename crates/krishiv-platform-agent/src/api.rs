@@ -13,8 +13,9 @@ use krishiv_platform_types::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::limits::Limits;
+use crate::limits::{COUNT_MAX, Limits, LimitsError, in_range};
 use crate::proposal::{ProposalKind, ProposalState};
+use crate::suspension::Standing;
 
 /// One route, under `/api/v1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +73,12 @@ pub const ROUTES: &[Route] = &[
         OWNER,
         "agent.suspend",
     ),
-    route("POST", "/org/agents/{agent}:resume", OWNER, "agent.resume"),
+    route(
+        "POST",
+        "/org/agents/{agent}:resume",
+        "organization admins; the agent's owner, unless an organization admin suspended it",
+        "agent.resume",
+    ),
     route("GET", "/org/agents/{agent}/credentials", OWNER, ""),
     route(
         "POST",
@@ -157,7 +163,7 @@ pub const ROUTES: &[Route] = &[
     route(
         "GET",
         "/w/{ws}/context",
-        "members, for items whose tables they may all see",
+        "workspace admins: all; members: published items whose tables they may all see",
         "",
     ),
     route("POST", "/w/{ws}/context", WS_ADMIN, "context_item.create"),
@@ -241,6 +247,8 @@ pub struct Agent {
     pub software: Option<String>,
     /// Where it stands.
     pub state: AgentState,
+    /// Of a suspended agent: whose suspension it is. An organization admin's is ended by an organization admin only.
+    pub suspended_as: Option<Standing>,
     /// Of a suspended agent: when the last token it holds ends. Until then a compute may still take it.
     pub tokens_end_at: Option<Timestamp>,
     /// When it was made.
@@ -302,13 +310,14 @@ pub struct AdmitAgent {
 
 /// `PUT /w/{ws}/agents/{agent}/limits`, the whole state, with `If-Match`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentLimits {
     /// The agent's own numbers; an absent one is the workspace's default.
     pub limits: Limits,
     /// The compute its tools use when a call names none.
     #[serde(default)]
     pub default_compute: Option<ComputeId>,
-    /// Whether its `RUN` on a job lets the tool `trigger_run` start it.
+    /// Whether its `RUN` on a job lets the tools `trigger_run` and `cancel_run` use it.
     #[serde(default)]
     pub allow_trigger_run: bool,
 }
@@ -339,7 +348,7 @@ pub enum McpDataTools {
     Off,
 }
 
-/// `GET` and `PUT /w/{ws}/settings/agents`.
+/// `PUT /w/{ws}/settings/agents`, the whole state, with `If-Match`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSettings {
@@ -357,6 +366,48 @@ pub struct AgentSettings {
     pub person_tool_calls_per_minute: Option<u64>,
     /// A person's tool calls at once.
     pub person_max_calls_at_once: Option<u64>,
+}
+
+/// `GET /w/{ws}/settings/agents`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AgentSettingsAnswer {
+    /// The settings.
+    #[serde(flatten)]
+    pub settings: AgentSettings,
+    /// For `If-Match`.
+    pub version: i64,
+}
+
+/// The longest [`AgentSettings::approval_expiry_seconds`]: 30 days.
+pub const APPROVAL_EXPIRY_MAX_SECONDS: u64 = 30 * 24 * 60 * 60;
+
+impl AgentSettings {
+    /// Checks every number.
+    ///
+    /// # Errors
+    /// [`LimitsError`], naming the first field at fault.
+    pub fn check(&self) -> Result<(), LimitsError> {
+        for (name, value, max) in [
+            (
+                "approval_expiry_seconds",
+                Some(self.approval_expiry_seconds),
+                APPROVAL_EXPIRY_MAX_SECONDS,
+            ),
+            (
+                "person_tool_calls_per_minute",
+                self.person_tool_calls_per_minute,
+                COUNT_MAX,
+            ),
+            (
+                "person_max_calls_at_once",
+                self.person_max_calls_at_once,
+                COUNT_MAX,
+            ),
+        ] {
+            in_range(name, value, 1, max)?;
+        }
+        self.defaults.check()
+    }
 }
 
 /// What `propose_change` files. The principal is the token's and the object is derived from the target: a field of
@@ -386,7 +437,7 @@ pub enum FileProposal {
     },
 }
 
-/// A proposal, without its payload: a person reads that from where it is stored.
+/// A proposal as a list shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Proposal {
     /// `prp_...`.
@@ -395,7 +446,10 @@ pub struct Proposal {
     pub kind: ProposalKind,
     /// Who filed it.
     pub proposer: PrincipalRef,
-    /// Its one line.
+    /// The operation's id of an `api` proposal, the file's id of a `diff`: what is done, derived by the platform. A page
+    /// shows it before the summary.
+    pub target: String,
+    /// Its one line, in the proposer's words: it may say something else than `target`.
     pub summary: String,
     /// The object it changes.
     pub object_type: String,
@@ -413,6 +467,36 @@ pub struct Proposal {
     pub decided_by: Option<PrincipalRef>,
     /// Of a failed one, the error's class.
     pub error_class: Option<String>,
+}
+
+/// `GET /w/{ws}/proposals/{proposal}`: with everything the person decides on.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProposalDetail {
+    /// The proposal.
+    #[serde(flatten)]
+    pub proposal: Proposal,
+    /// What it would do, in full.
+    pub payload: ProposalPayload,
+}
+
+/// What a proposal would do. Never summarized: a page that cannot show it offers no "accept".
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "held", rename_all = "snake_case")]
+pub enum ProposalPayload {
+    /// The operation's arguments, as they will be sent.
+    Here {
+        /// Path parameters and body.
+        arguments: Value,
+    },
+    /// It has free text, so it is an object in the organization's storage.
+    Storage {
+        /// Where.
+        object: String,
+        /// The SHA-256 of what will be applied, in hexadecimal.
+        sha256: String,
+        /// Its size.
+        bytes: u64,
+    },
 }
 
 /// What a context item holds.
@@ -445,6 +529,54 @@ pub enum ContextDocument {
     },
 }
 
+/// Why a context item's tables are refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ContextError {
+    /// A relationship names its tables itself.
+    #[error("the tables of a relationship are taken from it; leave `tables` out")]
+    Derived,
+    /// Nothing can tell yet which tables a statement reads, and an empty list would show it to everybody.
+    #[error("name every table the verified query reads in `tables`")]
+    NoTables,
+}
+
+impl ContextDocument {
+    /// The tables a reader must all see to see the item: a relationship's own two, otherwise the ones its author
+    /// `stated`. Those are not checked against the text. A term about no table is for every member.
+    ///
+    /// # Errors
+    /// [`ContextError`].
+    pub fn tables(&self, stated: Vec<TableId>) -> Result<Vec<TableId>, ContextError> {
+        let mut tables = match self {
+            Self::Relationship { .. } if !stated.is_empty() => return Err(ContextError::Derived),
+            Self::VerifiedQuery { .. } if stated.is_empty() => return Err(ContextError::NoTables),
+            Self::Relationship { from, to, .. } => vec![from.table, to.table],
+            Self::Term { .. } | Self::VerifiedQuery { .. } => stated,
+        };
+        tables.sort_unstable();
+        tables.dedup();
+        Ok(tables)
+    }
+}
+
+/// `POST /w/{ws}/context`, and `PUT /w/{ws}/context/{item}` with `If-Match`: the whole item.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriteContextItem {
+    /// Unique among the workspace's items of its kind.
+    pub name: String,
+    /// What it holds.
+    pub document: ContextDocument,
+    /// Where it comes from: a document, a dashboard, a person.
+    pub source: String,
+    /// The tables it is about ([`ContextDocument::tables`]). The author vouches that a verified query's are all here.
+    #[serde(default)]
+    pub tables: Vec<TableId>,
+    /// Whether members and tools read it.
+    #[serde(default)]
+    pub published: bool,
+}
+
 /// Columns of one table.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -464,6 +596,8 @@ pub struct ContextItem {
     pub name: String,
     /// What it holds.
     pub document: ContextDocument,
+    /// Where it comes from, as its author states it. A context tool answers it with `id` and `version`.
+    pub source: String,
     /// The tables it is about.
     pub tables: Vec<TableId>,
     /// Whether tools answer it.
@@ -476,7 +610,53 @@ pub struct ContextItem {
 mod tests {
     use std::collections::HashSet;
 
+    use krishiv_platform_types::PlatformId;
+
     use super::*;
+
+    fn table(n: u128) -> TableId {
+        TableId::from_uuid(uuid::Uuid::from_u128(n))
+    }
+
+    #[test]
+    fn a_context_item_names_its_tables_or_is_refused() {
+        let columns = |n| ColumnsOf {
+            table: table(n),
+            columns: vec!["id".into()],
+        };
+        let join = ContextDocument::Relationship {
+            from: columns(2),
+            to: columns(1),
+            role: "r".into(),
+        };
+        assert_eq!(join.tables(vec![]), Ok(vec![table(1), table(2)]));
+        assert_eq!(join.tables(vec![table(1)]), Err(ContextError::Derived));
+        let query = ContextDocument::VerifiedQuery {
+            question: "q".into(),
+            sql: "SELECT 1".into(),
+        };
+        assert_eq!(query.tables(vec![]), Err(ContextError::NoTables));
+        assert_eq!(query.tables(vec![table(3), table(3)]), Ok(vec![table(3)]));
+    }
+
+    #[test]
+    fn settings_and_limits_refuse_what_cannot_hold() {
+        let settings = |expiry, calls| AgentSettings {
+            mcp_enabled: true,
+            mcp_data_tools: McpDataTools::On,
+            approval_expiry_seconds: expiry,
+            default_mcp_compute: None,
+            defaults: Limits::default(),
+            person_tool_calls_per_minute: calls,
+            person_max_calls_at_once: None,
+        };
+        assert_eq!(settings(86_400, Some(60)).check(), Ok(()));
+        assert!(settings(0, None).check().is_err());
+        assert!(settings(u64::MAX, None).check().is_err());
+        assert!(settings(60, Some(u64::MAX)).check().is_err());
+        let misspelt = r#"{"limits":{},"default_computee":null}"#;
+        assert!(serde_json::from_str::<AgentLimits>(misspelt).is_err());
+    }
 
     #[test]
     fn a_route_is_listed_once_and_every_write_is_audited() {

@@ -4,7 +4,8 @@
 //! every tool call.
 //!
 //! **Draft: shapes only.** The routes and bodies ([`api`]), the limits and the group document a compute takes
-//! ([`limits`]), the states of a proposal ([`proposal`]) and the activity row ([`activity`]). Nothing is mounted and
+//! ([`limits`]), the states of a proposal ([`proposal`]), who ends a
+//! suspension ([`suspension`]) and the activity row ([`activity`]). Nothing is mounted and
 //! nothing reads or writes the tables of the migration `agents_tables` yet. The journey tests in `tests/` are ignored
 //! until their step lands.
 
@@ -12,3 +13,4 @@ pub mod activity;
 pub mod api;
 pub mod limits;
 pub mod proposal;
+pub mod suspension;

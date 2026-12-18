@@ -92,9 +92,12 @@ pub struct AgentActivity {
     pub support_id: String,
 }
 
-/// What refused calls share one row by: the same principal, tool and reason in the same minute.
+/// What refused calls share one row by: the same workspace, principal, tool and reason in the
+/// same minute.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RefusalKey {
+    /// The workspace: a row belongs to one.
+    pub workspace: WorkspaceId,
     /// The principal's id.
     pub principal: String,
     /// The tool.
@@ -108,8 +111,15 @@ pub struct RefusalKey {
 impl RefusalKey {
     /// The key of a refusal at `at`.
     #[must_use]
-    pub fn new(principal: &str, tool: &str, reason: ReasonClass, at: Timestamp) -> Self {
+    pub fn new(
+        workspace: WorkspaceId,
+        principal: &str,
+        tool: &str,
+        reason: ReasonClass,
+        at: Timestamp,
+    ) -> Self {
         Self {
+            workspace,
             principal: principal.to_owned(),
             tool: tool.to_owned(),
             reason,
@@ -120,21 +130,28 @@ impl RefusalKey {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_types::PlatformId;
+
     use super::*;
 
     #[test]
     fn refusals_of_one_minute_share_a_row() {
         let at = |s| Timestamp::from_second(s).unwrap_or(Timestamp::UNIX_EPOCH);
-        let key = |s| RefusalKey::new("sp_a", "run_query", ReasonClass::Limit, at(s));
+        let ws = |n| WorkspaceId::from_uuid(uuid::Uuid::from_u128(n));
+        let key = |s| RefusalKey::new(ws(1), "sp_a", "run_query", ReasonClass::Limit, at(s));
+        assert_ne!(
+            key(120),
+            RefusalKey::new(ws(2), "sp_a", "run_query", ReasonClass::Limit, at(120))
+        );
         assert_eq!(key(120), key(179));
         assert_ne!(key(179), key(180));
         assert_ne!(
             key(120),
-            RefusalKey::new("sp_a", "run_query", ReasonClass::Grant, at(120))
+            RefusalKey::new(ws(1), "sp_a", "run_query", ReasonClass::Grant, at(120))
         );
         assert_ne!(
             key(120),
-            RefusalKey::new("sp_b", "run_query", ReasonClass::Limit, at(120))
+            RefusalKey::new(ws(1), "sp_b", "run_query", ReasonClass::Limit, at(120))
         );
     }
 }

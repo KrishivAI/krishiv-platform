@@ -16,6 +16,15 @@ pub const AGENTS_GROUP: &str = "agents";
 /// The engine's two required counts where nothing limits them: the largest `system.resource_groups` can show.
 const UNLIMITED: u64 = i32::MAX.unsigned_abs() as u64;
 
+/// The largest count: what the engine's `system.resource_groups` can show.
+pub const COUNT_MAX: u64 = UNLIMITED;
+
+/// The most bytes or rows: the largest number a browser reads exactly.
+pub const AMOUNT_MAX: u64 = (1 << 53) - 1;
+
+/// The longest time, a year. The engine counts in milliseconds and refuses a whole document over one number it cannot.
+pub const SECONDS_MAX: u64 = 365 * 24 * 60 * 60;
+
 /// The period of a scan budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,6 +71,9 @@ pub enum LimitsError {
     /// A zero would refuse every query or call. (`max_queued` may be zero: nothing waits.)
     #[error("{0} is at least 1")]
     Zero(&'static str),
+    /// Past the largest value. One number the engine cannot hold would make it refuse every agent's group.
+    #[error("{0} is at most {1}")]
+    TooLarge(&'static str, u64),
     /// One of the two was set alone.
     #[error("scan_budget_bytes and scan_budget_period are set together")]
     BudgetWithoutPeriod,
@@ -77,7 +89,7 @@ impl Limits {
         scan_budget_bytes: None,
         scan_budget_period: None,
         max_scan_bytes: None,
-        max_query_seconds: None,
+        max_query_seconds: Some(600),
         max_result_rows: None,
         max_result_bytes: None,
         tool_calls_per_minute: Some(60),
@@ -89,20 +101,30 @@ impl Limits {
     /// # Errors
     /// [`LimitsError`], naming the first field at fault.
     pub fn check(&self) -> Result<(), LimitsError> {
-        let at_least_one = [
-            ("max_concurrent", self.max_concurrent),
-            ("per_query_memory_bytes", self.per_query_memory_bytes),
-            ("agent_memory_bytes", self.agent_memory_bytes),
-            ("scan_budget_bytes", self.scan_budget_bytes),
-            ("max_scan_bytes", self.max_scan_bytes),
-            ("max_query_seconds", self.max_query_seconds),
-            ("max_result_rows", self.max_result_rows),
-            ("max_result_bytes", self.max_result_bytes),
-            ("tool_calls_per_minute", self.tool_calls_per_minute),
-            ("max_calls_at_once", self.max_calls_at_once),
-        ];
-        if let Some((name, _)) = at_least_one.into_iter().find(|(_, v)| *v == Some(0)) {
-            return Err(LimitsError::Zero(name));
+        for (name, value, min, max) in [
+            ("max_concurrent", self.max_concurrent, 1, COUNT_MAX),
+            ("max_queued", self.max_queued, 0, COUNT_MAX),
+            (
+                "per_query_memory_bytes",
+                self.per_query_memory_bytes,
+                1,
+                AMOUNT_MAX,
+            ),
+            ("agent_memory_bytes", self.agent_memory_bytes, 1, AMOUNT_MAX),
+            ("scan_budget_bytes", self.scan_budget_bytes, 1, AMOUNT_MAX),
+            ("max_scan_bytes", self.max_scan_bytes, 1, AMOUNT_MAX),
+            ("max_query_seconds", self.max_query_seconds, 1, SECONDS_MAX),
+            ("max_result_rows", self.max_result_rows, 1, AMOUNT_MAX),
+            ("max_result_bytes", self.max_result_bytes, 1, AMOUNT_MAX),
+            (
+                "tool_calls_per_minute",
+                self.tool_calls_per_minute,
+                1,
+                COUNT_MAX,
+            ),
+            ("max_calls_at_once", self.max_calls_at_once, 1, COUNT_MAX),
+        ] {
+            in_range(name, value, min, max)?;
         }
         if self.scan_budget_bytes.is_some() != self.scan_budget_period.is_some() {
             return Err(LimitsError::BudgetWithoutPeriod);
@@ -139,6 +161,20 @@ impl Limits {
     }
 }
 
+/// Checks that `value`, if set, is from `min` (0 or 1) to `max`.
+pub(crate) fn in_range(
+    name: &'static str,
+    value: Option<u64>,
+    min: u64,
+    max: u64,
+) -> Result<(), LimitsError> {
+    match value {
+        Some(v) if v < min => Err(LimitsError::Zero(name)),
+        Some(v) if v > max => Err(LimitsError::TooLarge(name, max)),
+        _ => Ok(()),
+    }
+}
+
 /// `asked`, lowered to `limit`. The second value says whether the limit cut it.
 #[must_use]
 pub fn capped(asked: Option<u64>, limit: Option<u64>) -> (Option<u64>, bool) {
@@ -161,7 +197,10 @@ pub struct AgentGroups {
 /// The groups of `agents`, each with the limits in force for it ([`Limits::or`] already applied), under the root group
 /// named `root`. `None` without agents.
 ///
-/// Every agent has a group of its own, also one with no number of its own and one that is suspended. An agent's id
+/// `agents` is everyone who may still hold a compute token: the admitted agents, and those suspended, removed from the
+/// workspace or deleted until their last token has ended. A query of one left out too early runs without limits.
+///
+/// Every agent has a group of its own, also one with no number of its own. An agent's id
 /// looks like a service principal's, so no pattern selects "the other agents": one left out would run in the
 /// compute's default group with no limit. Selected by the principal's id, which the platform sets on the session,
 /// never by a name or a tag a client states.
@@ -186,6 +225,63 @@ pub fn agent_groups(root: &str, agents: &[(ServicePrincipalId, Limits)]) -> Opti
         }),
         selectors,
     })
+}
+
+/// Why a compute's document cannot take the agents' groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DocumentError {
+    /// It has no root group of the name, or is not such a document.
+    #[error("the document has no such root group")]
+    NoRoot,
+    /// The root itself is where queries run. The engine refuses that for a group with subgroups.
+    #[error("the default group and every selector must name a group below the root")]
+    RootIsUsed,
+    /// The name [`AGENTS_GROUP`] is taken.
+    #[error("the root group already has a group for agents")]
+    Taken,
+}
+
+/// `document` (a whole resource-group document) with the groups of `agents` below its root group `root` and their
+/// selectors first. Whoever writes the document gives everybody else a leaf of their own below the root.
+///
+/// # Errors
+/// [`DocumentError`]; the engine would refuse the result, and keep every old limit.
+pub fn with_agents(
+    mut document: Value,
+    root: &str,
+    agents: &[(ServicePrincipalId, Limits)],
+) -> Result<Value, DocumentError> {
+    let Some(groups) = agent_groups(root, agents) else {
+        return Ok(document);
+    };
+    let root_is_used = document["defaultGroup"] == root
+        || document["selectors"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|s| s["group"] == root));
+    if root_is_used {
+        return Err(DocumentError::RootIsUsed);
+    }
+    let found = document
+        .get_mut("rootGroups")
+        .and_then(Value::as_array_mut)
+        .and_then(|roots| roots.iter_mut().find(|g| g["name"] == root))
+        .and_then(Value::as_object_mut)
+        .ok_or(DocumentError::NoRoot)?;
+    let below = found
+        .entry("subGroups")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()
+        .ok_or(DocumentError::NoRoot)?;
+    if below.iter().any(|g| g["name"] == AGENTS_GROUP) {
+        return Err(DocumentError::Taken);
+    }
+    below.push(groups.group);
+    let mut selectors = groups.selectors;
+    if let Some(Value::Array(others)) = document.get_mut("selectors").map(Value::take) {
+        selectors.extend(others);
+    }
+    document["selectors"] = selectors.into();
+    Ok(document)
 }
 
 fn group(id: ServicePrincipalId, limits: &Limits) -> Value {
@@ -293,6 +389,73 @@ mod tests {
             ..FULL
         };
         assert_eq!(half.check(), Err(LimitsError::BudgetWithoutPeriod));
+    }
+
+    #[test]
+    fn every_limit_has_an_upper_bound() {
+        let all = |n| Limits {
+            max_concurrent: Some(n),
+            max_queued: Some(n),
+            per_query_memory_bytes: Some(n),
+            agent_memory_bytes: Some(n),
+            scan_budget_bytes: Some(n),
+            scan_budget_period: Some(BudgetPeriod::Day),
+            max_scan_bytes: Some(n),
+            max_query_seconds: Some(n),
+            max_result_rows: Some(n),
+            max_result_bytes: Some(n),
+            tool_calls_per_minute: Some(n),
+            max_calls_at_once: Some(n),
+        };
+        assert_eq!(all(SECONDS_MAX).check(), Ok(()));
+        let Ok(Value::Object(fields)) = serde_json::to_value(all(u64::MAX)) else {
+            unreachable!("a struct is an object")
+        };
+        for (name, value) in fields.iter().filter(|(_, v)| v.is_u64()) {
+            let mut one = json!({ name: value });
+            if name == "scan_budget_bytes" {
+                one["scan_budget_period"] = "day".into();
+            }
+            let one = serde_json::from_value::<Limits>(one).unwrap_or_default();
+            assert!(
+                matches!(one.check(), Err(LimitsError::TooLarge(n, _)) if n == name),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_document_takes_the_agents_first_and_only_below_a_root_nobody_runs_in() {
+        let document = |default: &str| {
+            json!({
+                "rootGroups": [{"name": "root", "hardConcurrencyLimit": 8, "maxQueued": 8, "subGroups": [
+                    {"name": "everyone", "hardConcurrencyLimit": 8, "maxQueued": 8},
+                ]}],
+                "selectors": [{"queryType": "SELECT", "group": "root.everyone"}],
+                "defaultGroup": default,
+            })
+        };
+        let agents = [(id(1), FULL)];
+        let with = with_agents(document("root.everyone"), "root", &agents).unwrap_or_default();
+        assert_eq!(with["rootGroups"][0]["subGroups"][1]["name"], "agents");
+        assert_eq!(with["selectors"][0]["user"], id(1).to_string());
+        assert_eq!(with["selectors"][1]["group"], "root.everyone");
+        assert_eq!(
+            with_agents(document("root"), "root", &agents),
+            Err(DocumentError::RootIsUsed)
+        );
+        assert_eq!(
+            with_agents(document("root.everyone"), "other", &agents),
+            Err(DocumentError::NoRoot)
+        );
+        assert_eq!(
+            with_agents(with, "root", &agents),
+            Err(DocumentError::Taken)
+        );
+        assert_eq!(
+            with_agents(document("root"), "root", &[]),
+            Ok(document("root"))
+        );
     }
 
     #[test]
