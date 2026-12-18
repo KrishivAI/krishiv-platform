@@ -7,6 +7,7 @@ pub mod commit_read;
 pub mod copy_loop;
 pub mod copy_mark;
 pub mod copy_worker;
+pub mod create;
 pub mod files;
 pub mod handles;
 pub mod hidden;
