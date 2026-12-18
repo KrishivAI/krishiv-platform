@@ -18,4 +18,10 @@ krishiv-platform-compute-backend = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
 uuid = { workspace = true }
+
+[dev-dependencies]
+krishiv-platform-compute-conformance = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "test-util", "time"] }

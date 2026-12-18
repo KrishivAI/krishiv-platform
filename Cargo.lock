@@ -2426,10 +2426,13 @@ version = "0.1.0"
 dependencies = [
  "k8s-openapi",
  "krishiv-platform-compute-backend",
+ "krishiv-platform-compute-conformance",
  "kube",
  "schemars 1.2.3",
  "serde",
  "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
  "uuid",
 ]
 

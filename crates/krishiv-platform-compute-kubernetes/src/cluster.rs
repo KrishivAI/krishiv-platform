@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The Kubernetes API calls of the backend, in the one compute namespace: [`Cluster`], and [`KubeApi`] over kube-rs.
+//!
+//! `platformd` writes `KrishivCompute` specs, the member's ConfigMap and Secrets, and nothing else: never a Pod or a
+//! Service (TA2.9). Every write is a server-side apply under the field manager [`FIELD_MANAGER`].
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::future::Future;
+use std::time::Duration;
+
+use k8s_openapi::api::core::v1::{ConfigMap, Secret};
+use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams};
+use kube::{Api, Client};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::crd::{FIELD_MANAGER, INSTALL_LABEL, KrishivCompute};
+
+/// The bound of one API call.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A failed API call.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ApiError {
+    /// The API server answered with a status.
+    #[error("the API server answered {code}: {message}")]
+    Status {
+        /// The HTTP code.
+        code: u16,
+        /// Its message.
+        message: String,
+    },
+    /// No answer: the call may or may not have been done.
+    #[error("no answer from the API server: {0}")]
+    Lost(String),
+}
+
+/// The calls on the one compute namespace. Every call is bounded in time by its implementation.
+pub trait Cluster: Send + Sync {
+    /// The object by name; `None` for a 404.
+    fn compute(
+        &self,
+        name: &str,
+    ) -> impl Future<Output = Result<Option<KrishivCompute>, ApiError>> + Send;
+    /// The objects with the install label `install`.
+    fn computes(
+        &self,
+        install: &str,
+    ) -> impl Future<Output = Result<Vec<KrishivCompute>, ApiError>> + Send;
+    /// Server-side apply of the object's metadata and spec.
+    fn apply_compute(
+        &self,
+        object: &KrishivCompute,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
+    /// Delete the object with foreground propagation, so it is gone only once its Pod is. A 404 is success.
+    fn delete_compute(&self, name: &str) -> impl Future<Output = Result<(), ApiError>> + Send;
+    /// Server-side apply of a ConfigMap.
+    fn apply_config(
+        &self,
+        name: &str,
+        labels: &BTreeMap<String, String>,
+        data: BTreeMap<String, String>,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
+    /// Server-side apply of an `Opaque` Secret.
+    fn apply_secret(
+        &self,
+        name: &str,
+        labels: &BTreeMap<String, String>,
+        data: BTreeMap<String, String>,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
+    /// Delete the ConfigMap. A 404 is success.
+    fn delete_config(&self, name: &str) -> impl Future<Output = Result<(), ApiError>> + Send;
+    /// Delete the Secret. A 404 is success.
+    fn delete_secret(&self, name: &str) -> impl Future<Output = Result<(), ApiError>> + Send;
+}
+
+/// [`Cluster`] over kube-rs.
+#[derive(Clone)]
+pub struct KubeApi {
+    computes: Api<KrishivCompute>,
+    config_maps: Api<ConfigMap>,
+    secrets: Api<Secret>,
+}
+
+impl fmt::Debug for KubeApi {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KubeApi").finish_non_exhaustive()
+    }
+}
+
+impl KubeApi {
+    /// The APIs of `namespace` through `client`.
+    #[must_use]
+    pub fn new(client: Client, namespace: &str) -> Self {
+        Self {
+            computes: Api::namespaced(client.clone(), namespace),
+            config_maps: Api::namespaced(client.clone(), namespace),
+            secrets: Api::namespaced(client, namespace),
+        }
+    }
+}
+
+async fn call<T>(answer: impl Future<Output = Result<T, kube::Error>>) -> Result<T, ApiError> {
+    match tokio::time::timeout(CALL_TIMEOUT, answer).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(kube::Error::Api(status))) => Err(ApiError::Status {
+            code: status.code,
+            message: status.message.clone(),
+        }),
+        Ok(Err(e)) => Err(ApiError::Lost(e.to_string())),
+        Err(_) => Err(ApiError::Lost(format!("no answer in {CALL_TIMEOUT:?}"))),
+    }
+}
+
+fn gone(answer: Result<(), ApiError>) -> Result<(), ApiError> {
+    match answer {
+        Err(ApiError::Status { code: 404, .. }) => Ok(()),
+        other => other,
+    }
+}
+
+async fn apply<K>(api: &Api<K>, name: &str, object: &K) -> Result<(), ApiError>
+where
+    K: Clone + DeserializeOwned + Serialize + fmt::Debug,
+{
+    let params = PatchParams::apply(FIELD_MANAGER).force();
+    call(api.patch(name, &params, &Patch::Apply(object)))
+        .await
+        .map(drop)
+}
+
+async fn delete<K>(api: &Api<K>, name: &str, params: DeleteParams) -> Result<(), ApiError>
+where
+    K: Clone + DeserializeOwned + fmt::Debug,
+{
+    gone(call(api.delete(name, &params)).await.map(drop))
+}
+
+fn meta(name: &str, labels: &BTreeMap<String, String>) -> ObjectMeta {
+    ObjectMeta {
+        name: Some(name.to_owned()),
+        labels: Some(labels.clone()),
+        ..ObjectMeta::default()
+    }
+}
+
+impl Cluster for KubeApi {
+    async fn compute(&self, name: &str) -> Result<Option<KrishivCompute>, ApiError> {
+        match call(self.computes.get(name)).await {
+            Ok(object) => Ok(Some(object)),
+            Err(ApiError::Status { code: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn computes(&self, install: &str) -> Result<Vec<KrishivCompute>, ApiError> {
+        let params = ListParams::default().labels(&format!("{INSTALL_LABEL}={install}"));
+        call(self.computes.list(&params)).await.map(|l| l.items)
+    }
+
+    async fn apply_compute(&self, object: &KrishivCompute) -> Result<(), ApiError> {
+        let name = object.metadata.name.as_deref().unwrap_or_default();
+        apply(&self.computes, name, object).await
+    }
+
+    async fn delete_compute(&self, name: &str) -> Result<(), ApiError> {
+        delete(&self.computes, name, DeleteParams::foreground()).await
+    }
+
+    async fn apply_config(
+        &self,
+        name: &str,
+        labels: &BTreeMap<String, String>,
+        data: BTreeMap<String, String>,
+    ) -> Result<(), ApiError> {
+        let object = ConfigMap {
+            metadata: meta(name, labels),
+            data: Some(data),
+            ..ConfigMap::default()
+        };
+        apply(&self.config_maps, name, &object).await
+    }
+
+    async fn apply_secret(
+        &self,
+        name: &str,
+        labels: &BTreeMap<String, String>,
+        data: BTreeMap<String, String>,
+    ) -> Result<(), ApiError> {
+        let object = Secret {
+            metadata: meta(name, labels),
+            type_: Some("Opaque".to_owned()),
+            string_data: Some(data),
+            ..Secret::default()
+        };
+        apply(&self.secrets, name, &object).await
+    }
+
+    async fn delete_config(&self, name: &str) -> Result<(), ApiError> {
+        delete(&self.config_maps, name, DeleteParams::default()).await
+    }
+
+    async fn delete_secret(&self, name: &str) -> Result<(), ApiError> {
+        delete(&self.secrets, name, DeleteParams::default()).await
+    }
+}
