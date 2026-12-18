@@ -5,6 +5,7 @@
 // none failing, paused).
 import { expect, test, type Page } from "@playwright/test";
 import { DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 const ASHA = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 
@@ -361,6 +362,23 @@ test("Replay from a task: what runs and what keeps its result, then a link to th
   await expect(page.getByRole("region", { name: "Task attempts" })).toContainText("Result kept from the replayed run");
   await expect(page.getByRole("button", { name: "Repair", exact: true })).toHaveCount(0);
   await expect(page.getByText("Replay queued")).toHaveCount(0);
+});
+
+test("the open Repair and Replay dialogs fit every screen size, light and dark", async ({ page }) => {
+  const tasks = [...DAILY.definition.tasks, { key: "report", kind: "sql", statements: ["SELECT 3"] }];
+  const changed = { ...DAILY, current_version: 4, definition: { ...DAILY.definition, tasks } };
+  await open(page, RUN_PAGE, { [`GET ${API}/jobs/job_daily_device_stats`]: { json: changed } });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const repair = page.getByRole("dialog", { name: "Repair run run_212" });
+  await expect(repair.getByRole("radio")).toHaveCount(2);
+  await expect(repair.getByRole("listitem")).toHaveCount(3);
+  await fitsEverywhere(page, repair, { modal: true });
+  await repair.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: "Replay from a task" }).click();
+  const replay = page.getByRole("dialog", { name: "Replay run run_212" });
+  await replay.getByLabel("Start at task").selectOption("aggregate");
+  await fitsEverywhere(page, replay, { modal: true });
 });
 
 test("an unknown run says so and links back to its job", async ({ page }) => {
