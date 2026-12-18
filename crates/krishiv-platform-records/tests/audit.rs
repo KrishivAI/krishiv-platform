@@ -1,0 +1,481 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv authors
+//! The audit search over HTTP on the test Postgres: who sees which records and fields, the filters, the pages, and the
+//! record that a read of what others did leaves. The access decision of the routes is the access crate's; here every
+//! request is let in, and [`Admin`] answers whether the caller is an admin.
+
+use std::error::Error;
+use std::sync::Arc;
+
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, StatusCode};
+use axum::{Extension, Router};
+use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
+use krishiv_platform_store::records::audit::{
+    ActorKind, AuditRecord, Change, Object, Outcome, Party, PrincipalKind, RecordTable,
+    write_record,
+};
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, WorkspaceId};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+struct Allow;
+
+impl AccessCheck for Allow {
+    fn check<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _entry: &'static RouteEntry,
+        _params: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Whether the caller administers the workspace.
+struct Admin(bool);
+
+impl HoldsCheck for Admin {
+    fn holds<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        verb: &'static str,
+        resource_kind: &'static str,
+        _params: &'a [(String, String)],
+    ) -> HoldsFuture<'a> {
+        let holds = self.0 && (verb, resource_kind) == ("manage", "workspace");
+        Box::pin(async move { Ok(holds) })
+    }
+}
+
+struct World {
+    db: TestDb,
+    org: Uuid,
+    ws: Uuid,
+    /// The admin, a member, and the member's agent.
+    ann: Uuid,
+    bob: Uuid,
+    bot: Uuid,
+}
+
+fn person(id: Uuid) -> String {
+    PersonId::from_uuid(id).to_string()
+}
+
+fn service(id: Uuid) -> String {
+    ServicePrincipalId::from_uuid(id).to_string()
+}
+
+impl World {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        let w = Self {
+            db: TestDb::new().await?,
+            org: Uuid::new_v4(),
+            ws: Uuid::new_v4(),
+            ann: Uuid::new_v4(),
+            bob: Uuid::new_v4(),
+            bot: Uuid::new_v4(),
+        };
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(w.org)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'w')")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'w', 'w', 'w', 'local')",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .execute(&mut *tx)
+        .await?;
+        for (id, kind, name) in [
+            (w.ann, "person", "Ann"),
+            (w.bob, "person", "Bob"),
+            (w.bot, "agent", "Bot"),
+        ] {
+            sqlx::query(
+                "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+                 VALUES ($1, $2, $3, $4, lower($4), $5, $5)",
+            )
+            .bind(w.org)
+            .bind(id)
+            .bind(kind)
+            .bind(name)
+            .bind((kind == "person").then(|| format!("{id}@example.test")))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(w)
+    }
+
+    /// Writes a record of `action` by `who` (through their agent when `agent`), and gives its id.
+    async fn wrote(
+        &self,
+        table: RecordTable,
+        who: Uuid,
+        agent: bool,
+        action: &str,
+        outcome: Outcome<'_>,
+    ) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let (principal, actor) = (person(who), service(self.bot));
+        let mut record = AuditRecord::new(Uuid::new_v4(), table, action, outcome);
+        record.principal = Some(Party {
+            id: &principal,
+            name: None,
+            kind: PrincipalKind::Person,
+        });
+        record.actor = agent.then_some(Party {
+            id: &actor,
+            name: None,
+            kind: ActorKind::Agent,
+        });
+        record.client_ip = Some("192.0.2.7".parse()?);
+        record.user_agent = Some("curl/8");
+        record.object = Some(Object {
+            kind: "workspace",
+            id: Some("ws_one"),
+            name: Some("sales"),
+        });
+        record.changes = &[
+            Change {
+                field: "name",
+                before: Some("a"),
+                after: Some("b"),
+                secret: false,
+            },
+            Change {
+                field: "key",
+                before: Some("old"),
+                after: Some("new"),
+                secret: true,
+            },
+        ];
+        write_record(&mut tx, &record).await?;
+        tx.commit().await?;
+        Ok(record.id)
+    }
+
+    fn app(&self, who: Uuid, admin: bool) -> Result<Router, Box<dyn Error>> {
+        let table = RouteTable::new(audit_entries()).map_err(|p| format!("{p:?}"))?;
+        let router = ApiRouter::new(table, Listener::Public)
+            .access(Arc::new(Allow))
+            .authenticate(Extension(Caller {
+                org_id: self.org,
+                principal_id: who,
+            }));
+        let trail = AuditTrail::new(self.db.store.clone(), Arc::new(Admin(admin)));
+        Ok(mount_audit(router, &trail)?.finish((), FrameConfig::default())?)
+    }
+
+    fn home(&self) -> String {
+        format!("/api/v1/w/{}/audit", WorkspaceId::from_uuid(self.ws))
+    }
+
+    /// The filters of the `audit.search` records in the workspace's trail or the organization's, oldest first.
+    async fn searches(&self, table: &'static str) -> Result<Vec<Value>, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let found: Vec<(Option<Value>,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT details FROM {table} WHERE action = 'audit.search' AND outcome = 'allowed' ORDER BY at"
+        )))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(found
+            .into_iter()
+            .map(|(d,)| d.unwrap_or(Value::Null))
+            .collect())
+    }
+}
+
+async fn get(app: &Router, uri: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    let request = Request::builder().uri(uri).body(Body::empty())?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 20).await?;
+    Ok((status, serde_json::from_slice(&body)?))
+}
+
+fn actions(body: &Value) -> Vec<&str> {
+    body["items"]
+        .as_array()
+        .map(|items| items.iter().filter_map(|i| i["action"].as_str()).collect())
+        .unwrap_or_default()
+}
+
+const DENIED: Outcome<'static> = Outcome::Denied {
+    chain: Some(r#"{"steps":["no grant"]}"#),
+    reason_class: Some("permission_denied"),
+};
+
+#[tokio::test]
+async fn an_admin_sees_every_record_and_each_page_of_it_leaves_one() -> TestResult {
+    let w = World::new().await?;
+    let ws = RecordTable::Workspace;
+    w.wrote(ws, w.ann, false, "workspace.rename", Outcome::Allowed)
+        .await?;
+    w.wrote(ws, w.bob, false, "compute.create", DENIED).await?;
+    w.wrote(ws, w.bob, true, "compute.delete", Outcome::Allowed)
+        .await?;
+    let app = w.app(w.ann, true)?;
+
+    let (status, first) = get(&app, &format!("{}?page_size=2", w.home())).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(actions(&first), ["compute.delete", "compute.create"]);
+    let token = first["next_page_token"].as_str().ok_or("no next page")?;
+    // The record of the first page is newer than the page's end, so no later page holds it.
+    let (_, second) = get(
+        &app,
+        &format!("{}?page_size=2&page_token={token}", w.home()),
+    )
+    .await?;
+    assert_eq!(actions(&second), ["workspace.rename"]);
+    assert_eq!(second["next_page_token"], Value::Null);
+    let searches = w.searches("audit_records").await?;
+    assert_eq!(searches.len(), 2);
+    assert_eq!(
+        searches[0]["from"], searches[1]["from"],
+        "one range for all pages"
+    );
+
+    let deleted = &first["items"][0];
+    assert_eq!(deleted["principal"]["name"], "Bob");
+    assert_eq!(
+        deleted["actor"],
+        json!({"id": service(w.bot), "name": "Bot", "kind": "agent"})
+    );
+    assert_eq!(
+        deleted["changes"],
+        json!([{"field": "name", "from": "a", "to": "b"},
+               {"field": "key", "from": "<changed>", "to": "<changed>"}])
+    );
+    assert_eq!(
+        deleted["object"],
+        json!({"kind": "workspace", "id": "ws_one", "name": "sales"})
+    );
+    let refused = &first["items"][1];
+    assert_eq!(refused["outcome"], "denied");
+    assert_eq!(refused["chain"], json!({"steps": ["no grant"]}));
+    assert_eq!(refused["client_ip"], "192.0.2.7");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_sees_their_own_records_without_the_chain() -> TestResult {
+    let w = World::new().await?;
+    let ws = RecordTable::Workspace;
+    let anns = w
+        .wrote(ws, w.ann, false, "workspace.rename", Outcome::Allowed)
+        .await?;
+    w.wrote(ws, w.bob, false, "compute.create", DENIED).await?;
+    w.wrote(ws, w.bob, true, "compute.delete", Outcome::Allowed)
+        .await?;
+
+    let bob = w.app(w.bob, false)?;
+    let (status, mine) = get(&bob, &w.home()).await?;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    assert_eq!(actions(&mine), ["compute.delete", "compute.create"]);
+    assert_eq!(mine["items"][1]["chain"], Value::Null);
+    assert_eq!(mine["items"][1]["reason_class"], "permission_denied");
+    // Where the agent acted for Bob, the address is the agent's, and Bob sees it.
+    assert_eq!(mine["items"][0]["client_ip"], "192.0.2.7");
+
+    // The agent sees what it did, but not the address, which is shown to the record's principal.
+    let bot = w.app(w.bot, false)?;
+    let (_, its) = get(&bot, &w.home()).await?;
+    assert_eq!(actions(&its), ["compute.delete"]);
+    assert_eq!(its["items"][0]["client_ip"], Value::Null);
+    assert_eq!(its["items"][0]["user_agent"], Value::Null);
+
+    let (status, _) = get(&bob, &format!("{}?principal={}", w.home(), person(w.bob))).await?;
+    assert_eq!(status, StatusCode::OK);
+    let (status, refused) = get(&bob, &format!("{}?principal={}", w.home(), person(w.ann))).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+
+    let id = mine["items"][0]["id"].as_str().ok_or("no id")?;
+    let (status, one) = get(&bob, &format!("{}/{id}", w.home())).await?;
+    assert_eq!((status, &one), (StatusCode::OK, &mine["items"][0]));
+    // Ann's record is there, and Bob gets the answer of one that is not.
+    let day = id.get(4..12).ok_or("no day")?;
+    let (hidden, there) = get(&bob, &format!("{}/aud_{day}_{anns}", w.home())).await?;
+    let (missing, not_there) =
+        get(&bob, &format!("{}/aud_{day}_{}", w.home(), Uuid::new_v4())).await?;
+    assert_eq!(
+        (hidden, missing),
+        (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
+    );
+    assert_eq!(there["error"]["message"], not_there["error"]["message"]);
+
+    assert!(
+        w.searches("audit_records").await?.is_empty(),
+        "one's own records are read without one"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_admins_page_token_and_records_stay_hidden_from_a_member() -> TestResult {
+    let w = World::new().await?;
+    let ws = RecordTable::Workspace;
+    w.wrote(ws, w.ann, false, "workspace.rename", Outcome::Allowed)
+        .await?;
+    w.wrote(ws, w.ann, false, "compute.stop", Outcome::Allowed)
+        .await?;
+    w.wrote(ws, w.bob, false, "compute.create", DENIED).await?;
+    w.wrote(ws, w.ann, false, "compute.start", Outcome::Allowed)
+        .await?;
+
+    // Ann's first page ends after her newest record; the rest of the trail is behind its token.
+    let (status, first) = get(&w.app(w.ann, true)?, &format!("{}?page_size=1", w.home())).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(actions(&first), ["compute.start"]);
+    let token = first["next_page_token"].as_str().ok_or("no next page")?;
+    assert_eq!(w.searches("audit_records").await?.len(), 1);
+
+    // The token holds a place in the trail, not Ann's view: Bob reads on from it and sees only his own record.
+    let bob = w.app(w.bob, false)?;
+    let (status, rest) = get(
+        &bob,
+        &format!("{}?page_size=1&page_token={token}", w.home()),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{rest}");
+    assert_eq!(actions(&rest), ["compute.create"]);
+    assert_eq!(rest["items"][0]["chain"], Value::Null);
+
+    // Ann's search left an `audit.search` record; Bob asking for that action gets none of it.
+    let (status, theirs) = get(&bob, &format!("{}?action=audit.search", w.home())).await?;
+    assert_eq!(status, StatusCode::OK, "{theirs}");
+    assert_eq!(theirs["items"], json!([]));
+    assert_eq!(
+        w.searches("audit_records").await?.len(),
+        1,
+        "a member's reads of their own records leave none"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_scope_of_a_read_decides_whether_it_is_recorded() -> TestResult {
+    let w = World::new().await?;
+    let ws = RecordTable::Workspace;
+    w.wrote(ws, w.ann, false, "workspace.rename", Outcome::Allowed)
+        .await?;
+    w.wrote(ws, w.bob, false, "compute.create", Outcome::Allowed)
+        .await?;
+    let app = w.app(w.ann, true)?;
+    let (_, all) = get(&app, &w.home()).await?;
+    assert_eq!(w.searches("audit_records").await?.len(), 1);
+    let id = |n: usize| {
+        all["items"][n]["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or("no id")
+    };
+
+    // Her own, by a filter and by the id: none.
+    let (_, own) = get(&app, &format!("{}?principal={}", w.home(), person(w.ann))).await?;
+    assert_eq!(actions(&own).last(), Some(&"workspace.rename"));
+    get(&app, &format!("{}/{}", w.home(), id(1)?)).await?;
+    assert_eq!(w.searches("audit_records").await?.len(), 1);
+
+    // Bob's record, and a search that finds nothing: one each. A bad request and a missing record: none.
+    let (status, _) = get(&app, &format!("{}/{}", w.home(), id(0)?)).await?;
+    assert_eq!(status, StatusCode::OK);
+    let nothing = format!("{}?actor={}&outcome=failed", w.home(), service(w.bot));
+    let (status, found) = get(&app, &nothing).await?;
+    assert_eq!((status, actions(&found).len()), (StatusCode::OK, 0));
+    for (path, expected) in [
+        ("?action=nothing.here", StatusCode::BAD_REQUEST),
+        (
+            "?from=2026-01-01T00:00:00Z&to=2026-03-01T00:00:00Z",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("?page_token=x", StatusCode::BAD_REQUEST),
+        ("/aud_20261212_x", StatusCode::NOT_FOUND),
+    ] {
+        let (status, body) = get(&app, &format!("{}{path}", w.home())).await?;
+        assert_eq!(status, expected, "{path}: {body}");
+    }
+    let searches = w.searches("audit_records").await?;
+    assert_eq!(searches.len(), 3);
+    assert_eq!(searches[2]["outcome"], "failed");
+    assert_eq!(searches[2]["actor"], service(w.bot));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_filters_narrow_a_search() -> TestResult {
+    let w = World::new().await?;
+    let ws = RecordTable::Workspace;
+    w.wrote(ws, w.ann, false, "workspace.rename", Outcome::Allowed)
+        .await?;
+    w.wrote(ws, w.bob, false, "compute.create", DENIED).await?;
+    w.wrote(ws, w.bob, true, "compute.delete", Outcome::Allowed)
+        .await?;
+    let app = w.app(w.ann, true)?;
+    let bob = format!("principal={}", person(w.bob));
+    let bot = format!("actor={}", service(w.bot));
+    for (filter, expected) in [
+        (bob.as_str(), &["compute.delete", "compute.create"][..]),
+        (&bot, &["compute.delete"]),
+        ("action=compute.", &["compute.delete", "compute.create"]),
+        ("action=compute.create", &["compute.create"]),
+        ("outcome=denied", &["compute.create"]),
+        (
+            "object_kind=workspace&object_id=ws_one",
+            &["compute.delete", "compute.create", "workspace.rename"],
+        ),
+        ("object_id=ws_two", &[]),
+        ("to=2026-12-01T00:00:00Z", &[]),
+    ] {
+        let (status, body) = get(&app, &format!("{}?{filter}", w.home())).await?;
+        assert_eq!(status, StatusCode::OK, "{filter}: {body}");
+        assert_eq!(actions(&body), expected, "{filter}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_organizations_trail_holds_its_own_records_only() -> TestResult {
+    let w = World::new().await?;
+    w.wrote(
+        RecordTable::Workspace,
+        w.bob,
+        false,
+        "compute.create",
+        Outcome::Allowed,
+    )
+    .await?;
+    w.wrote(
+        RecordTable::Organization,
+        w.bob,
+        false,
+        "organization.update",
+        Outcome::Allowed,
+    )
+    .await?;
+    let app = w.app(w.ann, false)?;
+    let (status, body) = get(&app, "/api/v1/org/audit").await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(actions(&body), ["organization.update"]);
+    let id = body["items"][0]["id"].as_str().ok_or("no id")?;
+    let (status, one) = get(&app, &format!("/api/v1/org/audit/{id}")).await?;
+    assert_eq!((status, &one), (StatusCode::OK, &body["items"][0]));
+    assert_eq!(w.searches("org_audit_records").await?.len(), 2);
+    assert!(w.searches("audit_records").await?.is_empty());
+    Ok(())
+}

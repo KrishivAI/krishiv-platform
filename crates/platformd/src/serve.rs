@@ -92,6 +92,7 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_outbound::Egress;
+use krishiv_platform_records::audit::{AuditTrail, audit_entries, mount_audit};
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -576,6 +577,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(audit_entries());
     entries
 }
 
@@ -798,6 +800,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
     let router = mount_queries(router, &queries)?;
+    // The audit search (OP-1 3b): every record for an admin, else the caller's own; the role check answers which.
+    let trail = AuditTrail::new(store.clone(), Arc::new(RoleCheck::new(store.clone())));
+    let router = mount_audit(router, &trail)?;
     // The workspace's usage (BI-T14): every query for a workspace admin, else the caller's own; the role check
     // answers the admin question.
     let usage = Usage::new(

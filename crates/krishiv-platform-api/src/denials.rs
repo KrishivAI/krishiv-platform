@@ -35,8 +35,9 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    ApiError, ComputeId, CredentialId, ErrorCode, HiddenObject, OidcProviderId, OperationId, OrgId,
-    PersonId, PlatformId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, WorkspaceId,
+    ApiError, AuditRecordId, ComputeId, CredentialId, ErrorCode, HiddenObject, OidcProviderId,
+    OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, SessionId, StatementId, TeamId,
+    TokenId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -55,6 +56,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("person", "person"),
     ("principal", "principal"),
     ("provider", "oidc_provider"),
+    ("record", "audit_record"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
@@ -326,6 +328,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
+        "record" => text.parse::<AuditRecordId>().ok().map(|id| id.to_string()),
         "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),
