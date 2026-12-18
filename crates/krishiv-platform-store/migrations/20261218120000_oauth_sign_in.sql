@@ -38,6 +38,8 @@ CREATE TABLE oauth_consents (
     expires_at timestamptz NOT NULL,
     PRIMARY KEY (org_id, id),
     UNIQUE (org_id, code_hash),
+    -- What an access token's row points at: a token is never of another workspace than its consent.
+    UNIQUE (org_id, workspace_id, id),
     FOREIGN KEY (org_id, client_id) REFERENCES oauth_clients (org_id, id) ON DELETE CASCADE,
     FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id),
     FOREIGN KEY (org_id, principal_id) REFERENCES principals (org_id, id)
@@ -64,5 +66,6 @@ SELECT tenancy_apply('oauth_refresh_tokens', 'organization', xorg_select => ARRA
 -- The consent a token came from; null for one that came from none.
 ALTER TABLE mcp_token_ids
     ADD COLUMN consent_id uuid,
-    ADD FOREIGN KEY (org_id, consent_id) REFERENCES oauth_consents (org_id, id) ON DELETE CASCADE;
-CREATE INDEX mcp_token_ids_consent ON mcp_token_ids (org_id, consent_id) WHERE consent_id IS NOT NULL;
+    ADD FOREIGN KEY (org_id, workspace_id, consent_id) REFERENCES oauth_consents (org_id, workspace_id, id)
+        ON DELETE CASCADE;
+CREATE INDEX mcp_token_ids_consent ON mcp_token_ids (org_id, workspace_id, consent_id) WHERE consent_id IS NOT NULL;
