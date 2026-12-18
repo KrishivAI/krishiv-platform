@@ -247,6 +247,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
     let workspace_tables = workspace_tables(&db).await?;
@@ -410,6 +411,16 @@ const PROJECT_WORKSPACE_ROWS: &str = "\
     INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, applied) \
     SELECT org_id, workspace_id, 'job', gen_random_uuid(), id, 'job/load', 'declared', '{}' FROM project_targets";
 
+/// One row of every notebook table (NB2-1): `{p}` a person of the organization.
+const NOTEBOOK_WORKSPACE_ROWS: &str = "\
+    INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, gen_random_uuid(), gen_random_uuid()); \
+    INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, file_id, person_id, 'python', 1 FROM notebook_sessions; \
+    INSERT INTO notebook_presence (org_id, workspace_id, file_id) VALUES ({org}, {ws}, gen_random_uuid()); \
+    INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'o', gen_random_uuid(), {p})";
+
 /// The tables whose `tenancy` policy reads the workspace setting.
 async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
@@ -496,6 +507,10 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("project_plans", "org_id", "made_at = now()"),
     ("project_deployment_resources", "org_id", "attempts = 1"),
     ("managed_objects", "org_id", "applied = '{}'"),
+    ("notebook_sessions", "org_id", "last_used_at = now()"),
+    ("notebook_kernels", "org_id", "outputs_lost = true"),
+    ("notebook_presence", "org_id", "generation = 1"),
+    ("notebook_snapshots", "org_id", "object = 'renamed'"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),
