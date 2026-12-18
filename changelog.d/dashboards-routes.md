@@ -3,3 +3,5 @@
   them, `…/diff` shows what changed between two, and `:restore` goes back to one without losing any.
 - Internal: the tables for alerts on a saved query (`alerts`, `alert_states`, `alert_evaluations`) and the shapes of the alert,
   dashboard `:run` and object history routes; none of the three is served yet.
+- Upgrade: the migration adds three empty tables (`alerts`, `alert_states`, `alert_evaluations`) and changes no existing
+  one.
