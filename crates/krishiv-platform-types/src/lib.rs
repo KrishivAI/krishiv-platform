@@ -21,6 +21,7 @@ mod page;
 mod principal;
 mod revocation;
 mod secret;
+pub mod secret_match;
 mod support;
 
 pub use audit::{
@@ -33,7 +34,7 @@ pub use error::{
 pub use id::{
     AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, GrantId, ID_ALPHABET,
     ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, OidcProviderId, OperationId,
-    OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId, RunId, SandboxId,
+    OrgId, PersonId, PlatformId, ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId,
     ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, VolumeId, WorkspaceId,
     has_id_form,
 };
