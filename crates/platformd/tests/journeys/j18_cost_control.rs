@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! J18 Cost control: attribution by query_tag and team, budgets and alerts checked at the end of a statement. Checkpoint: Sat 01-23.
+
+use super::common::{Step, pending};
+
+#[test]
+#[ignore = "CO-1"]
+fn s01_a_tagged_statement_is_billed() -> Step {
+    pending(
+        "CO-1",
+        "a statement with a query_tag appears in query history and billing with compute-seconds",
+    )
+}
+
+#[test]
+#[ignore = "CO-1"]
+fn s02_a_missing_owner_is_refused() -> Step {
+    pending(
+        "CO-1",
+        "an untagged statement is refused where the owner or team is required",
+    )
+}
+
+#[test]
+#[ignore = "CO-1"]
+fn s03_a_budget_is_created() -> Step {
+    pending(
+        "CO-1",
+        "a team budget is created with a limit and a webhook",
+    )
+}
+
+#[test]
+#[ignore = "CO-1"]
+fn s04_a_budget_alert_fires_at_statement_end() -> Step {
+    pending(
+        "CO-1",
+        "a statement that ends past the budget triggers the alert and the webhook",
+    )
+}
+
+#[test]
+#[ignore = "CO-1"]
+fn s05_the_view_shows_spend_per_team() -> Step {
+    pending(
+        "CO-1",
+        "the budget view shows spend against the limit per team",
+    )
+}
+
+#[test]
+#[ignore = "CO-1"]
+fn s06_a_run_costs_its_statements() -> Step {
+    pending("CO-1", "cost per run of a job is the sum of its statements")
+}
+
+#[test]
+#[ignore = "CO-1"]
+fn s07_a_tag_scoped_budget() -> Step {
+    pending(
+        "CO-1",
+        "a budget scoped by governed tag follows ID-2 (may move to 0.3)",
+    )
+}
+
+#[test]
+#[ignore = "PG-2"]
+fn s08_the_console_shows_cost_and_budgets() -> Step {
+    pending(
+        "PG-2",
+        "the console shows cost per team and the budgets page",
+    )
+}
+
+#[test]
+#[ignore = "CO-1"]
+fn s09_the_webhook_is_signed() -> Step {
+    pending("CO-1", "the budget alert's webhook payload is signed")
+}
+
+#[test]
+#[ignore = "CO-1"]
+fn s10_no_access_is_not_found() -> Step {
+    pending("CO-1", "a person outside the team cannot read its budget")
+}
