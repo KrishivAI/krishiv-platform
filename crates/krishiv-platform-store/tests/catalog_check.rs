@@ -458,6 +458,13 @@ fn fixtures() -> Vec<(By, String, String)> {
             ),
             "runs: a foreign key pairs workspace_id with jobs.id, not jobs.workspace_id",
         ),
+        // The ordinary `workspace_id` of a listed table may be paired; another of its columns may not.
+        owner(
+            "CREATE TABLE runs (org_id uuid NOT NULL, workspace_id uuid NOT NULL, id uuid NOT NULL, \
+             PRIMARY KEY (org_id, workspace_id, id)); SELECT tenancy_apply('runs', 'workspace'); \
+             ALTER TABLE runs ADD FOREIGN KEY (org_id, workspace_id) REFERENCES oauth_consents (org_id, id)",
+            "runs: a foreign key pairs workspace_id with oauth_consents.id, not a workspace column",
+        ),
         owner(
             &format!(
                 "{JOBS} ALTER TABLE jobs ADD FOREIGN KEY (org_id, id) REFERENCES workspaces (org_id, id); \

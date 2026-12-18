@@ -28,7 +28,7 @@ pub use error::{ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, Fie
 pub use id::{
     AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, GrantId, ID_ALPHABET,
     ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, McpClientId, OidcProviderId,
-    OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId, RunId,
+    OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId, RunId, SandboxId,
     ServicePrincipalId, SessionId, StatementId, TableId, TeamId, TokenId, VolumeId, WorkspaceId,
     has_id_form,
 };
