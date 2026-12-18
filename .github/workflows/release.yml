@@ -184,7 +184,8 @@ jobs:
     # (deploy/images/platformd-image.sh: no compiler, no Docker daemon), and the compute image: the engine's image,
     # resolved to its digest and accepted only with the engine's own GHCR provenance, with the base's Debian security
     # updates laid over it (deploy/images/compute-image.sh; `sign` signs and attests it). The token's `packages: write`
-    # pushes `ghcr.io/krishivai/platformd:<version>` and `ghcr.io/krishivai/compute:<version>` (and `-amd64`, `-arm64`)
+    # pushes `ghcr.io/krishivai/platformd:<version>` and `ghcr.io/krishivai/compute:<version>` (and `-amd64`, `-arm64`),
+    # and our postgres (deploy/images/postgres-image.sh) as `ghcr.io/krishivai/postgres:<postgres version>-<version>`,
     # when the draft is made: a new GHCR package stays private until the owner makes it public, after publishing the
     # release. No OIDC token here.
     needs: build
@@ -199,11 +200,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PLATFORMD_REPO: ghcr.io/krishivai/platformd
       COMPUTE_REPO: ghcr.io/krishivai/compute
+      POSTGRES_REPO: ghcr.io/krishivai/postgres
       ENGINE_IMAGE_REPO: ghcr.io/krishivai/krishiv
       ENGINE_REPO: KrishivAI/krishiv-engine
     outputs:
       platformd: ${{ steps.platformd.outputs.image }}
       compute: ${{ steps.compute.outputs.image }}
+      postgres: ${{ steps.postgres.outputs.image }}
       engine: ${{ steps.engine.outputs.version }}
       engine_image: ${{ steps.engine.outputs.image }}
       known_issues: ${{ steps.third-party.outputs.known }}
@@ -236,7 +239,7 @@ jobs:
           echo "CRANE=$crane" >> "$GITHUB_ENV"
           DOCKER_CONFIG="$RUNNER_TEMP/docker" "$crane" auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
       - id: third-party
-        name: Trivy on the third-party images (postgres, minio)
+        name: Trivy on the third-party images (minio)
         # Images the release only references (deploy/images/third-party.toml), amd64 and arm64: a HIGH or CRITICAL
         # finding the newer image of the followed tag no longer has, or a secret other than the packaged key, fails
         # (.github/scripts/third-party-scan.sh). The remaining findings become the release notes' "Known issues in
@@ -302,20 +305,36 @@ jobs:
             "$PLATFORMD_REPO" "${TAG#v}" "$GITHUB_SHA" "$bin" "$RUNNER_TEMP/samples" \
             "$RUNNER_TEMP/engine" "$ENGINE_VERSION" "$ENGINE_IMAGE")
           echo "image=$image" >> "$GITHUB_OUTPUT"
+      - id: postgres
+        name: the postgres image (linux/amd64 and linux/arm64)
+        # The official image cut down to the packages the server needs (deploy/images/postgres-image.sh: no container
+        # runs). crane prints the digest it pushed; it has to be the digest of the layout the script wrote.
+        run: |
+          out="$RUNNER_TEMP/postgres"
+          digest=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" deploy/images/postgres-image.sh \
+            "$out" krishiv-postgres:release "${TAG#v}" "$GITHUB_SHA")
+          config=$(jq -r '.manifests[0].digest | ltrimstr("sha256:")' "$out/index.json")
+          config=$(jq -r '.config.digest | ltrimstr("sha256:")' "$out/blobs/sha256/$config")
+          pg=$(jq -r '.config.Env[] | select(startswith("PG_VERSION=")) | ltrimstr("PG_VERSION=")' "$out/blobs/sha256/$config")
+          [[ "${pg%%-*}" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::the postgres image names version '$pg'"; exit 1; }
+          image=$("$CRANE" push "$out" "$POSTGRES_REPO:${pg%%-*}-${TAG#v}" --index)
+          [ "$image" = "$POSTGRES_REPO@$digest" ] || { echo "::error::crane pushed '$image', the layout is $digest"; exit 1; }
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Trivy on the images we build
-        # platformd and the compute image, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as in
+        # platformd, the compute image and postgres, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as in
         # security-scans.yml; there is no exception list. Registry auth comes from DOCKER_CONFIG above. Both
         # architectures: Trivy reads the other architecture's image without running it.
         env:
           PLATFORMD: ${{ steps.platformd.outputs.image }}
           COMPUTE: ${{ steps.compute.outputs.image }}
+          POSTGRES: ${{ steps.postgres.outputs.image }}
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
           TRIVY_SEVERITY: HIGH,CRITICAL
           TRIVY_IGNORE_UNFIXED: "true"
           TRIVY_EXIT_CODE: "1"
         run: |
           trivy="$(.github/scripts/ci-tool.sh trivy)"
-          for image in "$PLATFORMD" "$COMPUTE"; do
+          for image in "$PLATFORMD" "$COMPUTE" "$POSTGRES"; do
             for arch in amd64 arm64; do
               "$trivy" image --platform "linux/$arch" --scanners vuln,secret "$image"
             done
@@ -338,6 +357,7 @@ jobs:
       TAG: ${{ github.ref_name }}
       REPO: ${{ github.repository }}
       PLATFORMD: ${{ needs.images.outputs.platformd }}
+      POSTGRES: ${{ needs.images.outputs.postgres }}
       IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
     steps:
       - name: Harden the runner (audit egress)
@@ -364,7 +384,7 @@ jobs:
           sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
           if [ -S "$sock" ]; then echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"; fi
       - name: the release file
-        # The platformd image from `images`, the third-party pins from deploy/images/third-party.toml, and each
+        # The platformd and postgres images from `images`, the third-party pin from deploy/images/third-party.toml, and each
         # archive at the address the published release serves it from.
         run: |
           mkdir -p "$RUNNER_TEMP/render/bundle"
@@ -376,7 +396,8 @@ jobs:
             echo "compose_url = \"$base/compose.yml\""
             echo "[images]"
             echo "platformd = \"$PLATFORMD\""
-            grep -E '^(postgres|minio) = ' deploy/images/third-party.toml
+            echo "postgres = \"$POSTGRES\""
+            grep -E '^minio = ' deploy/images/third-party.toml
             for arch in x86_64 aarch64; do
               archive="platformd-$v-$arch-unknown-linux-gnu.tar.gz"
               echo "[binary.$arch]"
@@ -406,7 +427,8 @@ jobs:
 
   sign:
     # The OIDC token lives only here: no cargo, no build scripts, no repository code but the pinned ci-tool.sh.
-    # It also signs and attests the platformd and compute images (`packages: write` to push both beside each in GHCR);
+    # It also signs and attests the platformd, compute and postgres images (`packages: write` to push both beside each
+    # in GHCR);
     # the engine image the compute image is made from keeps the engine release's own attestation.
     needs: [build, images, render, scans]
     runs-on: vps2-release
@@ -425,6 +447,8 @@ jobs:
       PLATFORMD_REPO: ghcr.io/krishivai/platformd
       COMPUTE: ${{ needs.images.outputs.compute }}
       COMPUTE_REPO: ghcr.io/krishivai/compute
+      POSTGRES: ${{ needs.images.outputs.postgres }}
+      POSTGRES_REPO: ghcr.io/krishivai/postgres
     steps:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
@@ -477,21 +501,24 @@ jobs:
         run: |
           cosign="$(.github/scripts/ci-tool.sh cosign)"
           for f in dist/*; do "$cosign" sign-blob --yes --bundle "$f.sigstore.json" "$f" > /dev/null; done
-      - name: the platformd and compute images' signatures
+      - name: the platformd, compute and postgres images' signatures
         # The registry credential in the job's temp folder (emptied after). attest-build-provenance below reads only
         # $HOME/.docker/config.json (never DOCKER_CONFIG), so the credential goes in $RUNNER_TEMP/attest-home/.docker and
-        # the two image attest steps run with HOME=$RUNNER_TEMP/attest-home: it never lands in the runner user's home.
+        # the image attest steps run with HOME=$RUNNER_TEMP/attest-home: it never lands in the runner user's home.
         run: |
           case "$PLATFORMD" in "$PLATFORMD_REPO"@sha256:*) ;; *) echo "::error::images gave '$PLATFORMD'"; exit 1 ;; esac
           case "$COMPUTE" in "$COMPUTE_REPO"@sha256:*) ;; *) echo "::error::images gave '$COMPUTE'"; exit 1 ;; esac
+          case "$POSTGRES" in "$POSTGRES_REPO"@sha256:*) ;; *) echo "::error::images gave '$POSTGRES'"; exit 1 ;; esac
           echo "DOCKER_CONFIG=$RUNNER_TEMP/attest-home/.docker" >> "$GITHUB_ENV"
           export DOCKER_CONFIG="$RUNNER_TEMP/attest-home/.docker"
           cosign="$(.github/scripts/ci-tool.sh cosign)"
           "$cosign" login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$GH_TOKEN"
           "$cosign" sign --yes "$PLATFORMD" > /dev/null
           "$cosign" sign --yes "$COMPUTE" > /dev/null
+          "$cosign" sign --yes "$POSTGRES" > /dev/null
           echo "PLATFORMD_DIGEST=${PLATFORMD#*@}" >> "$GITHUB_ENV"
           echo "COMPUTE_DIGEST=${COMPUTE#*@}" >> "$GITHUB_ENV"
+          echo "POSTGRES_DIGEST=${POSTGRES#*@}" >> "$GITHUB_ENV"
       - name: build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -509,6 +536,14 @@ jobs:
         with:
           subject-name: ${{ env.COMPUTE_REPO }}
           subject-digest: ${{ env.COMPUTE_DIGEST }}
+          push-to-registry: true
+        env:
+          HOME: ${{ runner.temp }}/attest-home
+      - name: the postgres image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.POSTGRES_REPO }}
+          subject-digest: ${{ env.POSTGRES_DIGEST }}
           push-to-registry: true
         env:
           HOME: ${{ runner.temp }}/attest-home
@@ -537,6 +572,7 @@ jobs:
       REPO: ${{ github.repository }}
       PLATFORMD: ${{ needs.images.outputs.platformd }}
       COMPUTE: ${{ needs.images.outputs.compute }}
+      POSTGRES: ${{ needs.images.outputs.postgres }}
       ENGINE: ${{ needs.images.outputs.engine }}
       ENGINE_IMAGE: ${{ needs.images.outputs.engine_image }}
       KNOWN_ISSUES: ${{ needs.images.outputs.known_issues }}
@@ -566,6 +602,7 @@ jobs:
         run: |
           notes="$RUNNER_TEMP/notes.md"
           echo "Draft of $TAG: files, SBOMs (SPDX JSON), cosign bundles (*.sigstore.json) and SHA256SUMS. Verify a file with: cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>; or gh attestation verify <file> -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG. Images (compose.yml names them by digest): platformd $PLATFORMD, verify with: cosign verify $PLATFORMD --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com; or gh attestation verify oci://$PLATFORMD -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG --bundle-from-oci. Compute $COMPUTE is the engine $ENGINE image with patched base packages, built and signed by this release; verify it as platformd above. It is $ENGINE_IMAGE (gh attestation verify oci://$ENGINE_IMAGE -R KrishivAI/krishiv-engine --bundle-from-oci --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml --source-ref refs/tags/v$ENGINE) with one layer of Debian security updates added: its label io.krishiv.engine.image names that image, and crane manifest of both shows the engine's layers, in order, followed by the one added (deploy/images/compute-image.sh checks this when it builds the image)." > "$notes"
+          printf '\nPostgres image (the official PostgreSQL image without the packages the server does not need): %s, verified the same way.\n' "$POSTGRES" >> "$notes"
           # Known issues in third-party images (the images job's scan), when there are any.
           if [ -n "$KNOWN_ISSUES" ]; then printf '\n%s\n' "$KNOWN_ISSUES" >> "$notes"; fi
           gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" --notes-file "$notes" \

@@ -1,16 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The third-party images of the compose form, by digest (platform 0.1 checklist R1). release.yml's `render` job
-# copies these two lines into the release file that `cargo xtask install-bundle` renders compose.yml from. They are
-# the images CI's store and object-store suites run against (ci.yml): a bump changes the digest in both places.
-# Both are multi-arch indexes (amd64 and arm64), like the platformd and compute images.
+# The third-party image of the compose form, by digest (platform 0.1 checklist R1). release.yml's `render` job
+# copies the `minio` line into the release file that `cargo xtask install-bundle` renders compose.yml from. It is
+# the image CI's object-store suites run against (ci.yml): a bump changes the digest in both places. Postgres is our
+# own image (postgres-image.sh), built and scanned as platformd is.
+# It is a multi-arch index (amd64 and arm64), like the platformd and compute images.
 # `<name>_track` is the publisher's tag each pin follows: release.yml's scan (.github/scripts/third-party-scan.sh)
 # fails when the tag's newer image fixes a finding the pin has, so the pin moves before a release.
 # `<name>_packaged_key` names the one file the scan may report as a secret: a private key the publisher's packages
-# generate while the image is built, the same in every copy of the image. In postgres it is the Debian ssl-cert
-# package's self-signed "snakeoil" key; the compose form leaves Postgres TLS off (the default), so nothing uses it.
-postgres = "postgres@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8"
+# generate while the image is built, the same in every copy of the image. No image has one now.
 minio = "cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c"
-postgres_track = "postgres:16"
 minio_track = "cgr.dev/chainguard/minio:latest"
-postgres_packaged_key = "/etc/ssl/private/ssl-cert-snakeoil.key"
