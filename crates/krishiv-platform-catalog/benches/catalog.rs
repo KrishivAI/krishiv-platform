@@ -2,10 +2,10 @@
 // Copyright 2026 Krishiv AI
 //! Benchmarks of the catalog's CPU work on a request: the reading of Iceberg manifest lists and manifests that an
 //! Iceberg commit's location check and quota do (catalog.md section 6.4 step 5; Avro, deflate as engines write
-//! them), and the name rules and key every create, rename and lookup goes through. Run with
-//! `cargo bench -p krishiv-platform-catalog`; CI measures them with CodSpeed. Also the locations, the Iceberg REST
-//! address parts, table metadata read and written as JSON, an append commit applied in memory and a load's `ETag`;
-//! every input is built here, with no database and no network.
+//! them); the name rules and key every create, rename and lookup goes through; and the locations, the Iceberg REST
+//! address parts, table metadata read and written as JSON, an append commit applied in memory and a load's `ETag`.
+//! Every input is built here, with no database and no network. Run with `cargo bench -p krishiv-platform-catalog`;
+//! CI measures them with CodSpeed.
 
 #![expect(
     clippy::expect_used,
