@@ -22,6 +22,7 @@
 use std::collections::HashMap;
 
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::json;
 use sqlx::Row as _;
 use sqlx::postgres::PgRow;
@@ -48,6 +49,8 @@ pub struct Reaper<'a> {
     pub copy: Uuid,
     /// The task kinds this copy has an executor for; attempts of another kind are left to a copy that has one.
     pub kinds: &'a [TaskKind],
+    /// Counts what is taken over and the runs that end.
+    pub metrics: &'a Metrics,
 }
 
 /// What an attempt left behind: the ids its work is found, watched and stopped by.
@@ -167,7 +170,10 @@ impl Reaper<'_> {
                     break;
                 }
                 match self.take(&holder, &candidates).await {
-                    Ok(taken) => done.taken.extend(taken),
+                    Ok(taken) => {
+                        self.metrics.job_leases_taken_over(taken.len());
+                        done.taken.extend(taken);
+                    }
                     Err(error) => done.failed.push((holder, error)),
                 }
             }
@@ -329,10 +335,13 @@ impl Reaper<'_> {
         } else {
             End::Lost(why)
         };
-        let retry =
+        let written =
             outcome::write(&mut tx, &claim.holder, ACTOR, &run, key, claim.kind, &end).await?;
-        let Some(retry) = retry else {
+        let Some(retry) = written.retry else {
             tx.commit().await?;
+            if let Some(end) = written.run_end {
+                end.count(self.metrics);
+            }
             return Ok(Gone::Ended);
         };
         let lease_epoch = sqlx::query_scalar(
@@ -396,8 +405,9 @@ impl Reaper<'_> {
             .execute(&mut *tx)
             .await?;
         }
+        let mut run_end = None;
         let answer = if run.stopped() {
-            outcome::write(
+            let written = outcome::write(
                 &mut tx,
                 &confirm.holder,
                 ACTOR,
@@ -407,6 +417,7 @@ impl Reaper<'_> {
                 &End::Cancelled,
             )
             .await?;
+            run_end = written.run_end;
             Confirmed::Cancelled
         } else if gone {
             self.ready(&mut tx, &confirm.holder, key).await?;
@@ -426,6 +437,9 @@ impl Reaper<'_> {
             Confirmed::Waiting
         };
         tx.commit().await?;
+        if let Some(end) = run_end {
+            end.count(self.metrics);
+        }
         Ok(answer)
     }
 

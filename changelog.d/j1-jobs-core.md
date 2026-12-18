@@ -23,3 +23,11 @@
   `cancel_runs=true`; not yet served by `platformd`.
 - Internal: a job's definition is changed only by the principal its runs execute as; another person with WRITE names
   themselves in `run_as`, and later runs execute as them. Not yet served by `platformd`.
+- Internal: the SQL task: a task's statements run in order in one engine session, each under a query id stored before it is
+  sent; another copy goes on at the first statement with no recorded outcome, and a copy that cannot renew its lease
+  for 30 seconds stops. Not yet run by `platformd`, and no engine is connected to it yet.
+- Internal: `GET /metrics` gains the jobs metrics `krishiv_platform_jobs_*`: runs that ended by state and trigger, their
+  duration, how long tasks waited past their due time, waiting runs by reason, leases lost and taken over. They show once
+  jobs run.
+- Internal: a job carries its last 10 runs (`recent_runs`), a job's and a run's principals carry their `name`, and the API
+  documents name the query parameters of the jobs, runs and fires routes. Not yet served by `platformd`.

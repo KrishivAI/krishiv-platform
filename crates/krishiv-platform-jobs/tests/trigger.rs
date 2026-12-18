@@ -8,6 +8,7 @@ use std::error::Error;
 use jiff::Timestamp;
 use krishiv_platform_jobs::model::RunState;
 use krishiv_platform_jobs::trigger::{self, TriggerKey};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Value, json};
 use sqlx::Row as _;
@@ -17,6 +18,15 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 /// 02:00 in Berlin in winter.
 const FIRE: &str = "2026-12-01T01:00:00Z";
+
+const CANCELLED: &str = "krishiv_platform_jobs_runs_total{state=\"cancelled\",trigger=\"cron\"} ";
+const SKIPPED: &str = "krishiv_platform_jobs_runs_total{state=\"skipped\",trigger=\"cron\"} ";
+
+/// Asserts that `metrics` counted `n` runs under `series`.
+fn assert_counted(metrics: &Metrics, series: &str, n: usize) {
+    let (text, want) = (metrics.render(), format!("{series}{n}"));
+    assert!(text.lines().any(|l| l == want), "{want}\n{text}");
+}
 
 struct Workspace {
     org: Uuid,
@@ -145,15 +155,19 @@ const RUNS: &str = "SELECT concat_ws(' ', to_char(fire_time AT TIME ZONE 'UTC', 
 #[tokio::test]
 async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
     let db = TestDb::new().await?;
+    let metrics = Metrics::new();
     let (a, b) = (workspace(&db, "a").await?, workspace(&db, "b").await?);
     let key = job(&db, &a, &[cron("0 2 * * *", "skip")], FIRE).await?[0];
     job(&db, &b, &[cron("0 2 * * *", "skip")], FIRE).await?;
 
-    let early = trigger::pass(&db.store, "2026-12-01T00:59:59Z".parse()?).await?;
+    let early = trigger::pass(&db.store, &metrics, "2026-12-01T00:59:59Z".parse()?).await?;
     assert!(early.fired.is_empty() && early.failed.is_empty());
 
     let now: Timestamp = "2026-12-01T01:00:00.7Z".parse()?;
-    let (one, two) = tokio::join!(trigger::pass(&db.store, now), trigger::pass(&db.store, now));
+    let (one, two) = tokio::join!(
+        trigger::pass(&db.store, &metrics, now),
+        trigger::pass(&db.store, &metrics, now)
+    );
     let (one, two) = (one?, two?);
     assert!(
         one.failed.is_empty() && two.failed.is_empty(),
@@ -218,23 +232,24 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
     )
     .await?;
     exec(&db, &a, "UPDATE runs SET state = 'succeeded'").await?;
-    let again = trigger::fire(&db.store, &key, now)
+    let again = trigger::fire(&db.store, &metrics, &key, now)
         .await?
         .ok_or("not due")?;
     assert_eq!(again.run, None);
     assert_eq!(texts(&db, &a, RUNS).await?, ["01 01:00 succeeded"]);
-    assert_eq!(trigger::fire(&db.store, &key, now).await?, None);
+    assert_eq!(trigger::fire(&db.store, &metrics, &key, now).await?, None);
     Ok(())
 }
 
 #[tokio::test]
 async fn step_8_overlap_skip() -> TestResult {
     let db = TestDb::new().await?;
+    let metrics = Metrics::new();
     let w = workspace(&db, "w").await?;
     // Two triggers of one job due together: one run starts, the other fire finds it.
     let both = [cron("0 * * * *", "skip"), cron("0 2 * * *", "skip")];
     job(&db, &w, &both, FIRE).await?;
-    let done = trigger::pass(&db.store, FIRE.parse()?).await?;
+    let done = trigger::pass(&db.store, &metrics, FIRE.parse()?).await?;
     let states: Vec<_> = done
         .fired
         .iter()
@@ -242,6 +257,7 @@ async fn step_8_overlap_skip() -> TestResult {
         .map(|r| r.1)
         .collect();
     assert_eq!(states, [RunState::Queued, RunState::Skipped], "{done:?}");
+    assert_counted(&metrics, SKIPPED, 1);
     assert_eq!(
         texts(&db, &w, "SELECT concat_ws(' ', state, skip_reason, ended_at IS NOT NULL) FROM runs ORDER BY state")
             .await?,
@@ -258,12 +274,13 @@ async fn step_8_overlap_skip() -> TestResult {
 #[tokio::test]
 async fn overlap_queue_holds_ten_then_skips() -> TestResult {
     let db = TestDb::new().await?;
+    let metrics = Metrics::new();
     let w = workspace(&db, "w").await?;
     job(&db, &w, &[cron("* * * * *", "queue")], FIRE).await?;
     let fire: Timestamp = FIRE.parse()?;
     for minute in 0..12 {
         let now = fire.checked_add(jiff::SignedDuration::from_mins(minute))?;
-        let done = trigger::pass(&db.store, now).await?;
+        let done = trigger::pass(&db.store, &metrics, now).await?;
         assert_eq!((done.fired.len(), done.failed.len()), (1, 0), "{done:?}");
         if minute == 0 {
             exec(&db, &w, "UPDATE runs SET state = 'running'").await?;
@@ -280,14 +297,16 @@ async fn overlap_queue_holds_ten_then_skips() -> TestResult {
 #[tokio::test]
 async fn overlap_replace_ends_a_waiting_run_and_marks_a_running_one() -> TestResult {
     let db = TestDb::new().await?;
+    let metrics = Metrics::new();
     let w = workspace(&db, "w").await?;
     job(&db, &w, &[cron("* * * * *", "replace")], FIRE).await?;
-    trigger::pass(&db.store, FIRE.parse()?).await?;
-    trigger::pass(&db.store, "2026-12-01T01:01:00Z".parse()?).await?;
+    trigger::pass(&db.store, &metrics, FIRE.parse()?).await?;
+    trigger::pass(&db.store, &metrics, "2026-12-01T01:01:00Z".parse()?).await?;
     assert_eq!(
         texts(&db, &w, RUNS).await?,
         ["01 01:00 cancelled replaced", "01 01:01 queued"]
     );
+    assert_counted(&metrics, CANCELLED, 1);
     assert_eq!(
         texts(&db, &w, "SELECT state FROM task_attempts ORDER BY run_id").await?,
         ["cancelled", "pending"]
@@ -309,11 +328,13 @@ async fn overlap_replace_ends_a_waiting_run_and_marks_a_running_one() -> TestRes
         "UPDATE runs SET state = 'running' WHERE state = 'queued'",
     )
     .await?;
-    trigger::pass(&db.store, "2026-12-01T01:02:00Z".parse()?).await?;
+    trigger::pass(&db.store, &metrics, "2026-12-01T01:02:00Z".parse()?).await?;
     assert_eq!(
         texts(&db, &w, RUNS).await?[1..],
         ["01 01:01 running replaced", "01 01:02 queued queued"]
     );
+    // The running one has not ended.
+    assert_counted(&metrics, CANCELLED, 1);
     assert_eq!(
         texts(
             &db,
@@ -329,10 +350,11 @@ async fn overlap_replace_ends_a_waiting_run_and_marks_a_running_one() -> TestRes
 #[tokio::test]
 async fn missed_fires_are_skipped_runs_and_one_summary() -> TestResult {
     let db = TestDb::new().await?;
+    let metrics = Metrics::new();
     let w = workspace(&db, "w").await?;
     job(&db, &w, &[cron("* * * * *", "skip")], FIRE).await?;
     // Five hours down: 01:00 to 06:00 is 301 fires, the last of them runs.
-    let done = trigger::pass(&db.store, "2026-12-01T06:00:30Z".parse()?).await?;
+    let done = trigger::pass(&db.store, &metrics, "2026-12-01T06:00:30Z".parse()?).await?;
     assert_eq!(done.fired.len(), 1, "{done:?}");
     assert_eq!(done.fired[0].1.missed, trigger::MAX_MISSED_ROWS);
     assert_eq!(
@@ -341,6 +363,7 @@ async fn missed_fires_are_skipped_runs_and_one_summary() -> TestResult {
             .await?,
         ["queued 1", "skipped missed_window 100"]
     );
+    assert_counted(&metrics, SKIPPED, 100);
     assert_eq!(
         texts(
             &db,
@@ -355,7 +378,7 @@ async fn missed_fires_are_skipped_runs_and_one_summary() -> TestResult {
     // A fire older than the window with none inside it: no run starts.
     let late = workspace(&db, "late").await?;
     job(&db, &late, &[cron("0 2 * * *", "skip")], FIRE).await?;
-    trigger::pass(&db.store, "2026-12-01T06:00:40Z".parse()?).await?;
+    trigger::pass(&db.store, &metrics, "2026-12-01T06:00:40Z".parse()?).await?;
     assert_eq!(
         texts(&db, &late, RUNS).await?,
         ["01 01:00 skipped missed_window"]
@@ -371,6 +394,7 @@ async fn missed_fires_are_skipped_runs_and_one_summary() -> TestResult {
 #[tokio::test]
 async fn a_broken_trigger_leaves_the_others_to_fire_and_a_disabled_one_is_not_due() -> TestResult {
     let db = TestDb::new().await?;
+    let metrics = Metrics::new();
     let w = workspace(&db, "w").await?;
     let unread = json!({"kind": "cron", "from_a_newer_release": true});
     let broken = job(&db, &w, &[unread], "2026-12-01T00:59:00Z").await?[0];
@@ -378,7 +402,7 @@ async fn a_broken_trigger_leaves_the_others_to_fire_and_a_disabled_one_is_not_du
     job(&db, &off, &[cron("0 2 * * *", "skip")], FIRE).await?;
     exec(&db, &off, "UPDATE job_triggers SET enabled = false").await?;
     let good = job(&db, &w, &[cron("0 2 * * *", "skip")], FIRE).await?[0];
-    let done = trigger::pass(&db.store, FIRE.parse()?).await?;
+    let done = trigger::pass(&db.store, &metrics, FIRE.parse()?).await?;
     assert_eq!(
         done.failed.iter().map(|f| f.0).collect::<Vec<_>>(),
         [broken]

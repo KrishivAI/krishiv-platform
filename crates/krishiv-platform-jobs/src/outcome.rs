@@ -25,7 +25,8 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::definition::JobDefinition;
-use crate::model::{AttemptState, RunIf, RunState, TaskKind};
+use crate::metrics::{RunEnd, seconds};
+use crate::model::{AttemptState, RunIf, RunState, TaskKind, TriggerKind};
 use crate::scheduler::{
     Actor, AttemptKey, HeldTx, Holder, Next, RUN_READY, after_attempt, event, stored,
 };
@@ -134,8 +135,17 @@ impl Last {
     }
 }
 
-/// Writes the outcome `end` of the attempt `key` and what follows from it, and answers the retry it inserted. The caller
-/// checked its fence and holds the locks of the run and the attempt.
+/// What [`write`] did besides the attempt's end.
+#[derive(Debug, Default)]
+pub(crate) struct Written {
+    /// The retry it inserted.
+    pub(crate) retry: Option<AttemptKey>,
+    /// The run's end, to count after the commit.
+    pub(crate) run_end: Option<RunEnd>,
+}
+
+/// Writes the outcome `end` of the attempt `key` and what follows from it. The caller checked its fence and holds the
+/// locks of the run and the attempt.
 pub(crate) async fn write<T: HeldTx>(
     tx: &mut T,
     holder: &Holder,
@@ -144,7 +154,7 @@ pub(crate) async fn write<T: HeldTx>(
     key: &AttemptKey,
     kind: TaskKind,
     end: &End,
-) -> Result<Option<AttemptKey>, StoreError> {
+) -> Result<Written, StoreError> {
     let definition = definition(tx, run.version).await?;
     let over = run.state.is_some_and(RunState::is_final);
     let (failed, lost) = earlier(tx, key).await?;
@@ -186,22 +196,22 @@ pub(crate) async fn write<T: HeldTx>(
         detail["error_class"] = json!(failure.class);
     }
     event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;
-    let mut inserted = None;
+    let mut written = Written::default();
     if let Next::Retry(wait) = next {
         let retry = AttemptKey {
             attempt: key.attempt + 1,
             ..key.clone()
         };
         insert(tx, holder, run, &retry, kind, AttemptState::Pending, wait).await?;
-        inserted = Some(retry);
+        written.retry = Some(retry);
     }
     if !over {
-        run_level(tx, holder, actor, run, definition.as_ref()).await?;
+        written.run_end = run_level(tx, holder, actor, run, definition.as_ref()).await?;
     }
     // Also with no new attempt: the ended one gave its place in the workspace's cap back, and a run queued behind this
     // one may start.
     wake_dispatch(tx).await?;
-    Ok(inserted)
+    Ok(written)
 }
 
 /// The run-level half: the attempts that became due, then the run's end when none is left.
@@ -211,7 +221,7 @@ async fn run_level<T: HeldTx>(
     actor: Actor,
     run: &LockedRun,
     definition: Option<&JobDefinition>,
-) -> Result<(), StoreError> {
+) -> Result<Option<RunEnd>, StoreError> {
     let mut last = last_attempts(tx, run.id).await?;
     if run.cancel {
         cancel_unstarted(tx, holder, actor, run, &mut last).await?;
@@ -236,7 +246,7 @@ async fn run_level<T: HeldTx>(
         set_run(tx, holder, actor, run.id, RunState::Cancelling, None).await?;
     }
     if left {
-        return Ok(());
+        return Ok(None);
     }
     let well = |l: &Last| {
         matches!(
@@ -264,12 +274,12 @@ pub(crate) async fn cancel<T: HeldTx>(
     holder: &Holder,
     actor: Actor,
     id: Uuid,
-) -> Result<(), StoreError> {
+) -> Result<Option<RunEnd>, StoreError> {
     let Some(mut run) = lock_run(tx, id).await? else {
-        return Ok(());
+        return Ok(None);
     };
     if run.state.is_some_and(RunState::is_final) {
-        return Ok(());
+        return Ok(None);
     }
     if !run.cancel {
         sqlx::query("UPDATE runs SET cancel_requested_at = now() WHERE id = $1")
@@ -278,8 +288,9 @@ pub(crate) async fn cancel<T: HeldTx>(
             .await?;
         run.cancel = true;
     }
-    run_level(tx, holder, actor, &run, None).await?;
-    wake_dispatch(tx).await
+    let end = run_level(tx, holder, actor, &run, None).await?;
+    wake_dispatch(tx).await?;
+    Ok(end)
 }
 
 /// Wakes Dispatch at the commit.
@@ -298,15 +309,15 @@ pub(crate) async fn end_deleted<T: HeldTx>(
     holder: &Holder,
     actor: Actor,
     id: Uuid,
-) -> Result<(), StoreError> {
+) -> Result<Option<RunEnd>, StoreError> {
     let Some(run) = lock_run(tx, id).await? else {
-        return Ok(());
+        return Ok(None);
     };
     let mut last = last_attempts(tx, id).await?;
     cancel_unstarted(tx, holder, actor, &run, &mut last).await?;
     let over = run.state.is_some_and(RunState::is_final);
     if over || last.values().any(|l| !l.is_final()) {
-        return Ok(());
+        return Ok(None);
     }
     let state = if run.state == Some(RunState::Running) {
         RunState::Failed
@@ -378,7 +389,7 @@ fn first_state(run_if: RunIf, ups: &[AttemptState]) -> AttemptState {
 }
 
 /// The definition of a job version; `None` when the job was deleted.
-async fn definition<T: HeldTx>(
+pub(crate) async fn definition<T: HeldTx>(
     tx: &mut T,
     version: Uuid,
 ) -> Result<Option<JobDefinition>, StoreError> {
@@ -512,24 +523,33 @@ async fn set_run<T: HeldTx>(
     run: Uuid,
     state: RunState,
     reason: Option<&'static str>,
-) -> Result<(), StoreError> {
-    sqlx::query(
+) -> Result<Option<RunEnd>, StoreError> {
+    let row = sqlx::query(
         "UPDATE runs SET state = $2, wait_reason = NULL, wait_holder = NULL, \
-                         ended_at = CASE WHEN $3 THEN now() END WHERE id = $1",
+                         ended_at = CASE WHEN $3 THEN now() END WHERE id = $1 \
+         RETURNING trigger_kind, extract(epoch FROM ended_at - started_at)::float8 AS ran",
     )
     .bind(run)
     .bind(state.as_str())
     .bind(state.is_final())
-    .execute(&mut **tx)
+    .fetch_one(&mut **tx)
     .await?;
     let mut detail = json!({ "state": state.as_str() });
     if let Some(reason) = reason {
         detail["reason"] = json!(reason);
     }
-    event(tx, holder, actor, run, "run.state", detail).await
+    event(tx, holder, actor, run, "run.state", detail).await?;
+    if !state.is_final() {
+        return Ok(None);
+    }
+    Ok(Some(RunEnd {
+        state,
+        trigger: TriggerKind::parse(&row.try_get::<String, _>("trigger_kind")?),
+        ran: seconds(row.try_get("ran")?),
+    }))
 }
 
-fn attempt_detail(key: &AttemptKey, state: AttemptState) -> Value {
+pub(crate) fn attempt_detail(key: &AttemptKey, state: AttemptState) -> Value {
     json!({
         "state": state.as_str(),
         "task_key": key.task_key,

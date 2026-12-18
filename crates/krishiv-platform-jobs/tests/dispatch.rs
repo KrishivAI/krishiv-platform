@@ -12,6 +12,7 @@ use krishiv_platform_api::placement::{
 };
 use krishiv_platform_jobs::dispatch::{Dispatch, Failure, MAX_PER_ORG, Pass, WORKSPACE_RUNNING};
 use krishiv_platform_jobs::model::TaskKind;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::json;
@@ -19,7 +20,7 @@ use uuid::Uuid;
 
 mod common;
 
-use common::{TestResult, Workspace, exec, texts, workspace};
+use common::{TestResult, Workspace, assert_counted, exec, texts, uncounted, workspace};
 
 const COMPUTE: Uuid = Uuid::from_u128(0xC0);
 
@@ -130,6 +131,7 @@ fn copy<'a>(db: &'a TestDb, id: u128, cap: i64) -> Dispatch<'a> {
         kinds: &[TaskKind::Sql],
         placement: &Places,
         workspace_running: cap,
+        metrics: uncounted(),
     }
 }
 
@@ -471,8 +473,17 @@ async fn what_a_deleted_job_left_waiting_ends_and_is_not_tried_again() -> TestRe
     run(&db, w, of, 2, None, &["t"]).await?;
     exec(&db, w, "DELETE FROM jobs").await?;
 
-    let pass = clean(copy(&db, 1, 1).pass(noon()?, 10).await)?;
+    let metrics = Metrics::new();
+    let counting = Dispatch {
+        metrics: &metrics,
+        ..copy(&db, 1, 1)
+    };
+    let pass = clean(counting.pass(noon()?, 10).await)?;
     assert!(pass.claimed.is_empty());
+    assert_counted(
+        &metrics,
+        &["krishiv_platform_jobs_runs_total{state=\"cancelled\",trigger=\"cron\"} 2"],
+    );
     assert_eq!(
         texts(&db, w, RUNS).await?,
         ["running 1 true", "cancelled false", "cancelled false"]
@@ -500,6 +511,41 @@ async fn what_a_deleted_job_left_waiting_ends_and_is_not_tried_again() -> TestRe
         state.first().map(String::as_str),
         Some("failed 1 true"),
         "{started}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_wait_of_an_attempt_is_counted_from_when_it_was_due() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, None, "a").await?;
+    let of = job(&db, w, "auto").await?;
+    run(&db, w, of, 0, None, &["after", "root"]).await?;
+    // The run was written a minute ago for a fire of two hours ago; `after` became due 20 seconds ago.
+    for sql in [
+        "UPDATE runs SET queued_at = clock_timestamp() - interval '1 minute', \
+                         fire_time = clock_timestamp() - interval '2 hours'",
+        "UPDATE task_attempts SET not_before = (SELECT queued_at FROM runs) WHERE task_key = 'root'",
+        "UPDATE task_attempts SET not_before = clock_timestamp() - interval '20 seconds' WHERE task_key = 'after'",
+    ] {
+        exec(&db, w, sql).await?;
+    }
+    let metrics = Metrics::new();
+    let counting = Dispatch {
+        metrics: &metrics,
+        ..copy(&db, 1, 100)
+    };
+    let pass = clean(counting.pass(Timestamp::now(), 10).await)?;
+    assert_eq!(pass.claimed.len(), 2, "{pass:?}");
+    let name = "krishiv_platform_jobs_dispatch_latency_seconds";
+    assert_counted(
+        &metrics,
+        &[
+            &format!("{name}_bucket{{le=\"10\"}} 0"),
+            &format!("{name}_bucket{{le=\"60\"}} 1"),
+            &format!("{name}_bucket{{le=\"300\"}} 1"),
+            &format!("{name}_count 2"),
+        ],
     );
     Ok(())
 }

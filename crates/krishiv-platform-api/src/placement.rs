@@ -63,6 +63,7 @@ pub type PlaceFuture<'a> = Pin<Box<dyn Future<Output = Result<Placement, ApiErro
 pub trait ComputePlacement: Send + Sync + 'static {
     /// The compute for `run`. It may be asked again for the same run (another copy claimed it, or the claim did not
     /// commit), so an implementation that makes a compute makes one per `run_id`.
+    /// The copy claims and takes over nothing while it waits for the answer, so an implementation bounds its own time.
     ///
     /// # Errors
     /// The question could not be answered; the run is tried again on the next pass.

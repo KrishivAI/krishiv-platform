@@ -24,11 +24,11 @@ use axum::extract::{Path, RawQuery};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
-use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, HttpError, Method, MountError, RouteEntry,
-    store_error, time_text,
+    TextParam, store_error, time_text,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::log::Cause;
@@ -130,6 +130,21 @@ pub static LIST_RUNS: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["queued_at, newest first", "id"])
+.query(&[QueryParam::optional("job", "Only this job's runs: `job_…`.")])
+.text_query(&[
+    TextParam {
+        name: "state",
+        description: "Only runs in this state.",
+        values: RunState::TEXTS,
+        format: None,
+    },
+    TextParam {
+        name: "trigger",
+        description: "Only runs this kind of trigger started.",
+        values: TriggerKind::TEXTS,
+        format: None,
+    },
+])
 .doc(Doc {
     operation_id: "list_runs",
     summary: "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
@@ -230,7 +245,7 @@ struct PageQuery {
 const RUN_SELECT: &str = "\
     SELECT r.id, r.job_id, r.job_name, v.number, r.state, r.wait_reason, r.trigger_kind, \
            (extract(epoch FROM r.fire_time) * 1000000)::bigint AS fire_us, r.parameters::text AS parameters, \
-           r.actor_principal, p.kind AS actor_kind, r.repair_pass, \
+           r.actor_principal, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
            (extract(epoch FROM r.queued_at) * 1000000)::bigint AS queued_us, \
            (extract(epoch FROM r.started_at) * 1000000)::bigint AS started_us, \
            (extract(epoch FROM r.ended_at) * 1000000)::bigint AS ended_us \
@@ -255,6 +270,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let parameters: String = r.try_get("parameters").map_err(get)?;
     let actor: Option<Uuid> = r.try_get("actor_principal").map_err(get)?;
     let actor_kind: Option<String> = r.try_get("actor_kind").map_err(get)?;
+    let actor_name: Option<String> = r.try_get("actor_name").map_err(get)?;
     let repair: i32 = r.try_get("repair_pass").map_err(get)?;
     let queued: i64 = r.try_get("queued_us").map_err(get)?;
     let run = Run {
@@ -271,7 +287,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         fire_time: optional_time(r.try_get("fire_us").map_err(get)?)?,
         parameters: serde_json::from_str(&parameters)
             .map_err(|_| internal("a stored run's parameters do not parse"))?,
-        actor: actor.map(|a| principal(a, actor_kind.as_deref())),
+        actor: actor.map(|a| principal(a, actor_kind.as_deref(), actor_name)),
         repair_pass: u32::try_from(repair)
             .map_err(|_| internal("a stored number is out of range"))?,
         queued_at: time_text(queued)?,
@@ -540,7 +556,7 @@ impl Jobs {
                 "Cancelling this run needs RUN on its job.",
             ));
         }
-        outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), id)
+        let end = outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), id)
             .await
             .map_err(store_error)?;
         let run = Self::find_run(&mut tx, id)
@@ -551,6 +567,9 @@ impl Jobs {
             serde_json::to_value(&run).map_err(|_| internal("a run does not serialize"))?,
         );
         idempotency::commit(tx, reservation.as_ref(), &answer).await?;
+        if let Some(end) = end {
+            end.count(&self.metrics);
+        }
         Ok(answer.into_response())
     }
 

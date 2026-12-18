@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The loops of one copy: what calls the passes of [`crate::trigger`],
+//! [`crate::dispatch`] and [`crate::reaper`], and runs what they hand to this copy.
+//!
+//! [`Loops::serve`] runs two tasks until it is told to stop:
+//! - **Trigger**, every [`Periods::trigger`].
+//! - **Dispatch and the Reaper**, every [`Periods::dispatch`] (and at once when a run became ready) and every
+//!   [`Periods::reaper`]. They are one task because both fill the same executor slots: one after the other, neither
+//!   counts a slot the other is about to use.
+//!
+//! Every attempt this copy holds runs in its own task, with the [`TaskRunner`] of its kind. An attempt of a kind with no
+//! runner is never claimed here.
+//!
+//! **The stop.** The pass that runs is finished, the attempts are dropped where they are, and their leases are given
+//! back, so another copy goes on at its next Reaper pass and does not wait for the lease to lapse. Nothing is stopped in
+//! an engine: the next holder follows the same work.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use krishiv_platform_api::placement::ComputePlacement;
+use krishiv_platform_store::listen::Wakes;
+use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
+use tokio::sync::watch;
+use tokio::task::{Id, JoinError, JoinSet};
+use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
+use uuid::Uuid;
+
+use crate::dispatch::{Claim, Dispatch, EXECUTOR_SLOTS, WORKSPACE_RUNNING};
+use crate::executor::Executor;
+use crate::metrics::waiting;
+use crate::model::TaskKind;
+use crate::reaper::{Confirm, Confirmed, Reaper, Taken};
+use crate::scheduler::{AttemptKey, Holder, RENEW_EVERY, RUN_READY, database_now};
+use crate::{dispatch, reaper, trigger};
+
+/// The future a [`TaskRunner`] call answers with.
+pub type RunnerFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Runs the attempts of one task kind.
+pub trait TaskRunner: Send + Sync + 'static {
+    /// The kind.
+    fn kind(&self) -> TaskKind;
+
+    /// Runs the attempt of `claim`, new or taken over, until it ended or this copy must let go of it. The runner renews
+    /// the lease and writes the end. The future may be dropped at any point: the next holder goes on.
+    fn run<'a>(&'a self, claim: &'a Claim) -> RunnerFuture<'a, ()>;
+
+    /// Stops the work an earlier attempt left; `true` once all of it is confirmed gone. It is called again until then,
+    /// and an answer that takes longer than [`RENEW_EVERY`] counts as `false`.
+    fn stop<'a>(&'a self, confirm: &'a Confirm) -> RunnerFuture<'a, bool>;
+}
+
+/// How often the loops run.
+#[derive(Debug, Clone, Copy)]
+pub struct Periods {
+    /// Trigger's.
+    pub trigger: Duration,
+    /// Dispatch's, when nothing wakes it.
+    pub dispatch: Duration,
+    /// The Reaper's, and the wait before work that is not gone is asked for again.
+    pub reaper: Duration,
+}
+
+impl Default for Periods {
+    fn default() -> Self {
+        Self {
+            trigger: Duration::from_secs(1),
+            dispatch: Duration::from_secs(1),
+            reaper: Duration::from_secs(5),
+        }
+    }
+}
+
+/// What the loops tell their caller, for its log and its metrics.
+#[derive(Debug)]
+pub enum Report<'a> {
+    /// A Trigger pass.
+    Trigger(&'a Result<trigger::Pass, StoreError>),
+    /// A Dispatch pass.
+    Dispatch(&'a dispatch::Pass),
+    /// A Reaper pass.
+    Reaper(&'a reaper::Pass),
+    /// The confirmation of a retry was not written; it is tried again.
+    Confirm(&'a AttemptKey, &'a StoreError),
+    /// The task of an attempt panicked; the attempt's lease lapses and it is taken over.
+    Panicked(&'a AttemptKey, &'a JoinError),
+    /// The waiting runs were not counted; the metric keeps its last numbers.
+    Waiting(&'a StoreError),
+    /// A lease was not given back at the stop; it lapses.
+    GiveBack(&'a AttemptKey, &'a StoreError),
+}
+
+/// What [`Loops::serve`] calls with every [`Report`].
+pub type Observe = Arc<dyn Fn(Report<'_>) + Send + Sync>;
+
+/// One copy's loops.
+#[derive(Clone)]
+pub struct Loops {
+    /// The store.
+    pub store: Store,
+    /// This copy, the `lease_owner` of what it holds. A new one per process.
+    pub copy: Uuid,
+    /// Chooses each run's compute.
+    pub placement: Arc<dyn ComputePlacement>,
+    /// The runners, one per kind this copy executes.
+    pub runners: Vec<Arc<dyn TaskRunner>>,
+    /// Most attempts this copy holds at once.
+    pub slots: usize,
+    /// Most attempts of one workspace that run at once.
+    pub workspace_running: i64,
+    /// How often the loops run.
+    pub periods: Periods,
+    /// Told what happens.
+    pub observe: Observe,
+    /// Counts what happens.
+    pub metrics: Arc<Metrics>,
+}
+
+impl fmt::Debug for Loops {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Loops")
+            .field("copy", &self.copy)
+            .field("kinds", &self.kinds())
+            .field("slots", &self.slots)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An attempt this copy holds, as its fence names it.
+#[derive(Debug, Clone)]
+struct Held {
+    holder: Holder,
+    attempt: AttemptKey,
+    lease_epoch: i64,
+}
+
+/// The tasks of the attempts this copy holds.
+#[derive(Debug, Default)]
+struct Running {
+    tasks: JoinSet<()>,
+    held: HashMap<Id, Held>,
+}
+
+impl Running {
+    fn spawn(&mut self, held: Held, work: impl Future<Output = ()> + Send + 'static) {
+        let id = self.tasks.spawn(work).id();
+        self.held.insert(id, held);
+    }
+
+    /// Frees the slot of a task that ended.
+    fn ended(&mut self, ended: Result<(Id, ()), JoinError>, observe: &Observe) {
+        let (id, panic) = match ended {
+            Ok((id, ())) => (id, None),
+            Err(e) => (e.id(), Some(e)),
+        };
+        let held = self.held.remove(&id);
+        if let (Some(held), Some(e)) = (held, panic) {
+            observe(Report::Panicked(&held.attempt, &e));
+        }
+    }
+
+    /// Stops the tasks; `held` keeps the attempts of those it stopped. One that ended or panicked before that is told of
+    /// as in the loop, and its attempt is not held any more.
+    async fn stop(&mut self, observe: &Observe) {
+        self.tasks.abort_all();
+        while let Some(ended) = self.tasks.join_next_with_id().await {
+            if !ended.as_ref().is_err_and(JoinError::is_cancelled) {
+                self.ended(ended, observe);
+            }
+        }
+    }
+}
+
+impl Loops {
+    /// The loops with the default bounds and periods.
+    #[must_use]
+    pub fn new(
+        store: Store,
+        placement: Arc<dyn ComputePlacement>,
+        runners: Vec<Arc<dyn TaskRunner>>,
+        observe: Observe,
+        metrics: Arc<Metrics>,
+    ) -> Self {
+        Self {
+            store,
+            copy: Uuid::new_v4(),
+            placement,
+            runners,
+            slots: EXECUTOR_SLOTS,
+            workspace_running: WORKSPACE_RUNNING,
+            periods: Periods::default(),
+            observe,
+            metrics,
+        }
+    }
+
+    fn kinds(&self) -> Vec<TaskKind> {
+        self.runners.iter().map(|r| r.kind()).collect()
+    }
+
+    /// Runs the loops until `stop` resolves, then gives the leases of this copy back.
+    pub async fn serve(self, stop: impl Future<Output = ()> + Send) {
+        let (stopping, stopped) = watch::channel(false);
+        let wait = |mut rx: watch::Receiver<bool>| async move {
+            // An error means the sender is gone, which also means stop.
+            let _ = rx.wait_for(|stop| *stop).await;
+        };
+        let signal = async {
+            stop.await;
+            let _ = stopping.send(true);
+        };
+        tokio::join!(
+            signal,
+            self.trigger(wait(stopped.clone())),
+            self.attempts(wait(stopped.clone()))
+        );
+    }
+
+    async fn trigger(&self, stop: impl Future<Output = ()>) {
+        let mut stop = std::pin::pin!(stop);
+        let mut tick = interval(self.periods.trigger);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut stop => return,
+                _ = tick.tick() => {}
+            }
+            let pass = match database_now(&self.store).await {
+                Ok(now) => trigger::pass(&self.store, &self.metrics, now).await,
+                Err(error) => Err(error),
+            };
+            (self.observe)(Report::Trigger(&pass));
+        }
+    }
+
+    /// Dispatch, the Reaper and what they hand to this copy.
+    async fn attempts(&self, stop: impl Future<Output = ()>) {
+        let mut stop = std::pin::pin!(stop);
+        let kinds = self.kinds();
+        let dispatch = Dispatch {
+            store: &self.store,
+            copy: self.copy,
+            kinds: &kinds,
+            placement: &*self.placement,
+            workspace_running: self.workspace_running,
+            metrics: &self.metrics,
+        };
+        let reaper = Reaper {
+            store: &self.store,
+            copy: self.copy,
+            kinds: &kinds,
+            metrics: &self.metrics,
+        };
+        let wakes = Wakes::start(&self.store, RUN_READY, self.periods.dispatch).await;
+        let mut dispatching = interval(self.periods.dispatch);
+        dispatching.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut reaping = interval(self.periods.reaper);
+        reaping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut running = Running::default();
+        loop {
+            let reap = tokio::select! {
+                biased;
+                () = &mut stop => break,
+                Some(ended) = running.tasks.join_next_with_id() => {
+                    running.ended(ended, &self.observe);
+                    continue;
+                }
+                _ = reaping.tick() => true,
+                _ = dispatching.tick() => false,
+                () = wakes.notified() => false,
+            };
+            let free = self.slots.saturating_sub(running.tasks.len());
+            if reap {
+                let pass = reaper.pass(free).await;
+                (self.observe)(Report::Reaper(&pass));
+                match waiting(&self.store).await {
+                    Ok(by_reason) => self.metrics.job_runs_waiting(by_reason),
+                    Err(e) => (self.observe)(Report::Waiting(&e)),
+                }
+                for taken in pass.taken {
+                    match taken {
+                        Taken::Watch { claim, .. } => self.run(&mut running, claim),
+                        Taken::Confirm(confirm) => self.confirm(&mut running, confirm),
+                    }
+                }
+            } else {
+                let pass = match database_now(&self.store).await {
+                    Ok(now) => dispatch.pass(now, free).await,
+                    Err(error) => dispatch::Pass {
+                        search_failed: Some(error),
+                        ..dispatch::Pass::default()
+                    },
+                };
+                (self.observe)(Report::Dispatch(&pass));
+                for claim in pass.claimed {
+                    self.run(&mut running, claim);
+                }
+            }
+        }
+        self.give_back(running).await;
+    }
+
+    /// The runner of `kind`. The passes answer only kinds that have one.
+    fn runner(&self, kind: TaskKind) -> Option<Arc<dyn TaskRunner>> {
+        self.runners.iter().find(|r| r.kind() == kind).cloned()
+    }
+
+    fn run(&self, running: &mut Running, claim: Claim) {
+        let Some(runner) = self.runner(claim.kind) else {
+            return;
+        };
+        let held = Held {
+            holder: claim.holder,
+            attempt: claim.attempt.clone(),
+            lease_epoch: claim.lease_epoch,
+        };
+        running.spawn(held, async move { runner.run(&claim).await });
+    }
+
+    /// Stops what an earlier attempt left, again and again until it is gone, then hands its retry to Dispatch.
+    fn confirm(&self, running: &mut Running, confirm: Confirm) {
+        let Some(runner) = self.runner(confirm.kind) else {
+            return;
+        };
+        let held = Held {
+            holder: confirm.holder,
+            attempt: confirm.retry.clone(),
+            lease_epoch: confirm.lease_epoch,
+        };
+        let copy = self.clone();
+        running.spawn(held, async move {
+            let kinds = [confirm.kind];
+            let reaper = Reaper {
+                store: &copy.store,
+                copy: copy.copy,
+                kinds: &kinds,
+                metrics: &copy.metrics,
+            };
+            let mut gone = false;
+            loop {
+                gone = gone
+                    || timeout(RENEW_EVERY.unsigned_abs(), runner.stop(&confirm))
+                        .await
+                        .unwrap_or(false);
+                match reaper.confirm(&confirm, gone).await {
+                    Ok(Confirmed::Waiting) => {}
+                    Ok(Confirmed::Ready | Confirmed::Cancelled | Confirmed::TakenOver) => return,
+                    Err(e) => (copy.observe)(Report::Confirm(&confirm.retry, &e)),
+                }
+                sleep(copy.periods.reaper).await;
+            }
+        });
+    }
+
+    /// Drops the attempts and gives their leases back. An attempt that ended in between is not this copy's any more.
+    async fn give_back(&self, mut running: Running) {
+        running.stop(&self.observe).await;
+        let executor = Executor {
+            store: &self.store,
+            copy: self.copy,
+            metrics: &self.metrics,
+        };
+        for held in running.held.values() {
+            if let Err(e) = executor
+                .give_back(&held.holder, &held.attempt, held.lease_epoch)
+                .await
+            {
+                (self.observe)(Report::GiveBack(&held.attempt, &e));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, PoisonError};
+
+    use super::*;
+
+    fn held(task: &str) -> Held {
+        Held {
+            holder: Holder {
+                org_id: Uuid::nil(),
+                workspace_id: Uuid::nil(),
+            },
+            attempt: AttemptKey {
+                run_id: Uuid::nil(),
+                task_key: task.to_owned(),
+                repair_pass: 0,
+                attempt: 1,
+            },
+            lease_epoch: 1,
+        }
+    }
+
+    /// Current-thread runtime: each yield runs the spawned tasks up to their next wait.
+    #[tokio::test]
+    #[expect(clippy::panic, reason = "the test needs a task that panics")]
+    async fn a_stop_tells_of_a_panic_the_loop_did_not_see_and_holds_only_what_it_stopped() {
+        let mut running = Running::default();
+        running.spawn(held("ended"), async {});
+        running.spawn(held("panicked"), async { panic!("the task's panic") });
+        running.spawn(held("stopped"), std::future::pending());
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let reports = Arc::clone(&seen);
+        let observe: Observe = Arc::new(move |report| {
+            let what = match report {
+                Report::Panicked(key, _) => format!("panicked {}", key.task_key),
+                _ => "another report".to_owned(),
+            };
+            reports
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(what);
+        });
+        running.stop(&observe).await;
+        assert_eq!(
+            *seen.lock().unwrap_or_else(PoisonError::into_inner),
+            ["panicked panicked"]
+        );
+        let left: Vec<_> = running
+            .held
+            .values()
+            .map(|h| h.attempt.task_key.as_str())
+            .collect();
+        assert_eq!(left, ["stopped"]);
+    }
+}

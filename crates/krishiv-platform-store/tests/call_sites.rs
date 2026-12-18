@@ -67,6 +67,11 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/scheduler.rs",
         ".cross_organization()",
     ),
+    // The jobs metric of waiting runs: one number per wait reason over every organization, no tenant's row or id It writes nothing.
+    (
+        "crates/krishiv-platform-jobs/src/metrics.rs",
+        ".cross_organization()",
+    ),
     // The records ingest (AU-T2, audit section 3 and section 4 row `query_live`): one batch per cross-organization
     // transaction with the member's holder set first; its statements are built from fixed column names (the
     // `Columns` lists in the file, never a caller's text), every value is a bound `$n` or the `$1`/`$6` record.

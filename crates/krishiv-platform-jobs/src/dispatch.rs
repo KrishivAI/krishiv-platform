@@ -24,17 +24,20 @@
 //! executor slots. Those left over are not marked: the next pass takes them.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_api::placement::{
     ComputePlacement, Placement, PlacementRequest, PlacementWait,
 };
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::{ApiError, PlatformId, RunId};
 use serde_json::json;
 use sqlx::Row as _;
 use uuid::Uuid;
 
+use crate::metrics::{RunEnd, seconds};
 use crate::model::{AttemptState, RunState, TaskKind, WaitReason};
 use crate::outcome;
 use crate::scheduler::{self, ACTIVE, Actor, AttemptKey, Holder, LEASE, attempt_key, stored};
@@ -82,6 +85,8 @@ pub struct Dispatch<'a> {
     pub placement: &'a dyn ComputePlacement,
     /// Most attempts of one workspace that run at once.
     pub workspace_running: i64,
+    /// Counts how long attempts waited and the runs that end.
+    pub metrics: &'a Metrics,
 }
 
 /// An attempt this copy holds: what its executor starts with. Every write the executor makes is fenced by the copy
@@ -169,6 +174,10 @@ struct Locked {
 #[derive(Debug, Default)]
 struct HolderPass {
     claimed: Vec<Claim>,
+    /// How long each of `claimed` waited since it was due.
+    waited: Vec<Duration>,
+    /// The runs that ended.
+    run_ends: Vec<RunEnd>,
     /// The workspace is at its cap.
     capped: bool,
 }
@@ -217,6 +226,12 @@ impl Dispatch<'_> {
                 let places = self.places(&holder, &candidates, &mut done.failed).await;
                 match self.claim(&holder, &candidates, &places, now, budget).await {
                     Ok(made) => {
+                        for waited in &made.waited {
+                            self.metrics.job_attempt_started(*waited);
+                        }
+                        for end in &made.run_ends {
+                            end.count(self.metrics);
+                        }
                         *used += made.claimed.len();
                         if made.capped && !capped.contains(&holder.workspace_id) {
                             capped.push(holder.workspace_id);
@@ -402,7 +417,8 @@ impl Dispatch<'_> {
             };
             if candidate.compute.is_none() {
                 if ended.insert(key.run_id) {
-                    outcome::end_deleted(&mut tx, holder, ACTOR, key.run_id).await?;
+                    let end = outcome::end_deleted(&mut tx, holder, ACTOR, key.run_id).await?;
+                    made.run_ends.extend(end);
                 }
                 continue;
             }
@@ -441,7 +457,9 @@ impl Dispatch<'_> {
                 compute_id: place.compute_id,
                 engine_session_id: matches!(kind, TaskKind::Sql).then(Uuid::new_v4),
             };
-            made.claimed.push(lease(&mut tx, self.copy, claim).await?);
+            let (claim, waited) = lease(&mut tx, self.copy, claim).await?;
+            made.claimed.push(claim);
+            made.waited.push(waited);
             running += 1;
         }
         tx.commit().await?;
@@ -596,15 +614,25 @@ async fn start_run(
     Ok(())
 }
 
-/// Writes the lease of `claim`, and answers it with its epoch. The expiry is the statement's time, not the
-/// transaction's start.
-async fn lease(tx: &mut CrossOrgTx, copy: Uuid, claim: Claim) -> Result<Claim, StoreError> {
+/// Writes the lease of `claim`, and answers it with its epoch and how long the attempt waited since it was due. The
+/// expiry is the statement's time, not the transaction's start.
+async fn lease(
+    tx: &mut CrossOrgTx,
+    copy: Uuid,
+    claim: Claim,
+) -> Result<(Claim, Duration), StoreError> {
     let key = &claim.attempt;
-    let lease_epoch = sqlx::query_scalar(
+    // An attempt written with its run was due when the run was: at its fire time, when it has one.
+    let row = sqlx::query(
         "UPDATE task_attempts SET state = $5, wait_reason = NULL, lease_owner = $6, lease_epoch = lease_epoch + 1, \
                                   lease_expires_at = clock_timestamp() + make_interval(secs => $7), \
                                   compute_id = $8, engine_session_id = $9, started_at = now() \
-         WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 RETURNING lease_epoch",
+         WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
+         RETURNING lease_epoch, (SELECT extract(epoch FROM clock_timestamp() - \
+                CASE WHEN task_attempts.not_before = r.queued_at THEN coalesce(r.fire_time, r.queued_at) \
+                     ELSE coalesce(task_attempts.not_before, r.queued_at) END)::float8 \
+            FROM runs r WHERE r.org_id = task_attempts.org_id AND r.workspace_id = task_attempts.workspace_id \
+                          AND r.id = task_attempts.run_id) AS waited",
     )
     .bind(key.run_id)
     .bind(&key.task_key)
@@ -624,10 +652,12 @@ async fn lease(tx: &mut CrossOrgTx, copy: Uuid, claim: Claim) -> Result<Claim, S
         "attempt": key.attempt,
     });
     event(tx, &claim.holder, key.run_id, "task_attempt.state", detail).await?;
-    Ok(Claim {
-        lease_epoch,
+    let claim = Claim {
+        lease_epoch: row.try_get("lease_epoch")?,
         ..claim
-    })
+    };
+    // Negative only when the caller's clock is ahead of the database's.
+    Ok((claim, seconds(row.try_get("waited")?).unwrap_or_default()))
 }
 
 /// The timeline's actor.

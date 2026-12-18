@@ -54,6 +54,21 @@ pub struct JobPrincipal {
     pub kind: String,
     /// `usr_…`, or `sp_…` for a service principal.
     pub id: String,
+    /// Its name today; absent when the principal has no row any more.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub name: Option<String>,
+}
+
+/// A run in [`Job::recent_runs`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct RunBrief {
+    /// `run_…`.
+    pub id: String,
+    /// The state, as text (see [`Run::state`]).
+    pub state: String,
+    /// When it was queued.
+    pub queued_at: String,
 }
 
 /// A job as the API answers it.
@@ -80,6 +95,8 @@ pub struct Job {
     pub created_at: String,
     /// When it last changed.
     pub updated_at: String,
+    /// Its last runs, newest first, at most 10. A new run does not change the job's `version`.
+    pub recent_runs: Vec<RunBrief>,
     /// The row's version, also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.
     pub version: i64,
 }

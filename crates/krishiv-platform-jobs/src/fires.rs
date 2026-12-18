@@ -14,7 +14,7 @@ use axum::Extension;
 use axum::extract::{Path, RawQuery};
 use axum::response::IntoResponse;
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::openapi::{Answer, Doc, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, HttpError, Method, MountError, RouteEntry,
@@ -52,6 +52,11 @@ pub static LIST_FIRES: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["fire_time, oldest first", "id"])
+.query(&[
+    QueryParam::required("from", "The start of the range (RFC 3339); one in the past counts as now."),
+    QueryParam::required("to", "The end of the range (RFC 3339), not in it; at most 31 days after its start."),
+    QueryParam::optional("job", "Only this job's fires: `job_…`."),
+])
 .doc(Doc {
     operation_id: "list_job_fires",
     summary: "The coming fires of the cron triggers of the jobs the caller may read, from `from` up to but not at `to` \
@@ -69,6 +74,11 @@ pub static PREVIEW_FIRES: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 )
 .phase(2)
+.query(&[
+    QueryParam::required("expression", "The cron expression, five fields."),
+    QueryParam::required("time_zone", "The IANA zone its times are in."),
+    QueryParam::integer("count", "How many fires.", 1, MAX_PREVIEW, DEFAULT_PREVIEW),
+])
 .doc(Doc {
     operation_id: "preview_job_fires",
     summary: "The next fires from now of a cron `expression` in a `time_zone`, without saving it: `count` of them \

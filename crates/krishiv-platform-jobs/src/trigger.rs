@@ -19,12 +19,14 @@
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
+use crate::metrics::RunEnd;
 use crate::model::{AttemptState, OverlapPolicy, RunState, TriggerKind};
 use crate::scheduler::{self, ACTIVE, Actor, Holder, insert_root_attempts};
 
@@ -143,13 +145,13 @@ impl Due {
 ///
 /// # Errors
 /// The database refused the search. A fire's own error is in [`Pass::failed`].
-pub async fn pass(store: &Store, now: Timestamp) -> Result<Pass, StoreError> {
+pub async fn pass(store: &Store, metrics: &Metrics, now: Timestamp) -> Result<Pass, StoreError> {
     let mut done = Pass::default();
     let mut after = None;
     // By key, not by offset: a trigger that fails again and again does not hold back the ones behind it.
     while let Some((page, last)) = due(store, now, after).await? {
         for key in page {
-            match fire(store, &key, now).await {
+            match fire(store, metrics, &key, now).await {
                 Ok(Some(fired)) => done.fired.push((key, fired)),
                 Ok(None) => {}
                 Err(error) => done.failed.push((key, error)),
@@ -206,6 +208,7 @@ async fn due(
 /// The database, or a stored trigger, schedule or definition this release cannot read (nothing is written).
 pub async fn fire(
     store: &Store,
+    metrics: &Metrics,
     key: &TriggerKey,
     now: Timestamp,
 ) -> Result<Option<Fired>, StoreError> {
@@ -255,17 +258,20 @@ pub async fn fire(
     let job = JobOf::read(&mut tx, key)
         .await?
         .ok_or_else(|| unreadable("job's definition"))?;
+    let mut run_ends = Vec::new();
     for at in &due.missed {
         let skipped = NewRun {
             at: *at,
             skip: Some(MISSED_WINDOW),
             overlap_outcome: None,
         };
-        job.insert(&mut tx, key, &skipped).await?;
+        if job.insert(&mut tx, key, &skipped).await?.is_some() {
+            run_ends.push(SKIPPED);
+        }
     }
     let run = match due.latest {
         Some(at) => {
-            let (skip, overlap_outcome) = job.overlap(&mut tx, key, overlap).await?;
+            let (skip, overlap_outcome) = job.overlap(&mut tx, key, overlap, &mut run_ends).await?;
             let state = if skip.is_some() {
                 RunState::Skipped
             } else {
@@ -276,7 +282,11 @@ pub async fn fire(
                 skip,
                 overlap_outcome,
             };
-            job.insert(&mut tx, key, &new).await?.map(|id| (id, state))
+            let id = job.insert(&mut tx, key, &new).await?;
+            if id.is_some() && state == RunState::Skipped {
+                run_ends.push(SKIPPED);
+            }
+            id.map(|id| (id, state))
         }
         None => None,
     };
@@ -289,11 +299,21 @@ pub async fn fire(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    for end in run_ends {
+        end.count(metrics);
+    }
     Ok(Some(Fired {
         run,
         missed: due.missed.len(),
     }))
 }
+
+/// The end of a run inserted as `skipped`.
+const SKIPPED: RunEnd = RunEnd {
+    state: RunState::Skipped,
+    trigger: Some(TriggerKind::Cron),
+    ran: None,
+};
 
 /// A run to insert.
 struct NewRun {
@@ -399,6 +419,7 @@ impl JobOf {
         tx: &mut CrossOrgTx,
         key: &TriggerKey,
         policy: OverlapPolicy,
+        run_ends: &mut Vec<RunEnd>,
     ) -> Result<(Option<&'static str>, Option<&'static str>), StoreError> {
         let counts = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) AS active, count(*) FILTER (WHERE state IN ('queued', 'waiting')) AS waiting \
@@ -416,7 +437,7 @@ impl JobOf {
             OverlapPolicy::Queue if waiting >= MAX_QUEUED => (Some(OVERLAP), Some("skipped")),
             OverlapPolicy::Queue => (None, Some("queued")),
             OverlapPolicy::Replace => {
-                let stopping = Self::replace(tx, key).await?;
+                let stopping = Self::replace(tx, key, run_ends).await?;
                 (None, stopping.then_some("queued"))
             }
         })
@@ -424,10 +445,14 @@ impl JobOf {
 
     /// Replaces the job's active runs: a `queued` or `waiting` run ends `cancelled` with
     /// its attempts, a running one gets the cancel mark its Executor reads. Answers whether one is still running.
-    async fn replace(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<bool, StoreError> {
+    async fn replace(
+        tx: &mut CrossOrgTx,
+        key: &TriggerKey,
+        run_ends: &mut Vec<RunEnd>,
+    ) -> Result<bool, StoreError> {
         // The lock order: runs by id, then their attempts. The state is read again under the lock.
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT id, state FROM runs WHERE job_id = $1 AND state IN {ACTIVE} ORDER BY id FOR UPDATE"
+            "SELECT id, state, trigger_kind FROM runs WHERE job_id = $1 AND state IN {ACTIVE} ORDER BY id FOR UPDATE"
         )))
         .bind(key.job_id)
         .fetch_all(&mut **tx)
@@ -469,6 +494,11 @@ impl JobOf {
                 let detail =
                     json!({ "state": RunState::Cancelled.as_str(), "overlap_outcome": "replaced" });
                 event(tx, key, run, "run.state", detail).await?;
+                run_ends.push(RunEnd {
+                    state: RunState::Cancelled,
+                    trigger: TriggerKind::parse(&row.try_get::<String, _>("trigger_kind")?),
+                    ran: None,
+                });
             } else {
                 stopping = true;
                 sqlx::query(
