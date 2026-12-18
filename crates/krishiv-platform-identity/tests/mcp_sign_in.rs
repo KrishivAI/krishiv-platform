@@ -397,7 +397,7 @@ async fn signing_out_everywhere_ends_every_consent_and_its_tokens() -> TestResul
 #[tokio::test]
 async fn signing_out_everywhere_ends_the_tokens_of_every_workspace() -> TestResult {
     let mut w = World::new().await?;
-    w.signed_in("j1").await?;
+    let (first, _) = w.signed_in("j1").await?;
     let other = Uuid::new_v4();
     let mut admin = w.db.connect_admin().await?;
     sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', 'stock-1')")
@@ -414,6 +414,18 @@ async fn signing_out_everywhere_ends_the_tokens_of_every_workspace() -> TestResu
     w.ws = other;
     w.signed_in("j2").await?;
     assert_eq!(w.left().await?, (2, 2, 2));
+    // No policy holds a foreign key's check, so the key itself names the workspace: a token of this one cannot hang
+    // from the other one's consent.
+    let crossed = sqlx::query("UPDATE mcp_token_ids SET consent_id = $1 WHERE jti = 'j2'")
+        .bind(first.consent_id)
+        .execute(&mut admin)
+        .await;
+    assert!(
+        crossed.as_ref().is_err_and(|e| e
+            .as_database_error()
+            .is_some_and(|d| d.is_foreign_key_violation())),
+        "{crossed:?}"
+    );
     let mut tx = w.db.store.organization(w.org).await?;
     session::end_all(&mut tx, w.org, w.person).await?;
     tx.commit().await?;
