@@ -21,6 +21,7 @@ pub mod operation_routes;
 pub mod page;
 pub mod placement;
 mod router;
+pub mod run_as;
 pub mod serve;
 pub mod usage;
 

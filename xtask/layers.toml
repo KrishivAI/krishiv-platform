@@ -51,6 +51,7 @@ krishiv-platform-tenancy = 3
 krishiv-platform-testkit = 4
 krishiv-platform-computes = 3
 krishiv-platform-jobs = 3
+krishiv-platform-projects = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
