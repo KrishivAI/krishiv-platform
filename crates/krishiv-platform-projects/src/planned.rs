@@ -526,12 +526,7 @@ pub async fn store(
     };
     let removed = make_room(&mut storage, &want, limits).map_err(NotStored::Full)?;
     stored::write(tx, &removed).await.map_err(store_error)?;
-    // piece 3: each deployment that lost its files needs an audit record in this transaction. No route makes a
-    // deployment yet; the deploy route (piece 3) replaces this check, a no-op in a release build, with the records.
-    debug_assert!(
-        removed.lost.is_empty(),
-        "a plan took a deployment's files and wrote no record"
-    );
+    crate::deploy::lost(tx, &removed.lost, "plan").await?;
     sqlx::query(
         "INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size) VALUES ($1, $2, $3, $4, $5) \
          ON CONFLICT (org_id, workspace_id, hash) DO NOTHING",

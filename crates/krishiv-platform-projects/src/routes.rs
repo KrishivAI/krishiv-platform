@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::bundles::{self, BUNDLE_BYTES, Bundle, NotStored};
 use crate::compare::compare;
+use crate::deploy;
 use crate::download::{self, By, Files};
 use crate::plan::{self, BUNDLE_GONE, Kinds, PLAN_BYTES, PlanRequest, ProjectPlan};
 use crate::planned::{self, Maker, NewPlan};
@@ -377,13 +378,7 @@ impl Projects {
                 NotStored::Full(full) => self.full(full),
                 NotStored::Store(e) => store_error(e),
             })?;
-        // piece 3: each deployment that lost its files needs an audit record in this transaction. No route makes a
-        // deployment yet; the deploy route (piece 3) replaces this check, a no-op in a release build, with the
-        // records.
-        debug_assert!(
-            removed.lost.is_empty(),
-            "an upload took a deployment's files and wrote no record"
-        );
+        deploy::lost(&mut tx, &removed.lost, "upload").await?;
         tx.commit().await.map_err(store_error)
     }
 
@@ -626,26 +621,9 @@ impl Projects {
         ws: &str,
         compared: &crate::compare::Compared,
     ) -> Result<(), ApiError> {
-        let mut missing = Vec::new();
-        for change in &compared.changes {
-            let Some(kind) = self.kinds.get(change.kind.as_str()) else {
-                continue;
-            };
-            let name = change.address.split_once('/').map_or("", |(_, name)| name);
-            for right in kind.rights(ws, plan::kind_action(change.action), name) {
-                if !self
-                    .holds
-                    .holds(caller, right.verb, right.resource_kind, &right.params)
-                    .await?
-                {
-                    missing.push(serde_json::json!({
-                        "address": change.address,
-                        "verb": right.verb,
-                        "resource_kind": right.resource_kind,
-                    }));
-                }
-            }
-        }
+        let missing =
+            deploy::missing_rights(&*self.holds, caller, ws, &self.kinds, &compared.changes)
+                .await?;
         if missing.is_empty() {
             return Ok(());
         }

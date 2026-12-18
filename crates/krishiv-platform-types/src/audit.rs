@@ -74,9 +74,25 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         changes: OPERATION_STATE,
     },
     AuditAction {
+        action: "project_deployment.create",
+        operations: &["create_project_deployment"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
         action: "project_deployment.download",
         operations: &["get_project_deployment_bundle"],
         audited_read: true,
+        changes: &[],
+    },
+    AuditAction {
+        action: "project_deployment.lose_files",
+        operations: &[
+            "create_project_deployment",
+            "plan_project_deployment",
+            "put_project_bundle",
+        ],
+        audited_read: false,
         changes: &[],
     },
 ];

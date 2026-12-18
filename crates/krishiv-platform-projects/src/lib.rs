@@ -6,6 +6,7 @@
 
 pub mod bundles;
 pub mod compare;
+pub mod deploy;
 pub mod download;
 pub mod order;
 pub mod plan;
