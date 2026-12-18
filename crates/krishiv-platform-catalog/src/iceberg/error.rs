@@ -269,6 +269,7 @@ mod tests {
         let bad = (400, "BadRequestException", None);
         assert_eq!(of(read(ReadError::Missing)), bad);
         assert_eq!(of(read(ReadError::TooLarge)), bad);
+        assert_eq!(of(CheckError::TooMuch { limit: 1 }), bad);
         assert_eq!(of(CheckError::Malformed("x".into())), bad);
         let path = "s3://o/x".into();
         assert_eq!(

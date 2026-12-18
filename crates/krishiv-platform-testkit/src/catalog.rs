@@ -326,7 +326,18 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
         table: "objects",
         privilege: "UPDATE (updated_at)",
-        why: "the trash purge's row lock before a folder purge, FOR UPDATE (catalog.md section 10)",
+        why: "the trash purge's row lock before it deletes a row, its files and its grants, FOR UPDATE (catalog.md \
+              section 10)",
+    },
+    XorgGrant {
+        table: "schemas",
+        privilege: "UPDATE (updated_at)",
+        why: "the trash purge's row lock before it deletes a row and its grants, FOR UPDATE (catalog.md section 10)",
+    },
+    XorgGrant {
+        table: "catalogs",
+        privilege: "UPDATE (updated_at)",
+        why: "the trash purge's row lock before it deletes a row and its grants, FOR UPDATE (catalog.md section 10)",
     },
     XorgGrant {
         table: "outbox",
