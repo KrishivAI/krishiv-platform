@@ -3,8 +3,6 @@
 //! The manager over a real database and a fake backend: the start, the stops, the looks after a restart, the usage
 //! and the sweep.
 
-mod fakes;
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr};
@@ -29,9 +27,9 @@ use krishiv_sandbox_protocol::{End, FileNameError, UserState};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use self::fakes::{FakeAgents, FakeBackend, FakeIdentities, FakeSettings, Object, World, running};
-use super::{Config, Manager, Parts};
+use super::fakes::{FakeAgents, FakeBackend, FakeIdentities, FakeSettings, Object, World, running};
 use crate::credential::ControlKey;
+use crate::manager::{Config, Manager, Parts};
 use crate::network::WorkspaceNetwork;
 use crate::row::Row;
 use crate::seams::{IdentityError, SettingsUnavailable};

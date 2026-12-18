@@ -509,4 +509,7 @@ fn agent_time(ms: Option<i64>, now: Timestamp) -> Option<Timestamp> {
 }
 
 #[cfg(test)]
-mod tests;
+mod tests {
+    mod cases;
+    mod fakes;
+}
