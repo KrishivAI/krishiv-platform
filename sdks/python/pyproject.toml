@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling==1.29.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "krishiv-platform"
+version = "0.2.0.dev0"
+description = "Python SDK of the Krishiv Platform API"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/KrishivAI/krishiv-platform"
+
+[tool.ruff]
+line-length = 116
+# Written by `cargo xtask sdks`, which `--check` compares byte for byte.
+extend-exclude = ["src/krishiv_platform/_generated.py"]

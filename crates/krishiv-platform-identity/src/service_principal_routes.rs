@@ -41,6 +41,7 @@ use axum::extract::{FromRef, Path, RawQuery, State};
 use axum::http::header::IF_MATCH;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
@@ -49,7 +50,7 @@ use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, Page, PlatformId as _, ServicePrincipalId, SupportId, TokenId,
+    ApiError, ErrorCode, Page, PlatformId as _, ServicePrincipalId, TokenId,
 };
 use serde_json::{Map, Value};
 
@@ -291,13 +292,13 @@ async fn record(
 async fn create(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     IdempotentRequest(reservation): IdempotentRequest,
     headers: HeaderMap,
     ApiJson(body): ApiJson<Named>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let org_id = context.signed.org_id;
     let mut tx = open(&api, org_id).await?;
@@ -323,13 +324,13 @@ async fn create(
 async fn update(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
     ApiJson(patch): ApiJson<Named>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     // A read token is refused before its `If-Match` is read.
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
@@ -389,12 +390,12 @@ async fn turn(
 async fn deactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     turn(api, context, path, Turn::Off).await
 }
 
@@ -402,12 +403,12 @@ async fn deactivate(
 async fn reactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     turn(api, context, path, Turn::On).await
 }
 
@@ -416,12 +417,12 @@ async fn reactivate(
 async fn delete(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     // A read token is refused before its `If-Match` is read.
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
@@ -483,13 +484,13 @@ async fn list_tokens(
 async fn create_token(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
     ApiJson(body): ApiJson<NewToken>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     let id = principal_id(path)?;
     let org_id = context.signed.org_id;
     let mut tx = open(&api, org_id).await?;
@@ -549,12 +550,12 @@ async fn create_token(
 async fn delete_token(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<StatusCode, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let (id, token_id) = token_path(path)?;
     let org_id = context.signed.org_id;

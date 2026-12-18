@@ -1,0 +1,2 @@
+- Internal: the tables of webhooks, and the outbox keeps what an active endpoint has not been sent.
+- Upgrade: a migration adds the empty tables `webhook_endpoints` and `webhook_deliveries`; nothing to do.

@@ -32,12 +32,13 @@ use axum::extract::{FromRef, Path, RawQuery, State};
 use axum::handler::Handler;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::catalog_names::{CatalogNames, WorkspaceNamed};
-use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::page;
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError,
+    ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError, RouteEntry,
 };
 use krishiv_platform_identity::org::Named;
 use krishiv_platform_identity::tenancy::{
@@ -45,6 +46,7 @@ use krishiv_platform_identity::tenancy::{
     WORKSPACE_UPDATE, WORKSPACES, Workspace, WorkspaceState,
 };
 use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
@@ -333,6 +335,52 @@ fn name_conflict(name: &str) -> HttpError {
     )
 }
 
+/// Writes the audit record of `entry`'s change to the workspace `row`, in the organization's table: a workspace
+/// that is being made or deleted has no table of its own to read.
+async fn record(
+    recorder: &Recorder,
+    tx: &mut TenantTx,
+    entry: &'static RouteEntry,
+    row: &Row,
+    changes: &[Change<'_>],
+    details: &[(&str, &str)],
+) -> Result<(), HttpError> {
+    let id = WorkspaceId::from_uuid(row.id).to_string();
+    let object = Object {
+        kind: "workspace",
+        id: Some(&id),
+        name: Some(&row.name),
+    };
+    recorder
+        .record(
+            tx,
+            entry,
+            &Changed {
+                table: RecordTable::Organization,
+                object,
+                changes,
+                details,
+                compute_id: None,
+            },
+        )
+        .await
+}
+
+/// What the record of a failed change names: the workspace by its id, or a create's by the name it asked for.
+const fn attempted<'a>(id: Option<&'a str>, name: Option<&'a str>) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Organization,
+        object: Object {
+            kind: "workspace",
+            id,
+            name,
+        },
+        changes: &[],
+        details: &[],
+        compute_id: None,
+    }
+}
+
 /// Writes one `workspace.<change>` event, its `seq` the row's new version.
 async fn event(
     tx: &mut TenantTx,
@@ -486,22 +534,51 @@ async fn create(
     State(store): State<Store>,
     Extension(catalog): Extension<Arc<dyn CatalogNames>>,
     who: Option<Extension<Caller>>,
+    recorder: Recorder,
     IdempotentRequest(reservation): IdempotentRequest,
     ApiJson(body): ApiJson<Named>,
 ) -> Result<Response, HttpError> {
     let caller = caller(who)?;
     let key = workspace_name_key(&body.name, &*catalog)?;
-    let mut tx = store
+    let tx = store
         .organization(caller.org_id)
         .await
         .map_err(store_error)?;
-    if !is_org_admin(&mut tx, caller.principal_id).await? {
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = create_in(
+        attempt.tx(),
+        &*catalog,
+        caller,
+        (&body.name, &key),
+        (&recorder, reservation.as_ref()),
+    )
+    .await;
+    let answer = attempt
+        .end(
+            &recorder,
+            &WORKSPACE_CREATE,
+            &attempted(None, Some(&body.name)),
+            made,
+        )
+        .await?;
+    Ok(answer.into_response())
+}
+
+/// The create, in its transaction.
+async fn create_in(
+    tx: &mut TenantTx,
+    catalog: &dyn CatalogNames,
+    caller: Caller,
+    (name, key): (&str, &str),
+    (recorder, reservation): (&Recorder, Option<&Reservation>),
+) -> Result<StoredAnswer, HttpError> {
+    if !is_org_admin(tx, caller.principal_id).await? {
         return Err(denied("make a workspace"));
     }
-    if name_taken(&mut tx, &key, None).await? {
-        return Err(name_conflict(&body.name));
+    if name_taken(tx, key, None).await? {
+        return Err(name_conflict(name));
     }
-    let region = region(&mut tx, caller.org_id).await?;
+    let region = region(tx, caller.org_id).await?;
     let mut label = None;
     for _ in 0..LABEL_TRIES {
         let candidate = new_label();
@@ -511,7 +588,7 @@ async fn create(
             region,
             candidate,
         )
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(sql_error)?
         .rows_affected();
@@ -532,18 +609,18 @@ async fn create(
          (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after",
         caller.org_id,
         id,
-        body.name,
+        name,
         key,
         label,
         region,
         caller.principal_id,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
-    .map_err(|e| unique_name(e, &body.name))?;
-    named(&mut tx, &*catalog, caller, id, None, (&body.name, &key)).await?;
+    .map_err(|e| unique_name(e, name))?;
+    named(tx, catalog, caller, id, None, (name, key)).await?;
     let op = operation::create(
-        &mut tx,
+        tx,
         caller.org_id,
         Scope::Organization,
         "workspace.create",
@@ -553,7 +630,7 @@ async fn create(
     .await
     .map_err(HttpError)?;
     event(
-        &mut tx,
+        tx,
         caller,
         "workspace.created",
         &row,
@@ -565,10 +642,19 @@ async fn create(
         serde_json::to_value(&op).map_err(not_json)?,
     )
     .location(format!("/api/v1/org/operations/{}", op.id));
-    idempotency::commit(tx, reservation.as_ref(), &answer)
+    record(
+        recorder,
+        tx,
+        &WORKSPACE_CREATE,
+        &row,
+        &[],
+        &[("operation", &op.id.to_string()), ("state", "accepted")],
+    )
+    .await?;
+    idempotency::store_answer(tx, reservation, &answer)
         .await
         .map_err(HttpError)?;
-    Ok(answer.into_response())
+    Ok(answer)
 }
 
 /// The catalog's part of a name that was just written ([`CatalogNames::named`]): `new` is the name and its key.
@@ -644,6 +730,7 @@ async fn rename(
     State(store): State<Store>,
     Extension(catalog): Extension<Arc<dyn CatalogNames>>,
     who: Option<Extension<Caller>>,
+    recorder: Recorder,
     Path(ws): Path<String>,
     if_match: IfMatch,
     ApiJson(body): ApiJson<Named>,
@@ -651,16 +738,48 @@ async fn rename(
     let caller = caller(who)?;
     let key = workspace_name_key(&body.name, &*catalog)?;
     let id = require_admin(&store, caller, &ws, true, "rename a workspace").await?;
-    let mut tx = store
+    let tx = store
         .organization(caller.org_id)
         .await
         .map_err(store_error)?;
-    let row = live_for_change(&mut tx, id).await?;
+    let target = WorkspaceId::from_uuid(id).to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = rename_in(
+        attempt.tx(),
+        &*catalog,
+        caller,
+        (id, &if_match),
+        (&body.name, &key),
+        &recorder,
+    )
+    .await;
+    let row = attempt
+        .end(
+            &recorder,
+            &WORKSPACE_UPDATE,
+            &attempted(Some(&target), None),
+            made,
+        )
+        .await?;
+    row.answer()
+}
+
+/// The rename, in its transaction.
+async fn rename_in(
+    tx: &mut TenantTx,
+    catalog: &dyn CatalogNames,
+    caller: Caller,
+    (id, if_match): (Uuid, &IfMatch),
+    (name, key): (&str, &str),
+    recorder: &Recorder,
+) -> Result<Row, HttpError> {
+    let row = live_for_change(tx, id).await?;
     if_match.check(u64::try_from(row.version).map_err(out_of_range)?)?;
-    if name_taken(&mut tx, &key, Some(row.id)).await? {
-        return Err(name_conflict(&body.name));
+    if name_taken(tx, key, Some(row.id)).await? {
+        return Err(name_conflict(name));
     }
-    let old_key = row.name.to_ascii_lowercase();
+    let before = row.name.clone();
+    let old_key = before.to_ascii_lowercase();
     let row = sqlx::query_as!(
         Row,
         "UPDATE workspaces SET name = $2, name_key = $3, version = version + 1 WHERE id = $1 \
@@ -669,31 +788,29 @@ async fn rename(
          (extract(epoch FROM deleted_at) * 1000000)::bigint AS deleted_at, \
          (extract(epoch FROM purge_after) * 1000000)::bigint AS purge_after",
         row.id,
-        body.name,
+        name,
         key,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
-    .map_err(|e| unique_name(e, &body.name))?;
-    named(
-        &mut tx,
-        &*catalog,
-        caller,
-        id,
-        Some(&old_key),
-        (&body.name, &key),
-    )
-    .await?;
+    .map_err(|e| unique_name(e, name))?;
+    named(tx, catalog, caller, id, Some(&old_key), (name, key)).await?;
     event(
-        &mut tx,
+        tx,
         caller,
         "workspace.renamed",
         &row,
         json!({ "name": row.name }),
     )
     .await?;
-    tx.commit().await.map_err(store_error)?;
-    row.answer()
+    let changes = [Change {
+        field: "name",
+        before: Some(&before),
+        after: Some(&row.name),
+        secret: false,
+    }];
+    record(recorder, tx, &WORKSPACE_UPDATE, &row, &changes, &[]).await?;
+    Ok(row)
 }
 
 /// `DELETE /api/v1/org/workspaces/{ws}`: `deleting`, `deleted_at` now, `purge_after` the grace period on; the
@@ -701,16 +818,38 @@ async fn rename(
 async fn delete(
     State(store): State<Store>,
     who: Option<Extension<Caller>>,
+    recorder: Recorder,
     Path(ws): Path<String>,
     if_match: IfMatch,
 ) -> Result<StatusCode, HttpError> {
     let caller = caller(who)?;
     let id = require_admin(&store, caller, &ws, false, "delete a workspace").await?;
-    let mut tx = store
+    let tx = store
         .organization(caller.org_id)
         .await
         .map_err(store_error)?;
-    let row = live_for_change(&mut tx, id).await?;
+    let target = WorkspaceId::from_uuid(id).to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = delete_in(attempt.tx(), caller, (id, &if_match), &recorder).await;
+    attempt
+        .end(
+            &recorder,
+            &WORKSPACE_DELETE,
+            &attempted(Some(&target), None),
+            made,
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The delete, in its transaction.
+async fn delete_in(
+    tx: &mut TenantTx,
+    caller: Caller,
+    (id, if_match): (Uuid, &IfMatch),
+    recorder: &Recorder,
+) -> Result<(), HttpError> {
+    let row = live_for_change(tx, id).await?;
     if_match.check(u64::try_from(row.version).map_err(out_of_range)?)?;
     let row = sqlx::query_as!(
         Row,
@@ -723,20 +862,29 @@ async fn delete(
         row.id,
         i32::try_from(GRACE_DAYS).map_err(out_of_range)?,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)?;
     let purge_at = row.purge_after.map(time_text).transpose()?;
     event(
-        &mut tx,
+        tx,
         caller,
         "workspace.deleted",
         &row,
         json!({ "purge_at": purge_at }),
     )
     .await?;
-    tx.commit().await.map_err(store_error)?;
-    Ok(StatusCode::NO_CONTENT)
+    let purge = purge_at.as_deref().unwrap_or_default();
+    record(
+        recorder,
+        tx,
+        &WORKSPACE_DELETE,
+        &row,
+        &[],
+        &[("purge_at", purge)],
+    )
+    .await?;
+    Ok(())
 }
 
 /// The optional body of `:restore`: a new name when the old one was taken since the delete.
@@ -752,6 +900,7 @@ async fn restore(
     State(store): State<Store>,
     Extension(catalog): Extension<Arc<dyn CatalogNames>>,
     who: Option<Extension<Caller>>,
+    recorder: Recorder,
     IdempotentRequest(reservation): IdempotentRequest,
     Path(ws): Path<String>,
     body: Bytes,
@@ -780,12 +929,43 @@ async fn restore(
         None => None,
     };
     let id = require_admin(&store, caller, &ws, false, "restore a workspace").await?;
-    let mut tx = store
+    let tx = store
         .organization(caller.org_id)
         .await
         .map_err(store_error)?;
+    let target = WorkspaceId::from_uuid(id).to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = restore_in(
+        attempt.tx(),
+        &*catalog,
+        caller,
+        id,
+        renamed,
+        (&recorder, reservation.as_ref()),
+    )
+    .await;
+    let answer = attempt
+        .end(
+            &recorder,
+            &WORKSPACE_RESTORE,
+            &attempted(Some(&target), None),
+            made,
+        )
+        .await?;
+    Ok(answer.into_response())
+}
+
+/// The restore, in its transaction.
+async fn restore_in(
+    tx: &mut TenantTx,
+    catalog: &dyn CatalogNames,
+    caller: Caller,
+    id: Uuid,
+    renamed: Option<(String, String)>,
+    (recorder, reservation): (&Recorder, Option<&Reservation>),
+) -> Result<StoredAnswer, HttpError> {
     // Only an id names a deleted workspace; a name finds live ones alone (`require_admin` resolved it).
-    let row = locked_by_id(&mut tx, id)
+    let row = locked_by_id(tx, id)
         .await?
         .filter(|r| !r.live())
         .ok_or_else(not_found)?;
@@ -795,15 +975,16 @@ async fn restore(
         "SELECT purge_after > clock_timestamp() AS \"in_grace!\" FROM workspaces WHERE id = $1",
         row.id,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)?;
     if !in_grace {
         return Err(not_found());
     }
-    let old_key = row.name.to_ascii_lowercase();
-    let (name, key) = renamed.unwrap_or_else(|| (row.name.clone(), old_key.clone()));
-    if name_taken(&mut tx, &key, Some(row.id)).await? {
+    let before = row.name.clone();
+    let old_key = before.to_ascii_lowercase();
+    let (name, key) = renamed.unwrap_or_else(|| (before.clone(), old_key.clone()));
+    if name_taken(tx, &key, Some(row.id)).await? {
         return Err(HttpError(
             ApiError::new(
                 ErrorCode::Conflict,
@@ -824,20 +1005,12 @@ async fn restore(
         name,
         key,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .map_err(|e| unique_name(e, &name))?;
-    named(
-        &mut tx,
-        &*catalog,
-        caller,
-        id,
-        Some(&old_key),
-        (&name, &key),
-    )
-    .await?;
+    named(tx, catalog, caller, id, Some(&old_key), (&name, &key)).await?;
     event(
-        &mut tx,
+        tx,
         caller,
         "workspace.restored",
         &row,
@@ -849,10 +1022,18 @@ async fn restore(
         serde_json::to_value(row.to_api()?).map_err(not_json)?,
     )
     .etag(format!("\"{}\"", row.version));
-    idempotency::commit(tx, reservation.as_ref(), &answer)
+    let renamed = [Change {
+        field: "name",
+        before: Some(&before),
+        after: Some(&row.name),
+        secret: false,
+    }];
+    let changes: &[Change<'_>] = if before == row.name { &[] } else { &renamed };
+    record(recorder, tx, &WORKSPACE_RESTORE, &row, changes, &[]).await?;
+    idempotency::store_answer(tx, reservation, &answer)
         .await
         .map_err(HttpError)?;
-    Ok(answer.into_response())
+    Ok(answer)
 }
 
 /// `POST /api/v1/org/workspaces/{ws}:retry`: a new `workspace.create` operation for a workspace still
@@ -861,16 +1042,38 @@ async fn restore(
 async fn retry(
     State(store): State<Store>,
     who: Option<Extension<Caller>>,
+    recorder: Recorder,
     IdempotentRequest(reservation): IdempotentRequest,
     Path(ws): Path<String>,
 ) -> Result<Response, HttpError> {
     let caller = caller(who)?;
     let id = require_admin(&store, caller, &ws, false, "retry a workspace").await?;
-    let mut tx = store
+    let tx = store
         .organization(caller.org_id)
         .await
         .map_err(store_error)?;
-    let row = locked_by_id(&mut tx, id)
+    let target = WorkspaceId::from_uuid(id).to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = retry_in(attempt.tx(), caller, id, (&recorder, reservation.as_ref())).await;
+    let answer = attempt
+        .end(
+            &recorder,
+            &WORKSPACE_RETRY,
+            &attempted(Some(&target), None),
+            made,
+        )
+        .await?;
+    Ok(answer.into_response())
+}
+
+/// The retry, in its transaction.
+async fn retry_in(
+    tx: &mut TenantTx,
+    caller: Caller,
+    id: Uuid,
+    (recorder, reservation): (&Recorder, Option<&Reservation>),
+) -> Result<StoredAnswer, HttpError> {
+    let row = locked_by_id(tx, id)
         .await?
         .filter(Row::live)
         .ok_or_else(not_found)?;
@@ -886,7 +1089,7 @@ async fn retry(
          AND state IN ('pending', 'running')) AS \"open!\"",
         row.id,
     )
-    .fetch_one(&mut *tx)
+    .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)?;
     if open {
@@ -899,7 +1102,7 @@ async fn retry(
         ));
     }
     let op = operation::create(
-        &mut tx,
+        tx,
         caller.org_id,
         Scope::Organization,
         "workspace.create",
@@ -913,8 +1116,17 @@ async fn retry(
         serde_json::to_value(&op).map_err(not_json)?,
     )
     .location(format!("/api/v1/org/operations/{}", op.id));
-    idempotency::commit(tx, reservation.as_ref(), &answer)
+    record(
+        recorder,
+        tx,
+        &WORKSPACE_RETRY,
+        &row,
+        &[],
+        &[("operation", &op.id.to_string()), ("state", "accepted")],
+    )
+    .await?;
+    idempotency::store_answer(tx, reservation, &answer)
         .await
         .map_err(HttpError)?;
-    Ok(answer.into_response())
+    Ok(answer)
 }

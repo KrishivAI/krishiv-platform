@@ -9,10 +9,11 @@
 //! /api/v1/me/credentials/recovery:regenerate` ([`me::RECOVERY_REGENERATE`]).
 //!
 //! Each reads the request's [`Signed`] from the authentication layer ([`crate::authn`]) and works in a transaction
-//! under its organization; a change writes its audit record in the same transaction. Only a console session makes a
-//! token (section 3, "A credential is made or removed only from a console session"): a token is `403`
-//! [`SESSION_REQUIRED`]. A token changes something here only with scope `write` (section 3: `read` is `GET`s, `run`
-//! adds job runs): else `403` [`TOKEN_SCOPE`].
+//! under its organization; a change writes its audit record in the same transaction, and one that fails is taken
+//! back and leaves its `failed` record (`Context::end`). Only a console session makes a token (section 3, "A
+//! credential is made or removed only from a console session"): a token is `403` [`SESSION_REQUIRED`]. A token
+//! changes something here only with scope `write` (section 3: `read` is `GET`s, `run` adds job runs): else `403`
+//! [`TOKEN_SCOPE`].
 //!
 //! [`OwnPrincipal`] is the access check of the `/me/` routes until the access module's decision (ID1-6) is
 //! composed: every signed-in caller may use their own principal, and it decides nothing else.
@@ -27,25 +28,23 @@ use axum::http::header::{IF_MATCH, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, ETag, HttpError, IfMatch, RouteEntry, page};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_store::records::audit::{
-    AuditRecord, Client, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable,
-    write_record,
-};
+use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
-    ServicePrincipalId, SessionId, SupportId, TokenId,
+    ServicePrincipalId, SessionId, TokenId,
 };
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
 use crate::authn::Signed;
-use crate::common::{NewToken, Presented, TokenKind, TokenScope};
+use crate::common::{NewToken, Presented, TokenScope};
 use crate::credential::CredentialError;
 use crate::credential::recovery::RegenerateRefused;
-use crate::routes::{AuthApi, Caller as From, action, commit, internal, store_failure};
+use crate::routes::{AuthApi, Caller as From, commit, internal, store_failure};
 use crate::session::{self, Stage};
 use crate::token::{self, Refused};
 use crate::{auth, me, profile};
@@ -147,7 +146,24 @@ impl AccessCheck for OwnPrincipal {
 pub(crate) struct Context {
     pub(crate) signed: Signed,
     pub(crate) from: From,
-    pub(crate) support: Option<String>,
+    recorder: Recorder,
+}
+
+/// A change of `object`, as its record in the organization's table says it.
+fn changed<'a>(object: Object<'a>, details: &'a [(&'a str, &'a str)]) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Organization,
+        object,
+        changes: &[],
+        details,
+        compute_id: None,
+    }
+}
+
+/// The name a refused create asked for, when a record can hold it.
+pub(crate) fn asked_name(name: &str) -> Option<&str> {
+    let held = !name.is_empty() && name.len() <= 255 && !name.contains(char::is_control);
+    held.then_some(name)
 }
 
 impl Context {
@@ -155,17 +171,20 @@ impl Context {
         signed: Signed,
         headers: &HeaderMap,
         peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-        support: Option<Extension<SupportId>>,
+        recorder: Recorder,
     ) -> Self {
         Self {
-            signed,
             from: From::of(headers, peer),
-            support: support.map(|Extension(s)| s.to_string()),
+            recorder: recorder.by(Caller {
+                org_id: signed.org_id,
+                principal_id: signed.principal_id,
+            }),
+            signed,
         }
     }
 
     /// The caller's id as a record names it.
-    fn principal(&self) -> String {
+    pub(crate) fn principal(&self) -> String {
         if self.signed.is_service() {
             ServicePrincipalId::from_uuid(self.signed.principal_id).to_string()
         } else {
@@ -181,39 +200,29 @@ impl Context {
         object: Object<'_>,
         details: &[(&str, &str)],
     ) -> Result<(), HttpError> {
-        let principal = self.principal();
-        let mut record = AuditRecord::new(
-            Uuid::new_v4(),
-            RecordTable::Organization,
-            action(entry),
-            RecordOutcome::Allowed,
-        );
-        record.principal = Some(Party {
-            id: &principal,
-            name: None,
-            kind: if self.signed.is_service() {
-                PrincipalKind::Service
-            } else {
-                PrincipalKind::Person
-            },
-        });
-        let token = self.signed.token().map(|t| t.to_string());
-        record.token_id = token.as_deref();
-        // The record's `session_id` is an engine session's; a console session is `client` `console`.
-        record.client = Some(match self.signed.token_kind {
-            None => Client::Console,
-            Some(TokenKind::Cli) => Client::Cli,
-            Some(TokenKind::Personal | TokenKind::Service) => Client::Api,
-        });
-        record.object = Some(object);
-        record.details = details;
-        record.client_ip = self.from.address;
-        record.user_agent = self.from.user_agent.as_deref();
-        record.support_id = self.support.as_deref();
-        write_record(tx, &record)
+        self.recorder
+            .record(tx, entry, &changed(object, details))
             .await
-            .map(|_| ())
-            .map_err(|e| store_failure(&e))
+    }
+
+    /// Opens the transaction of a change; [`Context::end`] ends it.
+    pub(crate) async fn attempt(&self, api: &AuthApi) -> Result<Attempt, HttpError> {
+        Attempt::begin(open(api, self.signed.org_id).await?).await
+    }
+
+    /// Ends a change of `object`: commits what was `made`, or takes it back and leaves `entry`'s failed record
+    /// ([`Attempt::end`]).
+    pub(crate) async fn end<T>(
+        &self,
+        attempt: Attempt,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+        made: Result<T, HttpError>,
+    ) -> Result<T, HttpError> {
+        attempt
+            .end(&self.recorder, entry, &changed(object, details), made)
+            .await
     }
 }
 
@@ -284,7 +293,7 @@ fn no_content_clearing() -> Response {
 async fn sign_out(
     State(api): State<AuthApi>,
     signed: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
@@ -294,36 +303,43 @@ async fn sign_out(
     let Some(id) = signed.session() else {
         return Ok(no_content_clearing());
     };
-    let context = Context::new(signed, &headers, peer, support);
-    let mut tx = open(&api, context.signed.org_id).await?;
-    let ended = session::end(
-        &mut tx,
-        context.signed.org_id,
-        context.signed.principal_id,
-        id,
-    )
-    .await
-    .map_err(credential_failure)?;
-    if ended {
-        let text = id.to_string();
-        let stage = match context.signed.stage {
-            Some(Stage::Enrol) => "enrol",
-            _ => "full",
-        };
-        context
-            .record(
-                &mut tx,
-                &auth::SIGN_OUT,
-                Object {
-                    kind: "session",
-                    id: Some(&text),
-                    name: None,
-                },
-                &[("stage", stage)],
-            )
-            .await?;
+    let context = Context::new(signed, &headers, peer, recorder);
+    let text = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let ended = session::end(tx, context.signed.org_id, context.signed.principal_id, id)
+            .await
+            .map_err(credential_failure)?;
+        if ended {
+            let stage = match context.signed.stage {
+                Some(Stage::Enrol) => "enrol",
+                _ => "full",
+            };
+            context
+                .record(
+                    tx,
+                    &auth::SIGN_OUT,
+                    Object {
+                        kind: "session",
+                        id: Some(&text),
+                        name: None,
+                    },
+                    &[("stage", stage)],
+                )
+                .await?;
+        }
+        Ok(())
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind: "session",
+        id: Some(&text),
+        name: None,
+    };
+    context
+        .end(attempt, &auth::SIGN_OUT, object, &[], made)
+        .await?;
     Ok(no_content_clearing())
 }
 
@@ -353,50 +369,63 @@ async fn get_me(
 async fn update_me(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     ApiJson(patch): ApiJson<me::MePatch>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     // A read token is refused before its `If-Match` is read.
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let (org_id, principal_id) = (context.signed.org_id, context.signed.principal_id);
-    let mut tx = open(&api, org_id).await?;
-    let (me, wrote) = profile::update(&mut tx, org_id, principal_id, &if_match, &patch)
-        .await
-        .map_err(me_refusal)?
-        .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    if wrote {
-        let fields = [
-            ("theme", patch.theme.is_some()),
-            ("name", patch.name.is_some()),
-            ("time_zone", patch.time_zone.is_some()),
-        ]
-        .into_iter()
-        .filter_map(|(field, set)| set.then_some(field))
-        .collect::<Vec<_>>()
-        .join(",");
-        let kind = if context.signed.is_service() {
-            "service_principal"
-        } else {
-            "person"
-        };
-        context
-            .record(
-                &mut tx,
-                &me::ME_UPDATE,
-                Object {
-                    kind,
-                    id: Some(&me.id),
-                    name: Some(&me.name),
-                },
-                &[("fields", &fields)],
-            )
-            .await?;
+    let principal = context.principal();
+    let kind = if context.signed.is_service() {
+        "service_principal"
+    } else {
+        "person"
+    };
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let (me, wrote) = profile::update(tx, org_id, principal_id, &if_match, &patch)
+            .await
+            .map_err(me_refusal)?
+            .ok_or_else(|| HttpError(ApiError::not_found()))?;
+        if wrote {
+            let fields = [
+                ("theme", patch.theme.is_some()),
+                ("name", patch.name.is_some()),
+                ("time_zone", patch.time_zone.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(field, set)| set.then_some(field))
+            .collect::<Vec<_>>()
+            .join(",");
+            context
+                .record(
+                    tx,
+                    &me::ME_UPDATE,
+                    Object {
+                        kind,
+                        id: Some(&me.id),
+                        name: Some(&me.name),
+                    },
+                    &[("fields", &fields)],
+                )
+                .await?;
+        }
+        Ok(me)
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind,
+        id: Some(&principal),
+        name: None,
+    };
+    let me = context
+        .end(attempt, &me::ME_UPDATE, object, &[], made)
+        .await?;
     me_answer(me)
 }
 
@@ -520,42 +549,54 @@ async fn list_tokens(
 async fn create_token(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<NewToken>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
-    let mut tx = open(&api, context.signed.org_id).await?;
-    let created = token::create_mine(
-        &mut tx,
-        context.signed.org_id,
-        context.signed.principal_id,
-        context.signed.presented,
-        &body,
-    )
-    .await
-    .map_err(credential_failure)?
-    .map_err(token_refusal)?;
-    let id = created.token.id.to_string();
-    let scope = match created.token.scope {
-        TokenScope::Read => "read",
-        TokenScope::Run => "run",
-        TokenScope::Write => "write",
-    };
-    context
-        .record(
-            &mut tx,
-            &me::TOKEN_CREATE,
-            Object {
-                kind: "token",
-                id: Some(&id),
-                name: Some(&created.token.name),
-            },
-            &[("kind", "personal"), ("scope", scope)],
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let created = token::create_mine(
+            tx,
+            context.signed.org_id,
+            context.signed.principal_id,
+            context.signed.presented,
+            &body,
         )
+        .await
+        .map_err(credential_failure)?
+        .map_err(token_refusal)?;
+        let id = created.token.id.to_string();
+        let scope = match created.token.scope {
+            TokenScope::Read => "read",
+            TokenScope::Run => "run",
+            TokenScope::Write => "write",
+        };
+        context
+            .record(
+                tx,
+                &me::TOKEN_CREATE,
+                Object {
+                    kind: "token",
+                    id: Some(&id),
+                    name: Some(&created.token.name),
+                },
+                &[("kind", "personal"), ("scope", scope)],
+            )
+            .await?;
+        Ok(created)
+    }
+    .await;
+    let object = Object {
+        kind: "token",
+        id: None,
+        name: asked_name(&body.name),
+    };
+    let created = context
+        .end(attempt, &me::TOKEN_CREATE, object, &[], made)
         .await?;
-    commit(tx).await?;
     Ok((StatusCode::CREATED, ApiJson(created)).into_response())
 }
 
@@ -607,12 +648,12 @@ pub(crate) fn token_refusal(refused: Refused) -> HttpError {
 async fn delete_token(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<StatusCode, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let Path(text) = path.map_err(|_| HttpError(ApiError::not_found()))?;
     let id: TokenId = text.parse().map_err(|_| HttpError(ApiError::not_found()))?;
@@ -624,23 +665,58 @@ async fn delete_token(
 async fn delete_current_token(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Result<StatusCode, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     let Presented::Token(id) = context.signed.presented else {
-        return Err(HttpError(
+        let refused = HttpError(
             ApiError::new(
                 ErrorCode::InvalidRequest,
                 "The request presents a console session, not a token.",
             )
             .with_class(NOT_A_TOKEN, None)
             .with_hint("Sign out with `POST /api/v1/auth/sign-out`."),
-        ));
+        );
+        let attempt = context.attempt(&api).await?;
+        let principal = context.principal();
+        let object = Object {
+            kind: "principal",
+            id: Some(&principal),
+            name: None,
+        };
+        return context
+            .end(
+                attempt,
+                &me::TOKEN_DELETE_CURRENT,
+                object,
+                &[],
+                Err(refused),
+            )
+            .await;
     };
     may_change(&context.signed)?;
     end_token(&api, &context, &me::TOKEN_DELETE_CURRENT, id).await
+}
+
+/// The `404` for an object that is not the caller's: hidden when `there` finds it for another principal of the
+/// organization, so the access check records the refusal.
+async fn not_theirs(
+    tx: &mut TenantTx,
+    there: &'static str,
+    (org_id, id): (Uuid, Uuid),
+) -> HttpError {
+    let found: Result<bool, _> = sqlx::query_scalar(there)
+        .bind(org_id)
+        .bind(id)
+        .fetch_one(&mut **tx)
+        .await;
+    match found {
+        Ok(true) => HttpError(ApiError::hidden()),
+        Ok(false) => HttpError(ApiError::not_found()),
+        Err(e) => store_failure(&krishiv_platform_store::StoreError::Database(e)),
+    }
 }
 
 /// Ends the caller's token `id` and records it as `entry`; another principal's token and no token are `404`.
@@ -650,33 +726,43 @@ async fn end_token(
     entry: &'static RouteEntry,
     id: TokenId,
 ) -> Result<StatusCode, HttpError> {
-    let mut tx = open(api, context.signed.org_id).await?;
-    let deleted = token::delete(
-        &mut tx,
-        context.signed.org_id,
-        context.signed.principal_id,
-        id,
-    )
-    .await
-    .map_err(credential_failure)?;
-    let Some(name) = deleted else {
-        // Another principal's token and no token answer alike (hidden means absent).
-        return Err(HttpError(ApiError::not_found()));
-    };
     let id_text = id.to_string();
-    context
-        .record(
-            &mut tx,
-            entry,
-            Object {
-                kind: "token",
-                id: Some(&id_text),
-                name: Some(&name),
-            },
-            &[],
-        )
-        .await?;
-    commit(tx).await?;
+    let mut attempt = context.attempt(api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let deleted = token::delete(tx, context.signed.org_id, context.signed.principal_id, id)
+            .await
+            .map_err(credential_failure)?;
+        let Some(name) = deleted else {
+            // Another principal's token and no token answer alike (hidden means absent).
+            return Err(not_theirs(
+                tx,
+                "SELECT EXISTS (SELECT 1 FROM api_tokens WHERE org_id = $1 AND id = $2)",
+                (context.signed.org_id, id.as_uuid()),
+            )
+            .await);
+        };
+        context
+            .record(
+                tx,
+                entry,
+                Object {
+                    kind: "token",
+                    id: Some(&id_text),
+                    name: Some(&name),
+                },
+                &[],
+            )
+            .await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "token",
+        id: Some(&id_text),
+        name: None,
+    };
+    context.end(attempt, entry, object, &[], made).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -721,42 +807,54 @@ async fn list_sessions(
 async fn delete_session(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let Path(text) = path.map_err(|_| HttpError(ApiError::not_found()))?;
     let id: SessionId = text.parse().map_err(|_| HttpError(ApiError::not_found()))?;
-    let mut tx = open(&api, context.signed.org_id).await?;
-    let ended = session::end(
-        &mut tx,
-        context.signed.org_id,
-        context.signed.principal_id,
-        id,
-    )
-    .await
-    .map_err(credential_failure)?;
-    if !ended {
-        return Err(HttpError(ApiError::not_found()));
-    }
     let id_text = id.to_string();
     let current = context.signed.session() == Some(id);
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let ended = session::end(tx, context.signed.org_id, context.signed.principal_id, id)
+            .await
+            .map_err(credential_failure)?;
+        if !ended {
+            return Err(not_theirs(
+                tx,
+                "SELECT EXISTS (SELECT 1 FROM sessions WHERE org_id = $1 AND id = $2)",
+                (context.signed.org_id, id.as_uuid()),
+            )
+            .await);
+        }
+        context
+            .record(
+                tx,
+                &me::SESSION_DELETE,
+                Object {
+                    kind: "session",
+                    id: Some(&id_text),
+                    name: None,
+                },
+                &[("current", if current { "true" } else { "false" })],
+            )
+            .await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "session",
+        id: Some(&id_text),
+        name: None,
+    };
     context
-        .record(
-            &mut tx,
-            &me::SESSION_DELETE,
-            Object {
-                kind: "session",
-                id: Some(&id_text),
-                name: None,
-            },
-            &[("current", if current { "true" } else { "false" })],
-        )
+        .end(attempt, &me::SESSION_DELETE, object, &[], made)
         .await?;
-    commit(tx).await?;
     if current {
         Ok(no_content_clearing())
     } else {
@@ -770,31 +868,43 @@ async fn delete_session(
 async fn revoke_all(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
-    let mut tx = open(&api, context.signed.org_id).await?;
-    let ended = session::end_all(&mut tx, context.signed.org_id, context.signed.principal_id)
-        .await
-        .map_err(credential_failure)?;
     let principal = context.principal();
-    let count = ended.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let ended = session::end_all(tx, context.signed.org_id, context.signed.principal_id)
+            .await
+            .map_err(credential_failure)?;
+        let count = ended.to_string();
+        context
+            .record(
+                tx,
+                &me::SESSIONS_REVOKE_ALL,
+                Object {
+                    kind: "principal",
+                    id: Some(&principal),
+                    name: None,
+                },
+                &[("ended", &count)],
+            )
+            .await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "principal",
+        id: Some(&principal),
+        name: None,
+    };
     context
-        .record(
-            &mut tx,
-            &me::SESSIONS_REVOKE_ALL,
-            Object {
-                kind: "principal",
-                id: Some(&principal),
-                name: None,
-            },
-            &[("ended", &count)],
-        )
+        .end(attempt, &me::SESSIONS_REVOKE_ALL, object, &[], made)
         .await?;
-    commit(tx).await?;
     if context.signed.session().is_some() {
         Ok(no_content_clearing())
     } else {
@@ -808,25 +918,28 @@ async fn revoke_all(
 async fn regenerate_recovery(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
-    let mut tx = open(&api, context.signed.org_id).await?;
-    let codes = match crate::credential::recovery::regenerate(
-        &mut tx,
-        context.signed.org_id,
-        context.signed.principal_id,
-        context.signed.presented,
-    )
-    .await
-    .map_err(credential_failure)?
-    {
-        Ok(codes) => codes,
-        Err(RegenerateRefused::SessionRequired) => return Err(session_required()),
-        Err(RegenerateRefused::NoSecondStep) => {
-            return Err(HttpError(
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    let principal = context.principal();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let codes = match crate::credential::recovery::regenerate(
+            tx,
+            context.signed.org_id,
+            context.signed.principal_id,
+            context.signed.presented,
+        )
+        .await
+        .map_err(credential_failure)?
+        {
+            Ok(codes) => codes,
+            Err(RegenerateRefused::SessionRequired) => return Err(session_required()),
+            Err(RegenerateRefused::NoSecondStep) => {
+                return Err(HttpError(
                 ApiError::new(
                     ErrorCode::Conflict,
                     "Recovery codes replace a lost passkey or one-time code, and you have neither.",
@@ -834,22 +947,37 @@ async fn regenerate_recovery(
                 .with_class(NO_SECOND_STEP, None)
                 .with_hint("Add a passkey or a one-time code first."),
             ));
-        }
+            }
+        };
+        context
+            .record(
+                tx,
+                &me::RECOVERY_REGENERATE,
+                Object {
+                    kind: "principal",
+                    id: Some(&principal),
+                    name: None,
+                },
+                &[("kind", "recovery")],
+            )
+            .await?;
+        Ok(codes)
+    }
+    .await;
+    let object = Object {
+        kind: "principal",
+        id: Some(&principal),
+        name: None,
     };
-    let principal = context.principal();
-    context
-        .record(
-            &mut tx,
+    let codes = context
+        .end(
+            attempt,
             &me::RECOVERY_REGENERATE,
-            Object {
-                kind: "principal",
-                id: Some(&principal),
-                name: None,
-            },
+            object,
             &[("kind", "recovery")],
+            made,
         )
         .await?;
-    commit(tx).await?;
     Ok((
         StatusCode::OK,
         ApiJson(me::RecoveryCodes {

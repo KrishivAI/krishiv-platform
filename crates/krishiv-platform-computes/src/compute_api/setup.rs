@@ -21,7 +21,7 @@
 
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{self, AuditRecord, Object, Outcome, RecordTable};
-use krishiv_platform_types::ApiError;
+use krishiv_platform_types::{ApiError, ComputeId, PlatformId};
 use uuid::Uuid;
 
 use super::ComputeApi;
@@ -140,7 +140,7 @@ impl ComputeApi {
         start::start_in(tx, &key, AskedStart::Start, &outside)
             .await
             .map_err(|e| failed(super::during("the setup compute's start: ", &e)))?;
-        let compute = id.to_string();
+        let compute = ComputeId::from_uuid(id).to_string();
         let details = [("actor", "system"), ("reason", "setup")];
         let mut record = AuditRecord::new(
             Uuid::now_v7(),
