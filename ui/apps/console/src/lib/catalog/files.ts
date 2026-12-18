@@ -6,7 +6,8 @@
 // `:complete` with each part's `ETag`. The URLs end before a large file is sent over a slow line, so a part refused
 // or left without an answer asks the open upload for new ones and goes on; anything that fails sends `:abort`, so
 // nothing of the upload stays.
-import { api, ApiError, body, putPart } from "#lib/api/client.ts";
+import { api, ApiError, body } from "#lib/api/client.ts";
+import { putPart } from "#lib/api/part.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { keys } from "#lib/query.ts";
 
@@ -64,7 +65,10 @@ export async function downloadUrl(ws: string, vol: string, path: string): Promis
   try {
     read = body(await api.GET("/api/v1/w/{ws}/volumes/{vol}/files/{path}", { params: { path: { ws, vol, path } } }));
   } catch (e) {
-    if (e instanceof ApiError && e.code === "KRISHIV_FILE_URL_UNAVAILABLE") throw new DownloadFailed("folder_store", e);
+    // The refusal's name is in `class`; its `code` is the general `not_ready`.
+    if (e instanceof ApiError && e.errorClass === "KRISHIV_FILE_URL_UNAVAILABLE") {
+      throw new DownloadFailed("folder_store", e);
+    }
     throw new DownloadFailed("request", e);
   }
   let url: URL;
