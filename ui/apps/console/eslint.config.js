@@ -68,8 +68,8 @@ export default ts.config(
     rules: { "no-restricted-globals": "off" },
   },
   {
-    // The one module allowed to call fetch.
-    files: ["src/lib/api/client.ts"],
+    // The only modules allowed to call fetch: the API client, and an upload's PUT to the store.
+    files: ["src/lib/api/client.ts", "src/lib/api/part.ts"],
     rules: { "no-restricted-globals": "off", "no-restricted-properties": "off" },
   },
 );

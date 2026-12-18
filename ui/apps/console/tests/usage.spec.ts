@@ -57,7 +57,9 @@ test("a cut answer says so, and the rows come fifty at a time", async ({ page })
   await page.goto("/w/acme/usage");
   const table = page.getByRole("region", { name: "Usage by Person" });
   await expect(table.locator("tbody tr")).toHaveCount(50);
-  await expect(page.getByText("Only the first 60 groups are listed. The totals count every query.")).toBeVisible();
+  await expect(
+    page.getByText("Only 60 groups are listed, and not always the largest. The totals count every query."),
+  ).toBeVisible();
   await table.getByRole("button", { name: "Show more" }).click();
   await expect(table.locator("tbody tr")).toHaveCount(60);
   await expect(table.getByRole("button", { name: "Show more" })).toHaveCount(0);

@@ -32,7 +32,7 @@
   "hours": "{hours} h {minutes} min",
   "shownLine": "{shown} of {total}",
   "showMore": "Show more",
-  "truncated": "Only the first {shown} groups are listed. The totals count every query.",
+  "truncated": "Only {shown} groups are listed, and not always the largest. The totals count every query.",
   "emptyTitle": "No queries ended in this period",
   "emptyBody": "Choose a longer period, or run a query: it counts here when it ends."
 }

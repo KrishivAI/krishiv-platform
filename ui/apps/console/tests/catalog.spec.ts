@@ -1264,7 +1264,8 @@ test.describe("data in", () => {
         status: 409,
         json: {
           error: {
-            code: "KRISHIV_FILE_URL_UNAVAILABLE",
+            code: "not_ready",
+            class: "KRISHIV_FILE_URL_UNAVAILABLE",
             message: "This volume's store has no download links.",
             support_id: "stub-409",
           },

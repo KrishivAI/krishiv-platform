@@ -32,7 +32,7 @@
   "hours": "[{hours} h {minutes} mîñ ········]",
   "shownLine": "[{shown} öf {total} ······]",
   "showMore": "[Šhöw möré ··]",
-  "truncated": "[Öñlý thé fîršt {shown} gröüpš áré lîštéd. Thé tötálš çöüñt évérý qüérý. ···························]",
+  "truncated": "[Öñlý {shown} gröüpš áré lîštéd, áñd ñöt álwáýš thé lárgéšt. Thé tötálš çöüñt évérý qüérý. ··································]",
   "emptyTitle": "[Ñö qüérîéš éñdéd îñ thîš pérîöd ···········]",
   "emptyBody": "[Çhööšé á löñgér pérîöd, ör rüñ á qüérý: ît çöüñtš héré whéñ ît éñdš. ··························]"
 }
