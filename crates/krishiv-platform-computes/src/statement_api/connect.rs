@@ -78,7 +78,7 @@ use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NOT_BY_NAME,
     NOT_BY_NAME_MESSAGE, POSITION_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE,
-    READ_ONLY_POSITION_MESSAGE,
+    READ_ONLY_POSITION_MESSAGE, groups,
 };
 use crate::statements::Sqlstate;
 
