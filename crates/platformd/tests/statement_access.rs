@@ -200,7 +200,20 @@ async fn run_records(db: &TestDb, ws: Uuid) -> Result<Vec<RunRecord>, Box<dyn Er
     let mut admin = db.connect_admin().await?;
     let rows = sqlx::query_as(
         "SELECT principal_id, principal_kind, object_kind || '/' || object_id, privilege, outcome, reason_class, \
-         compute_id, chain FROM audit_records WHERE workspace_id = $1 AND action = 'compute.run' ORDER BY at, id",
+         compute_id, coalesce(chain, 'null'::jsonb) FROM audit_records WHERE workspace_id = $1 AND action = 'compute.run' ORDER BY at, id",
+    )
+    .bind(ws)
+    .fetch_all(&mut admin)
+    .await?;
+    Ok(rows)
+}
+
+/// The objects of the token route's refused records, oldest first.
+async fn denied_tokens(db: &TestDb, ws: Uuid) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut admin = db.connect_admin().await?;
+    let rows = sqlx::query_scalar(
+        "SELECT object_kind || '/' || object_id FROM audit_records \
+         WHERE workspace_id = $1 AND action = 'token.compute' AND outcome = 'denied' ORDER BY at, id",
     )
     .bind(ws)
     .fetch_all(&mut admin)
@@ -303,7 +316,34 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         "no compute id when hidden: {answer}"
     );
 
-    // The token routes ask the same decision (this `serve` has no signer, so past it the answer is `503`).
+    // The workspace's trail holds the refusal, as the answer does not tell the member.
+    let cmp = ComputeId::from_uuid(etl).to_string();
+    let hidden = run_records(&db, ws).await?;
+    assert_eq!(hidden.len(), 1, "{hidden:?}");
+    let (who, _, object, privilege, outcome, reason, compute, chain) = &hidden[0];
+    assert_eq!(
+        (
+            who.as_str(),
+            object.as_str(),
+            privilege.as_str(),
+            outcome.as_str(),
+            reason.as_str()
+        ),
+        (
+            PersonId::from_uuid(member).to_string().as_str(),
+            format!("compute/{cmp}").as_str(),
+            "RUN",
+            "denied",
+            "permission_denied",
+        )
+    );
+    assert_eq!((compute, chain), (&cmp, &serde_json::Value::Null));
+    // A compute that is not there leaves none.
+    let (status, absent) = post(public, &path, &member_bearer, &body("nothing")).await?;
+    assert_eq!(status, 404, "{absent}");
+    assert_eq!(run_records(&db, ws).await?.len(), 1);
+
+    // The token route asks the same decision (this `serve` has no signer, so past it the answer is `503`).
     let tokens = format!(
         "/api/v1/w/{}/computes/etl/tokens",
         WorkspaceId::from_uuid(ws)
@@ -312,6 +352,9 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     assert_eq!(status, 503, "an admin is past the decision: {answer}");
     let (status, answer) = post(public, &tokens, &member_bearer, "").await?;
     assert_eq!(status, 404, "a plain member gets no token: {answer}");
+    // Hidden by the token route: its own action's record, none of a run.
+    assert_eq!(denied_tokens(&db, ws).await?, [format!("compute/{cmp}")]);
+    assert_eq!(run_records(&db, ws).await?.len(), 1);
 
     // The same member as a workspace `viewer`: the role gives `RUN` on a compute.
     exec(
@@ -390,8 +433,8 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         &[ws, person],
     )
     .await?;
-    // Every answer so far (allowed, hidden) left no `compute.run` record.
-    assert_eq!(run_records(&db, ws).await?, Vec::new());
+    // No allowed run left a `compute.run` record (a run is its history row).
+    assert_eq!(run_records(&db, ws).await?, hidden);
     // `count_denial` counts in serve's minute (its system clock, which a test cannot pin): start the twelve refusals
     // below with at least 15 s of the minute left, so they share one minute's counters.
     room_in_the_minute().await;
@@ -413,8 +456,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         "{answer}"
     );
     // The refusal's record: the caller, the compute, `RUN` and the answer's own chain.
-    let cmp = ComputeId::from_uuid(etl).to_string();
-    let records = run_records(&db, ws).await?;
+    let records = run_records(&db, ws).await?.split_off(1);
     assert_eq!(
         records,
         vec![(
@@ -433,28 +475,59 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         .as_str()
         .ok_or_else(|| format!("the refusal carries a support id: {answer}"))?;
     let mut admin = db.connect_admin().await?;
-    let recorded: Option<String> = sqlx::query_scalar(
-        "SELECT support_id FROM audit_records WHERE workspace_id = $1 AND action = 'compute.run'",
+    let recorded: (Option<String>, Option<String>, Option<String>, bool) = sqlx::query_as(
+        "SELECT support_id, token_id, client, client_ip IS NOT NULL FROM audit_records \
+         WHERE workspace_id = $1 AND action = 'compute.run' ORDER BY at DESC LIMIT 1",
     )
     .bind(ws)
     .fetch_one(&mut admin)
     .await?;
-    assert_eq!(recorded.as_deref(), Some(support));
+    // And the token that asked, its client and its address, as every record of a request does.
+    let token = created.id.to_string();
+    assert_eq!(
+        recorded,
+        (
+            Some(support.to_owned()),
+            Some(token),
+            Some("api".to_owned()),
+            true
+        )
+    );
     // The same refusal repeated in the (frozen) minute: 10 records, the rest only counted.
     for _ in 0..11 {
         let (status, answer) = post(public, &path, &bearer, &body("etl")).await?;
         assert_eq!(status, 403, "{answer}");
     }
-    assert_eq!(run_records(&db, ws).await?.len(), 10);
+    assert_eq!(run_records(&db, ws).await?.len(), 1 + 10);
     // The two past the cap are counted, not lost.
     let counted: (i64, i64) = sqlx::query_as(
         "SELECT count, rows_written FROM audit_denial_counts \
-         WHERE workspace_id = $1 AND action = 'compute.run' AND key_level = 'identical'",
+         WHERE workspace_id = $1 AND action = 'compute.run' AND key_level = 'identical' AND principal_id = $2",
     )
     .bind(ws)
+    .bind(PersonId::from_uuid(person).to_string())
     .fetch_one(&mut admin)
     .await?;
     assert_eq!(counted, (12, 10));
+
+    // `serve` records the access check's own refusals too, not only the run decision's.
+    let computes = format!("/api/v1/w/{}/computes", WorkspaceId::from_uuid(ws));
+    let (status, answer) = post(public, &computes, &bearer, "{}").await?;
+    assert_eq!(status, 403, "{answer}");
+    let created: Vec<(String, String)> = sqlx::query_as(
+        "SELECT outcome, object_kind || ' ' || object_id FROM audit_records \
+         WHERE workspace_id = $1 AND action = 'compute.create'",
+    )
+    .bind(ws)
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(
+        created,
+        vec![(
+            "denied".to_owned(),
+            format!("workspace {}", WorkspaceId::from_uuid(ws))
+        )]
+    );
 
     // A refusal waiting its turn on the caller's counter row holds no lock on the compute's row: the reconcile
     // loop's update of that compute goes through meanwhile.
@@ -512,6 +585,8 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     let (status, answer) = post(public, &tokens, &bearer, "").await?;
     assert_eq!(status, 403, "no token without `RUN`: {answer}");
     assert!(answer.contains("chain"), "{answer}");
+    // The decision recorded it, so the access gate leaves no second record.
+    assert_eq!(denied_tokens(&db, ws).await?.len(), 1);
 
     // Its own compute: the owner holds `RUN`.
     let (status, answer) = post(public, &path, &bearer, &body("mine")).await?;

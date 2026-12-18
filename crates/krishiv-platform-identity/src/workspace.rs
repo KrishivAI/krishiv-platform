@@ -266,7 +266,8 @@ pub static PRINCIPALS: RouteEntry = RouteEntry::new(
 ///
 /// The route table asks `USE` on the workspace and the handler asks `RUN` on the compute (section 3a rule 4), as the
 /// statement routes do: the route's check knows workspace roles only, so it would refuse a member whose `RUN` is a
-/// grant on this one compute, and answer `403` where a hidden compute is `404`.
+/// grant on this one compute, and answer `403` where a hidden compute is `404`. A refusal of `RUN` is the decision's
+/// own record, `compute.run`, as a statement's is.
 pub static COMPUTE_TOKEN: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/computes/{compute}/tokens",
@@ -274,6 +275,7 @@ pub static COMPUTE_TOKEN: RouteEntry = RouteEntry::new(
     Audit::Action("token.compute"),
 )
 .phase(1)
+.records_own_denials()
 .doc(Doc {
     operation_id: "create_compute_token",
     summary: "A compute token for the caller; checks `RUN` on the compute.",

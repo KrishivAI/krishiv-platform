@@ -15,6 +15,7 @@ use axum::http::{Request, StatusCode, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::compute_token::{self, ComputeRun, SignerSlot};
@@ -60,7 +61,7 @@ impl ComputeRun for Run {
     fn run<'a>(
         &'a self,
         _caller: &'a Caller,
-        _support: Option<&'a str>,
+        _recorder: &'a Recorder,
         _workspace_id: Uuid,
         compute: &'a str,
     ) -> BoxFuture<'a, Result<Uuid, ApiError>> {

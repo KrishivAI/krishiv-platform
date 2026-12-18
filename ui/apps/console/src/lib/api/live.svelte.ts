@@ -5,6 +5,7 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import { getContext, setContext } from "svelte";
 import { EventStream, type StreamState } from "./events";
+import { workspaceIds } from "./client";
 import { refreshedBy } from "#lib/query.ts";
 
 export class Live {
@@ -62,9 +63,20 @@ export class Live {
       const stream = new EventStream({
         path: `${this.#base}?topics=${encodeURIComponent(topics)}`,
         onEvent: (e) => {
+          // Before the queries below ask again: a rename frees the old name for another workspace.
+          if (e.subject?.type === "workspace") workspaceIds.forget();
+          if (e.type === "workspace.renamed") {
+            // Everything held under this root, and the open stream, belong to the workspace that had the name.
+            void this.#client.invalidateQueries({ queryKey: [...this.#keyRoot] });
+            this.#reopen();
+            return;
+          }
           for (const filter of refreshedBy(e, this.#keyRoot)) void this.#client.invalidateQueries(filter);
         },
-        onReload: () => void this.#client.invalidateQueries({ queryKey: [...this.#keyRoot] }),
+        onReload: () => {
+          workspaceIds.forget(); // the events that were missed may have had a rename
+          void this.#client.invalidateQueries({ queryKey: [...this.#keyRoot] });
+        },
         onResume: () => void this.#client.refetchQueries({ queryKey: [...this.#keyRoot], stale: true, type: "active" }),
         onState: (s) => (this.state = s),
         onUnauthenticated: this.#onUnauthenticated,

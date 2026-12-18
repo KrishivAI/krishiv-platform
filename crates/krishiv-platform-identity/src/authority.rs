@@ -11,9 +11,18 @@
 //! install (`CN=platformd, OU=<role>, O=<install>`, URI SAN `spiffe://<install>/platformd/<role>`, no DNS name),
 //! lives 24 hours and is renewed at 12; its key is made per issue and never written down.
 //!
-//! On a member's engine the program's URI is the engine role [`ENGINE_ROLE`] (`krishiv.auth.roles.operator`), and
-//! [`STATEMENTS_GROUP`], the only group it may impersonate, is that same role's one impersonation group
-//! (`krishiv.auth.impersonation.roles.operator`): an end user's role is capped at the program's.
+//! On a member's engine the program's URI has the engine role [`ENGINE_ROLE`], and it may impersonate two groups,
+//! each the one impersonation group of its role:
+//!
+//! | Group | Engine role | For |
+//! |---|---|---|
+//! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | every statement today; the role cannot write |
+//! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | statements that may write; no caller sends it yet |
+//!
+//! The program's own role is the higher one because the engine caps an end user's role at the caller's; the engine
+//! lets only `admin` write. `admin` also may run client code and write outside the workspace's catalogs, so
+//! [`WRITES_GROUP`] is only for a session the engine confirms to refuse those, never for a plain one. A member
+//! started before the group existed does not know it and refuses the call.
 //!
 //! The issuing certificates live [`ISSUER_LIFE`]; [`Authority::renew`] signs them again from the root, same keys,
 //! before they end (module `renew`). [`Authority::open`] refuses a file whose root or issuing certificate is past
@@ -75,14 +84,18 @@ pub const NOT_YET_VALID: &str = "install_authority_not_yet_valid";
 /// The reason word when a name, a key or a certificate cannot be built.
 pub const BUILD: &str = "install_authority_build";
 /// The engine role the program's URI has on a member (`krishiv.auth.roles.<role>`), and the role whose one
-/// impersonation group is [`STATEMENTS_GROUP`].
-pub const ENGINE_ROLE: &str = "operator";
+/// impersonation group is [`WRITES_GROUP`]: an end user's role is capped at the program's, and only `admin` writes.
+pub const ENGINE_ROLE: &str = "admin";
+/// The engine role whose one impersonation group is [`STATEMENTS_GROUP`]: it reads, and cannot write.
+pub const STATEMENTS_ROLE: &str = "operator";
 /// The audit action of the authority's creation (an install record, no organization).
 pub const CREATE_ACTION: &str = "install_authority.create";
 /// The role of the program certificate the statement routes present (`/api/v1` statements and the MCP route).
 pub const ROLE_STATEMENTS: &str = "statements";
 /// The group the platform principal impersonates on a member's engine (CS13 (2)).
 pub const STATEMENTS_GROUP: &str = "krishiv-platform-statements";
+/// The group of a statement that may write (see the module docs for the sessions it is for).
+pub const WRITES_GROUP: &str = "krishiv-platform-writes";
 /// How long the root lives.
 pub const ROOT_LIFE: Duration = Duration::from_secs(20 * 365 * 24 * 3600);
 /// How long an issuing certificate lives.
@@ -741,9 +754,9 @@ impl Authority {
     }
 
     /// The trust a member's engine is given for `platformd`'s `role` certificate (CS13 (2)): client certificates
-    /// required, anchored at the program issuing certificate, the program's URI a principal that may only
-    /// impersonate [`STATEMENTS_GROUP`], with engine role [`ENGINE_ROLE`] and that group the role's one
-    /// impersonation group.
+    /// required, anchored at the program issuing certificate, the program's URI a principal with engine role
+    /// [`ENGINE_ROLE`] that may only impersonate [`STATEMENTS_GROUP`] (role [`STATEMENTS_ROLE`]) and
+    /// [`WRITES_GROUP`] (role [`ENGINE_ROLE`]).
     ///
     /// # Errors
     /// [`AuthorityError::Build`] when `role` is not a plain name.
@@ -759,11 +772,15 @@ impl Authority {
             ),
             (
                 &*format!("krishiv.auth.principals.{uri}.impersonates"),
-                format!("group:{STATEMENTS_GROUP}"),
+                format!("group:{STATEMENTS_GROUP},group:{WRITES_GROUP}"),
+            ),
+            (
+                &*format!("krishiv.auth.impersonation.roles.{STATEMENTS_ROLE}"),
+                STATEMENTS_GROUP.to_owned(),
             ),
             (
                 &*format!("krishiv.auth.impersonation.roles.{ENGINE_ROLE}"),
-                STATEMENTS_GROUP.to_owned(),
+                WRITES_GROUP.to_owned(),
             ),
         ]
         .into_iter()
@@ -1174,9 +1191,8 @@ mod tests {
     use x509_cert::ext::pkix::{BasicConstraints, ExtendedKeyUsage, SubjectAltName};
 
     use super::{
-        Authority, AuthorityError, CLIENT_CA_PATH, ENGINE_ROLE, ISSUER_LIFE, Issued, KEYS_FILE,
+        Authority, AuthorityError, CLIENT_CA_PATH, ISSUER_LIFE, Issued, KEYS_FILE,
         MEMBER_SERVER_LIFE, NOT_YET_VALID, PROGRAM_LIFE, ProgramCertificate, ROLE_STATEMENTS,
-        STATEMENTS_GROUP,
     };
 
     type Res = Result<(), Box<dyn std::error::Error>>;
@@ -1369,7 +1385,6 @@ mod tests {
         let authority = Authority::create(INSTALL, SystemTime::now())?;
         assert!(authority.member_trust("a.b=c").is_err());
         let trust = authority.member_trust(ROLE_STATEMENTS)?;
-        assert_eq!(ENGINE_ROLE, "operator");
         assert_eq!(trust.program_ca_pem, authority.program_ca_pem());
         assert_ne!(trust.program_ca_pem, authority.root_pem());
         let uri = format!("spiffe://{INSTALL}/platformd/statements");
@@ -1382,18 +1397,22 @@ mod tests {
                 "krishiv.auth.clientCa".to_owned(),
                 format!("file:{CLIENT_CA_PATH}"),
             ),
-            ("krishiv.auth.roles.operator".to_owned(), uri.clone()),
+            ("krishiv.auth.roles.admin".to_owned(), uri.clone()),
             (
                 format!("krishiv.auth.principals.{uri}.privileges"),
                 "impersonate".to_owned(),
             ),
             (
                 format!("krishiv.auth.principals.{uri}.impersonates"),
-                format!("group:{STATEMENTS_GROUP}"),
+                "group:krishiv-platform-statements,group:krishiv-platform-writes".to_owned(),
             ),
             (
                 "krishiv.auth.impersonation.roles.operator".to_owned(),
-                STATEMENTS_GROUP.to_owned(),
+                "krishiv-platform-statements".to_owned(),
+            ),
+            (
+                "krishiv.auth.impersonation.roles.admin".to_owned(),
+                "krishiv-platform-writes".to_owned(),
             ),
         ]
         .into();

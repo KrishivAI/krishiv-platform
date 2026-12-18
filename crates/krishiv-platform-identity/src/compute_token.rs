@@ -26,12 +26,11 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{FromRef, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::workspace_token::Subject;
 use krishiv_platform_api::{ApiJson, ApiRouter, Caller, HttpError, MountError, RouteEntry};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
-use krishiv_platform_types::{
-    ApiError, ComputeId, ErrorCode, PlatformId as _, SupportId, WorkspaceId,
-};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId as _, WorkspaceId};
 use uuid::Uuid;
 
 use crate::authn::Signed;
@@ -46,12 +45,13 @@ pub trait ComputeRun: Send + Sync + fmt::Debug {
     /// on it.
     ///
     /// # Errors
-    /// `404` when there is none or the caller does not see it, one answer for both; `403` with the decision's chain,
-    /// already recorded under `support`, when the caller sees it and does not hold `RUN`.
+    /// `404` when there is none or the caller does not see it, one answer for both (the second is
+    /// [`ApiError::hidden_object`], which the access gate records); `403` with the decision's chain, already recorded
+    /// by `recorder`, when the caller sees it and does not hold `RUN`.
     fn run<'a>(
         &'a self,
         caller: &'a Caller,
-        support: Option<&'a str>,
+        recorder: &'a Recorder,
         workspace_id: Uuid,
         compute: &'a str,
     ) -> BoxFuture<'a, Result<Uuid, ApiError>>;
@@ -100,12 +100,12 @@ where
 async fn compute_token(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     path: Result<Path<(String, String)>, PathRejection>,
+    recorder: Recorder,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(own::signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(own::signed(signed_in)?, &headers, peer, recorder);
     let place = place(&context, path)?;
     answer(&api, &context, &place).await
 }
@@ -139,12 +139,7 @@ async fn answer(api: &AuthApi, context: &Context, place: &Place) -> Result<Respo
     };
     let workspace_id = place.workspace.as_uuid();
     let compute_id = run
-        .run(
-            &caller,
-            context.support.as_deref(),
-            workspace_id,
-            &place.compute,
-        )
+        .run(&caller, &context.recorder, workspace_id, &place.compute)
         .await
         .map_err(HttpError)?;
     let signer = slot.get().ok_or_else(no_signer)?;

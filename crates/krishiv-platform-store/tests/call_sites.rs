@@ -153,8 +153,8 @@ fn library_code(relative: &str, text: &str) -> Result<String, String> {
     }
 }
 
-/// Library and binary files of the workspace with their text, relative to the repository root; tests and the test
-/// harness crate are left out.
+/// Library and binary files of the workspace with their text, relative to the repository root; tests, benchmarks
+/// and the test harness crate are left out.
 fn library_files() -> Result<Vec<(String, String)>, Box<dyn Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
@@ -183,8 +183,11 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
         let path = entry?.path();
         if path.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            // Test code, and the test harness crate, may use the entry points freely.
-            if !matches!(name, "tests" | "target" | "krishiv-platform-testkit") {
+            // Test code, benchmarks and the test harness crate are not shipped: they may use the entry points freely.
+            if !matches!(
+                name,
+                "tests" | "benches" | "target" | "krishiv-platform-testkit"
+            ) {
                 rust_files(&path, out)?;
             }
         } else if path.extension().is_some_and(|e| e == "rs") {
@@ -322,22 +325,24 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 
 /// The tables of the access decision that have one writer ("One writer"; the permission version), each with the
 /// files that may write it. A new writer fails [`access_tables_have_their_listed_writers_only`] until it is added
-/// here, so it is seen in review. The purge, the spec's other writer of `grants`, adds its line when it is built.
-/// A principal's removal is a team's delete (`identity/src/team.rs`): a grant whose grantee is removed goes with the
-/// principal's rows, and nothing is read before a removal deletes the principal's rows, so it deletes the team's
-/// `grants`, `role_bindings` and `org_grants` rows in its own transaction, no `grant_write`, raises the
+/// here, so it is seen in review. The purge (`access/src/purge.rs`) deletes a purged securable's grants and their
+/// version. A principal's removal is a team's delete (`identity/src/team.rs`): a grant whose grantee is removed
+/// goes with the principal's rows, and nothing is read before a removal deletes the principal's rows, so it deletes
+/// the team's `grants`, `role_bindings` and `org_grants` rows in its own transaction, no `grant_write`, raises the
 /// `grant_versions` row of each object a deleted grant was on (a share dialog's `If-Match` read before goes stale)
 /// and every workspace's version through `principal_state::announce`. Both run `principal_state::GRANTS_DELETE`,
 /// the one statement that deletes the `grants` a principal holds and raises those versions. A service principal's
 /// delete refuses while it holds any grant or binding in a workspace that is not deleted. It deletes the
 /// `org_grants` whose object it is (`MANAGE` on the service principal, as a team's delete does for the team): a
-/// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it
-/// deletes too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
+/// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it deletes
+/// too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
-    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version.
+    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version;
+    // `purge_grants` deletes both with a purged securable's row.
     (
         "grants",
         &[
+            "crates/krishiv-platform-access/src/purge.rs",
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
         ],
@@ -345,6 +350,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
     (
         "grant_versions",
         &[
+            "crates/krishiv-platform-access/src/purge.rs",
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
         ],
