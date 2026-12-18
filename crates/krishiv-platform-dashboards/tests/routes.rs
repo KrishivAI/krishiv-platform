@@ -19,6 +19,8 @@ use krishiv_platform_api::statement_start::{
 use krishiv_platform_api::{
     ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable, store_error,
 };
+use krishiv_platform_dashboards::alert_routes::mount_alerts;
+use krishiv_platform_dashboards::planned;
 use krishiv_platform_dashboards::routes::{Dashboards, entries, mount};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::{Store, StoreConfig};
@@ -32,6 +34,11 @@ use sqlx::Connection as _;
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "routes/alerts.rs"]
+mod alerts;
+#[path = "routes/evaluate.rs"]
+mod evaluate;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const ADMIN: &[&str] = &["read", "write", "manage"];
@@ -44,6 +51,7 @@ struct Fixture {
     me: Caller,
     other: Caller,
     starts: Arc<Starts>,
+    reads: Arc<evaluate::Reads>,
 }
 
 impl Fixture {
@@ -83,6 +91,7 @@ impl Fixture {
             me: caller(),
             other: caller(),
             starts: Arc::default(),
+            reads: Arc::default(),
         })
     }
 
@@ -135,9 +144,18 @@ impl AccessCheck for Allow {
     }
 }
 
-/// Holds these verbs on every saved query and dashboard of every workspace. It takes a connection to answer, as the role
-/// check does: the routes' pool has one, so a route that asks inside its transaction times out.
-struct Holds(Store, &'static [&'static str]);
+/// Which verbs on which kinds a caller holds.
+#[derive(Clone, Copy)]
+enum Verbs {
+    /// These on every kind of object.
+    Every(&'static [&'static str]),
+    /// These (kind, verb) pairs.
+    Pairs(&'static [(&'static str, &'static str)]),
+}
+
+/// Holds these verbs in every workspace. It takes a connection to answer, as the role check does: the routes' pool has
+/// one, so a route that asks inside its transaction times out.
+struct Holds(Store, Verbs);
 
 impl HoldsCheck for Holds {
     fn holds<'a>(
@@ -151,8 +169,11 @@ impl HoldsCheck for Holds {
             .iter()
             .any(|(k, v)| k == "ws" && v.starts_with("ws_"));
         let held = in_workspace
-            && matches!(resource_kind, "saved_query" | "dashboard")
-            && self.1.contains(&verb);
+            && matches!(resource_kind, "saved_query" | "dashboard" | "alert")
+            && match self.1 {
+                Verbs::Every(verbs) => verbs.contains(&verb),
+                Verbs::Pairs(pairs) => pairs.contains(&(resource_kind, verb)),
+            };
         Box::pin(async move {
             let tx = self
                 .0
@@ -171,7 +192,12 @@ fn app(
     caller: Caller,
     verbs: &'static [&'static str],
 ) -> Result<Router, Box<dyn Error>> {
-    let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
+    app_with(f, caller, Verbs::Every(verbs))
+}
+
+fn app_with(f: &Fixture, caller: Caller, verbs: Verbs) -> Result<Router, Box<dyn Error>> {
+    let table = RouteTable::new(entries().into_iter().chain(planned::entries()).collect())
+        .map_err(|p| format!("{p:?}"))?;
     let store = f.one_connection();
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
@@ -182,7 +208,10 @@ fn app(
         Arc::new(Holds(store, verbs)),
         Arc::clone(&f.starts) as Arc<dyn StatementStarts>,
     );
-    Ok(mount(router, &api)?.finish((), FrameConfig::default())?)
+    Ok(
+        mount_alerts(mount(router, &api)?, &api, Arc::clone(&f.reads) as _)?
+            .finish((), FrameConfig::default())?,
+    )
 }
 
 /// Starts nothing: keeps what it was asked, and refuses a text that says so.

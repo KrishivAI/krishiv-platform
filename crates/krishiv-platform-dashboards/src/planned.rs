@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The shapes of the routes that are agreed and not served yet: alerts with their evaluations. They are in the platform's route table, so the table's rules check them, but `serve` does not mount
-//! them: they answer `404` and `openapi.json` leaves them out. An alert that can be made and is never evaluated
-//! would be worse than none.
+//! The shapes of the routes that are agreed and not served yet: alerts with their evaluations. They are in the
+//! platform's route table, so the table's rules check them, but `serve` does not mount them: they answer `404` and
+//! `openapi.json` leaves them out. An alert that can be made and is never evaluated would be worse than none.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
@@ -202,7 +202,9 @@ pub static EVALUATE_ALERT: RouteEntry = RouteEntry::new(
 .phase(2)
 .doc(Doc {
     operation_id: "evaluate_alert",
-    summary: "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent.",
+    summary: "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. \
+              The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, \
+              or four of the workspace are: `429`.",
     request: None,
     answers: &[Answer::json(
         200,

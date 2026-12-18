@@ -150,12 +150,46 @@ pub struct Problem {
 pub enum ParameterProblem {
     /// Nothing gives it a value.
     #[error(
-        "The parameter `{0}` has no value: give the dashboard a variable of that name, or the parameter a default."
+        "The parameter `{0}` has no value: give it one by that name, or give the parameter a default."
     )]
     Missing(String),
     /// The value is not a literal of its type.
     #[error("The value of the parameter `{0}` is not of its type.")]
     Type(String),
+    /// The saved query has no parameter of the name.
+    #[error("The saved query has no parameter `{0}`.")]
+    Unknown(String),
+}
+
+/// The values of a saved query's `parameters` from `given`, by name; a parameter without one takes its default.
+///
+/// # Errors
+/// The first [`ParameterProblem`]: a name the query does not have, then the parameters in their order.
+pub fn named(
+    parameters: &[Parameter],
+    given: &BTreeMap<String, String>,
+) -> Result<Parameters, ParameterProblem> {
+    if let Some(name) = given
+        .keys()
+        .find(|name| !parameters.iter().any(|p| p.name == **name))
+    {
+        return Err(ParameterProblem::Unknown(name.clone()));
+    }
+    parameters
+        .iter()
+        .map(|p| {
+            let text = given
+                .get(&p.name)
+                .or(p.default.as_ref())
+                .ok_or_else(|| ParameterProblem::Missing(p.name.clone()))?;
+            let value = p
+                .kind
+                .value(text)
+                .ok_or_else(|| ParameterProblem::Type(p.name.clone()))?;
+            Ok((p.name.clone(), value))
+        })
+        .collect::<Result<_, _>>()
+        .map(Parameters::Named)
 }
 
 impl<'a> Values<'a> {
