@@ -349,6 +349,36 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "DELETE",
         why: "housekeeping's sweep of ended ceremonies, per organization",
     },
+    XorgGrant {
+        table: "webhook_deliveries",
+        privilege: "INSERT",
+        why: "the webhook sender's record of an attempt, under the endpoint's workspace (api.md section 8a)",
+    },
+    XorgGrant {
+        table: "webhook_endpoints",
+        privilege: "UPDATE (position)",
+        why: "the webhook sender moves past what it sent, under the endpoint's workspace (api.md section 8a)",
+    },
+    XorgGrant {
+        table: "webhook_endpoints",
+        privilege: "UPDATE (state)",
+        why: "the webhook sender stops a failing or ownerless endpoint (api.md section 8a, D 4 b)",
+    },
+    XorgGrant {
+        table: "webhook_endpoints",
+        privilege: "UPDATE (state_reason)",
+        why: "with the state (api.md section 8a)",
+    },
+    XorgGrant {
+        table: "webhook_endpoints",
+        privilege: "UPDATE (version)",
+        why: "with the state, so an admin's stale change is refused (api.md section 8a)",
+    },
+    XorgGrant {
+        table: "webhook_endpoints",
+        privilege: "UPDATE (updated_at)",
+        why: "with the state (api.md section 8a)",
+    },
     // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
     XorgGrant {
         table: "idempotency_keys",

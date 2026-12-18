@@ -1,0 +1,1 @@
+- Webhooks: the store keeps a record of each delivery attempt for 7 days and lets the sender read, per endpoint, its own workspace's events of the types it asked for.

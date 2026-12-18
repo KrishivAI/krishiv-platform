@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE webhook_endpoints SET state = $2, state_reason = $3, version = version + 1, updated_at = statement_timestamp() WHERE id = $1 AND state = 'active'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2948a29e44e52d9c7993cb0fd9433008fa4a1b31650d5acfc63ad915947c3f8a"
+}
