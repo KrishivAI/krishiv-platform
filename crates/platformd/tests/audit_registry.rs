@@ -57,14 +57,27 @@ fn the_registry_names_only_operations_that_make_the_action() {
         .into_iter()
         .filter_map(|e| Some((e.doc?.operation_id, recorded(e)?.0)))
         .collect();
-    let problems: Vec<String> = AUDIT_ACTIONS
+    let mut problems: Vec<String> = AUDIT_ACTIONS
         .iter()
         .flat_map(|a| a.operations.iter().map(move |o| (a.action, *o)))
+        .filter(|(_, operation)| !NOT_SERVED_YET.contains(operation))
         .filter(|(action, operation)| routes.get(operation) != Some(action))
         .map(|(action, operation)| format!("{action}: `{operation}` is no route that makes it"))
         .collect();
+    problems.extend(
+        NOT_SERVED_YET
+            .iter()
+            .filter(|operation| routes.contains_key(*operation))
+            .map(|operation| {
+                format!("`{operation}` is served now: take it out of `NOT_SERVED_YET`")
+            }),
+    );
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
+
+/// Registered operations whose routes are written but that `serve` does not mount yet, so this test cannot see them:
+/// the projects routes (`krishiv-platform-projects`), whose own route tests hold their records. The list only shrinks.
+const NOT_SERVED_YET: [&str; 1] = ["get_project_deployment_bundle"];
 
 /// The path parameters whose value no record may hold: a code is a secret.
 const SECRET_PARAMS: [&str; 2] = ["code", "user_code"];

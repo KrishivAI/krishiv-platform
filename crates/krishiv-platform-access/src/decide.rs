@@ -30,7 +30,7 @@
 //!    settings, grants: managing the workspace, section 4 rule 2) and no data right (rule 2: "gives no data
 //!    right"); anything else goes by the caller's workspace roles: `admin` holds every verb (`MANAGE` covers the
 //!    rest; `run_code` is granted by name, access model section 6, so never by a role), `operator` `use`, `run`
-//!    and `create`, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
+//!    and the `create` of a catalog, a compute and a job, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
 //!    a member nor holds a role nor is the organization admin gets `404` (hidden means absent, rule 5); one who
 //!    sees the workspace but lacks the verb gets `403`.
 //! 5. Anything else is refused.
@@ -350,7 +350,11 @@ fn in_workspace(facts: &Facts, verb: &str, kind: &str) -> Outcome {
 fn role_holds(role: WsRole, verb: &str, kind: &str) -> bool {
     match role {
         WsRole::Admin => verb != "run_code",
-        WsRole::Operator => matches!(verb, "use" | "run" | "create"),
+        // The kinds `decision::Role::gives` names: an operator makes no project, for one, without a grant.
+        WsRole::Operator => {
+            matches!(verb, "use" | "run")
+                || (verb == "create" && matches!(kind, "catalog" | "compute" | "job"))
+        }
         WsRole::Viewer => verb == "use" || (verb == "run" && kind == "compute"),
     }
 }
@@ -525,7 +529,13 @@ mod tests {
 
         let operator = facts(false, true, &[WsRole::Operator]);
         assert_eq!(rule(&operator, ws, "run", "job"), Outcome::Allowed);
-        assert_eq!(rule(&operator, ws, "create", "job"), Outcome::Allowed);
+        for kind in ["catalog", "compute", "job"] {
+            assert_eq!(rule(&operator, ws, "create", kind), Outcome::Allowed);
+        }
+        // Not the operator role's (access model section 5): an admin's, or a grant's.
+        for kind in ["project", "connection", "app"] {
+            assert_eq!(rule(&operator, ws, "create", kind), Outcome::Denied);
+        }
         assert_eq!(rule(&operator, ws, "read", "job"), Outcome::Denied);
         assert_eq!(rule(&operator, ws, "manage", "workspace"), Outcome::Denied);
 
@@ -535,6 +545,7 @@ mod tests {
             ("manage", "object"),
             ("read", "job"),
             ("write", "table"),
+            ("create", "project"),
         ] {
             assert_eq!(
                 rule(&admin, ws, verb, kind),

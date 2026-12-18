@@ -214,6 +214,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
     action("person.update", &["update_person"]),
+    AuditAction {
+        audited_read: true,
+        ..action(
+            "project_deployment.download",
+            &["get_project_deployment_bundle"],
+        )
+    },
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),

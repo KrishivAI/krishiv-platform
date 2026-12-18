@@ -332,6 +332,30 @@ async fn a_step_that_fails_twice_is_retried_with_backoff_and_ends_active() -> Te
     Ok(())
 }
 
+/// The next attempt's time is written from the runner's clock: at most the longest backoff ahead of a right one.
+#[tokio::test]
+async fn a_next_attempt_written_by_a_clock_that_was_ahead_is_due() -> TestResult {
+    let f = fixture().await?;
+    let step = Flaky::new(2);
+    let runner = runner(&f.db.store, &step);
+    let (ws, _) = f.creating("Sales").await?;
+    f.drive(&runner).await?;
+    assert_eq!(step.runs(), 1);
+    // The next attempt is 5 s ahead. A minute (the longest backoff) and 5 minutes before it is within the slack.
+    f.clock.advance(SignedDuration::from_secs(5 - 60 - 300));
+    f.drive(&runner).await?;
+    assert_eq!(step.runs(), 1);
+    f.clock.advance(SignedDuration::from_micros(-1));
+    f.drive(&runner).await?;
+    assert_eq!(step.runs(), 2, "further ahead than a right clock writes");
+    // A clock a year ahead fares the same.
+    f.clock.advance(SignedDuration::from_hours(-24 * 365));
+    f.drive(&runner).await?;
+    assert_eq!(step.runs(), 3);
+    assert_eq!(f.workspace_state(ws).await?, ("active".to_owned(), true));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_step_that_fails_for_ever_fails_the_operation_and_frees_the_name() -> TestResult {
     let f = fixture().await?;

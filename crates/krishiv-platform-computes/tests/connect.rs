@@ -187,6 +187,16 @@ async fn a_read_only_refusal_has_the_platforms_class_and_words() -> TestResult {
     };
     assert_eq!(f.class, "KRISHIV_UNSUPPORTED_FEATURE");
     assert!(f.message.contains("Leave out `schema`"), "{}", f.message);
+    // That advice is for the pair: a `schema` alone keeps the engine's words.
+    let s = Submission {
+        schema: Some("unsupported".to_owned()),
+        ..submission(&target, "SELECT 1")
+    };
+    let Submitted::Refused(f) = engine.submit(&s).await? else {
+        return Err("expected a refusal".into());
+    };
+    assert_eq!(f.class, "KRISHIV_UNSUPPORTED_FEATURE");
+    assert!(f.message.contains("declared catalog"), "{}", f.message);
     Ok(())
 }
 

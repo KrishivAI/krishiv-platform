@@ -46,6 +46,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::record_operation_end;
 use krishiv_platform_api::operation::{self, Outcome, ResourceRef, Scope};
 use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::queue::CLOCK_SLACK;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use krishiv_platform_types::{
@@ -117,11 +118,14 @@ pub struct StepFailure {
 /// Called with every failed attempt; `platformd` logs it.
 pub type FailureHook = Arc<dyn Fn(&StepFailure) + Send + Sync>;
 
+/// The longest [`backoff`].
+const LONGEST_BACKOFF: SignedDuration = SignedDuration::from_mins(1);
+
 /// The delay before attempt `attempts + 1`: 5 s doubled per failed attempt, at most a minute.
 #[must_use]
 pub fn backoff(attempts: u32) -> SignedDuration {
     let shift = attempts.saturating_sub(1).min(4);
-    SignedDuration::from_secs(5_i64 << shift).min(SignedDuration::from_mins(1))
+    SignedDuration::from_secs(5_i64 << shift).min(LONGEST_BACKOFF)
 }
 
 /// The housekeeping work that runs `workspace.create` operations.
@@ -206,8 +210,12 @@ struct Due {
 }
 
 /// The oldest open `workspace.create` operation whose workspace is `creating`, that is its workspace's oldest
-/// open one, and whose next attempt is due.
+/// open one, and whose next attempt is due. The next attempt's time was written from a runner's own clock; one
+/// further ahead than [`LONGEST_BACKOFF`] and [`CLOCK_SLACK`] was written by a clock that was wrong, and is due.
 async fn due(tx: &mut CrossOrgTx, now: Timestamp) -> Result<Option<Due>, StoreError> {
+    let now_us = now.as_microsecond();
+    let furthest = LONGEST_BACKOFF.saturating_add(CLOCK_SLACK).as_micros();
+    let furthest_us = now_us.saturating_add(i64::try_from(furthest).unwrap_or(i64::MAX));
     let row = sqlx::query_as!(
         Due,
         "SELECT o.org_id, o.id AS op_id, o.state AS op_state, \
@@ -218,13 +226,15 @@ async fn due(tx: &mut CrossOrgTx, now: Timestamp) -> Result<Option<Due>, StoreEr
          FROM org_operations o JOIN workspaces w ON w.org_id = o.org_id AND w.id = o.target_id \
          WHERE o.kind = 'workspace.create' AND o.state IN ('pending', 'running') \
          AND w.state = 'creating' AND w.deleted_at IS NULL \
-         AND coalesce((o.progress->>'next_at')::bigint, 0) <= $1 \
+         AND (coalesce((o.progress->>'next_at')::bigint, 0) <= $1 \
+           OR (o.progress->>'next_at')::bigint > $2) \
          AND NOT EXISTS (SELECT 1 FROM org_operations older \
            WHERE older.org_id = o.org_id AND older.target_id = o.target_id \
            AND older.kind = 'workspace.create' AND older.state IN ('pending', 'running') \
            AND (older.created_at, older.id) < (o.created_at, o.id)) \
          ORDER BY o.created_at, o.id LIMIT 1",
-        now.as_microsecond(),
+        now_us,
+        furthest_us,
     )
     .fetch_optional(&mut **tx)
     .await?;
