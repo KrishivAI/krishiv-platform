@@ -13,6 +13,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
   import { addressName, catalogQuery, droppedSearch, schemaQuery } from "./objects.ts";
   import { objectsQuery, schemasQuery } from "./queries.ts";
 
@@ -74,9 +75,9 @@
   <h2>{kind === "catalog" ? m.folderSchemas() : m.folderObjects()}</h2>
   {#if list.isPending}
     <Loading />
-  {:else if list.isError}
+  {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
-  {:else if children.length === 0}
+  {:else if children.length === 0 && !list.hasNextPage}
     <Empty
       title={kind === "catalog" ? m.folderNoSchemas() : m.folderNoObjects()}
       body={m.folderEmptyBody()}
@@ -92,9 +93,7 @@
         </li>
       {/each}
     </ul>
-    {#if list.hasNextPage}
-      <button class="k-btn k-btn--ghost" type="button" onclick={() => list.fetchNextPage()}>{m.folderMore()}</button>
-    {/if}
+    <More {list} label={m.folderMore()} />
   {/if}
 
   <h2>{m.tabGrants()}</h2>

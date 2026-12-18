@@ -2,8 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The catalog tree's calls, one level at a time: catalogs, a catalog's schemas, a schema's objects, and one object
 // for a table's columns. Every list is already filtered to what the caller may USE or READ (hidden means
-// absent), so the tree shows each answer as it is. Shared by the SQL editor's side tree and the Catalog explorer
-//.
+// absent), so the tree shows each answer as it is. Shared by the SQL editor's side tree and the Catalog explorer.
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
 import type { components } from "#lib/api/schema.gen.ts";

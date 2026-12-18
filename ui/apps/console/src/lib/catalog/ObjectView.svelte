@@ -18,6 +18,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
   import { commitsQuery, detailRows, HAS_COLUMNS, nameParts, SAMPLED, setComment, type CommitItem } from "./objects.ts";
   import SampleView from "./SampleView.svelte";
   import { objectQuery } from "./queries.ts";
@@ -238,9 +239,9 @@
       {#if copied}<p role="status">{m.restoreCopied()}</p>{/if}
       {#if commits.isPending}
         <Loading />
-      {:else if commits.isError}
+      {:else if commits.isError && !commits.isFetchNextPageError}
         <ErrorState read error={commits.error} onRetry={() => commits.refetch()} />
-      {:else if commitItems.length === 0}
+      {:else if commitItems.length === 0 && !commits.hasNextPage}
         <Empty title={m.historyNone()} body="" icon="db" />
       {:else}
         <ol class="o-history" aria-label={m.tabHistory()}>
@@ -257,11 +258,7 @@
             </li>
           {/each}
         </ol>
-        {#if commits.hasNextPage}
-          <button class="k-btn k-btn--ghost" type="button" onclick={() => commits.fetchNextPage()}>
-            {m.historyMore()}
-          </button>
-        {/if}
+        <More list={commits} label={m.historyMore()} />
       {/if}
     {:else if tab === "sample"}
       <SampleView {ws} parts={nameParts(o.full_name)} />

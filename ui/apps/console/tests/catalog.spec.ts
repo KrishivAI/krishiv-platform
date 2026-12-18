@@ -358,6 +358,35 @@ test.describe("Recently deleted filters", () => {
     await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
   });
 
+  test("a failed Show more keeps the rows, and Retry reads only the next page", async ({ page }) => {
+    const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
+    const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
+    await open(page, "/w/acme/catalog/__deleted");
+    const tokens: (string | null)[] = [];
+    await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
+      const token = new URL(route.request().url()).searchParams.get("page_token");
+      tokens.push(token);
+      if (token === null) return route.fulfill({ json: { retention_days: 7, items: [first], next_page_token: "p2" } });
+      // A 4xx: the client does not retry it by itself.
+      if (tokens.filter((t) => t === "p2").length === 1) {
+        return route.fulfill({
+          status: 410,
+          json: { error: { code: "gone", message: "The page is no longer kept." } },
+        });
+      }
+      return route.fulfill({ json: { retention_days: 7, items: [older] } });
+    });
+    await page.reload();
+    const rows = page.getByRole("list", { name: "Recently deleted" }).getByRole("listitem");
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await page.getByRole("alert").getByRole("button").click();
+    await expect(rows).toHaveCount(2);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(tokens).toEqual([null, "p2", "p2"]);
+  });
+
   test("an unknown kind in the address is ignored", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__deleted?kind=tables", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
@@ -1102,6 +1131,33 @@ test.describe("data in", () => {
     expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
   });
 
+  test("a part left without an answer asks the open upload once, then stops the upload", async ({ page }) => {
+    await page.route(`${STORE}/**`, (route) => route.abort("connectionreset"));
+    const opened = `${FILES_API.replace(/files$/, "uploads")}/fwh_1`;
+    const stubs = await openVolume(page, {
+      ...VOLUME,
+      [`GET ${opened}`]: {
+        json: {
+          handle: "fwh_1",
+          file_id: "fil_2",
+          path: "abc.txt",
+          expires_at: "2026-12-13T08:00:00Z",
+          parts: [{ number: 1, size: 3, sha256: ABC_SHA }],
+          stored: [],
+          missing: [{ number: 1, url: `${STORE}/lake/abc.txt?X-Amz-Signature=new`, headers: [] }],
+        },
+      },
+    });
+    const again = page.waitForRequest((r) => r.url().includes("X-Amz-Signature=new"));
+    await page
+      .getByLabel("Upload files")
+      .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
+    await again;
+    await expect(page.getByRole("list", { name: "Uploads" }).getByRole("alert")).toBeVisible();
+    expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(1);
+    expect(sentTo(stubs, `${FILES_API}:complete`)).toHaveLength(0);
+  });
+
   test("a part whose ETag the store's CORS rules hide stops the upload and sends :abort", async ({ page }) => {
     const puts = await store(page, [200], { exposeEtag: false });
     const stubs = await openVolume(page);
@@ -1360,6 +1416,53 @@ test.describe("Table from a file", () => {
     await expect(typeOf(page, "order_id")).toHaveCount(0);
     await expect(page.getByRole("group", { name: /1 row in only does not read as bigint/ })).toBeVisible();
     expect((runs[1]?.postDataJSON() as { text: string }).text).toContain("sep => ';'");
+  });
+
+  const RESULT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-read/result";
+  /** The read's result in pages: `answer` gets each page token asked for, after it is recorded. */
+  async function resultPages(page: Page, answer: (token: string | null) => { status?: number; json: unknown }) {
+    const tokens: (string | null)[] = [];
+    await page.route(
+      (u) => u.pathname === RESULT,
+      (route) => {
+        const token = new URL(route.request().url()).searchParams.get("page_token");
+        tokens.push(token);
+        return route.fulfill(answer(token));
+      },
+    );
+    return tokens;
+  }
+
+  test("a result page that fails is asked for once, and Retry asks for it again", async ({ page }) => {
+    await openPage(page);
+    const columns = [{ name: "n", type: "string" }];
+    let gone = true;
+    const tokens = await resultPages(page, (token) => {
+      if (token === null) return { json: { columns, rows: [["1"]], next_page_token: "p2" } };
+      if (gone) return { status: 410, json: { error: { code: "gone", message: "The result is no longer kept." } } };
+      return { json: { columns, rows: [["2"]] } };
+    });
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    const failed = page.getByRole("alert").filter({ hasText: "The result is no longer kept." });
+    await expect(failed).toBeVisible();
+    // Long enough for a loop of requests to show.
+    await page.waitForTimeout(500);
+    expect(tokens).toEqual([null, "p2"]);
+    gone = false;
+    await failed.getByRole("button").click();
+    await expect(typeOf(page, "n")).toHaveValue("bigint");
+    expect(tokens).toEqual([null, "p2", "p2"]);
+  });
+
+  test("1,000 rows are enough for the columns although the result goes on", async ({ page }) => {
+    await openPage(page);
+    const rows = Array.from({ length: 1000 }, (_, i) => [String(i)]);
+    const tokens = await resultPages(page, () => ({
+      json: { columns: [{ name: "n", type: "string" }], rows, next_page_token: "p2" },
+    }));
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await expect(typeOf(page, "n")).toHaveValue("bigint");
+    expect(tokens).toEqual([null]);
   });
 
   test("another date pattern asks again instead of keeping the old choice", async ({ page }) => {

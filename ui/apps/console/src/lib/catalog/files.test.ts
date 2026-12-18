@@ -93,6 +93,20 @@ describe("a page's own protocol", () => {
     linkTo("https://store.example/a");
     expect(await downloadUrl("acme", "vol_1", "a")).toBe("https://store.example/a");
   });
+  it("keeps a part the store holds although its answer was lost", async () => {
+    const answer = (data: unknown) => ({ data, response: new Response() }) as never;
+    const post = vi
+      .spyOn(api, "POST")
+      .mockResolvedValueOnce(
+        answer({ handle: "fwh_1", parts: [{ number: 1, url: "https://store.example/a", headers: [] }] }),
+      )
+      .mockResolvedValueOnce(answer(file("a")));
+    vi.spyOn(api, "GET").mockResolvedValue(answer({ stored: [{ number: 1, etag: '"e1"' }], missing: [] }));
+    const fetchPart = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch"));
+    expect(await uploadFile("acme", "vol_1", "a", new Blob(["abc"]), { fetchPart })).toEqual(file("a"));
+    expect(fetchPart).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[1]?.[1]).toMatchObject({ body: { handle: "fwh_1", parts: [{ number: 1, etag: '"e1"' }] } });
+  });
   it("says an upload needs a secure connection, and sends nothing", async () => {
     const post = vi.spyOn(api, "POST");
     vi.stubGlobal("crypto", {});
