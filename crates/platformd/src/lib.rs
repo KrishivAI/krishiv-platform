@@ -6,6 +6,7 @@
 //! `krishiv setup`.
 
 mod act_as;
+pub mod catalog_objects;
 pub mod compute_internal;
 pub mod compute_loop;
 pub mod compute_specs;
@@ -28,6 +29,8 @@ pub mod serve;
 pub mod setup;
 mod statement_access;
 pub mod status;
+pub mod trash;
+mod trash_gate;
 pub mod webhook_sender;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
@@ -41,6 +44,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries
