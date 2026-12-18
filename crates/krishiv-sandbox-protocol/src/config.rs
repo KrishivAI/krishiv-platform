@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -64,6 +65,25 @@ pub enum Endpoint {
         path: PathBuf,
         /// The users that may connect, by the uid the kernel reports.
         peers: Vec<u32>,
+    },
+    /// A TCP port with TLS 1.3, where both sides show a certificate.
+    ///
+    /// The manager derived the agent's key itself, and it sends nothing to a listener that shows
+    /// another one. The agent lets a caller in by the one URI name in the certificate it shows.
+    Tls {
+        /// The address and port.
+        address: SocketAddr,
+        /// The agent's own certificate, as PEM.
+        certificate: String,
+        /// Its private key, as PEM (PKCS#8).
+        key: Sensitive,
+        /// The certificates of the authorities that issue the callers' certificates, as PEM: more
+        /// than one while a new one takes over from an old one.
+        client_ca: String,
+        /// The URI name of the callers that may use the control channel.
+        control: String,
+        /// The URI name of the callers that may use the data channel. Nobody may without one.
+        data: Option<String>,
     },
 }
 
@@ -152,11 +172,40 @@ impl AgentConfig {
         if self.bootstrap.expose().is_empty() {
             return Err(ConfigError::Empty("bootstrap"));
         }
-        let Endpoint::Unix { path, peers } = &self.endpoint;
-        if peers.is_empty() {
-            return Err(ConfigError::Empty("endpoint.peers"));
+        match &self.endpoint {
+            Endpoint::Unix { path, peers } => {
+                if peers.is_empty() {
+                    return Err(ConfigError::Empty("endpoint.peers"));
+                }
+                absolute("endpoint.path", [path])?;
+            }
+            Endpoint::Tls {
+                address,
+                certificate,
+                key,
+                client_ca,
+                control,
+                data,
+            } => {
+                // A port the kernel chooses would be one that nobody knows.
+                if address.port() == 0 {
+                    return Err(ConfigError::Empty("endpoint.address"));
+                }
+                for (name, value) in [
+                    ("endpoint.certificate", certificate.as_str()),
+                    ("endpoint.key", key.expose()),
+                    ("endpoint.client_ca", client_ca),
+                    ("endpoint.control", control),
+                ] {
+                    if value.is_empty() {
+                        return Err(ConfigError::Empty(name));
+                    }
+                }
+                if data.as_deref() == Some("") {
+                    return Err(ConfigError::Empty("endpoint.data"));
+                }
+            }
         }
-        absolute("endpoint.path", [path])?;
         absolute("identity_dir", [&self.identity_dir])?;
         absolute("home", [&self.home])?;
         absolute("values_file", &self.values_file)?;
@@ -275,13 +324,49 @@ mod tests {
         }
     }
 
+    fn over_tls() -> Endpoint {
+        Endpoint::Tls {
+            address: "10.0.0.2:7443".parse().unwrap(),
+            certificate: "certificate".into(),
+            key: Sensitive::new("secret-key"),
+            client_ca: "authority".into(),
+            control: "spiffe://i/platformd/a".into(),
+            data: Some("spiffe://i/platformd/b".into()),
+        }
+    }
+
     #[test]
     fn it_reads_back_and_prints_no_content() {
-        let c = config();
-        assert_eq!(c.check(), Ok(()));
-        let json = serde_json::to_string(&c).unwrap();
-        assert_eq!(serde_json::from_str::<AgentConfig>(&json).unwrap(), c);
-        assert!(!format!("{c:?}").contains("secret"), "{c:?}");
+        for endpoint in [config().endpoint, over_tls()] {
+            let c = AgentConfig {
+                endpoint,
+                ..config()
+            };
+            assert_eq!(c.check(), Ok(()));
+            let json = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<AgentConfig>(&json).unwrap(), c);
+            assert!(!format!("{c:?}").contains("secret"), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_tls_endpoint_needs_every_part() {
+        for part in ["certificate", "key", "client_ca", "control", "data"] {
+            let mut v = serde_json::to_value(over_tls()).unwrap();
+            v["tls"][part] = "".into();
+            let mut c = config();
+            c.endpoint = serde_json::from_value(v).unwrap();
+            let name = format!("endpoint.{part}");
+            assert!(
+                matches!(c.check(), Err(ConfigError::Empty(empty)) if empty == name),
+                "{part}"
+            );
+        }
+        let mut v = serde_json::to_value(over_tls()).unwrap();
+        v["tls"]["address"] = "10.0.0.2:0".into();
+        let mut c = config();
+        c.endpoint = serde_json::from_value(v).unwrap();
+        assert_eq!(c.check(), Err(ConfigError::Empty("endpoint.address")));
     }
 
     #[test]

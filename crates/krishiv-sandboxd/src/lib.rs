@@ -12,7 +12,8 @@
 //! What it does: starts the sandbox's command once the identity directory is there, confined (`enter`, `seccomp`);
 //! ends everything at the deadline, whatever else it is doing (`deadline`); answers the control channel (`control`:
 //! identity, deadline, status, values, stop) and the data channel (`data`: a command with its input and output, or a
-//! file).
+//! file). Who may connect is settled before the first frame (`listen`): on a Unix socket by the user the kernel names,
+//! on a TCP port by the certificate the caller shows (`tls`).
 //!
 //! Three rules hold it together:
 //!
@@ -30,8 +31,10 @@ mod deadline;
 mod enter;
 mod files;
 mod helper;
+mod listen;
 mod processes;
 mod seccomp;
+mod tls;
 mod trust;
 
 use std::ffi::OsString;
