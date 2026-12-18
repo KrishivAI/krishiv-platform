@@ -41,19 +41,19 @@ fn s04_plan_lists_what_deploy_would_create() -> Step {
 }
 
 #[test]
-#[ignore = "JB-1"]
+#[ignore = "cli, JB-1"]
 fn s05_deploy_creates_the_job() -> Step {
     pending(
-        "JB-1",
+        "cli, JB-1",
         "`krishiv deploy -t <target>` creates the project's job; the job exists in the API",
     )
 }
 
 #[test]
-#[ignore = "DB-1"]
+#[ignore = "cli, DB-1"]
 fn s06_deploy_creates_the_dashboard() -> Step {
     pending(
-        "DB-1",
+        "cli, DB-1",
         "the same deploy creates the dashboard declared in krishiv.yaml",
     )
 }
@@ -83,10 +83,10 @@ fn s09_rollback_restores_the_previous_deploy() -> Step {
 }
 
 #[test]
-#[ignore = "CR-2"]
+#[ignore = "cli branches"]
 fn s10_dev_and_test_run_on_a_branch() -> Step {
     pending(
-        "CR-2",
+        "cli branches",
         "`krishiv dev` and `krishiv test` on a branch change nothing in main and the branch is deleted after",
     )
 }
