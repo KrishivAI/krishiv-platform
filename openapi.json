@@ -9243,13 +9243,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
