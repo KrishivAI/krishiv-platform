@@ -13087,6 +13087,290 @@
         }
       }
     },
+    "/api/v1/w/{ws}/members": {
+      "get": {
+        "operationId": "list_members",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A prefix of the name or the address.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only members of this kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "person",
+                "team",
+                "service_principal"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Member"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's members, by name; `q` a prefix of the name or address, `kind` one kind.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "add_member",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMember"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            },
+            "description": "The member.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Adds a person, a team or a service principal to the workspace.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/members/{principal}": {
+      "delete": {
+        "operationId": "remove_member",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends a membership: the row and the member's preferences go; the audit record is the history.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/w/{ws}/objects/{id}": {
       "get": {
         "operationId": "get_object",

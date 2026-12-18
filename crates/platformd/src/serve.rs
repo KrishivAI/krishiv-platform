@@ -602,6 +602,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
+    entries.extend(krishiv_platform_identity::workspace_member_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_access::entries());
@@ -797,6 +798,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
+    .with_workspace_admin(Arc::new(
+        krishiv_platform_access::workspace_admin::LockedManage,
+    ))
     .with_origin(config.console_url.as_str())
     // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
     .with_owned_kinds(
@@ -843,6 +847,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
+    let router = krishiv_platform_identity::workspace_member_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`

@@ -26,7 +26,9 @@ use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants
 use krishiv_platform_access::role_routes::{LAST_ADMIN, RoleRoutes, mount_roles};
 use krishiv_platform_access::roles;
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::workspace_admin::WorkspaceAdmin as _;
 use krishiv_platform_api::{ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteTable};
 use krishiv_platform_store::Store;
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -1427,6 +1429,40 @@ async fn a_workspace_admin_sets_roles_with_a_record_an_event_and_a_list() -> Tes
             ),
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_locked_decision_of_another_module_follows_the_role_in_the_same_transaction()
+-> TestResult {
+    let w = world().await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    for (who, expected) in [
+        (w.admin, true),
+        (w.viewer, false),
+        (w.sp, false),
+        (w.agent, false),
+        (w.stranger, false),
+    ] {
+        let caller = Caller {
+            org_id: w.org,
+            principal_id: who,
+        };
+        let allowed = LockedManage.may_manage(&mut tx, caller, w.ws).await?;
+        assert_eq!(allowed, expected, "{who}");
+    }
+    // The decision reads the caller's rows as the transaction sees them, not a cached answer.
+    sqlx::query("DELETE FROM role_bindings WHERE org_id = $1 AND principal_id = $2")
+        .bind(w.org)
+        .bind(w.admin)
+        .execute(&mut *tx)
+        .await?;
+    let caller = Caller {
+        org_id: w.org,
+        principal_id: w.admin,
+    };
+    assert!(!LockedManage.may_manage(&mut tx, caller, w.ws).await?);
+    tx.rollback().await?;
     Ok(())
 }
 

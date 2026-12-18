@@ -1387,6 +1387,7 @@ __all__ = [
 
 OPERATIONS: dict[str, tuple[str, str]] = {
     "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
+    "add_member": ("POST", "/api/v1/w/{ws}/members"),
     "add_org_grants": ("POST", "/api/v1/org/grants"),
     "add_passkey_begin": ("POST", "/api/v1/me/credentials/passkey:begin"),
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
@@ -1448,6 +1449,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
+    "list_members": ("GET", "/api/v1/w/{ws}/members"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
@@ -1476,6 +1478,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
     "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
+    "remove_member": ("DELETE", "/api/v1/w/{ws}/members/{principal}"),
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),

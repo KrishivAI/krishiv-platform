@@ -45,6 +45,16 @@ A role is a named set of grants.
 | `viewer`, `operator`, `admin` | One workspace | Set at `/api/v1/w/{ws}/role-bindings/{principal}`. The admin of a workspace does not need to be an organization admin. |
 | `org_admin` | The organization | Set at `/api/v1/org/role-bindings/{principal}`. Manages people, teams and workspaces. It gives no right to data. |
 
+## Members of a workspace
+
+People, teams and service principals join a workspace as members. Its admins list them at
+`GET /api/v1/w/{ws}/members` (filter with `q`, the start of a name or address, and `kind`), add one with `POST` and
+its id, and remove one with `DELETE /api/v1/w/{ws}/members/{principal}`.
+
+Removing a member also removes the grants, the roles and the preferences they hold in that workspace, at once. Adding
+them again does not bring those back. What they hold in other workspaces, or through a team that is still a member,
+stays.
+
 ## What you can see
 
 If you cannot see an object, it does not exist for you. You see an object when you hold a verb on it and

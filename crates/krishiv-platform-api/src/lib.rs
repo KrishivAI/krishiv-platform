@@ -29,6 +29,7 @@ pub mod run_as;
 pub mod sandboxes;
 pub mod serve;
 pub mod usage;
+pub mod workspace_admin;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};
 pub(crate) use krishiv_platform_http::{caller, extract, respond, route};
