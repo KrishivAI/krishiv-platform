@@ -424,8 +424,8 @@ async fn only_the_listed_kinds_pass_every_internal_route() -> TestResult {
 fn every_kind_is_in_the_generated_list_and_each_entry_admits_someone() -> TestResult {
     let all = callers();
     // 4 programs x 3 roles; compute, compute:storage-meter, collector, sandbox:session, sandbox:exec,
-    // sandbox:service, sandbox:service:sarathi-worker, sandbox:service:oauth-refresher.
-    assert_eq!(all.len(), 12 + 8);
+    // sandbox:service, sandbox:service:sarathi-worker, sandbox:service:oauth-refresher, sandbox:task.
+    assert_eq!(all.len(), 12 + 9);
     for entry in INTERNAL {
         for kind in entry.callers {
             assert!(
@@ -434,6 +434,18 @@ fn every_kind_is_in_the_generated_list_and_each_entry_admits_someone() -> TestRe
                 kind.label()
             );
         }
+    }
+    // A `task` sandbox runs a job's own code and calls no internal route.
+    let task = all
+        .iter()
+        .find(|c| matches!(c, InternalCaller::Token(t) if t.kind == TokenKind::Sandbox(Profile::Task)))
+        .ok_or("no task sandbox")?;
+    for entry in INTERNAL {
+        assert!(
+            !entry.callers.iter().any(|kind| kind.admits(task)),
+            "{} admits a task sandbox",
+            entry.path
+        );
     }
     // Workload routes admit only their workload: the refresher never reaches Sarathi's, a plain `service`
     // sandbox reaches neither ((8)).

@@ -97,6 +97,9 @@ pub trait SecretSource: Send + Sync + fmt::Debug {
     fn read<'a>(&'a self, org: OrgId, reference: &'a str) -> SecretFuture<'a>;
 }
 
+/// The variable naming the operator's secrets directory for `file:` references ([`EnvOrFile::from_vars`]).
+pub const SECRETS_DIR: &str = "KRISHIV_PLATFORM_OIDC_SECRETS_DIR";
+
 /// `env:` and `file:` references, in this process's environment and the operator's secrets directory.
 #[derive(Debug, Clone, Default)]
 pub struct EnvOrFile {
@@ -108,6 +111,21 @@ impl EnvOrFile {
     #[must_use]
     pub fn env_only() -> Self {
         Self { files: None }
+    }
+
+    /// `env:` references, and `file:` references under the directory [`SECRETS_DIR`] names when `var` reads it
+    /// (an empty value is unset, so `file:` references are unreadable then).
+    #[must_use]
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Self {
+        var(SECRETS_DIR)
+            .filter(|dir| !dir.is_empty())
+            .map_or_else(Self::env_only, Self::with_files)
+    }
+
+    /// The directory `file:` references are read under, if any.
+    #[must_use]
+    pub fn files_dir(&self) -> Option<&std::path::Path> {
+        self.files.as_deref()
     }
 
     /// `env:` references, and `file:` references under `dir` (one directory per organization in it).
@@ -275,6 +293,27 @@ mod tests {
         ] {
             assert_eq!(parse(text), Err(SecretError::NotAReference), "{text}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_secrets_directory_comes_from_its_variable() -> TestResult {
+        let dir = dir()?;
+        let org = org();
+        std::fs::write(own_dir(&dir, org)?.join("okta"), "s3cret")?;
+        let named = dir.0.to_string_lossy().into_owned();
+        let source = EnvOrFile::from_vars(|name| (name == SECRETS_DIR).then(|| named.clone()));
+        assert_eq!(source.read(org, "file:okta").await?.expose(), "s3cret");
+        for unset in [None, Some(String::new())] {
+            let source = EnvOrFile::from_vars(|_| unset.clone());
+            assert!(matches!(
+                source.read(org, "file:okta").await,
+                Err(SecretError::Unreadable {
+                    reason: "no secrets directory",
+                    ..
+                })
+            ));
+        }
+        Ok(())
     }
 
     #[tokio::test]

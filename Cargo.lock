@@ -2245,6 +2245,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-projects"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "jiff 0.2.46",
+ "krishiv-platform-api",
+ "krishiv-platform-store",
+ "krishiv-platform-testkit",
+ "krishiv-platform-types",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "utoipa",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-records"
 version = "0.1.0"
 dependencies = [
@@ -2792,6 +2813,7 @@ dependencies = [
  "krishiv-platform-ext",
  "krishiv-platform-identity",
  "krishiv-platform-mcp",
+ "krishiv-platform-outbound",
  "krishiv-platform-records",
  "krishiv-platform-store",
  "krishiv-platform-telemetry",
