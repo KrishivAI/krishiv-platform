@@ -9,7 +9,8 @@ pub mod config;
 pub mod errors;
 pub mod internal;
 pub mod protocol;
-pub mod secret;
+/// The secret matcher, shared with the project deployments (which refuse a secret-looking parameter).
+pub use krishiv_platform_types::secret_match as secret;
 pub mod server;
 pub mod setup;
 pub mod statement;
