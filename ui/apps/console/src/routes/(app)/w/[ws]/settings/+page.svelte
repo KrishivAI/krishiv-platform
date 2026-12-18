@@ -240,6 +240,11 @@
         <h1>{m.title()}</h1>
         <p class="sub">{m.intro({ ws })}</p>
       </div>
+      <div class="actions">
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/secrets", { ws })}>
+          <Icon name="key" />{m.openSecrets()}
+        </a>
+      </div>
     </div>
     {#if settings.isPending || workspace.isPending}
       <Loading lines={5} />

@@ -815,6 +815,42 @@ export const SCHEMAS: Record<string, unknown> = {
   },
   cat_samples: { items: [] },
 };
+
+/** The secrets Asha owns or may use (`GET /api/v1/w/{ws}/secrets`): no answer holds a value. */
+export const SECRETS = {
+  items: [
+    {
+      id: "sec_git",
+      schema_id: "sch_sales",
+      name: "git_token",
+      full_name: "main.sales.git_token",
+      kind: "git_credential",
+      host: "github.com",
+      owner: "usr_asha",
+      comment: "Reads the sales repository.",
+      current_version: 2,
+      rotated_at: "2026-11-20T09:00:00Z",
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-20T09:00:00Z",
+      version: 4,
+    },
+    {
+      id: "sec_pg",
+      schema_id: "sch_ops",
+      name: "pg_password",
+      full_name: "main.ops.pg_password",
+      kind: "generic",
+      host: null,
+      owner: "usr_ben",
+      comment: null,
+      current_version: 1,
+      rotated_at: null,
+      created_at: "2026-11-02T09:00:00Z",
+      updated_at: "2026-11-02T09:00:00Z",
+      version: 1,
+    },
+  ],
+} satisfies components["schemas"]["SecretList"];
 const object = (id: string, kind: string, name: string, details: Record<string, unknown> = {}) => ({
   id,
   schema_id: "sch_sales",
@@ -1677,6 +1713,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return TEAMS;
       case "/api/v1/org/service-principals":
         return SERVICE_PRINCIPALS;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/secrets":
+        return SECRETS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs":
         return CATALOGS;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order":

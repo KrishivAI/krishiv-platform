@@ -64,6 +64,7 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/me/sessions:revoke-all",
   // UI-F's tokens. Not `password:change`, whatever the document marks: the server stores a fast hash of a keyed
   // body, and this one holds passwords; the console never repeats the request, so a key buys nothing.
+  // `secrets` and `secrets/{id}:rotate` are left out for the same reason: their bodies hold the secret's value.
   "POST /api/v1/me/tokens",
   // UI-F's people.
   "POST /api/v1/org/people",
