@@ -37,6 +37,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -191,13 +192,13 @@
   {/if}
   {#if list.isPending}
     <Loading lines={5} />
-  {:else if list.isError}
+  {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
-  {:else if groups.length === 0 && filtered}
+  {:else if groups.length === 0 && !list.hasNextPage && filtered}
     <Empty title={m.deletedNoMatchTitle()} body={m.deletedNoMatchBody({ days: String(retention) })} icon="hist">
       {#snippet actions()}<a class="k-btn" href={here}>{m.deletedShowAll()}</a>{/snippet}
     </Empty>
-  {:else if groups.length === 0}
+  {:else if groups.length === 0 && !list.hasNextPage}
     <Empty title={m.deletedEmptyTitle()} body={m.deletedEmptyBody()} icon="hist" />
   {:else}
     <ul class="d-list" aria-label={m.deletedTitle()}>
@@ -239,13 +240,7 @@
         </li>
       {/each}
     </ul>
-    {#if list.hasNextPage}
-      <p class="d-more">
-        <button type="button" class="k-btn" disabled={list.isFetchingNextPage} onclick={() => list.fetchNextPage()}>
-          {m.deletedMore()}
-        </button>
-      </p>
-    {/if}
+    <div class="d-more"><More {list} label={m.deletedMore()} /></div>
   {/if}
 </div>
 

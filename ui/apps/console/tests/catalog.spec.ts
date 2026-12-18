@@ -301,6 +301,35 @@ test.describe("Recently deleted filters", () => {
     await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
   });
 
+  test("a failed Show more keeps the rows, and Retry reads only the next page", async ({ page }) => {
+    const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
+    const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
+    await open(page, "/w/acme/catalog/~deleted");
+    const tokens: (string | null)[] = [];
+    await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
+      const token = new URL(route.request().url()).searchParams.get("page_token");
+      tokens.push(token);
+      if (token === null) return route.fulfill({ json: { retention_days: 7, items: [first], next_page_token: "p2" } });
+      // A 4xx: the client does not retry it by itself.
+      if (tokens.filter((t) => t === "p2").length === 1) {
+        return route.fulfill({
+          status: 410,
+          json: { error: { code: "gone", message: "The page is no longer kept." } },
+        });
+      }
+      return route.fulfill({ json: { retention_days: 7, items: [older] } });
+    });
+    await page.reload();
+    const rows = page.getByRole("list", { name: "Recently deleted" }).getByRole("listitem");
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(rows).toHaveCount(1);
+    await page.getByRole("alert").getByRole("button").click();
+    await expect(rows).toHaveCount(2);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(tokens).toEqual([null, "p2", "p2"]);
+  });
+
   test("an unknown kind in the address is ignored", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/~deleted?kind=tables", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
@@ -927,6 +956,33 @@ test.describe("data in", () => {
     expect(puts.map((p) => p.body)).toEqual(["abc", "abc"]);
     expect(sentTo(stubs, `${FILES_API}:upload`)).toHaveLength(1);
     expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
+  });
+
+  test("a part left without an answer asks the open upload once, then stops the upload", async ({ page }) => {
+    await page.route(`${STORE}/**`, (route) => route.abort("connectionreset"));
+    const opened = `${FILES_API.replace(/files$/, "uploads")}/fwh_1`;
+    const stubs = await openVolume(page, {
+      ...VOLUME,
+      [`GET ${opened}`]: {
+        json: {
+          handle: "fwh_1",
+          file_id: "fil_2",
+          path: "abc.txt",
+          expires_at: "2026-12-13T08:00:00Z",
+          parts: [{ number: 1, size: 3, sha256: ABC_SHA }],
+          stored: [],
+          missing: [{ number: 1, url: `${STORE}/lake/abc.txt?X-Amz-Signature=new`, headers: [] }],
+        },
+      },
+    });
+    const again = page.waitForRequest((r) => r.url().includes("X-Amz-Signature=new"));
+    await page
+      .getByLabel("Upload files")
+      .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
+    await again;
+    await expect(page.getByRole("list", { name: "Uploads" }).getByRole("alert")).toBeVisible();
+    expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(1);
+    expect(sentTo(stubs, `${FILES_API}:complete`)).toHaveLength(0);
   });
 
   test("a part whose ETag the store's CORS rules hide stops the upload and sends :abort", async ({ page }) => {

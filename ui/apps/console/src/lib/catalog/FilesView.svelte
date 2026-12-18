@@ -17,6 +17,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
   import {
     cleanPrefix,
     crumbs,
@@ -207,9 +208,9 @@
 
   {#if list.isPending}
     <Loading />
-  {:else if list.isError}
+  {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
-  {:else if level.folders.length === 0 && level.files.length === 0}
+  {:else if level.folders.length === 0 && level.files.length === 0 && !list.hasNextPage}
     <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">
@@ -255,16 +256,7 @@
         </tbody>
       </table>
     </div>
-    {#if list.hasNextPage}
-      <button
-        class="k-btn k-btn--sm"
-        type="button"
-        disabled={list.isFetchingNextPage}
-        onclick={() => list.fetchNextPage()}
-      >
-        {m.filesMore()}
-      </button>
-    {/if}
+    <More {list} label={m.filesMore()} />
   {/if}
 </div>
 
