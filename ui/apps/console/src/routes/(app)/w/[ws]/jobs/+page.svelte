@@ -14,7 +14,6 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { jobSegment } from "#lib/jobs/address.ts";
   import {
     firstFires,
     jobFilterSearch,
@@ -124,9 +123,7 @@
             {@const last = lastRun(job)}
             <tr>
               <td class="lead" data-label={m.colName()}>
-                <a class="jb-name" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobSegment(job) })}>
-                  {job.name}
-                </a>
+                <a class="jb-name" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id })}>{job.name}</a>
                 {#if job.paused}<span class="k-badge">{m.paused()}</span>{/if}
               </td>
               <td data-label={m.colRecent()}>

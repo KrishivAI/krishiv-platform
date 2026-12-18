@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Schedule, `/w/{ws}/jobs/schedule`: the next 7 days of the jobs' scheduled runs (`GET …/jobs/fires`: the server's
-     own computation, the console evaluates no cron), in the browser's zone. A calendar with a row for each hour that
+     own computation, the console evaluates no cron), in the person's zone (their profile's,
+     else the browser's). A calendar with a row for each hour that
      has a run; a list by day on a screen too narrow for seven columns. One schedule's runs of a day are one entry.
      Paused jobs are greyed and say so, and a day on which the clocks change is marked. -->
 <script lang="ts">
@@ -15,18 +16,19 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as sm from "#lib/i18n/gen/jobs-schedule.ts";
-  import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { jobSegment } from "#lib/jobs/address.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { lastRun, otherTriggers, runStateView } from "#lib/jobs/model.ts";
   import { jobsQuery, weekFiresQuery } from "#lib/jobs/queries.ts";
-  import { weekBounds, weekHours, weekOf, type Planned, type WeekDay } from "#lib/jobs/schedule.ts";
+  import { hourIn, weekBounds, weekHours, weekOf, type Planned, type WeekDay } from "#lib/jobs/schedule.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
+  /** Pages of 1,000 runs read without being asked: a week of one job that runs every minute, and 1,900 more runs. */
+  const READ_PAGES = 12;
   const ws = $derived(page.params.ws ?? "");
   const narrow = new MediaQuery("(max-width: 1023px)");
-  const here = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const here = $derived(timeZone() ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"));
 
   let now = $state(Date.now());
   $effect(() => {
@@ -34,14 +36,22 @@
     return () => clearInterval(timer);
   });
   // The range moves at midnight only, so a passing minute asks nothing again.
-  const today = $derived(weekBounds(now)[0] ?? now);
-  const bounds = $derived(weekBounds(today));
+  const today = $derived(weekBounds(now, here)[0] ?? now);
+  const bounds = $derived(weekBounds(today, here));
   const iso = (t: number | undefined) => new Date(t ?? 0).toISOString();
 
   const fires = createInfiniteQuery(() => weekFiresQuery(ws, iso(bounds[0]), iso(bounds.at(-1))));
+  // A job that runs every minute has ten pages of runs in a week: the page reads on by itself up to a limit, and
+  // "Show later runs" raises it.
+  let readPages = $state(READ_PAGES);
+  $effect(() => {
+    const pages = fires.data?.pages.length ?? 0;
+    if (pages > 0 && pages < readPages && fires.hasNextPage && !fires.isFetching && !fires.isFetchNextPageError)
+      void fires.fetchNextPage();
+  });
   const read = $derived(fires.data?.pages.flatMap((p) => p.items) ?? []);
   const days = $derived(weekOf(read, bounds, now, fires.hasNextPage));
-  const hourOf = (at: string) => new Date(at).getHours();
+  const hourOf = $derived(hourIn(here));
   const hours = $derived(weekHours(days, hourOf));
 
   // The job list adds each job's last state and the triggers that are no schedule; the week shows without it.
@@ -50,13 +60,22 @@
   const lastStates = $derived(new Map(jobList.map((j) => [j.id, lastRun(j)?.state])));
   const others = $derived(otherTriggers(jobList));
 
-  const timeText = $derived(new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit" }));
-  const dayText = $derived(new Intl.DateTimeFormat(locale(), { weekday: "short", month: "short", day: "numeric" }));
+  const timeText = $derived(new Intl.DateTimeFormat(locale(), { timeZone: here, hour: "2-digit", minute: "2-digit" }));
+  const hourText = $derived(new Intl.DateTimeFormat(locale(), { timeZone: "UTC", hour: "2-digit", minute: "2-digit" }));
+  const dayText = $derived(
+    new Intl.DateTimeFormat(locale(), { timeZone: here, weekday: "short", month: "short", day: "numeric" }),
+  );
   const cutText = $derived(
-    new Intl.DateTimeFormat(locale(), { weekday: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
+    new Intl.DateTimeFormat(locale(), {
+      timeZone: here,
+      weekday: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }),
   );
   const time = (at: string) => timeText.format(new Date(at));
-  const hourLabel = (hour: number) => timeText.format(new Date(2026, 0, 1, hour));
+  const hourLabel = (hour: number) => hourText.format(Date.UTC(2026, 0, 1, hour));
 </script>
 
 {#snippet dayMarks(day: WeekDay)}
@@ -65,13 +84,15 @@
   {/if}
 {/snippet}
 
-{#snippet entry(p: Planned)}
+{#snippet entry(p: Planned, day: WeekDay)}
   {@const state = lastStates.get(p.jobId)}
   <li class="jb-plan" class:jb-plan--paused={p.paused}>
     <span class="jb-plan-time">
-      {p.count > 1 ? sm.times({ count: p.count, time: time(p.at) }) : time(p.at)}
+      {#if p.count === 1}{time(p.at)}
+      {:else if day.complete}{sm.times({ count: p.count, time: time(p.at) })}
+      {:else}{sm.timesLeast({ count: p.count, time: time(p.at) })}{/if}
     </span>
-    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobSegment({ id: p.jobId, name: p.jobName }) })}>
+    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: p.jobId })}>
       {p.jobName}
     </a>
     {#if p.paused}<span class="k-badge">{sm.paused()}</span>{/if}
@@ -126,7 +147,7 @@
         </h2>
         {#if day.planned.length > 0}
           <ul class="jb-plans">
-            {#each day.planned as p (p.key)}{@render entry(p)}{/each}
+            {#each day.planned as p (p.key)}{@render entry(p, day)}{/each}
           </ul>
         {:else}
           <p class="jb-quiet">{day.complete ? sm.noneThatDay() : sm.notRead()}</p>
@@ -159,7 +180,7 @@
                 <td>
                   {#if planned.length > 0}
                     <ul class="jb-plans">
-                      {#each planned as p (p.key)}{@render entry(p)}{/each}
+                      {#each planned as p (p.key)}{@render entry(p, day)}{/each}
                     </ul>
                   {/if}
                 </td>
@@ -171,11 +192,15 @@
     </div>
   {/if}
 
-  {#if fires.hasNextPage}
+  {#if fires.hasNextPage && !fires.isFetchNextPageError}
     {@const last = read.at(-1)}
     <p class="k-callout jb-cut">
       {#if last}<span>{sm.cut({ time: cutText.format(new Date(last.fire_time)) })}</span>{/if}
-      <button class="k-btn k-btn--sm" disabled={fires.isFetchingNextPage} onclick={() => fires.fetchNextPage()}>
+      <button
+        class="k-btn k-btn--sm"
+        disabled={fires.isFetchingNextPage}
+        onclick={() => (readPages = (fires.data?.pages.length ?? 0) + READ_PAGES)}
+      >
         {sm.showLater()}
       </button>
     </p>

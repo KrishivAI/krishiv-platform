@@ -35,13 +35,51 @@ export type WeekDay = {
 };
 
 const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 
-/** The local midnights from today's to the one that ends the last day: one more than there are days. */
-export function weekBounds(now: number): number[] {
-  const d = new Date(now);
-  return Array.from({ length: WEEK_DAYS + 1 }, (_, i) =>
-    new Date(d.getFullYear(), d.getMonth(), d.getDate() + i).getTime(),
-  );
+/** A zone's calendar: an instant's hour and day there, the day as the UTC midnight of the same date. */
+function calendar(zone: string): (t: number) => { hour: number; day: number } {
+  const format = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-latn", {
+    timeZone: zone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+  });
+  return (t) => {
+    const parts = format.formatToParts(t);
+    const of = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    return { hour: of("hour"), day: Date.UTC(of("year"), of("month") - 1, of("day")) };
+  };
+}
+
+/** The hour of the day an instant has in `zone`. */
+export function hourIn(zone: string): (at: string) => number {
+  const at = calendar(zone);
+  return (t) => at(Date.parse(t)).hour;
+}
+
+/**
+ * The starts of the days in `zone`, from today's to the one that ends the last day: one more than there are days.
+ * Each is the first minute that has the day's date there, so a day that starts at 01:00 (the clocks skip its
+ * midnight) starts then.
+ */
+export function weekBounds(now: number, zone: string): number[] {
+  const at = calendar(zone);
+  const today = at(now).day;
+  return Array.from({ length: WEEK_DAYS + 1 }, (_, i) => {
+    const day = today + i * DAY_MS;
+    // No zone is further than 14 hours from UTC; the first minute of the date is found by halving.
+    let before = day / MINUTE_MS - 15 * 60;
+    let from = day / MINUTE_MS + 15 * 60;
+    while (from - before > 1) {
+      const mid = Math.floor((before + from) / 2);
+      if (at(mid * MINUTE_MS).day < day) before = mid;
+      else from = mid;
+    }
+    return from * MINUTE_MS;
+  });
 }
 
 /**

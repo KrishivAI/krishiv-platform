@@ -17,7 +17,6 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { jobSegment } from "#lib/jobs/address.ts";
   import {
     definitionText,
     lastRun,
@@ -48,7 +47,8 @@
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
 
   const runs = createInfiniteQuery(() => ({
-    ...jobRunsQuery(ws, name),
+    ...jobRunsQuery(ws, j?.id ?? ""),
+    enabled: j !== undefined,
     refetchInterval: (q: { state: { data?: { pages: { items: Run[] }[] } } }) =>
       q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
   }));
@@ -65,7 +65,7 @@
     versions: m.tabVersions,
     code: m.tabCode,
   };
-  const versions = createQuery(() => jobVersionsQuery(ws, name, tab === "versions"));
+  const versions = createInfiniteQuery(() => jobVersionsQuery(ws, name, tab === "versions"));
 
   function onTabKey(e: KeyboardEvent) {
     const i = TABS.indexOf(tab);
@@ -98,11 +98,29 @@
   type Verb = "run" | "pause" | "resume";
   let failed = $state<{ verb: Verb; error: unknown } | undefined>();
   let queued = $state<string | undefined>();
+  // The parameters' values for one run, while Run now asks for them.
+  let given = $state<Record<string, string> | undefined>();
+  function runNow(job: Job) {
+    const defaults = job.definition.parameters ?? {};
+    if (Object.keys(defaults).length === 0) act.mutate("run");
+    else given = given ? undefined : { ...defaults };
+  }
   const act = createMutation(() => ({
     mutationFn: async (verb: Verb): Promise<{ verb: Verb; run?: Run; job?: Job }> => {
+      // Only the values that differ from the job's: the rest stay its defaults.
+      const defaults = j?.definition.parameters ?? {};
+      const changed = Object.entries(given ?? {}).filter(([k, v]) => v !== defaults[k]);
       const params = { params: { path: { ws, job: name } } };
       if (verb === "run") {
-        return { verb, run: body(await api.POST("/api/v1/w/{ws}/jobs/{job}:run", { ...params, body: {} })) };
+        return {
+          verb,
+          run: body(
+            await api.POST("/api/v1/w/{ws}/jobs/{job}:run", {
+              ...params,
+              body: changed.length > 0 ? { parameters: Object.fromEntries(changed) } : {},
+            }),
+          ),
+        };
       }
       const answer =
         verb === "pause"
@@ -115,12 +133,15 @@
       queued = undefined;
     },
     onSuccess: (done: { verb: Verb; run?: Run; job?: Job }) => {
-      if (done.run) queued = done.run.id;
+      if (done.run) {
+        queued = done.run.id;
+        given = undefined;
+      }
       if (done.job) client.setQueryData(keys.job(ws, name), done.job);
     },
     onError: (error: unknown, verb: Verb) => (failed = { verb, error }),
     onSettled: () => {
-      void client.invalidateQueries({ queryKey: keys.jobRuns(ws, name) });
+      void client.invalidateQueries({ queryKey: keys.jobRuns(ws, j?.id ?? "") });
       void client.invalidateQueries({ queryKey: keys.jobs(ws) });
     },
   }));
@@ -161,7 +182,7 @@
   {:else if job.isError}
     <ErrorState read error={job.error} onRetry={() => job.refetch()} />
   {:else if j}
-    {@const last = lastRun(j) ?? runList[0]}
+    {@const last = runList[0] ?? lastRun(j)}
     <div class="k-page-head">
       <div>
         <h1>{j.name}</h1>
@@ -178,7 +199,7 @@
         </p>
       </div>
       <div class="actions">
-        <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => act.mutate("run")}>
+        <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
           {m.runNow()}
         </button>
         {#if j.paused}
@@ -186,9 +207,25 @@
         {:else}
           <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate("pause")}>{m.pause()}</button>
         {/if}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: jobSegment(j) })}>{m.editJob()}</a>
+        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })}>{m.editJob()}</a>
       </div>
     </div>
+    {#if given}
+      {@const values = given}
+      <form
+        class="k-panel k-panel-body stack jb-form"
+        aria-label={m.runParamsForm()}
+        onsubmit={(e) => {
+          e.preventDefault();
+          act.mutate("run");
+        }}
+      >
+        {#each Object.keys(values) as k (k)}
+          <label class="k-field"><code>{k}</code><input class="k-input mono" bind:value={values[k]} /></label>
+        {/each}
+        <div><button class="k-btn k-btn--primary" disabled={act.isPending}>{m.startRun()}</button></div>
+      </form>
+    {/if}
     <div role="status">
       {#if queued}<p class="k-callout">{m.runQueued({ run: queued })}</p>{/if}
     </div>
@@ -239,7 +276,7 @@
                   {@const v = runStateView(r.state)}
                   <tr>
                     <td class="lead" data-label={m.colRun()}>
-                      <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: name, run: r.id })}>{r.id}</a>
+                      <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: j.id, run: r.id })}>{r.id}</a>
                     </td>
                     <td data-label={m.colState()}><span class={badgeClass(v.tone)}>{v.word}</span></td>
                     <td data-label={m.colTrigger()}>{triggerKindText(r.trigger_kind)}</td>
@@ -316,7 +353,7 @@
                 <tr><th>{m.colVersion()}</th><th>{m.colCreated()}</th><th>{m.colBy()}</th></tr>
               </thead>
               <tbody>
-                {#each versions.data.items as v (v.number)}
+                {#each versions.data.pages.flatMap((p) => p.items) as v (v.number)}
                   <tr>
                     <td class="lead" data-label={m.colVersion()}>
                       {v.number}
@@ -328,6 +365,17 @@
                 {/each}
               </tbody>
             </table>
+            {#if versions.hasNextPage}
+              <div class="k-grid-foot">
+                <button
+                  class="k-btn k-btn--sm"
+                  disabled={versions.isFetchingNextPage}
+                  onclick={() => versions.fetchNextPage()}
+                >
+                  {m.showMore()}
+                </button>
+              </div>
+            {/if}
           </div>
         {/if}
       {:else}

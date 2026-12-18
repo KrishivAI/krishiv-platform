@@ -4,7 +4,7 @@
 // with the last 10 runs the console proposes: the task "find jobs failing twice this week" and the states (none yet,
 // none failing, paused).
 import { expect, test, type Page } from "@playwright/test";
-import { DAILY, fullRun, job, JOB_RUNS, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
+import { DAILY, fullRun, job, JOB_RUNS, ME, NOW, RUN_212_TASKS, stubApi, type Overrides } from "./stubs";
 
 const ASHA = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 
@@ -86,13 +86,13 @@ const DETAIL: Overrides = {
 test("a job's runs, tasks, schedule and code; Run now queues one", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs", {
     ...DETAIL,
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats:run": {
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats:run": {
       status: 202,
       json: fullRun(213, "queued"),
     },
   });
   await page.getByRole("link", { name: "daily_device_stats" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/daily_device_stats$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("daily_device_stats");
   await expect(page.getByText("Version 3")).toBeVisible();
   const runs = page.getByRole("region", { name: "Runs of this job" });
@@ -104,13 +104,13 @@ test("a job's runs, tasks, schedule and code; Run now queues one", async ({ page
       (s) =>
         s.method === "GET" &&
         s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs" &&
-        s.request.url().includes("job=daily_device_stats"),
+        s.request.url().includes("job=job_daily_device_stats"),
     ),
   ).toBe(true);
 
   await page.getByRole("button", { name: "Run now" }).click();
   await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
-  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs/daily_device_stats:run"));
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs/job_daily_device_stats:run"));
   expect(post?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
 
   await page.getByRole("tab", { name: "Tasks" }).click();
@@ -180,7 +180,7 @@ test("versions of a job; an unknown job says so", async ({ page }) => {
 test("a failed run names its failing task and error first; each attempt links its queries", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
   await page.getByRole("link", { name: "run_212" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/daily_device_stats\/runs\/run_212$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats\/runs\/run_212$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run run_212");
   const failure = page.getByRole("region", { name: "What failed" });
   // The last attempt of the failing task, never the task that only failed because of it.
@@ -231,7 +231,7 @@ test("an unknown run says so and links back to its job", async ({ page }) => {
   );
 });
 
-// Schedule: `GET …/jobs/fires` for the next 7 days, in the browser's zone.
+// Schedule: `GET …/jobs/fires` for the next 7 days, in the person's zone.
 
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const planned = (name: string, fire_time: string, local_time: string, extra: Record<string, unknown> = {}) => ({
@@ -264,7 +264,7 @@ test("the schedule: seven days from today, a paused job greyed, last states, a l
   const ranges = asked.map((u) => Date.parse(u.searchParams.get("to")!) - Date.parse(u.searchParams.get("from")!));
   expect(ranges).toContain(7 * 86_400_000);
   await daily.getByRole("link").click();
-  await expect(page).toHaveURL(/\/jobs\/daily_device_stats$/);
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
 });
 
 test("nothing scheduled in the next 7 days", async ({ page }) => {
@@ -272,7 +272,7 @@ test("nothing scheduled in the next 7 days", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Nothing scheduled in the next 7 days" })).toBeVisible();
 });
 
-test("more than 1,000 runs: the page says how far it reads, and reads on", async ({ page }) => {
+test("more than 1,000 runs: the page reads on by itself, up to 12 pages, then when asked", async ({ page }) => {
   const overrides: Overrides = {
     [`GET ${API}/jobs/fires`]: {
       json: {
@@ -284,17 +284,23 @@ test("more than 1,000 runs: the page says how far it reads, and reads on", async
   };
   const stubs = await open(page, "/w/acme/jobs/schedule", overrides);
   const week = page.getByRole("region", { name: "Scheduled runs by day and hour" });
+  const reads = () =>
+    stubs.sent.filter((s) => new URL(s.request.url()).searchParams.get("page_size") === "1000").length;
+  // The day is not read to its end, so its count is a least one.
+  await expect(week.getByRole("listitem")).toContainText("At least 12 times, from 02:00 AM");
   await expect(page.getByText("Shown up to")).toBeVisible();
   await expect(week.getByText("Not shown yet")).not.toHaveCount(0);
+  expect(reads()).toBe(12);
   overrides[`GET ${API}/jobs/fires`] = {
     json: { from_used: NOW, items: [planned("late", "2026-12-02T02:00:00Z", "2026-12-02T03:00:00+01:00")] },
   };
   await page.getByRole("button", { name: "Show later runs" }).click();
   await expect(week.getByRole("link", { name: "late" })).toBeVisible();
-  await expect(week.getByRole("link", { name: "early" })).toBeVisible();
+  await expect(week.getByRole("listitem").first()).toContainText("12 times, from 02:00 AM");
+  await expect(week.getByText("At least")).toHaveCount(0);
   await expect(page.getByText("Shown up to")).toHaveCount(0);
   await expect(week.getByText("Not shown yet")).toHaveCount(0);
-  expect(stubs.sent.some((s) => s.request.url().includes("page_token=p2"))).toBe(true);
+  expect(reads()).toBe(13);
 });
 
 test("a job named as one of the console's pages opens by its id", async ({ page }) => {
@@ -336,6 +342,40 @@ test.describe("across a change of the clocks", () => {
     await expect(runs.nth(1)).not.toContainText("First of two");
   });
 
+  test("in the profile's zone, which is not the browser's", async ({ page }) => {
+    // New York's clocks go back on 1 November, a week after Berlin's.
+    await page.clock.setFixedTime(new Date("2026-10-31T02:00:00Z")); // still 30 October in New York
+    const stubs = await stubApi(page, {
+      "GET /api/v1/me": { json: { ...ME, time_zone: "America/New_York" } },
+      [`GET ${API}/jobs/fires`]: {
+        json: {
+          from_used: "2026-10-31T02:00:00Z",
+          items: [
+            planned("nightly", "2026-11-01T03:30:00Z", "2026-11-01T04:30:00+01:00"),
+            planned("nightly", "2026-11-02T03:30:00Z", "2026-11-02T04:30:00+01:00"),
+          ],
+        },
+      },
+    });
+    await page.goto("/w/acme/jobs/schedule");
+    await stubs.settled();
+    await expect(page.getByText("Times are in America/New_York.")).toBeVisible();
+    const week = page.getByRole("region", { name: "Scheduled runs by day and hour" });
+    await expect(week.getByRole("columnheader").nth(1)).toContainText("Fri, Oct 30");
+    await expect(week.getByRole("columnheader").nth(3)).toContainText("Clocks go back");
+    // 23:30 the evening before while New York is at -4, 22:30 once it is at -5.
+    await expect(week.getByRole("row").nth(1)).toContainText("10:00 PM");
+    const runs = week.getByRole("listitem");
+    await expect(runs.nth(0)).toContainText("10:30 PM");
+    await expect(runs.nth(1)).toContainText("11:30 PM");
+    await expect(runs.nth(1)).toContainText("04:30 in Europe/Berlin");
+    const asked = stubs.sent
+      .map((s) => new URL(s.request.url()).searchParams)
+      .findLast((q) => q.has("page_size", "1000"));
+    expect(asked?.get("from")).toBe("2026-10-30T04:00:00.000Z");
+    expect(asked?.get("to")).toBe("2026-11-06T05:00:00.000Z");
+  });
+
   test("on a phone: a list by day", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.clock.setFixedTime(new Date("2027-03-27T10:00:00Z"));
@@ -360,4 +400,63 @@ test.describe("across a change of the clocks", () => {
     await expect(sunday.getByRole("listitem")).toContainText("Moved from 02:30");
     await expect(page.getByText("No scheduled runs")).toHaveCount(6);
   });
+});
+
+test("a job named with slashes opens by its id; Run now asks for its parameters and sends the changed ones", async ({
+  page,
+}) => {
+  const odd = {
+    ...DAILY,
+    name: "/etl/new",
+    recent_runs: undefined,
+    definition: { ...DAILY.definition, parameters: { day: "today", region: "eu" } },
+  };
+  const stubs = await open(page, "/w/acme/jobs", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { json: { items: [odd] } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": { json: odd },
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats:run": {
+      status: 202,
+      json: fullRun(213, "queued"),
+    },
+  });
+  await page.getByRole("link", { name: "/etl/new" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("/etl/new");
+  await page.getByRole("button", { name: "Run now" }).click();
+  const form = page.getByRole("form", { name: "Parameters of this run" });
+  await expect(form.getByLabel("region")).toHaveValue("eu");
+  await form.getByLabel("day").fill("2026-11-27");
+  await form.getByRole("button", { name: "Start the run" }).click();
+  await expect(page.getByRole("status")).toHaveText("Run run_213 queued.");
+  await expect(form).toHaveCount(0);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith(":run"));
+  expect(post?.request.postDataJSON()).toEqual({ parameters: { day: "2026-11-27" } });
+});
+
+test("when a run ends, its attempts are read once more, every page of them", async ({ page }) => {
+  const at = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_213";
+  const running = fullRun(213, "running", { ended_at: null });
+  const first = { ...RUN_212_TASKS.items[0], state: "running", ended_at: null, error_class: null };
+  const overrides: Overrides = {
+    ...DETAIL,
+    [`GET ${at}`]: { json: running },
+    [`GET ${at}/tasks`]: { json: { items: [first] } },
+  };
+  await page.clock.install({ time: new Date(NOW) });
+  await stubApi(page, overrides);
+  let pages = false;
+  await page.route(`**${at}/tasks*`, async (route) => {
+    if (!pages) return route.fallback();
+    const second = new URL(route.request().url()).searchParams.get("page_token") === "p2";
+    await route.fulfill({
+      json: second ? { items: [RUN_212_TASKS.items[1]] } : { items: [RUN_212_TASKS.items[0]], next_page_token: "p2" },
+    });
+  });
+  await page.goto("/w/acme/jobs/job_daily_device_stats/runs/run_213");
+  const grid = page.getByRole("region", { name: "Task attempts" });
+  await expect(grid.getByRole("row")).toHaveCount(2);
+  pages = true;
+  overrides[`GET ${at}`] = { json: fullRun(213, "failed") };
+  await page.clock.runFor(10_000);
+  await expect(page.getByRole("region", { name: "What failed" })).toBeVisible();
+  await expect(grid.getByRole("row")).toHaveCount(3);
 });

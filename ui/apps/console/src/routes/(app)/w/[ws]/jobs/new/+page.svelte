@@ -13,7 +13,6 @@
   import { api, body } from "#lib/api/client.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
-  import { jobSegment } from "#lib/jobs/address.ts";
   import { definitionOf, emptyJobForm, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
   import { keys } from "#lib/query.ts";
@@ -30,9 +29,9 @@
           body: { name: v.name.trim(), definition: definitionOf(v) },
         }),
       ),
-    onSuccess: async (job: { id: string; name: string }) => {
+    onSuccess: async (job: { id: string }) => {
       await client.invalidateQueries({ queryKey: keys.jobs(ws) });
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: jobSegment(job) }));
+      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
     },
   }));
 </script>

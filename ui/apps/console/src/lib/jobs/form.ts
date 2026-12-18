@@ -10,6 +10,7 @@ import * as em from "#lib/i18n/gen/jobs-edit.ts";
 import type { Job } from "./model";
 
 export type JobDefinition = components["schemas"]["JobDefinition"];
+type TaskDefinition = components["schemas"]["TaskDefinition"];
 
 /** Most tasks of one job and most retries of one task (the server's `definition.rs`). */
 export const MAX_TASKS = 100;
@@ -24,6 +25,8 @@ export type Overlap = (typeof OVERLAPS)[number];
 
 export type TaskValues = {
   key: string;
+  /** The key the other tasks' `after` lists know this task by: it follows `key` once no other task has it. */
+  known: string;
   kind: TaskKind;
   /** A SQL task's statements, one per box, in order. */
   statements: string[];
@@ -33,6 +36,8 @@ export type TaskValues = {
   retries: string;
   backoff: string;
   timeoutMin: string;
+  /** What the saved task says that the form does not show: sent back as it came. */
+  saved?: Pick<TaskDefinition, "run_if">;
 };
 export type TriggerValues = { expression: string; timeZone: string; overlap: Overlap };
 export type ParameterValues = { name: string; value: string };
@@ -48,7 +53,17 @@ export type JobFormValues = {
 export type Problems = Record<string, string>;
 
 export function emptyTask(key = ""): TaskValues {
-  return { key, kind: "sql", statements: [""], file: "", after: [], retries: "0", backoff: "", timeoutMin: "" };
+  return {
+    key,
+    known: key,
+    kind: "sql",
+    statements: [""],
+    file: "",
+    after: [],
+    retries: "0",
+    backoff: "",
+    timeoutMin: "",
+  };
 }
 
 export function emptyTrigger(timeZone: string): TriggerValues {
@@ -71,6 +86,7 @@ export function jobForm(job: Job): JobFormValues {
     name: job.name,
     tasks: d.tasks.map((t) => ({
       key: t.key,
+      known: t.key,
       kind: t.kind === "python" ? "python" : "sql",
       statements: t.statements && t.statements.length > 0 ? [...t.statements] : [""],
       file: t.file ?? "",
@@ -78,6 +94,7 @@ export function jobForm(job: Job): JobFormValues {
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
+      ...(t.run_if ? { saved: { run_if: t.run_if } } : {}),
     })),
     triggers: (d.triggers ?? []).map((t) => ({
       expression: t.expression,
@@ -118,6 +135,8 @@ export function definitionOf(v: JobFormValues): JobDefinition {
         ? { statements: t.statements.map((s) => s.trim()).filter((s) => s !== "") }
         : { file: t.file.trim() }),
       after: t.after,
+      // The server refuses a condition on tasks the task does not name.
+      ...(t.after.length > 0 ? t.saved : {}),
       retries: whole(t.retries, 0) ?? 0,
       retry_backoff_seconds: whole(t.backoff, 0) ?? DEFAULT_BACKOFF,
       timeout_seconds: t.timeoutMin.trim() === "" ? null : (seconds(t.timeoutMin) ?? null),
@@ -234,17 +253,31 @@ export function afterChoices(v: JobFormValues, i: number): string[] {
   return v.tasks.flatMap((t, j) => (j !== i && KEY.test(t.key.trim()) ? [t.key.trim()] : []));
 }
 
-/** Renames a task's key in every `after` list that names it, so a rename keeps the graph. */
-export function renameKey(v: JobFormValues, from: string, to: string): void {
-  if (from === "" || from === to) return;
-  for (const t of v.tasks) t.after = t.after.map((k) => (k === from ? to : k));
+/**
+ * Lets the `after` lists follow renamed keys. A task whose key another task has too (or whose new key is still the
+ * one by which another is known) keeps its old place in the lists until that is corrected, so a typing mistake never
+ * moves a dependency to another task. All renames apply at once: two tasks may swap their keys.
+ */
+export function settleKeys(v: JobFormValues): void {
+  const key = (t: TaskValues) => t.key.trim();
+  let moved = v.tasks.filter((t) => key(t) !== t.known && KEY.test(key(t)));
+  for (;;) {
+    const free = moved.filter(
+      (t) => !v.tasks.some((o) => o !== t && (key(o) === key(t) || (o.known === key(t) && !moved.includes(o)))),
+    );
+    if (free.length === moved.length) break;
+    moved = free;
+  }
+  const to = new Map(moved.map((t) => [t.known, key(t)]));
+  for (const t of v.tasks) t.after = t.after.map((k) => to.get(k) ?? k);
+  for (const t of moved) t.known = key(t);
 }
 
-/** Removes task `i` and its key from every `after` list. */
+/** Removes task `i` and the key it is known by from every `after` list. */
 export function removeTask(v: JobFormValues, i: number): void {
-  const key = v.tasks[i]?.key.trim() ?? "";
-  v.tasks.splice(i, 1);
-  for (const t of v.tasks) t.after = t.after.filter((k) => k !== key);
+  const [gone] = v.tasks.splice(i, 1);
+  for (const t of v.tasks) t.after = t.after.filter((k) => k !== gone?.known);
+  settleKeys(v);
 }
 
 /** ICU's legacy names that a browser lists in `Intl.supportedValuesOf("timeZone")`, by today's IANA name (tzdata

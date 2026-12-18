@@ -28,7 +28,7 @@
   "emptyTitle": "No jobs yet",
   "emptyBody": "A job runs SQL or Python tasks on a schedule or when you start it.",
   "noMatchTitle": "No job's last run failed",
-  "noMatchBody": "Among the jobs loaded so far, none has a failed last run.",
+  "noMatchBody": "None of the jobs you can see has a failed last run.",
   "clearFilters": "Show all jobs",
   "showMore": "Show more",
   "shownLine": "{shown} jobs shown",
@@ -129,5 +129,7 @@
   "waitComputeUnreachable": "the compute, which does not answer",
   "newJob": "New job",
   "editJob": "Edit",
-  "scheduleLink": "Schedule"
+  "scheduleLink": "Schedule",
+  "runParamsForm": "Parameters of this run",
+  "startRun": "Start the run"
 }

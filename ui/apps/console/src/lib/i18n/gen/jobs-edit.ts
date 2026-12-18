@@ -67,7 +67,7 @@ export const formOverlap = (): string => msg("jobs-edit", "formOverlap", "If the
 export const formAddSchedule = (): string => msg("jobs-edit", "formAddSchedule", "Add a schedule");
 export const formSettings = (): string => msg("jobs-edit", "formSettings", "Compute, time limit and parameters");
 export const formCompute = (): string => msg("jobs-edit", "formCompute", "Compute");
-export const formComputeHelp = (): string => msg("jobs-edit", "formComputeHelp", "auto, or the name of a compute in this workspace.");
+export const formComputeHelp = (): string => msg("jobs-edit", "formComputeHelp", "auto, shared:<name> for a compute of this workspace, or job:<size> for one made for each run.");
 export const formJobTimeLimit = (): string => msg("jobs-edit", "formJobTimeLimit", "Time limit of a run (min)");
 export const formParameters = (): string => msg("jobs-edit", "formParameters", "Parameters");
 export const formNoParameters = (): string => msg("jobs-edit", "formNoParameters", "No parameters. Run now can set them for one run.");

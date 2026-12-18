@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { jobSegment } from "./address.ts";
 import { otherTriggers, type Job, type JobFire } from "./model.ts";
-import { WEEK_DAYS, weekBounds, weekHours, weekOf } from "./schedule.ts";
+import { hourIn, WEEK_DAYS, weekBounds, weekHours, weekOf } from "./schedule.ts";
 
 const fire = (trigger: string, fire_time: string, extra: Partial<JobFire> = {}): JobFire => ({
   job_id: `job_${trigger}`,
@@ -22,12 +21,20 @@ const at = (s: string) => Date.parse(s);
 const BERLIN = [at("2026-10-23T22:00:00Z"), at("2026-10-24T22:00:00Z"), at("2026-10-25T23:00:00Z")];
 
 describe("the week", () => {
-  it("has seven days, from today's midnight", () => {
-    const now = new Date(2026, 10, 28, 15, 30).getTime();
-    const bounds = weekBounds(now);
+  it("has seven days, from the zone's own midnight", () => {
+    const bounds = weekBounds(at("2026-11-28T20:30:00Z"), "Asia/Kolkata"); // 29 November there already
     expect(bounds).toHaveLength(WEEK_DAYS + 1);
-    expect(bounds[0]).toBe(new Date(2026, 10, 28).getTime());
-    expect(bounds[7]).toBe(new Date(2026, 11, 5).getTime());
+    expect(bounds[0]).toBe(at("2026-11-28T18:30:00Z"));
+    expect(bounds[7]).toBe(at("2026-12-05T18:30:00Z"));
+    expect(hourIn("Asia/Kolkata")("2026-11-28T18:30:00Z")).toBe(0);
+  });
+
+  it("has a longer and a shorter day where the clocks change, also at midnight", () => {
+    expect(weekBounds(at("2026-10-24T10:00:00Z"), "Europe/Berlin").slice(0, 3)).toEqual(BERLIN);
+    // Cairo skips the midnight of 24 April 2026: that day starts at 01:00, which is 22:00 UTC, and has 23 hours.
+    const cairo = weekBounds(at("2026-04-23T10:00:00Z"), "Africa/Cairo");
+    expect(cairo.slice(1, 3)).toEqual([at("2026-04-23T22:00:00Z"), at("2026-04-24T21:00:00Z")]);
+    expect(hourIn("Africa/Cairo")("2026-04-23T22:00:00Z")).toBe(1);
   });
 
   it("puts a fire in the day that holds it, the day's end not in it, and leaves past ones out", () => {
@@ -77,14 +84,6 @@ describe("the week", () => {
     ];
     const days = weekOf(fires, BERLIN, BERLIN[0]!, false);
     expect(weekHours(days, (t) => new Date(t).getUTCHours())).toEqual([2, 9]);
-  });
-});
-
-describe("a job's address", () => {
-  it("is its name, or its id when a page of the console has that name", () => {
-    expect(jobSegment({ id: "job_1", name: "nightly" })).toBe("nightly");
-    expect(jobSegment({ id: "job_1", name: "schedule" })).toBe("job_1");
-    expect(jobSegment({ id: "job_1", name: "new" })).toBe("job_1");
   });
 });
 

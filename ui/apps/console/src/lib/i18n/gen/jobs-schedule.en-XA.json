@@ -7,6 +7,7 @@
   "clocksForward": "[Çlöçkš gö förwárd ·····]",
   "clocksBack": "[Çlöçkš gö báçk ····]",
   "times": "[{count} tîméš, fröm {time} ·········]",
+  "timesLeast": "[Åt léášt {count} tîméš, fröm {time} ············]",
   "paused": "[Páüšéd ·]",
   "lastRun": "[Lášt rüñ ··]",
   "zoneTime": "[{time} îñ {zone} ·····]",

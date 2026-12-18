@@ -7,6 +7,7 @@
   "clocksForward": "Clocks go forward",
   "clocksBack": "Clocks go back",
   "times": "{count} times, from {time}",
+  "timesLeast": "At least {count} times, from {time}",
   "paused": "Paused",
   "lastRun": "Last run",
   "zoneTime": "{time} in {zone}",

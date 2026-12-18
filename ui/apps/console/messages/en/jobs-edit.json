@@ -66,7 +66,7 @@
   "formAddSchedule": "Add a schedule",
   "formSettings": "Compute, time limit and parameters",
   "formCompute": "Compute",
-  "formComputeHelp": "auto, or the name of a compute in this workspace.",
+  "formComputeHelp": "auto, shared:<name> for a compute of this workspace, or job:<size> for one made for each run.",
   "formJobTimeLimit": "Time limit of a run (min)",
   "formParameters": "Parameters",
   "formNoParameters": "No parameters. Run now can set them for one run.",

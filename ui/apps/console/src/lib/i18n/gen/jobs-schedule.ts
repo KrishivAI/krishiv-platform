@@ -14,6 +14,7 @@ export const today = (): string => msg("jobs-schedule", "today", "Today");
 export const clocksForward = (): string => msg("jobs-schedule", "clocksForward", "Clocks go forward");
 export const clocksBack = (): string => msg("jobs-schedule", "clocksBack", "Clocks go back");
 export const times = (values: { count: number; time: string | number }): string => msg("jobs-schedule", "times", "{count} times, from {time}", values);
+export const timesLeast = (values: { count: number; time: string | number }): string => msg("jobs-schedule", "timesLeast", "At least {count} times, from {time}", values);
 export const paused = (): string => msg("jobs-schedule", "paused", "Paused");
 export const lastRun = (): string => msg("jobs-schedule", "lastRun", "Last run");
 export const zoneTime = (values: { time: string | number; zone: string | number }): string => msg("jobs-schedule", "zoneTime", "{time} in {zone}", values);
