@@ -164,7 +164,23 @@ search() {
 }
 
 search private-repo -i -E 'krishiv[-_]internal'
-search home-path -E '/(home|Users)/[A-Za-z0-9._-]+(/|[[:space:]]|$)'
+# The home folder of GitHub's hosted runners is fixed and names nobody, so a file may name it, under the same rule as
+# private-terms.sh: only where it starts a path, and not on a line whose runner path holds `..`.
+home_path='/(home|Users)/[A-Za-z0-9._-]+(/|[[:space:]]|$)'
+not_runner() {
+  [[ $(sed -E '/home\/runner\/[^[:space:]]*\.\./!s#(^|[^A-Za-z0-9._/-])/+home/runner/#\1<runner-home>/#g' <<<"$1") =~ $home_path ]]
+}
+if [ -s "$work/present" ]; then
+  report home-path < <(xargs -0 grep -I -n -H -Z -E "$home_path" <"$work/present" 2>/dev/null \
+    | while IFS= read -r -d '' path && IFS= read -r rest; do
+      ! not_runner "${rest#*:}" || printf '%s\0%s\n' "$path" "$rest"
+    done || true)
+fi
+if [ -s "$work/targets" ]; then
+  link_report home-path < <(grep -n -E "$home_path" "$work/targets" 2>/dev/null | while IFS= read -r rest; do
+    ! not_runner "${rest#*:}" || printf '%s\n' "$rest"
+  done || true)
+fi
 search private-doc -E '(^|[^A-Za-z0-9_.-])(design/platform-[a-z-]+/|handoff[s]/|ops/[A-Za-z0-9._-]+)'
 search private-ref -E '(^|[^A-Za-z0-9_])ADRs? ?-?[0-9]{4}([^0-9]|$)'
 # A section sign counts unless the same line names a public standard.
