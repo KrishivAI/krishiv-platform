@@ -204,7 +204,8 @@ fn engine_conf(spec: &MemberSpec) -> Result<String, BackendError> {
                 "engine setting {key} is not allowed on a kubernetes member"
             )));
         }
-        if key.contains(['=', '\n', '\r']) || value.contains(['\n', '\r']) {
+        // The operator reads a line that starts with `#` as a comment.
+        if key.starts_with('#') || key.contains(['=', '\n', '\r']) || value.contains(['\n', '\r']) {
             return Err(invalid(format!(
                 "engine setting {key:?} does not fit on one line"
             )));
@@ -393,6 +394,8 @@ impl<C: Cluster, P: ReadyProbe> KubernetesBackend<C, P> {
             name: object.metadata.name,
             namespace: object.metadata.namespace,
             labels: object.metadata.labels,
+            // With the uid, an object deleted since the read is not created again.
+            uid: object.metadata.uid,
             ..ObjectMeta::default()
         };
         self.cluster.apply_compute(&object).await.map_err(api_error)
@@ -439,7 +442,8 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             Err(e) => {
                 // Refused for good: the private key does not stay behind. A retry keeps what it wrote.
                 if !e.is_retryable() {
-                    self.remove_settings(m).await?;
+                    // The refusal is the answer; `delete_member` removes what a failed cleanup left.
+                    self.remove_settings(m).await.ok();
                 }
                 Err(e)
             }

@@ -32,6 +32,12 @@ struct State {
     stalled: bool,
     /// The next object apply fails with this code.
     refuse: Option<u16>,
+    /// The object is deleted by someone else right after the next read of it.
+    vanish: bool,
+    /// Secret deletes fail.
+    keep_secrets: bool,
+    /// Objects created, for their uids.
+    created: u32,
 }
 
 #[derive(Clone, Default)]
@@ -74,7 +80,12 @@ impl Fake {
 
 impl Cluster for Fake {
     async fn compute(&self, name: &str) -> Result<Option<KrishivCompute>, ApiError> {
-        Ok(self.state().objects.get(name).cloned())
+        let mut state = self.state();
+        let found = state.objects.get(name).cloned();
+        if std::mem::take(&mut state.vanish) {
+            state.objects.remove(name);
+        }
+        Ok(found)
     }
 
     async fn computes(&self, install: &str) -> Result<Vec<KrishivCompute>, ApiError> {
@@ -103,12 +114,25 @@ impl Cluster for Fake {
         }
         let stalled = state.stalled;
         let name = object.metadata.name.clone().unwrap_or_default();
+        state.created += 1;
+        let fresh = state.created.to_string();
         let held = state.objects.get(&name);
+        // As the API server: an apply that names a uid never creates.
+        if object.metadata.uid.is_some()
+            && held.and_then(|h| h.metadata.uid.as_ref()) != object.metadata.uid.as_ref()
+        {
+            return Err(ApiError::Status {
+                code: 409,
+                message: "uid".to_owned(),
+            });
+        }
+        let uid = held.and_then(|h| h.metadata.uid.clone()).unwrap_or(fresh);
         let generation = held.and_then(|h| h.metadata.generation).unwrap_or(0);
         let changed = held.is_none_or(|h| h.spec != object.spec);
         let mut written = object.clone();
         written.status = held.and_then(|h| h.status.clone());
         written.metadata.generation = Some(generation + i64::from(changed));
+        written.metadata.uid = Some(uid);
         if !stalled {
             Self::reconcile(&mut written);
         }
@@ -137,6 +161,12 @@ impl Cluster for Fake {
     }
 
     async fn delete_secret(&self, name: &str) -> Result<(), ApiError> {
+        if self.state().keep_secrets {
+            return Err(ApiError::Status {
+                code: 503,
+                message: "secret delete".to_owned(),
+            });
+        }
         self.state().secrets.remove(name);
         Ok(())
     }
@@ -339,6 +369,43 @@ async fn an_object_the_api_refuses_leaves_no_secret_behind() {
     let made = b.create(&spec(10)).await;
     assert!(made.is_err_and(|e| e.is_retryable()));
     assert_eq!(fake.state().secrets.len(), 3);
+}
+
+#[tokio::test]
+async fn a_refusal_is_reported_even_when_the_cleanup_fails() {
+    let fake = Fake::default();
+    let b = backend(&fake);
+    fake.state().refuse = Some(422);
+    fake.state().keep_secrets = true;
+    let made = b.create(&spec(10)).await;
+    assert!(
+        matches!(made, Err(BackendError::Invalid { .. })),
+        "{made:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_stop_does_not_bring_back_an_object_deleted_under_it() -> Result<(), BackendError> {
+    let fake = Fake::default();
+    let b = backend(&fake);
+    let r = b.create(&spec(10)).await?;
+    fake.state().vanish = true;
+    assert!(b.signal_stop(&r).await.is_err());
+    assert!(fake.state().objects.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_setting_key_the_operator_would_skip_as_a_comment_is_invalid() {
+    let fake = Fake::default();
+    let mut bad = spec(10);
+    bad.engine_config
+        .push(("#krishiv.memory.limit".to_owned(), "1g".to_owned()));
+    let answer = backend(&fake).validate(&bad).await;
+    assert!(
+        matches!(answer, Err(BackendError::Invalid { .. })),
+        "{answer:?}"
+    );
 }
 
 #[tokio::test]
