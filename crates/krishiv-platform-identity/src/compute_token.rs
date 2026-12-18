@@ -5,7 +5,7 @@
 //! /api/v1/w/{ws}/computes/{compute}/statement-tokens` ([`workspace::STATEMENT_TOKEN`]).
 //!
 //! **Who may ask.** A console session or a token of scope `write`: the signed token names no scope, so it carries all
-//! its holder's rights, and a `read` or `run` token must not be turned into one ([`own::may_change`]; the frame's
+//! its holder's rights, and a `read` or `run` token must not be turned into one (`own::may_change`; the frame's
 //! access gate refuses it first). Then the caller needs `RUN` on the compute the path names, which [`ComputeRun`]
 //! answers: this crate depends neither on the compute manager nor on the access decision, so `platformd` gives one.
 //!

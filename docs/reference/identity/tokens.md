@@ -18,6 +18,7 @@ description: "Tokens of the Krishiv Platform: which kind for what, how long each
 | Service token | A service principal's program | Set when it is made; without end only if an admin allows it | It is deleted, or the service principal is deactivated |
 | CLI token | The CLI, or a BI tool or driver after a device sign-in | 30 days idle, 90 days at most *(design)* | `krishiv logout`, sign out everywhere, deleting it, or deactivation |
 | Compute token | A driver connected to a compute | 15 minutes *(design)*, not renewed | It expires |
+| Statement token | A console page that runs statements on one compute | 5 minutes *(design)*, not renewed | It expires |
 
 A personal, service or CLI token is shown once when it is made. Krishiv keeps only its hash. Its lifetime is at
 most the organization's `token.max_days` setting (default and ceiling 365). A token made without a lifetime gets
@@ -44,7 +45,7 @@ credential or approve a device sign-in.
 | `GET /api/v1/me/sessions`; `DELETE .../{session}`; `POST /api/v1/me/sessions:revoke-all` | Your sessions; sign out everywhere. |
 | `/api/v1/org/service-principals/{service_principal}/tokens` | A service principal's tokens (organization admins). |
 | `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute, and a console session or a token with scope `write`: a compute token has no scope, so a `read` or `run` token cannot get one. `503` when the server has no signing key, which it makes when computes are set up. |
-| `POST /api/v1/w/{ws}/computes/{compute}/statement-tokens` with `{}` | A statement token: a compute token for this one compute. The same rules. |
+| `POST /api/v1/w/{ws}/computes/{compute}/statement-tokens` with `{}` | A statement token. It names this one compute and follows the same rules as a compute token, but the engine does not check the compute yet (see [the known limit](#run-on-a-compute)). |
 
 ## Revocation and its bounds
 
@@ -57,9 +58,11 @@ credential or approve a device sign-in.
 
 ### If the platform's signing key is stolen
 
-`platformd` signs the internal tokens of its computes with one key. It is in the file `platform-signer.json`, in the
+`platformd` signs two sorts of token with one key: the internal tokens of its computes, and the compute and statement
+tokens that name a person. It is in the file `platform-signer.json`, in the
 folder that `KRISHIV_AUTHORITY_DIR` names, and only `platformd`'s own user can read it. Whoever has a copy can make
-tokens that the install accepts as a compute's. The key is not replaced on a schedule yet, so retire a stolen one by
+tokens that the install accepts as a compute's. They can also act as any person, with that person's data grants, at
+every engine that trusts the platform's key set (`GET /api/v1/auth/keys`). The key is not replaced on a schedule yet, so retire a stolen one by
 hand:
 
 1. Stop `platformd`.
@@ -71,7 +74,9 @@ hand:
    minutes `platformd` refuses every token of the old key, usually at once, and a retired key cannot come back into use.
 5. Stop and start each compute that was running, so that it takes the new key and a new token at once. One that you
    leave running gets them within minutes, and its reads of the catalog can fail until then.
-6. Delete the file you moved.
+6. If an engine or a service of your own checks the platform's tokens, make it read `GET /api/v1/auth/keys` again, or
+   restart it. Until it has read the new set, it still accepts tokens of the old key.
+7. Delete the file you moved.
 
 If someone could read `platform-signer.json`, they could read `keys.json` beside it too. That file holds the install's
 own certificate authority, which this release cannot replace. Treat the install as compromised then: find out how
@@ -88,6 +93,10 @@ where you have no `RUN`, so a driver loses access when its token runs out (15 mi
 through another compute where you have `RUN`. These checks hold already: the workspace boundary, every data
 grant, and every path that goes through the platform (the console's SQL editor, the statement API and jobs),
 where the platform checks `RUN` itself.
+
+A statement token names its compute, but the engine does not check that name yet. Until it does, a statement token
+also opens a session on another compute of the same workspace, as the same person and with the same data grants, for
+the 5 minutes it lives.
 
 *(design)* Once the engine makes the check, a compute asks the platform whether you have `RUN` on it every time
 a session opens. An allowed answer is kept for 30 seconds for each person and compute, and a refusal is not

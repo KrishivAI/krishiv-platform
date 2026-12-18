@@ -16,9 +16,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_api::internal::{InternalClaims, TokenKind};
 use krishiv_platform_api::workspace_token::Subject;
 use krishiv_platform_identity::authority::AuthorityError;
-use krishiv_platform_identity::signer::{
-    COMPUTE_TOKEN_LIFE, PLATFORM_ISSUER, SIGNER_FILE, Signer, WORKSPACE_TOKEN_LIFE,
-};
+use krishiv_platform_identity::signer::{COMPUTE_TOKEN_LIFE, PLATFORM_ISSUER, SIGNER_FILE, Signer};
 use krishiv_platform_types::{PlatformId as _, WorkspaceId};
 use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
@@ -210,11 +208,13 @@ fn the_two_workspace_tokens_carry_their_kinds_claims_and_no_other() -> TestResul
     };
     let key = VerifyingKey::from_sec1_bytes(&signer.public_key())?;
     let mut ids = Vec::new();
-    for (minted, compute_id) in [
-        (signer.compute_token(subject, now)?, None),
+    // The lives in seconds, not the constants: 15 minutes for a driver's token, 5 for the page's.
+    for (minted, compute_id, life) in [
+        (signer.compute_token(subject, now)?, None, 15 * 60),
         (
             signer.statement_token(subject, compute, now)?,
             Some(compute),
+            5 * 60,
         ),
     ] {
         let parts: Vec<&str> = minted.token.expose().split('.').collect();
@@ -226,7 +226,7 @@ fn the_two_workspace_tokens_carry_their_kinds_claims_and_no_other() -> TestResul
         assert_eq!(part(header)?["kid"], signer.kid());
         let claims = part(claims)?;
         let iat = claims["iat"].as_u64().ok_or("iat")?;
-        let exp = iat + WORKSPACE_TOKEN_LIFE.as_secs();
+        let exp = iat + life;
         let jti = claims["jti"].as_str().ok_or("jti")?.to_owned();
         let mut want = json!({
             "iss": "platform",
