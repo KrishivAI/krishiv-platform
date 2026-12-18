@@ -14,17 +14,18 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::Caller;
+use crate::audited::Recorder;
 use crate::statement_start::StartStatement;
 
 /// One statement to run and read.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ReadStatement<'a> {
     /// The workspace.
     pub workspace_id: Uuid,
     /// The compute's name; the workspace's default compute when absent.
     pub compute: Option<&'a str>,
-    /// The request's support id, which a refusal's audit record carries.
-    pub support: Option<&'a str>,
+    /// What a refusal's audit record takes from the request.
+    pub recorder: &'a Recorder,
     /// The statement.
     pub statement: StartStatement,
     /// How long it has, a compute's start included. Past it the statement is cancelled.

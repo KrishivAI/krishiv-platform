@@ -1,0 +1,1 @@
+- Internal: CI tools, GitHub Actions and container images move to their current releases, and Renovate now follows the pins it did not read.

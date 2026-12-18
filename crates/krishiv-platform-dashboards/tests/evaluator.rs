@@ -125,6 +125,8 @@ enum Answer {
 struct Asked {
     answer: Mutex<Answer>,
     times: Mutex<u32>,
+    /// The principal and the compute last asked about.
+    last: Mutex<Option<(Uuid, Option<Uuid>)>>,
 }
 
 impl RunAs for Asked {
@@ -139,10 +141,22 @@ impl RunAs for Asked {
 
     fn at_dispatch<'a>(
         &'a self,
-        tx: &'a mut TenantTx,
+        _tx: &'a mut TenantTx,
+        _set_by: Uuid,
         _principal: Uuid,
         _compute: Uuid,
     ) -> RunAsFuture<'a, ()> {
+        // A schedule has nobody who sets it off: the evaluator asks `still`.
+        Box::pin(async { Err(RunAsRefused::NotAllowed("asked_at_dispatch")) })
+    }
+
+    fn still<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        principal: Uuid,
+        compute: Option<Uuid>,
+    ) -> RunAsFuture<'a, ()> {
+        *self.last.lock().unwrap() = Some((principal, compute));
         let answer = self.answer.lock().unwrap().clone();
         *self.times.lock().unwrap() += 1;
         Box::pin(async move {
@@ -230,6 +244,7 @@ impl Ws {
         let run_as = Arc::new(Asked {
             answer: Mutex::new(Answer::Yes),
             times: Mutex::new(0),
+            last: Mutex::new(None),
         });
         let metrics = Arc::new(Metrics::new());
         let evaluator = AlertEvaluator::new(
@@ -531,6 +546,9 @@ async fn a_refused_run_as_starts_nothing_and_is_asked_again_a_period_later() -> 
     ws.pass().await;
     ws.pass().await;
     assert_eq!(*ws.run_as.times.lock().unwrap(), 1);
+    // Asked about the saver and the compute it would run on.
+    let asked = (ws.ana, Some(Uuid::from_u128(7)));
+    assert_eq!(*ws.run_as.last.lock().unwrap(), Some(asked));
     let now = ws.standing(id).await;
     assert!(now.is("error", false), "{now:?}");
     assert_eq!(now.due_in, Some(60));

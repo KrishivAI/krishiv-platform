@@ -14,6 +14,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::statement_read::StatementReads;
@@ -24,7 +25,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    AlertId, ApiError, ErrorCode, FieldProblem, Page, PageSize, PlatformId, StatementId, SupportId,
+    AlertId, ApiError, ErrorCode, FieldProblem, Page, PageSize, PlatformId, StatementId,
     WorkspaceId,
 };
 use serde_json::{Value, json};
@@ -506,12 +507,11 @@ where
         .mount(
             &EVALUATE_ALERT,
             move |caller: SignedIn,
-                  support: Option<Extension<SupportId>>,
+                  recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>| async move {
                 let (caller, ws) = at(caller, &ws)?;
-                let support = support.map(|Extension(id)| id.to_string());
                 evaluations_now
-                    .evaluate(caller, support, ws, &id)
+                    .evaluate(caller, recorder, ws, &id)
                     .await
                     .map(ApiJson)
                     .map_err(HttpError)

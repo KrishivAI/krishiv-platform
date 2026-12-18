@@ -318,6 +318,14 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) '
          'SELECT {org}, {ws}, id, gen_random_uuid(), 1, ''ok'', now(), now() FROM a',
          'observed = 2', false, NULL, false, NULL),
+        ('webhook_endpoints', 'org_id', 'workspace',
+         'INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', gen_random_uuid()::text, ''https://x'', ''{run.finished}'', ''env:X'', 0, gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        ('webhook_deliveries', 'org_id', 'workspace',
+         'INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) '
+         'VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)',
+         'attempt = 2', false, NULL, false, NULL),
         ('grants', 'org_id', 'workspace',
          'INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) VALUES ({org}, {ws}, gen_random_uuid(), ''compute'', ''y'', ''RUN'', '''', ''00000000-0000-4000-8000-0000000000c1'', ''00000000-0000-4000-8000-0000000000c1'')',
          'granted_at = now()', false, NULL, false, NULL),
@@ -720,6 +728,14 @@ BEGIN
     SELECT org_id, workspace_id, id FROM alerts;
     INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at)
     SELECT org_id, workspace_id, id, gen_random_uuid(), 1, 'ok', now(), now() FROM alerts;
+    INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position,
+                                   owner_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), 'x', 'x', 'https://x', '{run.finished}', 'env:X', 0,
+           tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), gen_random_uuid(), 1, 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);

@@ -24,7 +24,7 @@ impl StatementApi {
         request: StartStatements<'_>,
     ) -> Result<Started, ApiError> {
         let name = request.compute.unwrap_or(DEFAULT_COMPUTE);
-        let compute = allowed(self, caller, request.support, request.workspace_id, name)
+        let compute = allowed(self, caller, request.recorder, request.workspace_id, name)
             .await
             .map_err(|e| match e.0.code() {
                 // The route that asks has a path of its own: its `404` must say what was not found.

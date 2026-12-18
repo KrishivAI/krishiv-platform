@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::statement_read::{
     ReadAnswer, ReadOutcome, ReadRows, ReadStatement, StatementReads,
 };
@@ -96,7 +97,7 @@ impl Evaluations {
     pub(crate) async fn evaluate(
         &self,
         caller: Caller,
-        support: Option<String>,
+        recorder: Recorder,
         ws: Uuid,
         text: &str,
     ) -> Result<AlertEvaluation, ApiError> {
@@ -119,7 +120,7 @@ impl Evaluations {
             let request = ReadStatement {
                 workspace_id: ws,
                 compute: copy.query.compute.as_deref(),
-                support: support.as_deref(),
+                recorder: &recorder,
                 statement: StartStatement {
                     text: copy.query.sql,
                     parameters,

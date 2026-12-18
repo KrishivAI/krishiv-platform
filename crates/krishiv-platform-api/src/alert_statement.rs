@@ -4,7 +4,7 @@
 //! answers [`AlertStatements`] and `platformd` gives it to the alerts' evaluator.
 //!
 //! No caller is behind such a statement: it runs as the alert's run-as principal. The evaluator asks
-//! [`RunAs::at_dispatch`](crate::run_as::RunAs::at_dispatch) in the transaction that inserts it, and is the only
+//! [`RunAs::still`](crate::run_as::RunAs::still) in the transaction that inserts it, and is the only
 //! code that makes an [`AlertStatement`].
 
 use std::fmt;

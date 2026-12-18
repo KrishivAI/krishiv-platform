@@ -5,14 +5,16 @@
 
 use std::collections::BTreeMap;
 
-use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, Caller, HttpError};
-use krishiv_platform_types::{ApiError, ErrorCode, ParameterValue, SupportId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, HiddenObject, ParameterValue, PlatformId,
+};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -35,7 +37,7 @@ use crate::statements::{
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<RunRequest>,
@@ -51,16 +53,8 @@ pub(super) async fn run(
         return Err(invalid("Statement parameters are not taken yet."));
     }
     let key = idempotency_key(&headers)?;
-    let support = support.map(|Extension(id)| id.to_string());
 
-    let compute = allowed(
-        &api,
-        &caller,
-        support.as_deref(),
-        workspace_id,
-        &request.compute,
-    )
-    .await?;
+    let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
     let request_hash = request_hash(&request, compute.id);
     let row = begin(
         &api,
@@ -99,7 +93,7 @@ pub(super) struct Allowed {
 pub(super) async fn allowed(
     api: &StatementApi,
     caller: &Caller,
-    support: Option<&str>,
+    recorder: &Recorder,
     workspace_id: Uuid,
     name: &str,
 ) -> Result<Allowed, HttpError> {
@@ -113,12 +107,18 @@ pub(super) async fn allowed(
     };
     match api
         .access
-        .run(caller, support, workspace_id, id)
+        .run(caller, recorder, workspace_id, id)
         .await
         .map_err(HttpError)?
     {
         RunDecision::Allowed => {}
-        RunDecision::Hidden => return Err(HttpError(ApiError::not_found())),
+        RunDecision::Hidden => {
+            return Err(HttpError(ApiError::hidden_object(HiddenObject {
+                kind: ComputeId::KIND.name,
+                id: ComputeId::from_uuid(id).to_string(),
+                privilege: "RUN",
+            })));
+        }
         RunDecision::Denied { chain } => {
             return Err(HttpError(ApiError::permission_denied(
                 "You may not run statements on this compute.",

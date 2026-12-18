@@ -15,6 +15,7 @@ use std::collections::{BTreeMap, HashSet};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::statement_start::{StartStatement, StartStatements};
@@ -151,7 +152,7 @@ impl Dashboards {
     pub(crate) async fn run(
         &self,
         caller: &Caller,
-        support: Option<&str>,
+        recorder: &Recorder,
         (ws, id): (Uuid, &str),
         body: &[u8],
         reservation: Option<&Reservation>,
@@ -218,7 +219,7 @@ impl Dashboards {
             let request = StartStatements {
                 workspace_id: ws,
                 compute: dashboard.compute.as_deref(),
-                support,
+                recorder,
                 statements,
             };
             let mut started = self.starts.start(caller, request).await?.into_iter();

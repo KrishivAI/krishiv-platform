@@ -14,3 +14,9 @@ path = "docs/reference/platform-metrics.md"
 generate = "cargo xtask metrics-reference"
 check = "cargo xtask metrics-reference --check"
 spec = "observability section 5.2, TA6.23"
+
+[[file]]
+path = "sdks/python/src/krishiv_platform/_generated.py"
+generate = "cargo xtask sdks"
+check = "cargo xtask sdks --check"
+spec = "api section 2, TA1.7"

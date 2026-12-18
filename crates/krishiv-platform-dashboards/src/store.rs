@@ -89,7 +89,7 @@ macro_rules! statements {
                 " WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE"
             ),
             head: concat!(
-                "SELECT o.created_by, p.kind, (extract(epoch FROM o.created_at) * 1000000)::bigint, \
+                "SELECT o.name, o.created_by, p.kind, (extract(epoch FROM o.created_at) * 1000000)::bigint, \
                  (extract(epoch FROM o.updated_at) * 1000000)::bigint FROM ",
                 $table,
                 " o LEFT JOIN principals p ON p.org_id = o.org_id AND p.id = o.created_by \
@@ -466,7 +466,7 @@ pub async fn delete(
     Ok(true)
 }
 
-/// Who made a live object and when; `None` for an unknown or deleted one.
+/// The name of a live object, who made it and when; `None` for an unknown or deleted one.
 ///
 /// # Errors
 /// A database error.
@@ -475,19 +475,22 @@ pub async fn head(
     kind: Kind,
     (org_id, workspace_id): (Uuid, Uuid),
     id: Uuid,
-) -> Result<Option<Head>, StoreError> {
-    let row: Option<(Uuid, Option<String>, i64, i64)> = sqlx::query_as(kind.sql().head)
+) -> Result<Option<(String, Head)>, StoreError> {
+    let row: Option<(String, Uuid, Option<String>, i64, i64)> = sqlx::query_as(kind.sql().head)
         .bind(org_id)
         .bind(workspace_id)
         .bind(id)
         .fetch_optional(&mut *conn)
         .await?;
     Ok(row.map(
-        |(created_by, created_by_kind, created_micros, updated_micros)| Head {
-            created_by,
-            created_by_kind,
-            created_micros,
-            updated_micros,
+        |(name, created_by, created_by_kind, created_micros, updated_micros)| {
+            let head = Head {
+                created_by,
+                created_by_kind,
+                created_micros,
+                updated_micros,
+            };
+            (name, head)
         },
     ))
 }

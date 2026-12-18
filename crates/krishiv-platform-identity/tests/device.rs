@@ -1078,6 +1078,8 @@ async fn a_console_session_has_no_current_token_and_a_read_token_keeps_its_own()
         (StatusCode::BAD_REQUEST, Some(NOT_A_TOKEN)),
         "{body}"
     );
+    // Allowed and then failed: one record.
+    assert_eq!(w.records("token.delete").await?, 1);
     // The session is untouched.
     let (status, body) = w
         .call("GET", "/api/v1/me/tokens", As::Cookie(&w.cookie), None)
@@ -1099,6 +1101,6 @@ async fn a_console_session_has_no_current_token_and_a_read_token_keeps_its_own()
         (StatusCode::FORBIDDEN, Some(TOKEN_SCOPE)),
         "{body}"
     );
-    assert_eq!(w.records("token.delete").await?, 0);
+    assert_eq!(w.records("token.delete").await?, 1, "no other");
     Ok(())
 }

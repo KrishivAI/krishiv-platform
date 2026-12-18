@@ -240,7 +240,7 @@ impl AlertEvaluator {
         };
         match self
             .run_as
-            .at_dispatch(&mut tx, alert.run_as, compute)
+            .still(&mut tx, alert.run_as, Some(compute))
             .await
         {
             Ok(()) => {}
