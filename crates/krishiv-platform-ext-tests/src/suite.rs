@@ -4,9 +4,12 @@
 //! caller binding of isolation test 11.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use krishiv_platform_ext::storage::{
-    AccessMode, Caller, CopyRequest, KeyRequest, Prefix, StorageBackend, StorageError,
+    AccessMode, Caller, CopyRequest, KeyCut, KeyGrant, KeyRecorder, KeyRequest, Prefix,
+    RecordError, StorageBackend, StorageError, VendedKey,
 };
 
 use crate::{Error, ensure};
@@ -474,4 +477,104 @@ pub async fn uploads<B: StorageBackend>(backend: &B, s3: bool) -> Result<(), Err
 /// The base64 SHA-256 of no bytes.
 fn sha_of_empty() -> String {
     "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=".to_owned()
+}
+
+/// The recorder [`records_every_key`] gives a backend: it keeps each record, or refuses it.
+#[derive(Debug, Default)]
+pub struct Kept {
+    cuts: Mutex<Vec<KeyCut>>,
+    refuses: AtomicBool,
+}
+
+impl Kept {
+    fn refuse(&self, refuses: bool) {
+        self.refuses.store(refuses, Ordering::Relaxed);
+    }
+
+    /// The records since the last call.
+    fn take(&self) -> Vec<KeyCut> {
+        std::mem::take(&mut *self.cuts.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl KeyRecorder for Kept {
+    async fn record(&self, cut: KeyCut) -> Result<(), RecordError> {
+        if self.refuses.load(Ordering::Relaxed) {
+            return Err("refused by the suite".into());
+        }
+        self.cuts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(cut);
+        Ok(())
+    }
+}
+
+async fn vended<B: StorageBackend>(backend: &B, request: &KeyRequest) -> Result<VendedKey, Error> {
+    match backend.cut_key(request).await? {
+        KeyGrant::Key(key) => Ok(key),
+        KeyGrant::None => Err("the backend cut no key".into()),
+    }
+}
+
+/// For every backend that cuts keys: a cut and each later hand-out of its key reach the recorder once, before the
+/// key is returned; a record that fails gives no key, and leaves none to hand out later. `make` builds the backend
+/// over the recorder it is given.
+///
+/// # Errors
+/// The first check that does not hold.
+pub async fn records_every_key<B: StorageBackend>(
+    make: impl FnOnce(Arc<Kept>) -> Result<B, Error>,
+    prefix: &str,
+) -> Result<(), Error> {
+    let kept = Arc::new(Kept::default());
+    let backend = make(Arc::clone(&kept))?;
+    let asked = request(AccessMode::Read, Caller::Client, prefix)?;
+
+    let key = vended(&backend, &asked).await?;
+    let records = kept.take();
+    let [cut] = records.as_slice() else {
+        return Err(format!("a cut made {} records", records.len()).into());
+    };
+    ensure(
+        cut.request == asked && cut.handed_again_at.is_none(),
+        format!("the cut's record: {cut:?}"),
+    )?;
+    ensure(
+        key.expires_at == Some(cut.expires_at),
+        format!("the key's end and its record's: {cut:?}"),
+    )?;
+
+    let again = vended(&backend, &asked).await?;
+    let records = kept.take();
+    let [handed] = records.as_slice() else {
+        return Err(format!("a second request made {} records", records.len()).into());
+    };
+    // A backend without a cache cuts anew, under an id of its own.
+    let same_key = again.access_key_id == key.access_key_id;
+    ensure(
+        same_key == (handed.key_id == cut.key_id) && same_key == handed.handed_again_at.is_some(),
+        format!("the second request's record: {handed:?}"),
+    )?;
+
+    let other = request(
+        AccessMode::Read,
+        Caller::Client,
+        &format!("{prefix}/unrecorded"),
+    )?;
+    kept.refuse(true);
+    for (what, request) in [("a cut", &other), ("a hand-out", &asked)] {
+        let got = backend.cut_key(request).await.map(|_| "a key");
+        ensure(
+            matches!(got, Err(StorageError::NotRecorded { .. })),
+            format!("{what} without its record: {got:?}"),
+        )?;
+    }
+    kept.refuse(false);
+    vended(&backend, &other).await?;
+    let records = kept.take();
+    ensure(
+        matches!(records.as_slice(), [cut] if cut.handed_again_at.is_none()),
+        format!("a key without a record was kept: {records:?}"),
+    )
 }

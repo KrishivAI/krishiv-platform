@@ -56,6 +56,11 @@ impl IntoResponse for HttpError {
         let status =
             StatusCode::from_u16(self.0.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         let mut response = status.into_response();
+        if let Some(seconds) = self.0.retry_after() {
+            response
+                .headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        }
         response.extensions_mut().insert(Pending(self.0));
         response
     }
@@ -641,6 +646,37 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.clone(), HeaderValue::from_static(v)))
             .collect()
+    }
+
+    #[test]
+    fn an_errors_wait_is_the_answers_retry_after() {
+        let sent = |millis| {
+            let error = ApiError::new(ErrorCode::RateLimited, "Wait.")
+                .with_retry_after(Duration::from_millis(millis));
+            let info = RequestInfo {
+                method: axum::http::Method::GET,
+                route: RouteSlot::default(),
+                request_id: None,
+            };
+            let log = ErrorLog::new(|_| {});
+            let answer = HttpError(error).into_response();
+            let (sent, _) = finish_in(answer, new_support_id(), &info, &log, None);
+            (
+                sent.status(),
+                sent.headers().get(header::RETRY_AFTER).cloned(),
+            )
+        };
+        for (millis, seconds) in [(0, 1), (200, 1), (1_000, 1), (1_001, 2)] {
+            assert_eq!(
+                sent(millis),
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Some(HeaderValue::from(seconds))
+                )
+            );
+        }
+        let plain = HttpError(ApiError::not_found()).into_response();
+        assert!(!plain.headers().contains_key(header::RETRY_AFTER));
     }
 
     #[test]

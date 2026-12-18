@@ -8,8 +8,8 @@
 //! - a materialized view or a foreign table not on [`LISTED_RELATIONS`] (row security does not apply to either);
 //! - a table of schema `public` that is neither on [`INSTALL_WIDE`] nor under enabled and forced row security with
 //!   exactly the two policies and the grants the helper writes (both compared with the helper's own output on a
-//!   scratch table, rolled back, plus the table's entries of [`XORG_GRANTS`], [`XORG_COLUMN_GRANTS`] and
-//!   [`XORG_SELECT`], and the owner's policies of [`OWNER_POLICIES`]), its tenancy
+//!   scratch table, rolled back, plus the table's entries of [`XORG_GRANTS`], [`XORG_COLUMN_GRANTS`],
+//!   [`XORG_SELECT`] and [`APP_KEEPS`], and the owner's policies of [`OWNER_POLICIES`]), its tenancy
 //!   columns `NOT NULL` and leading its primary key; a table is a workspace table when its `tenancy` policy reads
 //!   `krishiv.workspace_id`, not because it has a `workspace_id` column, and a table with a `NOT NULL`
 //!   `workspace_id` whose `tenancy` policy does not read it fails (made as an organization table by mistake); a
@@ -26,7 +26,7 @@
 //!   an entry of either list that is missing, a listed index whose `WHERE` differs from its entry, or a nullable
 //!   column of a listed index (but `host_label`); grants compared with their grant option;
 //! - a partition not under enabled and forced row security, or with a policy or a grant;
-//! - a table partitioned by range not in `records_partitioned_tables`, a listed table not partitioned by range on its
+//! - a table partitioned by range neither in `records_partitioned_tables` nor on [`OWN_PARTITIONS`], a listed table not partitioned by range on its
 //!   `partition_column`, and an export cursor on a table with no `position` column; a plan of
 //!   `organizations_plan_check` with no `records_retention_defaults` row for some class, or `install` with none for
 //!   `audit`;
@@ -242,9 +242,9 @@ pub const INSTALL_POLICIES: &[(&str, &[ListedPolicy])] = &[(
 /// table with a `workspace_id` column is a workspace table.
 pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox"];
 
-/// The tenant tables the migration owner reads (and forced row security applies to it): each has, besides the
-/// helper's two, exactly [`OWNER_READ_POLICY`]. No other table has a policy for the owner but
-/// `install_audit_records`'s insert and those of [`OWNER_POLICIES`].
+/// The tenant tables the migration owner reads (the partition definer functions run as the owner, and forced row
+/// security applies to it): each has, besides the helper's two, exactly [`OWNER_READ_POLICY`]. No other table has a
+/// policy for the owner but `install_audit_records`'s insert and those of [`OWNER_POLICIES`].
 pub const OWNER_READ: &[&str] = &[
     "legal_holds",
     "org_audit_exports",
@@ -252,6 +252,7 @@ pub const OWNER_READ: &[&str] = &[
     "organizations",
     "retention_settings",
     "system_exports",
+    "vended_keys",
 ];
 
 /// The owner's select-only policy on each table of [`OWNER_READ`]: name, command, its one role, `USING`.
@@ -284,6 +285,15 @@ pub const POSITIONED: &[&str] = &[
     "org_audit_records",
     "install_audit_records",
 ];
+
+/// The tenant tables whose rows the application role keeps as they were written, with the only columns it may update:
+/// it may not delete from one (`vended_keys`: the record of a key is not edited, its
+/// hand-outs are counted on it, and it leaves with its month).
+pub const APP_KEEPS: &[(&str, &[&str])] = &[("vended_keys", &["handouts", "last_handed_at"])];
+
+/// The tables partitioned by range on purpose without a row in `records_partitioned_tables`: that list's partitions
+/// are days and its drop follows an export's position. `vended_keys` has months, its own two functions.
+pub const OWN_PARTITIONS: &[&str] = &["vended_keys"];
 
 /// The column besides `position_apply`'s that the position role reads on a tenant table partitioned by day, its
 /// partition column (so it opens those partitions only).
@@ -762,6 +772,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         &["org_id", "workspace_id", "at", "position"],
     ),
     ("org_audit_records", &["org_id", "at", "position"]),
+    ("vended_keys", &["org_id", "at"]),
     ("credentials", &["org_id", "id", "principal_id", "kind"]),
     ("oidc_providers", &["org_id", "id"]),
     ("sessions", &["org_id", "id", "principal_id", "expires_at"]),
@@ -876,6 +887,8 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
         "query_history_platform_end(uuid,uuid,text,text,text,timestamp with time zone)",
         XORG,
     ),
+    ("vended_keys_partition_ensure()", HOUSEKEEPING),
+    ("vended_keys_partition_drop()", HOUSEKEEPING),
 ];
 
 /// The materialized views and foreign tables allowed (none: row security applies to neither).
@@ -1410,8 +1423,10 @@ async fn partitioned_record_tables(
         "SELECT c.relname::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
          JOIN pg_partitioned_table pt ON pt.partrelid = c.oid \
          WHERE n.nspname = 'public' AND NOT c.relispartition AND pt.partstrat = 'r' \
+           AND c.relname::text <> ALL ($1) \
            AND NOT EXISTS (SELECT 1 FROM records_partitioned_tables r WHERE r.tbl = c.relname::text) ORDER BY 1",
     )
+    .bind(OWN_PARTITIONS.to_vec())
     .fetch_all(&mut *conn)
     .await?;
     for t in unlisted {
@@ -1638,6 +1653,15 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             columns
                 .iter()
                 .map(|c| (XORG.to_owned(), format!("SELECT ({c})"))),
+        );
+    }
+    if let Some((_, columns)) = APP_KEEPS.iter().find(|(t, _)| *t == table) {
+        out.remove(&(APP.to_owned(), "DELETE".to_owned()));
+        out.remove(&(APP.to_owned(), "UPDATE".to_owned()));
+        out.extend(
+            columns
+                .iter()
+                .map(|c| (APP.to_owned(), format!("UPDATE ({c})"))),
         );
     }
     out.extend(
