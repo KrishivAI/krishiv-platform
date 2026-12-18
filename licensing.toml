@@ -47,6 +47,11 @@ path = "sdks/"
 licence = "Apache-2.0"
 reason = "decision A23: the SDKs are Apache-2.0, so a program that uses one does not take on the AGPL (owner approved the island 12-18)"
 
+[[island_crate]]
+path = "crates/krishiv-sandbox-protocol/"
+licence = "Apache-2.0"
+reason = "decision 0057 point 3: the sandbox agent ships inside images customers extend, and shares this crate with the sandbox manager"
+
 [[island_file]]
 path = "xtask/src/layering.rs"
 licence = "Apache-2.0"

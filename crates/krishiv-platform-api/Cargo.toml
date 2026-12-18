@@ -14,8 +14,10 @@ publish = false
 axum = { workspace = true, features = ["json", "query", "tokio", "http1"] }
 jiff = { workspace = true }
 krishiv-platform-http = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true }

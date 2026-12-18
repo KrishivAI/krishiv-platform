@@ -7,6 +7,13 @@ from __future__ import annotations
 from typing import Any, Literal, NotRequired, Required, TypeAlias, TypedDict, Union
 
 
+class AddedPerson(TypedDict):
+    """The answer of an add: the person and the invitation's code."""
+
+    invitation: Required["OneUseCode"]
+    person: Required["Person"]
+
+
 class AuditActionInfo(TypedDict):
     """An audit action."""
 
@@ -159,6 +166,13 @@ class Credential(TypedDict):
     remaining: NotRequired[int]
 
 
+class Deactivate(TypedDict):
+    """`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
+    `reassign_to`)."""
+
+    reassign_to: NotRequired[str]
+
+
 class Deprecated(TypedDict):
     """A deprecated operation."""
 
@@ -305,6 +319,25 @@ class HomeCompute(TypedDict):
     state: Required[str]
 
 
+class Invitation(TypedDict):
+    """An invitation or a reset code, as its page shows it."""
+
+    email: Required[str]
+    expires_at: Required[str]
+    inviter: Required[str]
+    methods: Required["SignInMethods"]
+    organization: Required[str]
+    purpose: NotRequired["InvitationPurpose"]
+    workspaces: NotRequired[list["InvitedWorkspace"]]
+
+
+class InvitedWorkspace(TypedDict):
+    """A workspace an invitation adds the person to."""
+
+    name: Required[str]
+    role: Required[str]
+
+
 class IssuedToken(TypedDict):
     """The CLI's token."""
 
@@ -342,12 +375,51 @@ class MePatch(TypedDict):
     time_zone: NotRequired[Union[Literal["Africa/Abidjan", "Africa/Accra", "Africa/Addis_Ababa", "Africa/Algiers", "Africa/Asmara", "Africa/Bamako", "Africa/Bangui", "Africa/Banjul", "Africa/Bissau", "Africa/Blantyre", "Africa/Brazzaville", "Africa/Bujumbura", "Africa/Cairo", "Africa/Casablanca", "Africa/Ceuta", "Africa/Conakry", "Africa/Dakar", "Africa/Dar_es_Salaam", "Africa/Djibouti", "Africa/Douala", "Africa/El_Aaiun", "Africa/Freetown", "Africa/Gaborone", "Africa/Harare", "Africa/Johannesburg", "Africa/Juba", "Africa/Kampala", "Africa/Khartoum", "Africa/Kigali", "Africa/Kinshasa", "Africa/Lagos", "Africa/Libreville", "Africa/Lome", "Africa/Luanda", "Africa/Lubumbashi", "Africa/Lusaka", "Africa/Malabo", "Africa/Maputo", "Africa/Maseru", "Africa/Mbabane", "Africa/Mogadishu", "Africa/Monrovia", "Africa/Nairobi", "Africa/Ndjamena", "Africa/Niamey", "Africa/Nouakchott", "Africa/Ouagadougou", "Africa/Porto-Novo", "Africa/Sao_Tome", "Africa/Tripoli", "Africa/Tunis", "Africa/Windhoek", "America/Adak", "America/Anchorage", "America/Anguilla", "America/Antigua", "America/Araguaina", "America/Argentina/Buenos_Aires", "America/Argentina/Catamarca", "America/Argentina/Cordoba", "America/Argentina/Jujuy", "America/Argentina/La_Rioja", "America/Argentina/Mendoza", "America/Argentina/Rio_Gallegos", "America/Argentina/Salta", "America/Argentina/San_Juan", "America/Argentina/San_Luis", "America/Argentina/Tucuman", "America/Argentina/Ushuaia", "America/Aruba", "America/Asuncion", "America/Atikokan", "America/Bahia", "America/Bahia_Banderas", "America/Barbados", "America/Belem", "America/Belize", "America/Blanc-Sablon", "America/Boa_Vista", "America/Bogota", "America/Boise", "America/Cambridge_Bay", "America/Campo_Grande", "America/Cancun", "America/Caracas", "America/Cayenne", "America/Cayman", "America/Chicago", "America/Chihuahua", "America/Ciudad_Juarez", "America/Costa_Rica", "America/Coyhaique", "America/Creston", "America/Cuiaba", "America/Curacao", "America/Danmarkshavn", "America/Dawson", "America/Dawson_Creek", "America/Denver", "America/Detroit", "America/Dominica", "America/Edmonton", "America/Eirunepe", "America/El_Salvador", "America/Fort_Nelson", "America/Fortaleza", "America/Glace_Bay", "America/Goose_Bay", "America/Grand_Turk", "America/Grenada", "America/Guadeloupe", "America/Guatemala", "America/Guayaquil", "America/Guyana", "America/Halifax", "America/Havana", "America/Hermosillo", "America/Indiana/Indianapolis", "America/Indiana/Knox", "America/Indiana/Marengo", "America/Indiana/Petersburg", "America/Indiana/Tell_City", "America/Indiana/Vevay", "America/Indiana/Vincennes", "America/Indiana/Winamac", "America/Inuvik", "America/Iqaluit", "America/Jamaica", "America/Juneau", "America/Kentucky/Louisville", "America/Kentucky/Monticello", "America/La_Paz", "America/Lima", "America/Los_Angeles", "America/Maceio", "America/Managua", "America/Manaus", "America/Martinique", "America/Matamoros", "America/Mazatlan", "America/Menominee", "America/Merida", "America/Metlakatla", "America/Mexico_City", "America/Miquelon", "America/Moncton", "America/Monterrey", "America/Montevideo", "America/Montserrat", "America/Nassau", "America/New_York", "America/Nome", "America/Noronha", "America/North_Dakota/Beulah", "America/North_Dakota/Center", "America/North_Dakota/New_Salem", "America/Nuuk", "America/Ojinaga", "America/Panama", "America/Paramaribo", "America/Phoenix", "America/Port-au-Prince", "America/Port_of_Spain", "America/Porto_Velho", "America/Puerto_Rico", "America/Punta_Arenas", "America/Rankin_Inlet", "America/Recife", "America/Regina", "America/Resolute", "America/Rio_Branco", "America/Santarem", "America/Santiago", "America/Santo_Domingo", "America/Sao_Paulo", "America/Scoresbysund", "America/Sitka", "America/St_Johns", "America/St_Kitts", "America/St_Lucia", "America/St_Thomas", "America/St_Vincent", "America/Swift_Current", "America/Tegucigalpa", "America/Thule", "America/Tijuana", "America/Toronto", "America/Tortola", "America/Vancouver", "America/Whitehorse", "America/Winnipeg", "America/Yakutat", "Antarctica/Casey", "Antarctica/Davis", "Antarctica/DumontDUrville", "Antarctica/Macquarie", "Antarctica/Mawson", "Antarctica/McMurdo", "Antarctica/Palmer", "Antarctica/Rothera", "Antarctica/Syowa", "Antarctica/Troll", "Antarctica/Vostok", "Asia/Aden", "Asia/Almaty", "Asia/Amman", "Asia/Anadyr", "Asia/Aqtau", "Asia/Aqtobe", "Asia/Ashgabat", "Asia/Atyrau", "Asia/Baghdad", "Asia/Bahrain", "Asia/Baku", "Asia/Bangkok", "Asia/Barnaul", "Asia/Beirut", "Asia/Bishkek", "Asia/Brunei", "Asia/Chita", "Asia/Colombo", "Asia/Damascus", "Asia/Dhaka", "Asia/Dili", "Asia/Dubai", "Asia/Dushanbe", "Asia/Famagusta", "Asia/Gaza", "Asia/Hebron", "Asia/Ho_Chi_Minh", "Asia/Hong_Kong", "Asia/Hovd", "Asia/Irkutsk", "Asia/Jakarta", "Asia/Jayapura", "Asia/Jerusalem", "Asia/Kabul", "Asia/Kamchatka", "Asia/Karachi", "Asia/Kathmandu", "Asia/Khandyga", "Asia/Kolkata", "Asia/Krasnoyarsk", "Asia/Kuala_Lumpur", "Asia/Kuching", "Asia/Kuwait", "Asia/Macau", "Asia/Magadan", "Asia/Makassar", "Asia/Manila", "Asia/Muscat", "Asia/Nicosia", "Asia/Novokuznetsk", "Asia/Novosibirsk", "Asia/Omsk", "Asia/Oral", "Asia/Phnom_Penh", "Asia/Pontianak", "Asia/Pyongyang", "Asia/Qatar", "Asia/Qostanay", "Asia/Qyzylorda", "Asia/Riyadh", "Asia/Sakhalin", "Asia/Samarkand", "Asia/Seoul", "Asia/Shanghai", "Asia/Singapore", "Asia/Srednekolymsk", "Asia/Taipei", "Asia/Tashkent", "Asia/Tbilisi", "Asia/Tehran", "Asia/Thimphu", "Asia/Tokyo", "Asia/Tomsk", "Asia/Ulaanbaatar", "Asia/Urumqi", "Asia/Ust-Nera", "Asia/Vientiane", "Asia/Vladivostok", "Asia/Yakutsk", "Asia/Yangon", "Asia/Yekaterinburg", "Asia/Yerevan", "Atlantic/Azores", "Atlantic/Bermuda", "Atlantic/Canary", "Atlantic/Cape_Verde", "Atlantic/Faroe", "Atlantic/Madeira", "Atlantic/Reykjavik", "Atlantic/South_Georgia", "Atlantic/St_Helena", "Atlantic/Stanley", "Australia/Adelaide", "Australia/Brisbane", "Australia/Broken_Hill", "Australia/Darwin", "Australia/Eucla", "Australia/Hobart", "Australia/Lindeman", "Australia/Lord_Howe", "Australia/Melbourne", "Australia/Perth", "Australia/Sydney", "Etc/GMT", "Etc/GMT+1", "Etc/GMT+10", "Etc/GMT+11", "Etc/GMT+12", "Etc/GMT+2", "Etc/GMT+3", "Etc/GMT+4", "Etc/GMT+5", "Etc/GMT+6", "Etc/GMT+7", "Etc/GMT+8", "Etc/GMT+9", "Etc/GMT-1", "Etc/GMT-10", "Etc/GMT-11", "Etc/GMT-12", "Etc/GMT-13", "Etc/GMT-14", "Etc/GMT-2", "Etc/GMT-3", "Etc/GMT-4", "Etc/GMT-5", "Etc/GMT-6", "Etc/GMT-7", "Etc/GMT-8", "Etc/GMT-9", "Etc/UTC", "Europe/Amsterdam", "Europe/Andorra", "Europe/Astrakhan", "Europe/Athens", "Europe/Belgrade", "Europe/Berlin", "Europe/Brussels", "Europe/Bucharest", "Europe/Budapest", "Europe/Chisinau", "Europe/Copenhagen", "Europe/Dublin", "Europe/Gibraltar", "Europe/Guernsey", "Europe/Helsinki", "Europe/Isle_of_Man", "Europe/Istanbul", "Europe/Jersey", "Europe/Kaliningrad", "Europe/Kirov", "Europe/Kyiv", "Europe/Lisbon", "Europe/Ljubljana", "Europe/London", "Europe/Luxembourg", "Europe/Madrid", "Europe/Malta", "Europe/Minsk", "Europe/Monaco", "Europe/Moscow", "Europe/Oslo", "Europe/Paris", "Europe/Prague", "Europe/Riga", "Europe/Rome", "Europe/Samara", "Europe/Sarajevo", "Europe/Saratov", "Europe/Simferopol", "Europe/Skopje", "Europe/Sofia", "Europe/Stockholm", "Europe/Tallinn", "Europe/Tirane", "Europe/Ulyanovsk", "Europe/Vaduz", "Europe/Vienna", "Europe/Vilnius", "Europe/Volgograd", "Europe/Warsaw", "Europe/Zagreb", "Europe/Zurich", "Factory", "Indian/Antananarivo", "Indian/Chagos", "Indian/Christmas", "Indian/Cocos", "Indian/Comoro", "Indian/Kerguelen", "Indian/Mahe", "Indian/Maldives", "Indian/Mauritius", "Indian/Mayotte", "Indian/Reunion", "Pacific/Apia", "Pacific/Auckland", "Pacific/Bougainville", "Pacific/Chatham", "Pacific/Chuuk", "Pacific/Easter", "Pacific/Efate", "Pacific/Fakaofo", "Pacific/Fiji", "Pacific/Funafuti", "Pacific/Galapagos", "Pacific/Gambier", "Pacific/Guadalcanal", "Pacific/Guam", "Pacific/Honolulu", "Pacific/Kanton", "Pacific/Kiritimati", "Pacific/Kosrae", "Pacific/Kwajalein", "Pacific/Majuro", "Pacific/Marquesas", "Pacific/Midway", "Pacific/Nauru", "Pacific/Niue", "Pacific/Norfolk", "Pacific/Noumea", "Pacific/Pago_Pago", "Pacific/Palau", "Pacific/Pitcairn", "Pacific/Pohnpei", "Pacific/Port_Moresby", "Pacific/Rarotonga", "Pacific/Saipan", "Pacific/Tahiti", "Pacific/Tarawa", "Pacific/Tongatapu", "Pacific/Wake", "Pacific/Wallis", "UTC", None], None]]
 
 
+class Member(TypedDict):
+    """A member of a team or of a workspace."""
+
+    added_at: Required[str]
+    email: NotRequired[str]
+    id: Required[str]
+    name: Required[str]
+    principal: Required["PrincipalRef"]
+
+
+class Named(TypedDict):
+    """The body that makes or renames a team, a service principal or an organization (a merge patch for a rename)."""
+
+    name: Required[str]
+
+
+class NewMember(TypedDict):
+    """The body that adds a member."""
+
+    principal: Required[str]
+
+
+class NewOidcProvider(TypedDict):
+    """The body that adds an OIDC provider."""
+
+    client_id: Required[str]
+    client_secret_ref: Required[str]
+    issuer: Required[str]
+    name: Required[str]
+    owns_email_domains: NotRequired[bool]
+
+
 class NewPasskey(TypedDict):
     """`POST /api/v1/me/credentials/passkey:finish`: the authenticator's answer and, optionally, the passkey's name."""
 
     challenge_id: Required[str]
     credential: Required[dict[str, Any]]
     name: NotRequired[str]
+
+
+class NewPerson(TypedDict):
+    """`POST /api/v1/org/people`: adds a `pending` person and makes an invitation."""
+
+    email: Required[str]
+    name: Required[str]
 
 
 class NewToken(TypedDict):
@@ -371,6 +443,37 @@ class OidcChoice(TypedDict):
 
     id: Required["OidcProviderId"]
     name: Required[str]
+
+
+class OidcProvider(TypedDict):
+    """An organization's OIDC provider."""
+
+    client_id: Required[str]
+    client_secret_ref: Required[str]
+    enabled: Required[bool]
+    id: Required["OidcProviderId"]
+    issuer: Required[str]
+    name: Required[str]
+    owns_email_domains: Required[bool]
+    version: Required[int]
+
+
+class OidcProviderPatch(TypedDict):
+    """`PATCH /api/v1/org/oidc-providers/{provider}` (a JSON merge patch). Disabling the only provider of an
+    organization admin under `oidc_only` is `409 admins_would_lose_access`."""
+
+    client_secret_ref: NotRequired[str]
+    enabled: NotRequired[bool]
+    name: NotRequired[str]
+    owns_email_domains: NotRequired[bool]
+
+
+class OneUseCode(TypedDict):
+    """A one-use code shown once to the admin: an invitation or a reset."""
+
+    code: Required["Secret"]
+    expires_at: Required[str]
+    url: Required["Secret"]
 
 
 class Operation(TypedDict):
@@ -404,6 +507,15 @@ class Organization(TypedDict):
     version: Required[int]
 
 
+class OwnedObject(TypedDict):
+    """One object a person owns."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
+    workspace: Required["WorkspaceId"]
+
+
 class PasskeyChallenge(TypedDict):
     """A WebAuthn ceremony's first half: the options for the browser's authenticator call."""
 
@@ -423,6 +535,48 @@ class PasswordSignIn(TypedDict):
 
     email: Required[str]
     password: Required["Secret"]
+
+
+class Person(TypedDict):
+    """A person of the organization."""
+
+    created_at: Required[str]
+    email: Required[str]
+    id: Required["PersonId"]
+    last_sign_in_at: NotRequired[str]
+    name: Required[str]
+    needs_reset: Required[bool]
+    state: Required["PersonState"]
+    teams: Required[list["TeamRef"]]
+    version: Required[int]
+    workspaces: Required[list["WorkspaceRole"]]
+
+
+class PersonPatch(TypedDict):
+    """`PATCH /api/v1/org/people/{person}` (a JSON merge patch)."""
+
+    name: NotRequired[str]
+
+
+class PrincipalRef(TypedDict):
+    """A principal by kind and id."""
+
+    id: Required[str]
+    kind: Required["PrincipalKind"]
+    name: NotRequired[str]
+
+
+class ProviderCheck(TypedDict):
+    """One check of a provider's test."""
+
+    check: Required[str]
+    outcome: Required[str]
+
+
+class ProviderTest(TypedDict):
+    """`POST /api/v1/org/oidc-providers/{provider}:test`."""
+
+    checks: Required[list["ProviderCheck"]]
 
 
 class QueryRecord(TypedDict):
@@ -492,7 +646,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "project deployment"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -529,6 +683,16 @@ class RunRequest(TypedDict):
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
+
+
+class ServicePrincipal(TypedDict):
+    """A service principal."""
+
+    created_at: Required[str]
+    deactivated: Required[bool]
+    id: Required["ServicePrincipalId"]
+    name: Required[str]
+    version: Required[int]
 
 
 class Session(TypedDict):
@@ -627,6 +791,24 @@ class StatementPosition(TypedDict):
     stop: Required[int]
 
 
+class Team(TypedDict):
+    """A team."""
+
+    created_at: Required[str]
+    id: Required["TeamId"]
+    member_count: Required[int]
+    name: Required[str]
+    version: Required[int]
+    workspaces: Required[list["WorkspaceRole"]]
+
+
+class TeamRef(TypedDict):
+    """A team as a person's row names it."""
+
+    id: Required["TeamId"]
+    name: Required[str]
+
+
 class Token(TypedDict):
     """A token as a list shows it: never its secret."""
 
@@ -696,6 +878,14 @@ class WorkspaceNamed(TypedDict):
 
     name: Required[str]
 
+
+class WorkspaceRole(TypedDict):
+    """A workspace as a person's row names it, with the person's role there."""
+
+    id: Required["WorkspaceId"]
+    name: Required[str]
+    role: Required[str]
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -708,6 +898,8 @@ ErrorDetails: TypeAlias = Union[list["FieldProblem"], dict[str, Any]]
 
 GrantType: TypeAlias = Literal["device_code", "authorization_code"]
 
+InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
+
 OidcProviderId: TypeAlias = str
 
 OperationId: TypeAlias = str
@@ -717,6 +909,12 @@ OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "fa
 OrgId: TypeAlias = str
 
 PageToken: TypeAlias = str
+
+PersonId: TypeAlias = str
+
+PersonState: TypeAlias = Union[Literal["pending", "active", "deactivated"], str]
+
+PrincipalKind: TypeAlias = Union[Literal["person", "team", "service_principal", "agent"], str]
 
 Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
 
@@ -728,6 +926,8 @@ SecondStepKind: TypeAlias = Union[Literal["totp", "passkey"], str]
 
 Secret: TypeAlias = str
 
+ServicePrincipalId: TypeAlias = str
+
 SessionId: TypeAlias = str
 
 SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
@@ -735,6 +935,8 @@ SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
 
 SupportId: TypeAlias = str
+
+TeamId: TypeAlias = str
 
 Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
 
@@ -759,6 +961,7 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 
 __all__ = [
     "OPERATIONS",
+    "AddedPerson",
     "AuditActionInfo",
     "AuditActions",
     "AuditFieldInfo",
@@ -774,6 +977,7 @@ __all__ = [
     "Credential",
     "CredentialId",
     "CredentialKind",
+    "Deactivate",
     "Deprecated",
     "DeviceCode",
     "DeviceRequest",
@@ -794,26 +998,46 @@ __all__ = [
     "Group",
     "HomeBody",
     "HomeCompute",
+    "Invitation",
+    "InvitationPurpose",
+    "InvitedWorkspace",
     "IssuedToken",
     "LastFailure",
     "Me",
     "MePatch",
+    "Member",
+    "Named",
+    "NewMember",
+    "NewOidcProvider",
     "NewPasskey",
+    "NewPerson",
     "NewToken",
     "OidcBegin",
     "OidcChoice",
+    "OidcProvider",
     "OidcProviderId",
+    "OidcProviderPatch",
+    "OneUseCode",
     "Operation",
     "OperationId",
     "OperationState",
     "OrgId",
     "OrgNamed",
     "Organization",
+    "OwnedObject",
     "PageToken",
     "PasskeyChallenge",
     "PasskeyResponse",
     "PasswordSignIn",
+    "Person",
+    "PersonId",
+    "PersonPatch",
+    "PersonState",
+    "PrincipalKind",
+    "PrincipalRef",
     "Privilege",
+    "ProviderCheck",
+    "ProviderTest",
     "QueryPhase",
     "QueryRecord",
     "RecentItem",
@@ -827,6 +1051,8 @@ __all__ = [
     "RunRequest",
     "SecondStepKind",
     "Secret",
+    "ServicePrincipal",
+    "ServicePrincipalId",
     "Session",
     "SessionId",
     "Setting",
@@ -841,6 +1067,9 @@ __all__ = [
     "StatementFailure",
     "StatementPosition",
     "SupportId",
+    "Team",
+    "TeamId",
+    "TeamRef",
     "Theme",
     "TlsRoot",
     "Token",
@@ -856,6 +1085,7 @@ __all__ = [
     "Workspace",
     "WorkspaceId",
     "WorkspaceNamed",
+    "WorkspaceRole",
     "WorkspaceState",
 ]
 
@@ -863,31 +1093,48 @@ __all__ = [
 OPERATIONS: dict[str, tuple[str, str]] = {
     "add_passkey_begin": ("POST", "/api/v1/me/credentials/passkey:begin"),
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
+    "add_person": ("POST", "/api/v1/org/people"),
+    "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
+    "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_service_principal": ("POST", "/api/v1/org/service-principals"),
+    "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
+    "create_team": ("POST", "/api/v1/org/teams"),
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
+    "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
+    "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
+    "delete_oidc_provider": ("DELETE", "/api/v1/org/oidc-providers/{provider}"),
+    "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
+    "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
+    "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
+    "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_me": ("GET", "/api/v1/me"),
+    "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_organization": ("GET", "/api/v1/org"),
+    "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
+    "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
     "get_setup_link": ("GET", "/api/v1/auth/setup/{code}"),
     "get_sign_in_methods": ("GET", "/api/v1/auth/methods"),
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
+    "get_team": ("GET", "/api/v1/org/teams/{team}"),
     "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
     "get_version": ("GET", "/api/v1/version"),
     "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
@@ -899,13 +1146,25 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
+    "list_oidc_providers": ("GET", "/api/v1/org/oidc-providers"),
+    "list_people": ("GET", "/api/v1/org/people"),
+    "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
+    "list_service_principals": ("GET", "/api/v1/org/service-principals"),
+    "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
+    "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
+    "list_teams": ("GET", "/api/v1/org/teams"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
+    "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
+    "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
+    "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
+    "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
+    "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
@@ -918,8 +1177,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
+    "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_me": ("PATCH", "/api/v1/me"),
+    "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
+    "update_person": ("PATCH", "/api/v1/org/people/{person}"),
+    "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
+    "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
 }
