@@ -32,7 +32,7 @@ odd=$(find . ! -type d ! -type f | head -n 3)
 if grep -qvE '^[0-9a-f]{64}  [A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$' SHA256SUMS; then
   fail "a SHA256SUMS line is not <sha256>  <relative name>"
 fi
-if cut -c67- SHA256SUMS | grep -qE '(^|/)\.\.?(/|$)'; then
+if grep -qE '(^|/)\.\.?(/|$)' <<<"$(cut -c67- SHA256SUMS)"; then
   fail "a SHA256SUMS name has a . or .. part"
 fi
 listed=$(cut -c67- SHA256SUMS | sort)

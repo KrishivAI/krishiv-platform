@@ -8,7 +8,7 @@
 //! like everywhere else (hidden means absent, rule 5) *(mine, who sees it)*. **About another principal** the
 //! caller needs `MANAGE` on the object, decided now (never rule 8's cache); then one `access.explain` record (the
 //! caller as principal, the object, the verb as privilege, `principal_id` the one asked about), and the answer,
-//! whatever the asked principal can see. Without `MANAGE`: `403` and a denied `access.explain` record, or `404`
+//! whatever the asked principal can see. Without `MANAGE`: a denied `access.explain` record and `403`, or `404`
 //! when the caller cannot see the object.
 //!
 //! **The body** ([`ExplainRequest`]): `verb` is a wire word of a verb that takes no kind (`USE`, `READ`, `WRITE`,
@@ -30,19 +30,20 @@ use axum::Extension;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, ApiRouter, Caller, HttpError, MountError};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, RecordTable, write_record,
 };
-use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, SupportId, TeamId};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, TeamId};
 use uuid::Uuid;
 
 use crate::decide::failure;
 use crate::decision::{Decision, How, Link, Node, Outcome, Verb};
 use crate::grant_read::Named;
 use crate::grant_routes::{
-    GrantRoutes, Refusal, grantee_of, parse_object, prefix_fits, principal_party, problem,
+    GrantRoutes, Refusal, grantee_of, hidden, parse_object, prefix_fits, principal_party, problem,
     signed_in, workspace_of,
 };
 use crate::grants::{self, ChainLink, ExplainRequest, Explanation};
@@ -53,12 +54,12 @@ impl GrantRoutes {
     async fn explain(
         &self,
         caller: Caller,
-        support: Option<String>,
+        recorder: &Recorder,
         ws: &str,
         body: ExplainRequest,
     ) -> Result<Response, ApiError> {
         let workspace = workspace_of(ws)?;
-        let (kind, wire_id) = parse_object(&body.object)?;
+        let (kind, _) = parse_object(&body.object)?;
         let verb = verb_of(&body.verb)?;
         let asked = match body.principal.as_deref() {
             Some(p) => grantee_of(p, "principal")?,
@@ -69,27 +70,29 @@ impl GrantRoutes {
 
         if asked == caller.principal_id {
             let decision = self.decide(caller, workspace, asked, verb, &nodes).await?;
+            // A question about oneself is no audited read, so this answer is not marked as a refusal.
             let Some(path) = found.filter(|_| decision.outcome != Outcome::Hidden) else {
                 return Err(ApiError::not_found());
             };
             return Ok(answer(&decision, &path));
         }
 
+        let managed = self.manage(caller, workspace, &nodes).await?;
+        let Some(path) = found else {
+            return Err(ApiError::not_found());
+        };
+        let wire_id = path.last().map_or("", |named| named.wire.as_str());
         let refusal = Refusal {
             caller,
-            support: support.as_deref(),
+            recorder,
             workspace,
             entry: &grants::EXPLAIN,
             kind,
             wire_id,
         };
-        let managed = self.manage(caller, workspace, &nodes).await?;
-        let Some(path) = found else {
-            return Err(ApiError::not_found());
-        };
         match managed {
             Outcome::Allowed => {}
-            Outcome::Hidden => return Err(ApiError::not_found()),
+            Outcome::Hidden => return Err(hidden(kind, wire_id)),
             Outcome::Denied | Outcome::Inactive(_) => {
                 self.refused(&refusal, None).await?;
                 return Err(ApiError::new(
@@ -152,7 +155,7 @@ impl GrantRoutes {
         });
         record.privilege = Some(verb.columns().0);
         record.details = &details;
-        record.support_id = support.as_deref();
+        recorder.fill(&mut record);
         write_record(&mut tx, &record)
             .await
             .map_err(|e| failure(&e))?;
@@ -261,13 +264,12 @@ where
     router.mount(
         &grants::EXPLAIN,
         move |caller: Option<Extension<Caller>>,
-              support: Option<Extension<SupportId>>,
+              recorder: Recorder,
               Path(ws): Path<String>,
               ApiJson(body): ApiJson<ExplainRequest>| async move {
             let caller = signed_in(caller)?;
-            let support = support.map(|Extension(s)| s.to_string());
             routes
-                .explain(caller, support, &ws, body)
+                .explain(caller, &recorder, &ws, body)
                 .await
                 .map_err(HttpError)
         },

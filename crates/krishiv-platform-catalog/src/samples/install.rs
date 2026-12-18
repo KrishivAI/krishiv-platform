@@ -206,7 +206,15 @@ async fn install_table(
     .await?;
     let row = staged_row(&schema, &stage);
     let workspace_id = scope.writer.workspace_id;
-    let step = prepare(state, &mut scope, caller, row.clone(), Some(stage.clone())).await?;
+    let step = prepare(
+        state,
+        &mut scope,
+        caller,
+        &schema,
+        row.clone(),
+        Some(stage.clone()),
+    )
+    .await?;
     record::made_table(&mut scope.tx, workspace_id, operation_id, stage.id).await?;
     scope.tx.commit().await?;
 

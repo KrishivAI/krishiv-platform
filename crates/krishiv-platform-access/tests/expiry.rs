@@ -89,6 +89,7 @@ fn call<'a>(
         workspace: w.ws,
         kind: Kind::Table,
         object_id,
+        object_wire: object_id,
         adds,
         removes,
         granted_by: w.admin,

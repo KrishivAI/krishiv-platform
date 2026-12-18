@@ -12,19 +12,26 @@
 //!    ([`never_an_agents`]) refuses the whole call ([`WriteError::Agent`]); the decision's use-time half counts no
 //!    such right anyway. An add or a remove naming no principal of the organization is [`WriteError::NoGrantee`].
 //!    An end that is not after the database's clock is [`WriteError::PastEnd`]. Nothing is written yet.
-//! 2. **The object's lock**: `INSERT … ON CONFLICT DO UPDATE … RETURNING version` on `grant_versions`, which
+//! 2. **The trash** (`catalog.md` section 10): an add on a catalog securable that is in the trash refuses the whole
+//!    call ([`WriteError::InTrash`]), so an `UNDROP` brings back no grant its drop did not leave. A remove is
+//!    taken there as anywhere: it only takes access away, and refusing it would lose the revoke and give the
+//!    access back with the `UNDROP`. The securable's row is share-locked by an add and by a remove, so no drop and no
+//!    purge commits between this check and the write; a row that is gone refuses both ([`WriteError::Gone`]), or
+//!    the write would leave a `grant_versions` row of nothing behind the purge. Locks go in one order: the
+//!    workspace's permission lock (the caller's), the securable's row, its `grant_versions` row.
+//! 3. **The object's lock**: `INSERT … ON CONFLICT DO UPDATE … RETURNING version` on `grant_versions`, which
 //!    makes the version-0 row of a never-granted object and locks the row either way; only then the read of the
 //!    object's direct rows, so two writers of one object never both write from a stale read.
-//! 3. **The object's lapsed rows go** (`grants_lapse`): they are grants no longer (row security hides them), and one
+//! 4. **The object's lapsed rows go** (`grants_lapse`): they are grants no longer (row security hides them), and one
 //!    would stand in the way of the same grant made again. When one went, the object's version is raised at once,
 //!    so an `If-Match` from before the end is stale. Only then the `If-Match` compare ([`GrantOutcome::Stale`]).
-//! 4. **The difference**: an add of a live row changes it only when it asks for another end ([`End`]); a remove of no
+//! 5. **The difference**: an add of a live row changes it only when it asks for another end ([`End`]); a remove of no
 //!    row is no change. A call that changes nothing writes nothing more and answers [`Written::changed`] `false`
 //!    (the lock row it made stays: this never rolls back the caller's transaction).
-//! 5. **The writes**: the adds are inserted, the ends updated and the removes deleted. A live row can reach its end
-//!    between the read and its write; the write then finds no row, the lapsed row is removed as in step 3, and an
+//! 6. **The writes**: the adds are inserted, the ends updated and the removes deleted. A live row can reach its end
+//!    between the read and its write; the write then finds no row, the lapsed row is removed as in step 4, and an
 //!    add is inserted anew.
-//! 6. **When a row changed or lapsed**: the object's `grant_versions` row and the workspace's permission version
+//! 7. **When a row changed or lapsed**: the object's `grant_versions` row and the workspace's permission version
 //!    (`workspace_permission_versions`) are raised; one audit record per changed row (`grant.create`,
 //!    `grant.update`, `grant.delete`, from the caller's template: principal, client, support id) and per lapsed row
 //!    (`grant.expire`, with no principal: nobody asked for it); one `grant.revoked` event per removed or lapsed row
@@ -115,6 +122,8 @@ pub struct GrantWrite<'a> {
     pub kind: Kind,
     /// The object's id (`grants.object_id`).
     pub object_id: &'a str,
+    /// The object's id as the API names it, for the audit records: a refused or failed call's record has no other.
+    pub object_wire: &'a str,
     /// The rows to add, or to give another end.
     pub adds: &'a [Add],
     /// The rows to remove.
@@ -190,6 +199,23 @@ pub enum WriteError {
     /// other rows were written.
     #[error("the grant's end is not in the future: {0:?}")]
     PastEnd(Entry),
+    /// An add on a catalog securable that is in the trash: `404`, as for an object that does not exist. Nothing
+    /// was written.
+    #[error("the {} {object_id} is in the trash", kind.word())]
+    InTrash {
+        /// The object's kind.
+        kind: Kind,
+        /// The object's id.
+        object_id: String,
+    },
+    /// The catalog securable has no row, purged or deleted since the caller resolved it: `404`. Nothing was written.
+    #[error("the {} {object_id} does not exist", kind.word())]
+    Gone {
+        /// The object's kind.
+        kind: Kind,
+        /// The object's id.
+        object_id: String,
+    },
     /// The store failed: the caller's transaction may be aborted and can only roll back.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -204,9 +230,9 @@ impl From<sqlx::Error> for WriteError {
 /// Writes `call`'s adds and removes of one object's grants (module doc).
 ///
 /// # Errors
-/// [`WriteError::Agent`], [`WriteError::NoGrantee`], [`WriteError::Both`] and [`WriteError::EndOnManage`] before any
-/// statement that writes; [`WriteError::PastEnd`] before one too, unless the end passes during the call;
-/// [`WriteError::Store`] when the database fails.
+/// [`WriteError::Agent`], [`WriteError::NoGrantee`], [`WriteError::Both`], [`WriteError::EndOnManage`],
+/// [`WriteError::InTrash`] and [`WriteError::Gone`] before any statement that writes; [`WriteError::PastEnd`] before
+/// one too, unless the end passes during the call; [`WriteError::Store`] when the database fails.
 pub async fn grant_write(
     tx: &mut TenantTx,
     call: &GrantWrite<'_>,
@@ -214,6 +240,21 @@ pub async fn grant_write(
     let (adds, removes) = rows_asked(call)?;
     refuse_agents(tx, call.kind, &adds, &removes).await?;
     refuse_past_ends(tx, &adds).await?;
+    match lock_securable(tx, call.kind, call.object_id).await? {
+        Securable::Gone => {
+            return Err(WriteError::Gone {
+                kind: call.kind,
+                object_id: call.object_id.to_owned(),
+            });
+        }
+        Securable::InTrash if !adds.is_empty() => {
+            return Err(WriteError::InTrash {
+                kind: call.kind,
+                object_id: call.object_id.to_owned(),
+            });
+        }
+        Securable::InTrash | Securable::Live | Securable::NoTrash => {}
+    }
 
     let on = On {
         workspace: call.workspace,
@@ -327,7 +368,7 @@ fn rows_asked(
     Ok((adds, removes))
 }
 
-/// Step 5: the rows that differ. A row that reached its end since it was read joins `lapsed` instead.
+/// Step 6: the rows that differ. A row that reached its end since it was read joins `lapsed` instead.
 async fn write_rows(
     tx: &mut TenantTx,
     call: &GrantWrite<'_>,
@@ -563,6 +604,66 @@ struct Gone<'a> {
 /// The `actor` of the events a grant's end makes, as JSON text: nobody removed the row.
 pub(crate) const EXPIRY_ACTOR: &str = r#"{"system":"access.expired_grants"}"#;
 
+/// What [`lock_securable`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Securable {
+    /// A kind without a trash, or the id of a path, which has no row of its own.
+    NoTrash,
+    /// A live row, locked.
+    Live,
+    /// A row in the trash, locked.
+    InTrash,
+    /// No row has the id.
+    Gone,
+}
+
+/// Step 2: the catalog securable `object_id`, its row share-locked to the caller's commit against a drop and the
+/// purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its grants, so it is
+/// locked as the others are.
+async fn lock_securable(
+    tx: &mut TenantTx,
+    kind: Kind,
+    object_id: &str,
+) -> Result<Securable, WriteError> {
+    let sql = match kind {
+        Kind::Catalog | Kind::ForeignCatalog => {
+            "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 FOR SHARE"
+        }
+        Kind::Schema => "SELECT deleted_at IS NOT NULL FROM schemas WHERE id = $1 FOR SHARE",
+        Kind::Table
+        | Kind::View
+        | Kind::MetricView
+        | Kind::MaterializedView
+        | Kind::StreamingTable
+        | Kind::Volume
+        | Kind::Function
+        | Kind::Secret => "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 FOR SHARE",
+        Kind::Workspace
+        | Kind::Connection
+        | Kind::StorageCredential
+        | Kind::ExternalLocation
+        | Kind::Compute
+        | Kind::Job
+        | Kind::Pipeline
+        | Kind::Deployment
+        | Kind::Alert
+        | Kind::App
+        | Kind::Project => return Ok(Securable::NoTrash),
+    };
+    let Ok(id) = Uuid::parse_str(object_id) else {
+        return Ok(Securable::NoTrash);
+    };
+    let dropped: Option<bool> = sqlx::query_scalar(sql)
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(match dropped {
+        None => Securable::Gone,
+        Some(true) => Securable::InTrash,
+        Some(false) => Securable::Live,
+    })
+}
+
 /// The object's live direct rows, by entry. A row whose verb or kind is none [`Verb::columns`] writes fails the
 /// read ([`StoreError::Schema`]).
 async fn direct_rows(tx: &mut TenantTx, on: &On<'_>) -> Result<BTreeMap<Entry, Live>, WriteError> {
@@ -722,7 +823,7 @@ async fn record(
     record.outcome = Outcome::Allowed;
     record.object = Some(Object {
         kind: call.kind.word(),
-        id: Some(call.object_id),
+        id: Some(call.object_wire),
         name: None,
     });
     record.privilege = Some(verb);

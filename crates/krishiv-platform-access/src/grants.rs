@@ -292,6 +292,7 @@ pub static GRANT_ADD: RouteEntry = RouteEntry::new(
     Audit::Action("grant.create"),
 )
 .phase(1)
+.records_own_denials()
 .doc(Doc {
     operation_id: "add_grants",
     summary: "Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches.",
@@ -311,6 +312,7 @@ pub static GRANT_REMOVE: RouteEntry = RouteEntry::new(
     Audit::Action("grant.delete"),
 )
 .phase(1)
+.records_own_denials()
 .doc(Doc {
     operation_id: "remove_grants",
     summary: "Removes verbs on an object from a grantee.",
@@ -326,6 +328,7 @@ pub static EXPLAIN: RouteEntry = RouteEntry::new(
     Audit::Action("access.explain"),
 )
 .phase(1)
+.records_own_denials()
 .doc(Doc {
     operation_id: "explain_access",
     summary: "Why a principal may or may not use a verb on an object: the chain, or the missing grant.",
