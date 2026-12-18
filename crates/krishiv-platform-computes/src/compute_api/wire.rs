@@ -49,6 +49,9 @@ pub struct Compute {
     pub endpoints: Option<Endpoints>,
     /// Why a protocol of `endpoints` is null, or null.
     pub endpoints_note: Option<EndpointsNote>,
+    /// Whether a page may send statements to the compute itself, with a statement token; while not, the console
+    /// uses `platformd`'s statement routes.
+    pub statements: StatementsCapability,
     /// The router's wake word with the router on; null with the router off and for a job compute.
     pub wake: Option<String>,
     /// `stable`, `lts`, `preview`, a minor line or an exact version.
@@ -110,7 +113,48 @@ pub struct Endpoints {
     /// 443 with the router on; null with it off and for a `registered` compute.
     pub port: Option<u16>,
     /// The roots that verify the chain a client meets: `public`, `platform` or `admin`; null where not yet defined.
+    /// A page sends statements to the compute only under `public`: it cannot give `fetch` a root.
     pub tls_root: Option<TlsRoot>,
+    /// The statement routes' `host:port` (the router's `-http` host name, or the member's Spark Connect address
+    /// with the router off), or null while `statements` is unavailable. Never the member's admin listener.
+    pub statements: Option<String>,
+}
+
+/// `statements`: the compute's statement surface, as a page reads it before it mints a statement token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StatementsCapability {
+    /// True when every member that takes sessions serves the statement routes and enforces the compute's own
+    /// token audience.
+    pub available: bool,
+    /// Why not, or null while available.
+    pub reason: Option<StatementsUnavailable>,
+}
+
+impl StatementsCapability {
+    /// Not available, for `reason`.
+    #[must_use]
+    pub fn unavailable(reason: StatementsUnavailable) -> Self {
+        Self {
+            available: false,
+            reason: Some(reason),
+        }
+    }
+}
+
+/// `statements.reason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StatementsUnavailable {
+    /// No member takes sessions: the page asks for the state and starts the compute first.
+    NoMember,
+    /// A member that takes sessions has no statement surface (an engine before it).
+    EngineHasNoStatements,
+    /// A member that takes sessions does not enforce the compute's own token audience.
+    EngineLacksComputeAudience,
+    /// A job compute: its run reaches its member directly.
+    JobCompute,
+    /// A `registered` compute: the platform mints no token for a server it does not run.
+    Registered,
 }
 
 /// `endpoints.tls_root`.
