@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The member's engine settings on `kubernetes`: what `platformd` writes into the `engine.conf` key of the
-//! member's settings ConfigMap, and the rules the operator checks it against (KB-E3, platform-2 12-14).
+//! member's settings ConfigMap, and the rules the operator checks it against.
 //!
 //! **Client certificates are `optional` here, `required` on `docker` and `local`.** The kubelet's readiness probe
 //! presents no certificate, and the engine serves one TLS configuration on both listeners. Under `optional` the

@@ -91,7 +91,7 @@
                     "type": "string"
                   },
                   "managedBy": {
-                    "description": "Reserved for K10; never set by this release.",
+                    "description": "Reserved; never set by this release.",
                     "maxLength": 0,
                     "nullable": true,
                     "type": "string"
@@ -101,12 +101,12 @@
                     "type": "string"
                   },
                   "queueName": {
-                    "description": "The Kueue local queue, when Kueue is present (K1, K9).",
+                    "description": "The Kueue local queue, when Kueue is present.",
                     "nullable": true,
                     "type": "string"
                   },
                   "size": {
-                    "description": "Requests, equal to limits (K3).",
+                    "description": "Requests, equal to limits.",
                     "properties": {
                       "cpuMillis": {
                         "description": "CPU in thousandths of a core. The maximum is the Rust type's: a larger value is refused by the API server,\nnever stored where no operator can read it.",
@@ -141,7 +141,7 @@
                   },
                   "suspend": {
                     "default": false,
-                    "description": "The member is to end (K6); never cleared again: the next start is a new object.",
+                    "description": "The member is to end; never cleared again: the next start is a new object.",
                     "type": "boolean"
                   },
                   "suspendReason": {
@@ -297,7 +297,7 @@
                     "type": "string"
                   },
                   "reason": {
-                    "description": "K7's reason word for the phase.",
+                    "description": "The reason word for the phase.",
                     "nullable": true,
                     "type": "string"
                   }

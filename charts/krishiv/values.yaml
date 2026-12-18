@@ -48,5 +48,5 @@ operator:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 256Mi}
 
-# The router comes in K1.3: it reaches platformd over `platformd_socket`, a unix socket, so two
+# The router comes later: it reaches platformd over `platformd_socket`, a unix socket, so two
 # router copies apart from platformd's pod need a decision first (chart open points).
