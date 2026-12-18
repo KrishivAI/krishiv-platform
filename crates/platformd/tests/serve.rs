@@ -31,7 +31,7 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::{CrossOrgTx, StoreError};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{ComputeId, PersonId, PlatformId as _, WorkspaceId};
 use platformd::init::{self, parse_args};
 use platformd::managed::StorageRoot;
 use platformd::object_store::ObjectStoreConfig;
@@ -636,6 +636,130 @@ async fn signs_in_with_the_setup_link_and_admits_changes_from_the_console_only()
     // Signed out: the cookie no longer opens anything.
     let (status, _, body) = call(public, "GET", "/api/v1/org/workspaces", &cookie, "").await?;
     assert_eq!(status, 401, "{body}");
+    running.stop().await
+}
+
+/// The access module's routes are served: without a credential each answers `401`, where a path nobody mounted
+/// answers `404`.
+#[tokio::test]
+async fn serves_the_grant_and_role_routes() -> TestResult {
+    let db = TestDb::new().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let public = running.public;
+    let ws = "/api/v1/w/00000000-0000-4000-8000-000000000001";
+    let principal = "00000000-0000-4000-8000-000000000002";
+    let routes = [
+        ("GET", format!("{ws}/grants?object=workspace/x")),
+        ("POST", format!("{ws}/grants")),
+        ("DELETE", format!("{ws}/grants")),
+        ("POST", format!("{ws}/access:explain")),
+        ("GET", format!("{ws}/shared?direction=with_me")),
+        ("GET", format!("{ws}/role-bindings")),
+        ("PUT", format!("{ws}/role-bindings/{principal}")),
+        ("GET", "/api/v1/org/role-bindings".to_owned()),
+        ("PUT", format!("/api/v1/org/role-bindings/{principal}")),
+        ("GET", "/api/v1/org/grants".to_owned()),
+        ("POST", "/api/v1/org/grants".to_owned()),
+        ("DELETE", "/api/v1/org/grants".to_owned()),
+    ];
+    for (method, path) in &routes {
+        let (status, _, body) = call(public, method, path, "", "{}").await?;
+        assert_eq!(status, 401, "{method} {path}: {body}");
+    }
+    let (status, _, body) = call(public, "GET", &format!("{ws}/no-such-route"), "", "").await?;
+    assert_eq!(status, 404, "{body}");
+    running.stop().await
+}
+
+/// Behind serve's own gate (`RoleCheck`, then each handler's decision): the setup admin reads the role bindings and
+/// grants `USE` on the workspace; a grant on a compute that does not exist is `404` (no module resolves the
+/// compute kind yet either; drop or sharpen this case when one does).
+#[tokio::test]
+async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+    let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+    tx.commit().await?;
+    let made = redeem(
+        &db.store,
+        &SetupRequest {
+            code: &link.secret,
+            organization: Some("Acme"),
+            name: "Asha Rao",
+            email: "asha@example.com",
+            password: "a long enough password",
+        },
+    )
+    .await?;
+    let (org, person) = (made.org_id, made.principal_id);
+    let ws = made
+        .workspace_id
+        .ok_or("setup makes the default workspace")?;
+    made.tx.commit().await?;
+    let ravi = Uuid::now_v7();
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+         VALUES ($1, $2, 'person', 'Ravi', 'ravi', 'ravi@example.com', 'ravi@example.com', 'active')",
+    )
+    .bind(org)
+    .bind(ravi)
+    .execute(&mut *tx)
+    .await?;
+    let created = token::create(
+        &mut tx,
+        org,
+        &NewRow {
+            kind: TokenKind::Personal,
+            principal_id: person,
+            name: "cli",
+            scope: TokenScope::Write,
+            expiry: Expiry::Longest,
+            workspaces: &[],
+        },
+    )
+    .await?
+    .map_err(|r| format!("the token is made: {r:?}"))?;
+    tx.commit().await?;
+    let auth = format!("Authorization: Bearer {}\r\n", created.text.expose());
+
+    let running = run(start(&config(&db)?).await?)?;
+    let public = running.public;
+    let ws = WorkspaceId::from_uuid(ws);
+    let (status, _, body) = call(
+        public,
+        "GET",
+        &format!("/api/v1/w/{ws}/role-bindings"),
+        &auth,
+        "",
+    )
+    .await?;
+    assert_eq!(status, 200, "{body}");
+    let grantee = PersonId::from_uuid(ravi);
+    let grant = format!(r#"{{"object":"workspace/{ws}","grantee":"{grantee}","verbs":["USE"]}}"#);
+    let (status, _, body) = call(
+        public,
+        "POST",
+        &format!("/api/v1/w/{ws}/grants"),
+        &auth,
+        &grant,
+    )
+    .await?;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&grantee.to_string()), "{body}");
+    let compute = ComputeId::from_uuid(Uuid::now_v7());
+    let on_compute =
+        format!(r#"{{"object":"compute/{compute}","grantee":"{grantee}","verbs":["RUN"]}}"#);
+    let (status, _, body) = call(
+        public,
+        "POST",
+        &format!("/api/v1/w/{ws}/grants"),
+        &auth,
+        &on_compute,
+    )
+    .await?;
+    assert_eq!(status, 404, "{body}");
     running.stop().await
 }
 
