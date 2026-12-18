@@ -2023,6 +2023,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 
@@ -2880,6 +2881,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+ "tonic",
  "tower",
  "uuid",
 ]

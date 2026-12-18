@@ -121,7 +121,7 @@ impl FromRef<PublicState> for ComputeApi {
 /// folder's ([`crate::managed::ManagedCommits`]) when a storage root is configured, else [`NoCommits`].
 pub(crate) fn iceberg_state(store: Store, commits: Arc<dyn Commits>) -> IcebergState {
     let gate = GrantGate::new(store.clone());
-    IcebergState::new(store, Arc::new(gate), commits)
+    IcebergState::new(store, Arc::new(gate), commits).with_trash(crate::trash::trash())
 }
 
 /// The Iceberg REST routes below their root (the frame nests them), over `state` ([`iceberg_state`]).
