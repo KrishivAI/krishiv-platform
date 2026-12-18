@@ -1238,6 +1238,10 @@ async fn tables(
                 (None, Some("workspace_id")) if workspace => found.push(format!(
                     "{name}: a foreign key to {target} without workspace_id"
                 )),
+                // The ordinary `workspace_id` of a listed target still names a workspace: pairing it is allowed (the
+                // row then follows one of its own workspace), though not required.
+                (Some("workspace_id"), None)
+                    if ORDINARY_WORKSPACE_ID.contains(&target.as_str()) => {}
                 (Some(t), want) if want != Some(t) => found.push(format!(
                     "{name}: a foreign key pairs workspace_id with {target}.{t}, not {}",
                     want.map_or_else(
