@@ -26,6 +26,7 @@ pub mod probe;
 pub mod program_engine;
 pub mod serve;
 pub mod setup;
+mod signer_keys;
 mod statement_access;
 pub mod status;
 

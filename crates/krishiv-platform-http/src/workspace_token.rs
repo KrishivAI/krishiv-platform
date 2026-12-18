@@ -9,7 +9,7 @@
 //! | `aud`, `sub`, `org_id`, `workspace_id`, `role` | yes | yes | yes | yes |
 //! | `compute_id` | no: good at every compute | yes | yes | yes |
 //! | `kind` `sandbox`, `profile`, `sandbox_id` | no | no | yes | yes |
-//! | `job` | no | no | no | when a job's attempt runs in it |
+//! | `job` | no | no | no | yes |
 //!
 //! The table holds by construction: the fields are private, each kind has one constructor, and only
 //! [`WorkspaceClaims::sandbox`] sets a sandbox's claims, so a verifier may read "`kind` is there" as "this is a
@@ -68,8 +68,9 @@ pub struct JobAttempt {
 pub enum SandboxRun {
     /// A notebook kernel, as the person it belongs to.
     Session,
-    /// A task: a job's attempt as the job's `run_as` principal, or (with none) one Git operation as its person.
-    Task(Option<JobAttempt>),
+    /// A job's attempt, as the job's `run_as` principal. The sandbox of a Git operation is a `task` sandbox too, but
+    /// holds no workspace token: what it may do is on the Git module's internal routes only.
+    Task(JobAttempt),
 }
 
 /// The kind-specific claims (see the module doc).
@@ -124,7 +125,7 @@ impl WorkspaceClaims {
     pub fn sandbox(subject: Subject, compute_id: Uuid, sandbox_id: Uuid, run: SandboxRun) -> Self {
         let (profile, job) = match run {
             SandboxRun::Session => (Profile::Session, None),
-            SandboxRun::Task(job) => (Profile::Task, job),
+            SandboxRun::Task(job) => (Profile::Task, Some(job)),
         };
         Self {
             kind: Some(KIND_SANDBOX),
@@ -217,25 +218,17 @@ mod tests {
     }
 
     #[test]
-    fn a_run_token_carries_its_attempt_and_a_git_task_none() -> Result<(), Box<dyn Error>> {
-        let of = |job| {
-            serde_json::to_value(WorkspaceClaims::sandbox(
-                subject(),
-                COMPUTE,
-                SANDBOX,
-                SandboxRun::Task(job),
-            ))
-        };
-        let task = json!({
+    fn a_run_token_carries_its_attempt() -> Result<(), Box<dyn Error>> {
+        let mut run = with(json!({
             "compute_id": COMPUTE, "kind": "sandbox", "profile": "task", "sandbox_id": SANDBOX,
-        });
-        assert_eq!(of(None)?, with(task.clone()));
-        let mut run = with(task);
+        }));
         run["job"] = json!({
             "job_id": Uuid::from_u128(6), "job_run_id": Uuid::from_u128(7), "task_key": "load",
             "task_repair_pass": 1, "task_attempt": 2,
         });
-        assert_eq!(of(Some(attempt()))?, run);
+        let claims =
+            WorkspaceClaims::sandbox(subject(), COMPUTE, SANDBOX, SandboxRun::Task(attempt()));
+        assert_eq!(serde_json::to_value(claims)?, run);
         Ok(())
     }
 }

@@ -209,8 +209,13 @@ async fn a_caller_who_may_run_gets_each_token_and_each_is_recorded() -> TestResu
         .post("etl/statement-tokens", &bearer, Some(json!({})))
         .await?;
     assert_eq!(status, StatusCode::CREATED, "{statement}");
-    for (answer, compute_id) in [(&compute, Value::Null), (&statement, json!(COMPUTE))] {
+    for (answer, compute_id, life) in [
+        (&compute, Value::Null, 15 * 60),
+        (&statement, json!(COMPUTE), 5 * 60),
+    ] {
         let claims = claims(answer)?;
+        let from = claims["iat"].as_i64().ok_or("no iat")?;
+        assert_eq!(claims["exp"].as_i64(), Some(from + life));
         assert_eq!(claims["sub"], world.person.to_string());
         assert_eq!(claims["org_id"], world.org.to_string());
         assert_eq!(claims["workspace_id"], world.ws.to_string());
