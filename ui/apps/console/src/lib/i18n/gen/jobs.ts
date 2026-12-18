@@ -122,6 +122,7 @@ export const repairVersionLegend = (): string => msg("jobs", "repairVersionLegen
 export const repairVersionCurrent = (values: { n: string | number }): string => msg("jobs", "repairVersionCurrent", "Version {n}, the job's current version", values);
 export const repairVersionOriginal = (values: { n: string | number }): string => msg("jobs", "repairVersionOriginal", "Version {n}, the one this run started with", values);
 export const repairVersionGone = (values: { n: string | number }): string => msg("jobs", "repairVersionGone", "Version {n} can no longer be read.", values);
+export const rerunJobDeleted = (): string => msg("jobs", "rerunJobDeleted", "This run's job was deleted, so nothing can be run again.");
 export const repairAction = (values: { count: number }): string => plural("jobs", "repairAction", {"one":"Run {count} task","other":"Run {count} tasks"} as { other: string }, values);
 export const repairFailed = (): string => msg("jobs", "repairFailed", "The run was not repaired");
 export const repairQueued = (values: { n: string | number }): string => msg("jobs", "repairQueued", "Repair queued: the tasks run again in repair pass {n}.", values);

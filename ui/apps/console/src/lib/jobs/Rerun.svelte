@@ -43,10 +43,10 @@
   const id = $props.id();
   const client = useQueryClient();
   let open = $state<"repair" | "replay">();
-  const state = $derived(runStateView(run.state).state);
+  const ended = $derived(runStateView(run.state).state);
   const job = createQuery(() => ({
     ...jobQuery(ws, run.job_id),
-    enabled: open !== undefined || state === "succeeded",
+    enabled: open !== undefined || ended === "succeeded",
   }));
   const current = $derived(job.data);
   const choice = $derived(current !== undefined && current.current_version !== run.job_version);
@@ -57,8 +57,8 @@
   const repairDefinition = $derived(wantsOriginal ? original.data?.definition : current?.definition);
   const repairs = $derived(repairDefinition && attempts ? repairTasks(repairDefinition.tasks, attempts) : undefined);
   const repairable = $derived.by(() => {
-    if (state === "skipped") return false;
-    if (state !== "succeeded") return true;
+    if (ended === "skipped") return false;
+    if (ended !== "succeeded") return true;
     return choice && !!current && !!attempts && repairTasks(current.definition.tasks, attempts).length > 0;
   });
 

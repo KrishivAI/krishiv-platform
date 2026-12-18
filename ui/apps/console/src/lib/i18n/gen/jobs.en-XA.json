@@ -115,6 +115,7 @@
   "repairVersionCurrent": "[Véršîöñ {n}, thé jöb'š çürréñt véršîöñ ··············]",
   "repairVersionOriginal": "[Véršîöñ {n}, thé öñé thîš rüñ štártéd wîth ···············]",
   "repairVersionGone": "[Véršîöñ {n} çáñ ñö löñgér bé réád. ············]",
+  "rerunJobDeleted": "[Thîš rüñ'š jöb wáš délétéd, šö ñöthîñg çáñ bé rüñ ágáîñ. ·····················]",
   "repairAction": {
     "one": "[Rüñ {count} tášk ·····]",
     "other": "[Rüñ {count} táškš ·····]"
