@@ -309,7 +309,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     let cmp = ComputeId::from_uuid(etl).to_string();
     let hidden = run_records(&db, ws).await?;
     assert_eq!(hidden.len(), 1, "{hidden:?}");
-    let (who, _, object, privilege, outcome, reason, compute, chain) = &hidden[0];
+    let (who, _, object, privilege, outcome, reason, recorded_compute, chain) = &hidden[0];
     assert_eq!(
         (
             who.as_str(),
@@ -326,7 +326,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
             "permission_denied",
         )
     );
-    assert_eq!((compute, chain), (&cmp, &serde_json::Value::Null));
+    assert_eq!((recorded_compute, chain), (&cmp, &serde_json::Value::Null));
     // A compute that is not there leaves none.
     let (status, absent) = post(public, &path, &member_bearer, &body("nothing")).await?;
     assert_eq!(status, 404, "{absent}");

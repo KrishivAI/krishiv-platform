@@ -346,6 +346,29 @@ fn write_replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     sync_parent(path)
 }
 
+/// The member's trust files under `member/identity`, renewed in place; leftover temporaries go, and the member
+/// directory's time is renewed.
+fn write_trust_files(member: &Path, t: &TrustMaterial) -> Result<(), BackendError> {
+    let dir = member.join("identity");
+    make_dir(&dir).map_err(|e| unavailable("identity directory", &e))?;
+    for (name, bytes) in [
+        (CERT_FILE, t.certificate_pem.as_bytes()),
+        (KEY_FILE, t.private_key_pem.as_bytes()),
+        (KEYS_FILE, t.verification_keys.as_bytes()),
+        (CLIENT_CA_FILE, t.client_ca_pem.as_bytes()),
+        (TOKEN_FILE, t.member_token.expose().as_bytes()),
+    ] {
+        write_replace(&dir.join(name), bytes).map_err(|e| unavailable(name, &e))?;
+    }
+    remove_leftover_temps(&dir);
+    remove_leftover_temps(member);
+    // The sweep ages a member by its directory's time: a retried create renews it, so a second `platformd`'s
+    // sweep (the member lock is this process's only) does not take the directory before the create.
+    fs::File::open(member)
+        .and_then(|d| d.set_modified(SystemTime::now()))
+        .map_err(|e| unavailable("member directory", &e))
+}
+
 /// Make `path` hold `bytes` unless it exists: whole or not at all (a hard link of a written file), so a reader
 /// never sees it half written. `Ok(false)` when it was there.
 fn write_once(path: &Path, bytes: &[u8]) -> io::Result<bool> {
@@ -915,33 +938,27 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
 
     /// The member's first group document, before its container exists. Never over a file that is there: a container
     /// another `platformd` made meanwhile may have replaced it, and the engine refuses a file edited under it.
-    fn write_groups(&self, m: MemberId, document: &str) -> Result<(), BackendError> {
+    /// The directory, the write and its syncs run on a blocking worker.
+    async fn write_groups(&self, m: MemberId, document: &str) -> Result<(), BackendError> {
         let dir = self.dir(m).join("groups");
-        make_dir(&dir).map_err(|e| unavailable("groups directory", &e))?;
-        write_once(&dir.join(GROUPS_FILE), document.as_bytes())
-            .map(|_| ())
-            .map_err(|e| unavailable(GROUPS_FILE, &e))
+        let bytes = document.as_bytes().to_vec();
+        tokio::task::spawn_blocking(move || {
+            make_dir(&dir).map_err(|e| unavailable("groups directory", &e))?;
+            write_once(&dir.join(GROUPS_FILE), &bytes)
+                .map(|_| ())
+                .map_err(|e| unavailable(GROUPS_FILE, &e))
+        })
+        .await
+        .map_err(|e| unavailable("groups directory", &io::Error::other(e)))?
     }
 
-    fn write_trust(&self, m: MemberId, t: &TrustMaterial) -> Result<(), BackendError> {
-        let dir = self.dir(m).join("identity");
-        make_dir(&dir).map_err(|e| unavailable("identity directory", &e))?;
-        for (name, bytes) in [
-            (CERT_FILE, t.certificate_pem.as_bytes()),
-            (KEY_FILE, t.private_key_pem.as_bytes()),
-            (KEYS_FILE, t.verification_keys.as_bytes()),
-            (CLIENT_CA_FILE, t.client_ca_pem.as_bytes()),
-            (TOKEN_FILE, t.member_token.expose().as_bytes()),
-        ] {
-            write_replace(&dir.join(name), bytes).map_err(|e| unavailable(name, &e))?;
-        }
-        remove_leftover_temps(&dir);
-        remove_leftover_temps(&self.dir(m));
-        // The sweep ages a member by its directory's time: a retried create renews it, so a second `platformd`'s
-        // sweep (the member lock is this process's only) does not take the directory before the create.
-        fs::File::open(self.dir(m))
-            .and_then(|d| d.set_modified(SystemTime::now()))
-            .map_err(|e| unavailable("member directory", &e))
+    /// The files, their syncs and the clean-up run on a blocking worker.
+    async fn write_trust(&self, m: MemberId, t: &TrustMaterial) -> Result<(), BackendError> {
+        let member = self.dir(m);
+        let t = t.clone();
+        tokio::task::spawn_blocking(move || write_trust_files(&member, &t))
+            .await
+            .map_err(|e| unavailable("identity directory", &io::Error::other(e)))?
     }
 
     fn read_ready(&self, m: MemberId) -> Option<Timestamp> {
@@ -1033,14 +1050,17 @@ impl<E: Engine, P: ReadyProbe> ComputeBackend for DockerBackend<E, P> {
         if let Some(reason) = self.limits_refusal() {
             return Err(invalid(reason));
         }
-        self.write_trust(m, &spec.trust)?;
+        self.write_trust(m, &spec.trust).await?;
         if let Some(document) = &spec.resource_groups {
-            self.write_groups(m, document)?;
+            self.write_groups(m, document).await?;
         }
         let container = self.container_spec(spec, image);
         let kept = serde_json::to_vec(&container)
             .map_err(|e| unavailable(SPEC_FILE, &io::Error::other(e)))?;
-        write_replace(&self.dir(m).join(SPEC_FILE), &kept)
+        let spec_path = self.dir(m).join(SPEC_FILE);
+        tokio::task::spawn_blocking(move || write_replace(&spec_path, &kept))
+            .await
+            .map_err(|e| unavailable(SPEC_FILE, &io::Error::other(e)))?
             .map_err(|e| unavailable(SPEC_FILE, &e))?;
         let made = self.engine.create(&container).await;
         if let Err(e) = &made
@@ -1252,7 +1272,7 @@ impl<E: Engine, P: ReadyProbe> ComputeBackend for DockerBackend<E, P> {
         let Some(info) = self.container(r).await? else {
             return Err(BackendError::NotFound(m));
         };
-        self.write_trust(m, t)?;
+        self.write_trust(m, t).await?;
         if info.status == ContainerStatus::Running {
             self.signal(m, &info.id, "SIGHUP").await?;
         }

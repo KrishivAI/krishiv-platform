@@ -9,9 +9,10 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::future::Future;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use tracing_subscriber::layer::SubscriberExt as _;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_computes::admission::Admission;
@@ -3207,12 +3208,16 @@ async fn entry(
 ) -> Result<(Option<(String, i64)>, Option<i64>), Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
     let queued =
-        sqlx::query_as("SELECT state, turn FROM compute_start_queue WHERE compute_id = $1")
+        sqlx::query_as("SELECT state, turn FROM compute_start_queue WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1")
             .bind(key.compute_id)
+            .bind(key.org_id)
+            .bind(key.workspace_id)
             .fetch_optional(&mut admin)
             .await?;
-    let turn = sqlx::query_scalar("SELECT start_turn FROM compute_claims WHERE compute_id = $1")
+    let turn = sqlx::query_scalar("SELECT start_turn FROM compute_claims WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1")
         .bind(key.compute_id)
+        .bind(key.org_id)
+        .bind(key.workspace_id)
         .fetch_one(&mut admin)
         .await?;
     Ok((queued, turn))
@@ -3343,9 +3348,11 @@ async fn asked_intent(
     let mut admin = db.connect_admin().await?;
     Ok(sqlx::query_as(
         "SELECT c.desired_state, c.stop_reason, k.start_cause \
-         FROM computes c JOIN compute_claims k ON k.compute_id = c.id WHERE c.id = $1",
+         FROM computes c JOIN compute_claims k ON k.org_id = c.org_id AND k.workspace_id = c.workspace_id AND k.compute_id = c.id WHERE c.org_id = $2 AND c.workspace_id = $3 AND c.id = $1",
     )
     .bind(key.compute_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
     .fetch_one(&mut admin)
     .await?)
 }
@@ -3363,9 +3370,11 @@ async fn start_with_operation(db: &TestDb, key: ComputeKey) -> Result<Uuid, Box<
     let op = hold_operation(db, key, "compute.start").await?;
     let mut admin = db.connect_admin().await?;
     sqlx::query(
-        "UPDATE compute_claims SET operation_deadline = now() + interval '65 minutes' WHERE compute_id = $1",
+        "UPDATE compute_claims SET operation_deadline = now() + interval '65 minutes' WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
     )
     .bind(key.compute_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
     .execute(&mut admin)
     .await?;
     on_the_tests_clock(db, key).await?;
@@ -3377,9 +3386,11 @@ async fn on_the_tests_clock(db: &TestDb, key: ComputeKey) -> TestResult {
     let mut admin = db.connect_admin().await?;
     sqlx::query(
         "UPDATE compute_start_queue SET deadline = deadline + interval '1 hour', \
-             parked_until = parked_until + interval '1 hour' WHERE compute_id = $1",
+             parked_until = parked_until + interval '1 hour' WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
     )
     .bind(key.compute_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
     .execute(&mut admin)
     .await?;
     Ok(())
@@ -3515,11 +3526,28 @@ async fn a_start_operation_ends_at_its_own_deadline_and_a_parked_wake_keeps_the_
 
     let second = compute(&db, "q2", false).await?;
     let op = start_with_operation(&db, second).await?;
+    // The operation's and the entry's deadlines from the pass's clock, however long the setup took.
+    let now_us = clock.now().as_microsecond();
     let mut admin = db.connect_admin().await?;
     sqlx::query(
-        "UPDATE compute_start_queue SET parked_until = now() + interval '2 hours' WHERE compute_id = $1",
+        "UPDATE compute_claims SET operation_deadline = to_timestamp(($4::bigint + 300000000) / 1000000.0) \
+         WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
     )
     .bind(second.compute_id)
+    .bind(second.org_id)
+    .bind(second.workspace_id)
+    .bind(now_us)
+    .execute(&mut admin)
+    .await?;
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = to_timestamp(($4::bigint + 300000000) / 1000000.0), \
+                parked_until = to_timestamp(($4::bigint + 7200000000) / 1000000.0) \
+         WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
+    )
+    .bind(second.compute_id)
+    .bind(second.org_id)
+    .bind(second.workspace_id)
+    .bind(now_us)
     .execute(&mut admin)
     .await?;
     pass_over(&exec, &clock, second, 301).await?;
@@ -3560,9 +3588,11 @@ async fn a_start_right_after_the_queue_timeout_is_queued_and_started() -> TestRe
     let late = start_with_operation(&db, second).await?;
     let mut admin = db.connect_admin().await?;
     sqlx::query(
-        "UPDATE compute_start_queue SET deadline = now() - interval '1 second' WHERE compute_id = $1",
+        "UPDATE compute_start_queue SET deadline = now() - interval '1 second' WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
     )
     .bind(second.compute_id)
+    .bind(second.org_id)
+    .bind(second.workspace_id)
     .execute(&mut admin)
     .await?;
     let again = start_with_operation(&db, second).await?;
@@ -3605,8 +3635,10 @@ async fn a_displaced_start_ends_as_over_share_also_when_a_new_one_came_before_it
     for (name, again) in [("q2", false), ("q3", true)] {
         let key = compute(&db, name, false).await?;
         let op = start_with_operation(&db, key).await?;
-        sqlx::query("UPDATE compute_start_queue SET state = 'displaced' WHERE compute_id = $1")
+        sqlx::query("UPDATE compute_start_queue SET state = 'displaced' WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1")
             .bind(key.compute_id)
+            .bind(key.org_id)
+            .bind(key.workspace_id)
             .execute(&mut admin)
             .await?;
         if again {
@@ -3675,9 +3707,11 @@ async fn a_stop_of_a_waiting_start_voids_it() -> TestResult {
 async fn member_causes(db: &TestDb, key: ComputeKey) -> Result<Vec<String>, Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
     Ok(sqlx::query_scalar(
-        "SELECT start_cause FROM compute_members WHERE compute_id = $1 ORDER BY created_at, id",
+        "SELECT start_cause FROM compute_members WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1 ORDER BY created_at, id",
     )
     .bind(key.compute_id)
+    .bind(key.org_id)
+    .bind(key.workspace_id)
     .fetch_all(&mut admin)
     .await?)
 }
@@ -3815,8 +3849,10 @@ async fn a_queued_start_that_is_deleted_leaves_the_queue() -> TestResult {
     )
     .await?;
     let mut admin = db.connect_admin().await?;
-    sqlx::query("UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE id = $1")
+    sqlx::query("UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE org_id = $2 AND workspace_id = $3 AND id = $1")
         .bind(second.compute_id)
+        .bind(second.org_id)
+        .bind(second.workspace_id)
         .execute(&mut admin)
         .await?;
     pass_over(&exec, &clock, second, 0).await?;
@@ -4051,10 +4087,12 @@ async fn a_request_that_attaches_after_a_turn_was_found_dead_keeps_the_entry() -
     for (wait, ended) in [("1 hour", false), ("1 minute", true)] {
         sqlx::query(
             "UPDATE compute_start_queue SET state = 'queued', admitted_at = NULL, deadline = now() + $2::interval \
-             WHERE compute_id = $1",
+             WHERE org_id = $3 AND workspace_id = $4 AND compute_id = $1",
         )
         .bind(key.compute_id)
         .bind(wait)
+        .bind(key.org_id)
+        .bind(key.workspace_id)
         .execute(&mut admin)
         .await?;
         let mut f = claims::fence(&db.store, &claim, late, lease)
@@ -4076,6 +4114,11 @@ async fn a_request_that_attaches_after_a_turn_was_found_dead_keeps_the_entry() -
 /// transaction is aborted, so the lock order holds on every path.
 #[tokio::test]
 async fn starts_wakes_stops_and_passes_at_once_abort_no_transaction() -> TestResult {
+    // A displacement's wake runs after the commit and only logs its failure: the log is the test's evidence.
+    let wake_failures = Arc::new(AtomicUsize::new(0));
+    let _logs = tracing::subscriber::set_default(
+        tracing_subscriber::registry().with(StartWarnings(wake_failures.clone())),
+    );
     let db = TestDb::new().await?;
     one_slot(&db).await?;
     let mut keys = Vec::new();
@@ -4139,5 +4182,22 @@ async fn starts_wakes_stops_and_passes_at_once_abort_no_transaction() -> TestRes
     stopped?;
     passed?;
     assert!(started? + woken? > 0, "no start displaced another");
+    assert_eq!(
+        wake_failures.load(Ordering::SeqCst),
+        0,
+        "a displaced start's wake failed after its commit"
+    );
     Ok(())
+}
+
+/// Counts the warnings of the start module: its only one is a displaced start's failed wake.
+struct StartWarnings(Arc<AtomicUsize>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for StartWarnings {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        let meta = event.metadata();
+        if *meta.level() == tracing::Level::WARN && meta.target() == "krishiv_platform_computes::start" {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
 }

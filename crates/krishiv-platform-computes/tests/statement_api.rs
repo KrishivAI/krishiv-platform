@@ -928,9 +928,8 @@ async fn a_start_that_lost_its_place_ends_its_statement_with_the_queues_class() 
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestResult {
-    let w = World::new("stmtapiqfull").await?;
+/// 32 other computes of the workspace wait to start, so the queue takes no start of this one (`over_share`).
+async fn fill_start_queue(w: &World) -> TestResult {
     let mut admin = w.db.connect_admin().await?;
     sqlx::query(
         "WITH others AS ( \
@@ -948,10 +947,22 @@ async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestRes
     .bind(w.key.compute_id)
     .execute(&mut admin)
     .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestResult {
+    let w = World::new("stmtapiqfull").await?;
+    fill_start_queue(&w).await?;
     let (status, body) = w.run(select("SELECT 1"), Some("k")).await?;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
     assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_START_QUEUE_FULL");
     assert_eq!(body["error"]["details"]["reason"], "over_share", "{body}");
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("did not run") && message.contains("new Idempotency-Key"),
+        "a repeat with this key answers the refusal: {message}"
+    );
     assert!(w.metrics.render().contains(
         "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 1\n"
     ));
@@ -963,6 +974,49 @@ async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestRes
         Some("KRISHIV_COMPUTE_START_QUEUE_FULL"),
         "{body}"
     );
+    assert!(
+        body.to_string().contains("new Idempotency-Key"),
+        "the stored refusal names a new key: {body}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeat_whose_member_is_recorded_is_answered_as_it_is_when_the_queue_is_full() -> TestResult {
+    let w = World::new("stmtapiqmember").await?;
+    let serving_member = serving(&w).await?;
+    w.engine.script().silent_submits = true;
+    let (_, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+    let id = id_of(&body)?;
+    for _ in 0..250 {
+        if !w.engine.script().submitted.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (state, recorded, ..) = w.stored(&id).await?;
+    assert_eq!(state, "pending");
+    assert!(recorded.is_some(), "the member was recorded before the submit");
+
+    // The compute stopped since and its start finds the queue full.
+    set_member_state(&w, serving_member, "stopped").await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE computes SET desired_state = 'stopped' WHERE id = $1")
+        .bind(w.key.compute_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    fill_start_queue(&w).await?;
+
+    let (status, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+    assert_eq!(status, StatusCode::OK, "the row as it is, never 429: {body}");
+    assert_eq!(body["state"], "pending", "it may have run: {body}");
+    let (state, _, class, _) = w.stored(&id).await?;
+    assert_eq!((state.as_str(), class), ("pending", None));
     Ok(())
 }
 

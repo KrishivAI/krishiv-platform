@@ -783,8 +783,10 @@ async fn a_start_takes_its_bounds_and_waits_from_the_settings() -> TestResult {
         Ok(sqlx::query_as(
             "SELECT extract(epoch FROM deadline - queued_at)::float8, \
                     extract(epoch FROM parked_until - queued_at)::float8 \
-             FROM compute_start_queue WHERE compute_id = $1",
+             FROM compute_start_queue WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
         )
+        .bind(key.org_id)
+        .bind(key.workspace_id)
         .bind(key.compute_id)
         .fetch_one(&mut admin)
         .await?)
@@ -809,6 +811,19 @@ async fn a_start_takes_its_bounds_and_waits_from_the_settings() -> TestResult {
     let (deadline, parked) = waits(woken).await?;
     assert!(near(deadline, 70.0), "{deadline}");
     assert!(parked.is_some_and(|p| near(p, 105.0)), "{parked:?}");
+
+    // The scheduled entry keeps waiting however slow the run, so both entries count for the bound.
+    let mut tx = db.store.workspace(scheduled.org_id, scheduled.workspace_id).await?;
+    sqlx::query(
+        "UPDATE compute_start_queue SET deadline = now() + interval '1 hour' \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+    )
+    .bind(scheduled.org_id)
+    .bind(scheduled.workspace_id)
+    .bind(scheduled.compute_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
 
     // The queue of two is full, and this organization has none of it: under its part, it takes another's place.
     let third = compute(&db, "a3", None).await?;

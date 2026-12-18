@@ -2422,14 +2422,15 @@ async fn a_create_a_change_and_a_delete_each_leave_one_record() -> TestResult {
             "{r}"
         );
     }
-    // Only what changed: the engine setting was `stable` already.
+    // Only what changed: the engine setting was `stable` already; the person's `idle_timeout` pins that knob.
     let fields: Vec<&Value> = all[1]["changes"]
         .as_array()
         .ok_or("changes")?
         .iter()
         .map(|c| &c["field"])
         .collect();
-    assert_eq!(fields, ["idle_timeout", "limits"], "{}", all[1]);
+    assert_eq!(fields, ["idle_timeout", "limits", "pinned"], "{}", all[1]);
+    assert_eq!(all[1]["changes"][2]["after"], "idle_timeout", "{}", all[1]);
     assert_eq!(all[1]["changes"][0]["before"], "600", "{}", all[1]);
     assert_eq!(all[1]["changes"][0]["after"], Value::Null, "{}", all[1]);
     Ok(())

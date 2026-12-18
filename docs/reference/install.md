@@ -44,9 +44,14 @@ start_latency_target_s = { single = 30 }  # a start that takes longer is slow, i
 queue_max = 256               # starts that wait, in the whole install
 queue_max_per_org = 128       # the same, in one organization; not set by default
 queue_max_per_workspace = 32  # the same, in one workspace
-queue_max_wait_s = 300        # how long a start waits for its turn, in seconds (1 to 3600)
+queue_max_wait_s = 300        # how long an explicit or scheduled start waits for its turn, in seconds (1 to 3600)
 queue_park_s = 60             # how long a client that connected keeps its place after its call timed out (0 to 3600)
 ```
+
+`queue_max_wait_s` bounds only a start asked explicitly (`:start`) or by a schedule. A start for a statement waits at
+most 5 minutes (the window in which the statement may still be submitted), and a start for a router wake waits at most
+100 seconds less the start's expected time, and never less than 30 seconds; its entry then keeps its place for
+100 seconds plus `queue_park_s`.
 
 A restart or a resize holds its turn until the old server has finished its queries and the new one runs, so a few long
 drains can keep other starts waiting.

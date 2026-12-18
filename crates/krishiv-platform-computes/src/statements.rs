@@ -830,7 +830,7 @@ impl NotRun {
                 "the compute got no turn to start in time: the statement did not run and is safe to run again"
             }
             Self::QueueFull => {
-                "too many computes wait to start: the statement did not run and is safe to run again later"
+                "too many computes wait to start: the statement did not run; send it again later with a new Idempotency-Key"
             }
         }
     }

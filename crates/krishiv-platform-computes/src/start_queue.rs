@@ -165,6 +165,28 @@ impl Full {
             }
             Self::Degraded => "Too many computes wait to start; try again later.",
         };
+        self.answer(message)
+    }
+
+    /// The `429` of a statement whose compute's start the queue did not take: the refusal ends the statement's
+    /// row, so a repeat with the same `Idempotency-Key` answers this refusal again and the statement is sent later
+    /// with a new key.
+    #[must_use]
+    pub fn statement_error(self) -> ApiError {
+        let message = match self {
+            Self::OverShare => {
+                "Too many computes of this workspace or organization wait to start; the statement did not run. \
+                 Send it again later with a new Idempotency-Key."
+            }
+            Self::Degraded => {
+                "Too many computes wait to start; the statement did not run. Send it again later with a new \
+                 Idempotency-Key."
+            }
+        };
+        self.answer(message)
+    }
+
+    fn answer(self, message: &str) -> ApiError {
         let mut facts = serde_json::Map::new();
         facts.insert("reason".to_owned(), self.as_str().into());
         ApiError::new(ErrorCode::RateLimited, message)
