@@ -222,7 +222,7 @@ fn keys(var: &impl Fn(&str) -> Option<String>, store: &str) -> Result<StoreKeys,
         && !is_role_arn(arn)
     {
         return refused(format!(
-            "{STS_ROLE_ARN}: `{arn}` is not arn:<partition>:iam::<account>:role/<name>"
+            "{STS_ROLE_ARN}: `{arn}` is not arn:aws:iam::<account>:role/<name>"
         ));
     }
     let dialect = match var(STS_DIALECT).as_deref() {
@@ -252,14 +252,15 @@ fn keys(var: &impl Fn(&str) -> Option<String>, store: &str) -> Result<StoreKeys,
     }))
 }
 
-/// Whether `arn` has the form of a role's ARN; whether the role exists is the STS's to say.
+/// Whether `arn` has the form of a role's ARN; whether the role exists is the STS's to say. Only the `aws` partition:
+/// the session policies name `arn:aws:s3:::`, so keys cut from a role of another partition would allow nothing.
 fn is_role_arn(arn: &str) -> bool {
     let parts: Vec<&str> = arn.splitn(6, ':').collect();
     let [scheme, partition, service, region, account, resource] = parts[..] else {
         return false;
     };
     scheme == "arn"
-        && !partition.is_empty()
+        && partition == "aws"
         && service == "iam"
         && region.is_empty()
         && !account.is_empty()

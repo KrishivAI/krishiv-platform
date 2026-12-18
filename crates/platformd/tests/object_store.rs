@@ -309,6 +309,7 @@ fn a_bad_key_setting_is_refused_by_its_name() -> TestResult {
         (STS_ROLE_ARN, "arn:aws:iam::1:user/a"),
         (STS_ROLE_ARN, "arn:aws:iam::1:role/"),
         (STS_ROLE_ARN, "arn:aws:iam:::role/a"),
+        (STS_ROLE_ARN, "arn:aws-cn:iam::1:role/a"),
         (STS_ROLE_ARN, "arn:aws:s3::1:role/a"),
         (STS_ROLE_ARN, "arn:aws:iam::1:role/a b"),
         (STS_DIALECT, ""),

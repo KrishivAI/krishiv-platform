@@ -67,6 +67,11 @@ the role itself must allow all of these:
 | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts` | `arn:aws:s3:::<bucket>/*` |
 | `s3:ListBucket` | `arn:aws:s3:::<bucket>` |
 
+The server must also be able to take the role: its own key's user needs `sts:AssumeRole` on the role, and the role's
+trust policy must admit that user. Without both, every upload and download answers
+`503 KRISHIV_STORAGE_KEYS_NOT_READY`. Only roles of the `aws` partition are accepted, not those of `aws-cn` or
+`aws-us-gov`.
+
 Without `s3:ListMultipartUploadParts`, resuming an upload fails with `403`. The `aws` dialect has not been run against
 AWS.
 
