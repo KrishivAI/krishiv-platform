@@ -1,0 +1,1 @@
+- Fixed: changes to people, teams and service principals are written to the audit trail through the request's recorder again; the platform builds after the audit records (#34) and the organization directory (#52) met on main.
