@@ -8,6 +8,7 @@ pub mod copy_loop;
 pub mod copy_mark;
 pub mod copy_worker;
 pub mod files;
+pub mod git;
 pub mod handles;
 pub mod hidden;
 pub mod move_route;

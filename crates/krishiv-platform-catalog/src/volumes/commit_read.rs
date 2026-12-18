@@ -9,6 +9,7 @@
 //! read compared (`head_object`, `copied_etag`, `version_seq`); when a platform commit or copy moved the row
 //! meanwhile it does nothing and the commit goes on, where the token decides.
 
+use krishiv_platform_api::git::{GitFilesError, GitOperations};
 use krishiv_platform_ext::storage::{ObjectStat, Prefix, StorageBackend, StorageError};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use sqlx::{PgConnection, Row};
@@ -36,6 +37,9 @@ pub enum CommitError {
     /// The handle's refusal ([`HandleError::Changed`] also after an adoption).
     #[error(transparent)]
     Handle(#[from] HandleError),
+    /// The Git module's check of a tied handle's operation failed.
+    #[error(transparent)]
+    Git(#[from] GitFilesError),
     /// The store of objects failed, or a key was not one.
     #[error(transparent)]
     Storage(#[from] StorageError),
@@ -58,6 +62,7 @@ impl CommitError {
             Self::HandleEmpty => Some("KRISHIV_FILE_HANDLE_EMPTY"),
             Self::TooLarge { .. } => Some("KRISHIV_FILE_TOO_LARGE"),
             Self::Handle(e) => e.class(),
+            Self::Git(e) => e.class(),
             Self::Storage(_) | Self::Store(_) => None,
         }
     }
@@ -382,6 +387,18 @@ pub async fn commit_open<B: StorageBackend>(
     at: &Target,
     max_size: Option<u64>,
 ) -> Result<(TenantTx, Committed), CommitError> {
+    commit_with(store, backend, at, max_size, None).await
+}
+
+/// [`commit_open`] that may commit a handle tied to a Git operation, when `git` says the operation lives. With no
+/// `git`, a tied handle has ended.
+pub(super) async fn commit_with<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    max_size: Option<u64>,
+    git: Option<&dyn GitOperations>,
+) -> Result<(TenantTx, Committed), CommitError> {
     let Target {
         org_id,
         workspace_id,
@@ -410,6 +427,24 @@ pub async fn commit_open<B: StorageBackend>(
         }
     }
     let mut tx = store.workspace(org_id, workspace_id).await?;
+    // The Git row is read first: no transaction takes one after a handle or a file row.
+    let tied: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(
+        "SELECT git_operation_id FROM file_write_handles WHERE id = $1 AND file_id = $2",
+    )
+    .bind(handle_id)
+    .bind(file_id)
+    .fetch_optional(&mut *tx)
+    .await?
+    .flatten();
+    if let Some(operation) = tied {
+        let live = match git {
+            Some(git) => git.operation_live(&mut tx, operation).await?,
+            None => false,
+        };
+        if !live {
+            return Err(HandleError::Ended.into());
+        }
+    }
     let committed = handles::commit(&mut tx, file_id, handle_id, &staged.as_staged()).await?;
     Ok((tx, committed))
 }

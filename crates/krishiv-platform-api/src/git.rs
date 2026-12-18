@@ -176,7 +176,7 @@ pub struct Before {
     pub version_seq: i64,
 }
 
-/// A cut tied handle. Its commit is the ordinary commit, which asks [`GitOperations::operation_live`] first.
+/// A cut tied handle. It is committed by [`GitFiles::commit_tied`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TiedHandle {
     /// The handle.
@@ -202,11 +202,22 @@ pub enum TieKind {
     Delete,
 }
 
+/// A committed write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommittedFile {
+    /// The file.
+    pub file_id: Uuid,
+    /// Its new token.
+    pub version_token: Uuid,
+    /// Its new version number.
+    pub version_seq: i64,
+}
+
 /// One version of a file, as the put-back reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TiedVersion {
-    /// Its number.
-    pub version_seq: i64,
+    /// Its number; `None` for an outside write that no adoption saw.
+    pub version_seq: Option<i64>,
     /// What made it.
     pub kind: TieKind,
     /// Whether it is tied to the operation asked about.
@@ -325,6 +336,16 @@ pub trait GitFiles: Send + Sync + 'static {
         delete: &'a TiedDelete<'a>,
     ) -> GitFuture<'a, Before>;
 
+    /// Commits a tied handle whose bytes are at its staging key: [`GitOperations::operation_live`] is asked first,
+    /// in the commit's transaction.
+    fn commit_tied<'a>(
+        &'a self,
+        tenant: Tenant,
+        git: &'a dyn GitOperations,
+        file_id: Uuid,
+        handle_id: Uuid,
+    ) -> GitFuture<'a, CommittedFile>;
+
     /// Voids the operation's open handles in one statement, in the Git module's marking transaction; how many.
     fn void_operation<'a>(&'a self, tx: &'a mut TenantTx, operation_id: Uuid)
     -> GitFuture<'a, u64>;
@@ -344,7 +365,10 @@ pub trait GitFiles: Send + Sync + 'static {
         volume_id: Uuid,
         path: &'a str,
     ) -> GitFuture<'a, Vec<RowAt>>;
+}
 
+/// The catalog's writes that put a lost operation's files back, and a `take`, implemented by the catalog.
+pub trait GitPutBack: Send + Sync + 'static {
     /// Step one of a put-back, outside any transaction of the caller's: the object copy and the path read.
     fn prepare_put_back<'a>(
         &'a self,
