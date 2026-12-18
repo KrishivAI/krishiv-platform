@@ -37,6 +37,7 @@ use axum::extract::{FromRef, FromRequest, Path, RawQuery, Request, State};
 use axum::http::header::{IF_MATCH, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
 };
@@ -45,10 +46,11 @@ use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, IdKind, Page, PersonId, PlatformId as _, ServicePrincipalId,
-    SupportId, WorkspaceId,
+    WorkspaceId,
 };
 use uuid::Uuid;
 
+use crate::agent;
 use crate::auth::InvitationPurpose;
 use crate::authn::Signed;
 use crate::invitation;
@@ -362,12 +364,12 @@ async fn reread(api: &AuthApi, org_id: Uuid, id: Uuid) -> Result<Person, HttpErr
 async fn add(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<NewPerson>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     session_only(&context.signed)?;
     let org_id = context.signed.org_id;
     let code = invitation::generate(org_id)?;
@@ -418,13 +420,13 @@ fn session_only(signed: &Signed) -> Result<(), HttpError> {
 async fn update(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
     ApiJson(patch): ApiJson<PersonPatch>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     // A read token is refused before its `If-Match` is read.
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
@@ -446,12 +448,12 @@ async fn update(
 async fn reinvite(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     session_only(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
@@ -483,12 +485,12 @@ async fn reinvite(
 async fn reset(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<ApiJson<OneUseCode>, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     session_only(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
@@ -540,12 +542,12 @@ async fn reset(
 async fn revoke_all(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<StatusCode, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;
@@ -567,17 +569,17 @@ async fn revoke_all(
 /// is JSON (`{}` without a new owner). The caller themself is `400 deactivate_self`, the last active organization
 /// admin `409 last_admin`. A person deactivated already is answered as they are with no record, unless objects
 /// moved. One record (`person.deactivate`) names the new owner, how many objects moved and the first
-/// [`MOVED_NAMED`] of them.
+/// [`MOVED_NAMED`] of them, and the agents that were suspended because nobody answers for them now.
 async fn deactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let body = if bodiless(&headers) {
         Deactivate::default()
@@ -634,7 +636,7 @@ async fn deactivate(
             (Some(owner), objects)
         });
         let count = moved.map_or(0, |m| m.objects.len()).to_string();
-        let details: Vec<(&str, &str)> = match owner.as_deref() {
+        let mut details: Vec<(&str, &str)> = match owner.as_deref() {
             Some(owner) => vec![
                 ("reassigned_to", owner),
                 ("moved_count", count.as_str()),
@@ -642,6 +644,13 @@ async fn deactivate(
             ],
             None => Vec::new(),
         };
+        let agents = agent::suspended_details(&done.suspended_agents);
+        if let Some((count, ids)) = &agents {
+            details.extend([
+                ("suspended_count", count.as_str()),
+                ("suspended_agents", ids.as_str()),
+            ]);
+        }
         record(
             &context,
             &mut tx,
@@ -668,12 +677,12 @@ fn object_id(kind: &str, id: Uuid) -> String {
 async fn reactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let id = person_id(path)?;
     let org_id = context.signed.org_id;

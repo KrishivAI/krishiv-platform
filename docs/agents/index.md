@@ -4,9 +4,9 @@ description: "Agents in the Krishiv Platform: an agent is a principal with an ow
 
 # Agents
 
-> **Draft.** An organization admin can make, change, transfer and delete agents, give them credentials and admit them to
-> workspaces. An agent cannot sign in yet: exchanging a credential for a token, suspending, limits and the platform MCP
-> follow. Parts marked *(design)* are not served yet.
+> **Draft.** An organization admin can make, change, suspend, transfer and delete agents, give them credentials and
+> admit them to workspaces. An agent cannot sign in yet: exchanging a credential for a token, limits and the platform
+> MCP follow. Parts marked *(design)* are not served yet.
 
 An agent is a program, such as a coding assistant or an analyst bot, that works with Krishiv through the
 [platform MCP](connect-an-agent.md). Krishiv treats it as a principal of its own, with kind `agent`, next to
@@ -61,13 +61,21 @@ Until the engine tells agents apart from other principals, an agent holds no `WR
 things by filing a [proposal](approvals.md) that a person approves or, later, by starting a job run it may run
 ([Tools](tools.md)).
 
-## Suspending an agent *(design)*
+## Suspending an agent
 
-Suspending an agent is its kill switch. Its tokens stop working, its open sessions end within 30 seconds, and a
-call it makes is refused with `KRISHIV_AGENT_SUSPENDED`. Resuming it gives it back what it had.
+Suspending an agent is its kill switch. Its owner, anyone in the team that owns it and an organization admin can
+suspend it, with a reason if they like. The platform ends its tokens at once, and it gets no new ones; it keeps its
+credentials, its grants and its workspaces. Resuming it gives it back what it had, except the tokens: it signs in
+again. A call a suspended agent makes is refused with `KRISHIV_AGENT_SUSPENDED`, and its open sessions end within 30
+seconds, with the statements they run.
 
-An agent is suspended on its own when its owner is suspended, or when its owning team has no members left. When
-its owner leaves, an admin transfers the agent to someone else or removes it.
+What an organization admin suspended, only an organization admin resumes. An admin can take over an owner's suspension
+by suspending the agent again.
+
+An agent is also suspended on its own when nobody answers for it any more: when its owner is deactivated, or when the
+team that owns it has no active person left. The audit record of that change names the agents it suspended. Such an
+agent cannot be resumed as it is, and the answer is `KRISHIV_AGENT_NO_OWNER`: an organization admin transfers it to
+someone else first, or the team gets a member again. Reactivating the owner does not resume it by itself.
 
 Two wider switches exist too: a workspace setting turns the platform MCP off for every caller (`mcp_enabled`),
 and another limits what its data tools return ([Tools](tools.md#data-tools-setting)).
@@ -82,7 +90,7 @@ again at once; a new agent with that name gets a new id.
 | `GET`, `POST /api/v1/org/agents` | List the agents you answer for (an admin: all) and, as an organization admin, create one. |
 | `GET`, `PATCH`, `DELETE /api/v1/org/agents/{a}` | Read, change and remove an agent. |
 | `POST /api/v1/org/agents/{a}:transfer` | Give it a new owner (organization admins). |
-| `POST /api/v1/org/agents/{a}:suspend`, `:resume` *(design)* | Suspend or resume it. |
+| `POST /api/v1/org/agents/{a}:suspend`, `:resume` | Suspend or resume it. |
 | `GET`, `POST /api/v1/org/agents/{a}/credentials`, `DELETE .../credentials/{id}` | List, make and revoke credentials. |
 | `GET`, `POST /api/v1/w/{ws}/agents`, `DELETE /api/v1/w/{ws}/agents/{a}` | Admit an agent to a workspace and take it out. |
 | `GET /api/v1/w/{ws}/agents/{a}/sessions` *(design)* | The agent's open MCP sessions. |
@@ -92,7 +100,7 @@ A person or a team member who does not answer for an agent gets `404` for it. A 
 deleted: transfer its agents first.
 
 The [limits](limits.md) and the workspace's agent settings get routes of their own *(design)*. Every change above is an
-audit record, such as `agent.create`, `agent_credential.create` or `agent_membership.create`.
+audit record, such as `agent.create`, `agent.suspend`, `agent_credential.create` or `agent_membership.create`.
 
 The `krishiv` CLI will have `krishiv agent create`, `list`, `show`, `credential new`, `admit`, `limits set`,
 `suspend` and `resume` *(design)*. For now the console has no Agents page; agents are listed on the service

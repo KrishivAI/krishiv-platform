@@ -6,6 +6,7 @@
 //! `krishiv setup`.
 
 mod act_as;
+pub mod agent_sessions;
 pub mod compute_internal;
 pub mod compute_loop;
 pub mod compute_specs;

@@ -6,7 +6,7 @@
 use std::error::Error;
 
 use krishiv_platform_engine_client::fake::{self, Fake};
-use krishiv_platform_engine_client::proto::ExecutePlanResponse;
+use krishiv_platform_engine_client::proto::{AdminSession, ExecutePlanResponse};
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
     Release, Version,
@@ -368,6 +368,36 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
     assert!(admin.busy().await?);
     assert!(client.interrupt(IDS).await?);
     assert!(!admin.busy().await?);
+    Ok(())
+}
+
+/// The sweeper's two calls: every page of the list, only the open sessions, and a session that is already gone is no
+/// error.
+#[tokio::test]
+async fn the_admin_calls_list_every_open_session_and_end_one() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    assert!(admin.open_sessions().await?.is_empty());
+    let session = |id: &str, state: &str| AdminSession {
+        session_id: id.into(),
+        principal: "p-1".into(),
+        state: state.into(),
+        ..Default::default()
+    };
+    fake.lock().admin_sessions = vec![
+        session("s-1", "open"),
+        session("s-2", "closed"),
+        session("s-3", "open"),
+        session("s-4", "expired"),
+        session("s-5", "open"),
+    ];
+    let ids = |sessions: Vec<AdminSession>| -> Vec<String> {
+        sessions.into_iter().map(|s| s.session_id).collect()
+    };
+    assert_eq!(ids(admin.open_sessions().await?), ["s-1", "s-3", "s-5"]);
+    assert!(admin.kill_session("s-3", "r-1").await?);
+    assert_eq!(ids(admin.open_sessions().await?), ["s-1", "s-5"]);
+    assert!(!admin.kill_session("s-9", "r-2").await?);
     Ok(())
 }
 

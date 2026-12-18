@@ -288,7 +288,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 37;
+const OPERATIONS: usize = 57;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -461,6 +461,30 @@ const WITHOUT_FAILED: [&str; 10] = [
     "revoke_my_sessions",
 ];
 
+/// The operations on people, teams and service principals, which have no call here yet. The identity crate's route
+/// tests hold the records of their allowed calls. A failed call of one leaves no record yet: when it does, its calls
+/// come here and this list goes.
+const DIRECTORY: [&str; 18] = [
+    "add_person",
+    "add_team_member",
+    "create_service_principal",
+    "create_service_token",
+    "create_team",
+    "deactivate_person",
+    "deactivate_service_principal",
+    "delete_service_principal",
+    "delete_service_token",
+    "delete_team",
+    "reactivate_person",
+    "reactivate_service_principal",
+    "reinvite_person",
+    "remove_team_member",
+    "revoke_person_sessions",
+    "update_person",
+    "update_service_principal",
+    "update_team",
+];
+
 #[tokio::test]
 #[expect(clippy::too_many_lines, reason = "one run over every served operation")]
 async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
@@ -577,6 +601,11 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.made("admit_agent", with("", json!({"agent": agent})))
         .await?;
     run.made("remove_agent", to(&agent)).await?;
+    let why = json!({"reason": "It asks too much"});
+    run.made("suspend_agent", with(&agent, why)).await?;
+    run.made("resume_agent", to(&agent)).await?;
+    let too_long = json!({"reason": "x".repeat(501)});
+    run.fails("suspend_agent", with(&agent, too_long)).await?;
     let team = Uuid::now_v7();
     let mut admin = run.w.db.connect_admin().await?;
     sqlx::query(
@@ -591,6 +620,9 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     // No person has the team's id.
     let nobody = json!({"owner": {"kind": "person", "id": PersonId::from_uuid(team).to_string()}});
     run.fails("transfer_agent", with(&agent, nobody)).await?;
+    // The team has no members, so nobody answers for the agent.
+    run.made("suspend_agent", with(&agent, json!({}))).await?;
+    run.fails("resume_agent", to(&agent)).await?;
     run.fails("delete_agent", stale(&agent, Value::Null))
         .await?;
     run.made("delete_agent", to(&agent)).await?;
@@ -696,7 +728,7 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
         operations()
             .into_keys()
-            .filter(|o| !called.contains(o))
+            .filter(|o| !called.contains(o) && !DIRECTORY.contains(o))
             .collect()
     };
     assert_eq!(without(&run.allowed), WITHOUT_ALLOWED);

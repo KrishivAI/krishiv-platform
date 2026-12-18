@@ -163,6 +163,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.explain", &["explain_access"]),
     action("agent.create", &["create_agent"]),
     action("agent.delete", &["delete_agent"]),
+    action("agent.resume", &["resume_agent"]),
+    action("agent.suspend", &["suspend_agent"]),
     action("agent.transfer", &["transfer_agent"]),
     action("agent.update", &["update_agent"]),
     action("agent_credential.create", &["create_agent_credential"]),
