@@ -83,6 +83,7 @@
   "cellWaiting": "[Wáîtîñg ·]",
   "cellDone": "[Döñé ·]",
   "cellAborted": "[Ñöt rüñ: áñ éárlîér çéll fáîléd ···········]",
+  "cellUnknown": "[Éñdéd whîlé thé çöññéçtîöñ wáš löšt; whéthér ît fáîléd îš ñöt kñöwñ. ··························]",
   "outputLost": "[Šömé öütpüt wáš löšt whîlé ýöü wéré áwáý ({n} méššágéš). ·····················]",
   "notStored": "[Ñöt štöréd: á látér rüñ öf thîš çéll répláçéd îtš öütpüt. ·····················]",
   "outputTooLarge": "[Öütpüt töö lárgé tö kéép; rüñ ágáîñ tö šéé ît. ·················]",

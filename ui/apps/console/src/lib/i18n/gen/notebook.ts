@@ -90,6 +90,7 @@ export const reconnectNow = (): string => msg("notebook", "reconnectNow", "Recon
 export const cellWaiting = (): string => msg("notebook", "cellWaiting", "Waiting");
 export const cellDone = (): string => msg("notebook", "cellDone", "Done");
 export const cellAborted = (): string => msg("notebook", "cellAborted", "Not run: an earlier cell failed");
+export const cellUnknown = (): string => msg("notebook", "cellUnknown", "Ended while the connection was lost; whether it failed is not known.");
 export const outputLost = (values: { n: string | number }): string => msg("notebook", "outputLost", "Some output was lost while you were away ({n} messages).", values);
 export const notStored = (): string => msg("notebook", "notStored", "Not stored: a later run of this cell replaced its output.");
 export const outputTooLarge = (): string => msg("notebook", "outputTooLarge", "Output too large to keep; run again to see it.");

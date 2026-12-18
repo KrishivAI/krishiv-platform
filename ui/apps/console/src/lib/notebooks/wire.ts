@@ -175,6 +175,12 @@ export function executeRequest(session: string, cellId: string, code: string): J
   );
 }
 
+/**
+ * Asks the kernel about itself on the shell channel, which it answers in order: its answer says that every request
+ * sent before this one has ended.
+ */
+export const kernelInfoRequest = (session: string) => message(session, "shell", "kernel_info_request", {});
+
 /** Interrupt is a Jupyter message; the bridge sends `SIGINT` to the kernel process. */
 export const interruptRequest = (session: string) => message(session, "control", "interrupt_request", {});
 

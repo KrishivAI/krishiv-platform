@@ -100,6 +100,11 @@ export class KernelConnection {
     else this.#queue.push(msg);
   }
 
+  /** Whether a message still waits for the socket: the kernel has not seen it. */
+  waits(msgId: string): boolean {
+    return this.#queue.some((m) => m.header.msg_id === msgId);
+  }
+
   /** Reconnects now (a "Reconnect" button), dropping the wait. */
   retryNow(): void {
     if (this.#ended || this.#socket) return;

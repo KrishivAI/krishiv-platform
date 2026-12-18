@@ -322,6 +322,52 @@ test("a reconnect mid-cell reads the stored outputs first and shows each message
   await expect(out.locator("pre")).toHaveText("a\nb\nc\nd\n");
 });
 
+test("a cell that ends while the socket is down: Run all stops there and can be pressed again", async ({ page }) => {
+  const s = await open(page);
+  const b = s.bridge;
+  // The SQL cell above succeeds at once.
+  await page.route(
+    (url) => /\/statements(\/[^/]+(\/result)?)?$/.test(url.pathname),
+    (route: Route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).pathname.endsWith("/result")
+          ? { columns: [], rows: [] }
+          : { id: "run-0", state: "succeeded", compute: "default", submitted_at: NOW, elapsed_ms: 1, row_count: 0 },
+      }),
+  );
+  const all = page.getByRole("button", { name: "Run all" });
+  await all.click();
+  const req = await executed(s);
+  b.send(b.last, iopub(req, "execute_input", { execution_count: 1 }, { seq: 0 }));
+  await expect(cell(page, 3)).toContainText("[*]");
+  await expect(all).toBeDisabled();
+
+  // The reply is sent to nobody. The kernel's answer to what it is asked next says that the cell has ended.
+  await b.last?.close({ code: 4000, reason: "" });
+  await expect.poll(() => b.sockets.length, { timeout: 5_000 }).toBe(2);
+  await expect.poll(() => b.requests.map((r) => r.header.msg_type)).toContain("kernel_info_request");
+  await expect(cell(page, 3)).toContainText("[*]");
+  const info = b.requests.find((r) => r.header.msg_type === "kernel_info_request") as JupyterMessage;
+  b.send(b.last, reply("shell", "kernel_info_reply", { status: "ok" }, info));
+  await expect(cell(page, 3)).toContainText("[1]");
+  await expect(cell(page, 3)).toContainText("Ended while the connection was lost");
+  await expect(all).toBeEnabled();
+});
+
+test("a kernel that restarts at the open is waited for, then attached to", async ({ page }) => {
+  const restarting = { ...KERNEL, state: "restarting" };
+  const s = await open(page, restarting, async () => {
+    await page.route(
+      (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions",
+      (route: Route) => route.fulfill({ json: { ...NOTEBOOK_SESSION, kernels: [restarting] } }),
+    );
+  });
+  expect(s.bridge.sockets).toHaveLength(0);
+  s.kernel = { ...KERNEL, state: "ready" };
+  await expect.poll(() => s.bridge.sockets.length, { timeout: 5_000 }).toBe(1);
+  await expect(page.getByRole("button", { name: "Restart" })).toBeEnabled();
+});
+
 test("interrupt and restart are Jupyter messages; Stop kernel goes through the API", async ({ page }) => {
   const s = await open(page);
   await runPython(page);

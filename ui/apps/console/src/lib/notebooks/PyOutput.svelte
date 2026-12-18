@@ -41,6 +41,8 @@
         return m.failed();
       case "aborted":
         return m.cellAborted();
+      case "unknown":
+        return m.cellUnknown();
       default:
         return undefined;
     }

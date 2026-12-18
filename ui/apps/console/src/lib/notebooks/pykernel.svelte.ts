@@ -19,6 +19,7 @@ import { applyMessage, applyRead, emptyOutput, needsRead, release, type CellOutp
 import {
   executeRequest,
   interruptRequest,
+  kernelInfoRequest,
   newMsgId,
   numbering,
   restartRequest,
@@ -37,9 +38,9 @@ export interface StageView {
   ms?: number;
 }
 
-/** A cell's run as the toolbar and the counter show it. */
+/** A cell's run as the toolbar and the counter show it; `unknown`: it ended while the page was not connected. */
 export interface CellRun {
-  state: "waiting" | "running" | "ok" | "error" | "aborted";
+  state: "waiting" | "running" | "ok" | "error" | "aborted" | "unknown";
   /** The kernel's execution count (`[n]`), from its `execute_input`. */
   count?: number;
 }
@@ -88,6 +89,8 @@ export class PythonKernel {
   #table: Record<string, CellTableRow> = {};
   /** `execute_request` msg id -> what its run's end calls, with whether it ended well. */
   #ends: Record<string, (ok: boolean) => void> = {};
+  /** After a reconnect: the `kernel_info_request` sent and the runs that have ended by the time it is answered. */
+  #asked: { msgId: string; runs: string[] } | undefined;
   /** Cell id -> the number of its last stored read: an answer that a later read overtook is dropped. */
   #reads: Record<string, number> = {};
   /** The read of the stored outputs at the notebook's open: a connection's own read waits for it. */
@@ -139,6 +142,31 @@ export class PythonKernel {
     return ended;
   }
 
+  /**
+   * The replay gives back outputs, not replies: a run that ended while the socket was down would wait for ever. So
+   * the kernel is asked something it answers only after the runs it already has.
+   */
+  #askEnded(conn: KernelConnection): void {
+    const runs = Object.keys(this.#ends).filter((id) => !conn.waits(id));
+    this.#asked = undefined;
+    if (runs.length === 0) return;
+    const ask = kernelInfoRequest(this.#client);
+    this.#asked = { msgId: ask.header.msg_id, runs };
+    conn.send(ask);
+  }
+
+  /** The kernel answered: the runs asked about whose reply has not come have lost it. How they ended is not known. */
+  #endLost(runs: readonly string[]): void {
+    for (const id of runs) {
+      if (!this.#ends[id]) continue;
+      const cell = this.#requests[id];
+      if (cell !== undefined && this.#latest[cell] === id) {
+        this.runs[cell] = { state: "unknown", count: this.runs[cell]?.count };
+      }
+      this.#end(id, false);
+    }
+  }
+
   #end(msgId: string, ok: boolean): void {
     this.#ends[msgId]?.(ok);
     delete this.#ends[msgId];
@@ -182,7 +210,7 @@ export class PythonKernel {
     }
   }
 
-  /** Reads the session until the kernel is ready, timing each stage as the page sees it change. */
+  /** Reads the session until the kernel is ready (a first start, or a restart under way), timing each stage as the page sees it change. */
   async #untilReady(s: string, k: Kernel): Promise<Kernel> {
     const entered: Partial<Record<Stage, number>> = {};
     const seen = (stage: Stage | undefined, now: number) => {
@@ -201,8 +229,9 @@ export class PythonKernel {
         return { stage: st, state: i === at ? "current" : "waiting" };
       });
     };
-    while (k.state === "starting" && !this.#disposed) {
-      seen(k.stage, Date.now());
+    while ((k.state === "starting" || k.state === "restarting") && !this.#disposed) {
+      // A restart has no stages: the bar says that it restarts.
+      if (k.state === "starting") seen(k.stage, Date.now());
       await new Promise((r) => setTimeout(r, START_POLL_MS));
       const read = await readSession(this.#o.ws, s);
       k = read.kernels.find((x) => x.id === k.id) ?? { ...k, state: "stopped", reason: "crash" };
@@ -237,6 +266,7 @@ export class PythonKernel {
           for (const [cell, row] of Object.entries(this.#table)) {
             if (needsRead(this.outputs[cell] ?? emptyOutput(), row)) void this.#readCell(cell);
           }
+          this.#askEnded(conn);
         },
         onMessage: (m) => this.#message(m),
         onState: (st) => {
@@ -313,6 +343,14 @@ export class PythonKernel {
         this.statusSeen = true;
       } else if (st === "restarting" && this.kernel) this.kernel = { ...this.kernel, state: "restarting" };
       else if (st === "starting" && this.kernel) this.kernel = { ...this.kernel, state: "ready" };
+      return;
+    }
+    if (t === "kernel_info_reply") {
+      const asked = this.#asked;
+      if (asked && asked.msgId === parent) {
+        this.#asked = undefined;
+        this.#endLost(asked.runs);
+      }
       return;
     }
     if (t === "shutdown_reply" && this.kernel) {

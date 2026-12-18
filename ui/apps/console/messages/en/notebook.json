@@ -83,6 +83,7 @@
   "cellWaiting": "Waiting",
   "cellDone": "Done",
   "cellAborted": "Not run: an earlier cell failed",
+  "cellUnknown": "Ended while the connection was lost; whether it failed is not known.",
   "outputLost": "Some output was lost while you were away ({n} messages).",
   "notStored": "Not stored: a later run of this cell replaced its output.",
   "outputTooLarge": "Output too large to keep; run again to see it.",
