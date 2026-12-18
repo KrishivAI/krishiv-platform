@@ -105,6 +105,11 @@ export function nextRun(job: Job, fire: JobFire | undefined, complete: boolean):
   return complete ? { kind: "far" } : { kind: "unknown" };
 }
 
+/** How many of the jobs' triggers are not schedules: they have no fire to list ahead. */
+export function otherTriggers(jobs: readonly Job[]): number {
+  return jobs.reduce((n, j) => n + (j.definition.triggers ?? []).filter((t) => t.kind !== "cron").length, 0);
+}
+
 /** The strip's label for a screen reader: the states in words, newest first. */
 export function recentLabel(runs: readonly RunBrief[]): string {
   return m.recentLabel({ count: runs.length, states: runs.map((r) => runStateView(r.state).word).join(", ") });
