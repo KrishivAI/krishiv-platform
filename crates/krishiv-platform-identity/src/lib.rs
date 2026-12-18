@@ -67,6 +67,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(auth::entries());
     entries.extend(me::entries());
     entries.extend(org::entries());
+    entries.extend(agent_routes::entries());
     entries.extend(workspace::entries());
     entries.extend(tenancy::entries());
     entries

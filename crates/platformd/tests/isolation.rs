@@ -838,6 +838,16 @@ async fn the_sign_in_methods_show_the_install_organizations_providers_only() -> 
     Ok(())
 }
 
+/// The one agent of the side that [`world`] made.
+async fn agent(w: &World, side: &Side) -> Result<Uuid, Box<dyn Error>> {
+    let mut tx = w.db.store.organization(side.org).await?;
+    let id = sqlx::query_scalar("SELECT id FROM principals WHERE kind = 'agent'")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
 /// The writes of a workspace with the other organization's workspace or objects: `404` as an absent one, and the
 /// other side's rows stay as they were.
 #[tokio::test]
@@ -900,7 +910,8 @@ async fn the_other_organizations_workspace_takes_no_write() -> TestResult {
             tx.commit().await?;
             rows
         };
-        let mut want = vec![(other.admin,), (other.team,)];
+        // The admin's, the team's and the admitted agent's.
+        let mut want = vec![(other.admin,), (other.team,), (agent(&w, other).await?,)];
         want.sort();
         assert_eq!(bindings, want);
     }
