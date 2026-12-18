@@ -14,7 +14,6 @@ pub mod cron;
 pub mod definition;
 pub mod dispatch;
 pub mod executor;
-pub mod fires;
 pub mod jobs;
 pub mod model;
 pub mod outcome;

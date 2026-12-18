@@ -10,9 +10,7 @@
   recorded as skipped runs, and the overlap policies `skip`, `queue` and `replace` apply; not yet run by `platformd`.
 - Internal: the scheduler's Dispatch pass: ready tasks are claimed under a 30-second lease, at most 100 running per
   workspace; a run behind an active one, or over the limit, waits with its reason; not yet run by `platformd`.
-- Internal: `GET /jobs/fires` lists when the jobs' schedules fire in a range of up to 31 days, and
-  `GET /jobs/fires/preview` the next fires of a schedule that is not saved; not yet served by `platformd`. A job cannot be
-  named `fires`, nor have a name in the form of an id.
+- Internal: a job cannot be named `fires`, nor have a name in the form of an id.
 - Internal: the jobs executor's outcome step: a task's end starts the tasks that follow it (`run_if`: `all_succeeded`,
   `any_failed`, `all_done`), its retry (backoff at most 15 minutes) or the run's end, in one commit; a copy whose lease
   was taken over writes nothing. Not yet run by `platformd`.

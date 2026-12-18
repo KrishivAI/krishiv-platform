@@ -33,8 +33,6 @@ migration `jobs_core`.
 - `src/outcome.rs`: what one outcome writes under the run's lock, for the Executor and the Reaper: the retry, the
   attempts that became due (`due`, by `run_if` and the repair pass), the run's end. `cancel` is the cancel of a run and of
   a deleted job's runs. Generic over `scheduler::HeldTx`.
-- `src/fires.rs`: `GET /jobs/fires` (the coming fires of saved triggers, merged by time) and `GET /jobs/fires/preview`
-  (an unsaved expression), both from `cron.rs`; `fire_entries()`, `mount_fires`. No job may be named `fires`.
 - `src/api.rs`: the bodies `CreateJob`, `PatchJob`, `Job`, `JobPrincipal`, `JobVersion`, `RunJob`, `Run`, `Attempt`.
 - `src/jobs.rs`: the job routes (`job_entries()`, `Jobs`, `mount_jobs`): create, list, read, `PATCH` (a new
   definition makes the next version and replaces the cron triggers), hard `DELETE` (`409` while a run is

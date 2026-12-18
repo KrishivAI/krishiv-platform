@@ -13,7 +13,6 @@ use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
 use krishiv_platform_testkit::TestDb;
@@ -110,13 +109,12 @@ fn app(
 ) -> Result<Router, Box<dyn Error>> {
     let mut entries = job_entries();
     entries.extend(run_entries());
-    entries.extend(fire_entries());
     let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
         .authenticate(Extension(*caller));
     let jobs = Jobs::new(f.db.store.clone(), Arc::new(Holds(holds)));
-    let router = mount_fires(mount_runs(mount_jobs(router, &jobs)?, &jobs)?, &jobs)?;
+    let router = mount_runs(mount_jobs(router, &jobs)?, &jobs)?;
     Ok(router.finish((), FrameConfig::default())?)
 }
 
@@ -1193,138 +1191,10 @@ async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Bo
     Ok(())
 }
 
-/// The URL of the fires from `from` to `to` days from now.
-fn fires_uri(f: &Fixture, from: i64, to: i64, more: &str) -> String {
-    // A fixed day ahead of any clock: the counts do not depend on when the request is served.
-    let day = |n: i64| {
-        jiff::Timestamp::constant(1_930_089_600, 0) + jiff::SignedDuration::from_hours(24 * n)
-    };
-    format!(
-        "/api/v1/w/{}/jobs/fires?from={}&to={}{more}",
-        f.ws,
-        day(from),
-        day(to)
-    )
-}
-
 #[tokio::test]
-async fn fires_are_listed_in_order_for_the_jobs_the_caller_reads() -> Result<(), Box<dyn Error>> {
-    let f = fixture().await?;
-    let (owner, other) = (app(&f, &f.owner, &[])?, app(&f, &f.other, &[])?);
-    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
-    let cron = |name: &str, expression: &str| {
-        let mut job = sql_job(name);
-        job["definition"]["triggers"] = json!([
-            {"kind": "cron", "expression": expression, "time_zone": "Asia/Kolkata", "overlap": "queue"}
-        ]);
-        job
-    };
-    let hourly = created(&owner, &jobs, cron("hourly", "0 * * * *")).await?;
-    let noon = created(&owner, &jobs, cron("noon", "0 12 * * *")).await?;
-    created(&other, &jobs, cron("theirs", "0 * * * *")).await?;
-
-    let uri = fires_uri(&f, 0, 2, "");
-    let all = walk(&owner, &uri, "fire_time").await?;
-    assert_eq!(all.len(), 48 + 2);
-    let page = send(&owner, "GET", &uri, None, None).await?;
-    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    let first = &page.body["items"][0];
-    assert_eq!(first["job_id"], hourly["id"]);
-    assert_eq!(first["job_name"], "hourly");
-    assert_eq!(first["time_zone"], "Asia/Kolkata");
-    assert_eq!(first["overlap_policy"], "queue");
-    assert_eq!(
-        (&first["paused"], &first["dst"]),
-        (&json!(false), &json!("none"))
-    );
-    assert!(
-        first["trigger_id"]
-            .as_str()
-            .is_some_and(|t| t.starts_with("trg_"))
-    );
-    assert!(
-        first["local_time"]
-            .as_str()
-            .is_some_and(|t| t.ends_with("+05:30"))
-    );
-    // A past `from` is moved to now.
-    let recent = format!(
-        "/api/v1/w/{}/jobs/fires?from={}&to={}",
-        f.ws,
-        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
-        jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48)
-    );
-    let moved = send(&owner, "GET", &recent, None, None).await?;
-    let used: jiff::Timestamp = moved.body["from_used"]
-        .as_str()
-        .ok_or("from_used")?
-        .parse()?;
-    assert!(jiff::Timestamp::now().duration_since(used) < jiff::SignedDuration::from_mins(1));
-
-    // One job's, also while it is paused.
-    let noon_id = noon["id"].as_str().ok_or("id")?;
-    let paused = send(
-        &owner,
-        "POST",
-        &format!("{jobs}/{noon_id}:pause"),
-        None,
-        None,
-    )
-    .await?;
-    assert_eq!(paused.status, StatusCode::OK);
-    let uri = fires_uri(&f, 0, 2, &format!("&job={noon_id}"));
-    let one = send(&owner, "GET", &uri, None, None).await?;
-    assert_eq!(one.body["items"].as_array().map(Vec::len), Some(2));
-    assert_eq!(one.body["items"][0]["paused"], true);
-    // Someone else's job is absent, not an error; with READ on the workspace every job's fires are there.
-    let hidden = send(&other, "GET", &uri, None, None).await?;
-    assert_eq!(hidden.body["items"], json!([]));
-    let reader = app(&f, &f.other, &["read"])?;
-    let uri = fires_uri(&f, 0, 1, "");
-    let seen = send(&reader, "GET", &uri, None, None).await?;
-    assert_eq!(
-        seen.body["items"].as_array().map(Vec::len),
-        Some(24 + 1 + 24)
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_bad_fires_query_is_refused_and_the_preview_needs_no_job() -> Result<(), Box<dyn Error>> {
+async fn neither_the_fires_path_word_nor_an_id_is_a_jobs_name() -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let owner = app(&f, &f.owner, &[])?;
-    let long = send(&owner, "GET", &fires_uri(&f, 0, 32, ""), None, None).await?;
-    assert_eq!(long.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        long.body["error"]["class"], "KRISHIV_JOB_FIRES_RANGE_INVALID",
-        "{}",
-        long.body
-    );
-    let base = format!("/api/v1/w/{}/jobs/fires", f.ws);
-    for query in [
-        "",
-        "?from=today&to=2027-01-01T00:00:00Z",
-        "?from=2027-01-01T00:00:00Z&to=tomorrow",
-    ] {
-        let bad = send(&owner, "GET", &format!("{base}{query}"), None, None).await?;
-        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{query}");
-    }
-    for more in ["&job=noon", "&page_token=00"] {
-        let bad = send(&owner, "GET", &fires_uri(&f, 0, 1, more), None, None).await?;
-        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{more}");
-    }
-
-    let uri =
-        format!("{base}/preview?expression=0%202%20*%20*%20*&time_zone=Europe/Berlin&count=3");
-    let next = send(&owner, "GET", &uri, None, None).await?;
-    assert_eq!(next.status, StatusCode::OK, "{}", next.body);
-    assert_eq!(next.body["items"].as_array().map(Vec::len), Some(3));
-    let uri = format!("{base}/preview?expression=61%20*%20*%20*%20*&time_zone=UTC");
-    let bad = send(&owner, "GET", &uri, None, None).await?;
-    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
-    assert_eq!(bad.body["error"]["details"][0]["field"], "expression");
-
-    // Neither the path's own word nor an id is a job's name.
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     for name in ["Fires", "job_00000000000000000000000000"] {
         let named = send(&owner, "POST", &jobs, Some(sql_job(name)), None).await?;

@@ -83,7 +83,7 @@ pub const MAX_DEFINITION_BYTES: usize = 1 << 20;
 pub const MAX_PARAMETERS_BYTES: usize = 64 << 10;
 /// The longest name *(mine)*.
 pub const MAX_NAME_CHARS: usize = 128;
-/// The one name no job may have, in any case ([`crate::fires`]).
+/// The one name no job may have, in any case: `/jobs/fires` is kept for the route of the coming fires.
 const RESERVED_NAME: &str = "fires";
 
 /// What the read routes need: use of the workspace; which jobs a caller sees is this module's rule.
