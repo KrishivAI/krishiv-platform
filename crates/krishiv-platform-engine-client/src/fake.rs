@@ -6,7 +6,7 @@
 //! interrupted, `FAIL LATER` is accepted and fails (a reattach ends with `DIVIDE_BY_ZERO`), `CUT` cuts its first
 //! stream after one response, `SLOW` answers its first response after [`SLOW`] (and is cancelled when the call is
 //! dropped before it), `READ PATH` (and the catalog or schema `readonly`) is refused as a read-only session refuses, ``USE `lake`.`sales` `` as of a
-//! declared catalog, `LONG ERROR` is refused without `errorClass`, `BIG` sends a 5 MiB batch; anything else succeeds with two batches and `result_complete`. A repeat of a held
+//! declared catalog (and ``USE SCHEMA `unsupported` `` the same), `LONG ERROR` is refused without `errorClass`, `BIG` sends a 5 MiB batch; anything else succeeds with two batches and `result_complete`. A repeat of a held
 //! operation id attaches when its text is the same, else answers `OPERATION_ALREADY_EXISTS`; of a released one,
 //! `OPERATION_ABANDONED`.
 //!
@@ -372,7 +372,7 @@ impl Fake {
             "READ PATH" | "USE `readonly`.`sales`" | "USE SCHEMA `readonly`" => {
                 return Err(not_allowed());
             }
-            "USE `lake`.`sales`" => {
+            "USE `lake`.`sales`" | "USE SCHEMA `unsupported`" => {
                 return Err(engine_error(
                     "KRISHIV_UNSUPPORTED_FEATURE",
                     "0A000",

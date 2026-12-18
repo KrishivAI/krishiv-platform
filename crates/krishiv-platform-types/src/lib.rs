@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! Krishiv Platform API types (layer 0): resource ids and their prefixes, the error object with its `code` list,
 //! the support id, and the paging types (`api.md` sections 1 and 2), the [`clock`] of decisions, the registry of
-//! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, and the [`log`] field list and content
-//! wrapper.
+//! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, the [`log`] field list and content
+//! wrapper, and what an event takes away ([`Revocation`]).
 //!
 //! No store, no HTTP, no async runtime, no I/O: every other platform crate and the closed repository share it.
 //! No floating-point arithmetic either: `clippy::float_arithmetic` is denied for the whole crate.
@@ -20,15 +20,17 @@ pub mod names;
 mod page;
 mod parameter;
 mod principal;
+mod revocation;
 mod secret;
 mod support;
 
 pub use audit::{AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, audit_action};
 pub use error::{ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem};
 pub use id::{
-    AlertId, CatalogId, ComputeId, CredentialId, DashboardId, GrantId, ID_ALPHABET, ID_BODY_CLASS,
-    ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, OidcProviderId, OperationId, OrgId, PersonId,
-    PlatformId, RunId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TableId, TeamId,
+    AgentCredentialId, AlertId, CatalogId, ComputeId, ContextItemId, CredentialId, DashboardId,
+    GrantId, ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId,
+    OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ProjectDeploymentId, ProposalId,
+    RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId, TableId, TeamId,
     TokenId, VolumeId, WorkspaceId, has_id_form,
 };
 pub use money::{
@@ -39,5 +41,6 @@ pub use money::{
 pub use page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, PageRequest, PageSize, PageToken};
 pub use parameter::ParameterValue;
 pub use principal::{PrincipalKind, PrincipalRef};
+pub use revocation::Revocation;
 pub use secret::Secret;
 pub use support::{SupportId, SupportIdError};

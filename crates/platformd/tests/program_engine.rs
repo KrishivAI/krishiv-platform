@@ -12,6 +12,7 @@ use krishiv_platform_computes::statement_api::{
     CONSOLE_PAGE, NoAnswer, StatementEngine, Submission, Target,
 };
 use krishiv_platform_store::install::init_identity;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use platformd::install_authority::InstallAuthority;
 use platformd::program_engine::{NO_ENGINE, NO_READ, ProgramEngine};
@@ -63,6 +64,7 @@ async fn no_call_before_init_and_the_engine_is_built_at_the_first_call_after() -
     let authority = Arc::new(InstallAuthority::new(
         db.store.clone(),
         base.join("authority"),
+        Arc::new(Metrics::new()),
     ));
     let engine = ProgramEngine::with(
         Some(Arc::clone(&authority)),
@@ -120,7 +122,11 @@ async fn no_call_before_init_and_the_engine_is_built_at_the_first_call_after() -
 
     // Another directory than the recorded authority's: the read fails, every call says so (the log has the
     // cause), the calls before the next read too.
-    let elsewhere = Arc::new(InstallAuthority::new(db.store.clone(), base.join("other")));
+    let elsewhere = Arc::new(InstallAuthority::new(
+        db.store.clone(),
+        base.join("other"),
+        Arc::new(Metrics::new()),
+    ));
     let engine = ProgramEngine::new(Some(elsewhere));
     let no_read = NoAnswer(NO_READ.into());
     assert_eq!(

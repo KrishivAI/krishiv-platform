@@ -68,6 +68,18 @@ cargo nextest run -p krishiv-platform-store --all-features --locked --profile ci
 Builds read the checked-in query data in `.sqlx/`. After you change a `query!`, run `cargo sqlx prepare --workspace`
 (`sqlx-cli` 0.9.1) against a migrated database and commit the result.
 
+**When your branch conflicts with main**, run one command from a clean tree:
+
+```text
+.github/scripts/sync-main.sh            # or: sync-main.sh <remote>/main
+```
+
+It merges main, takes main's side of generated files (`openapi.json`, `Cargo.lock` and the others), writes them again
+and commits the merge with your sign-off. It stops only on a conflict in a hand-written file: resolve it, `git add`
+it and run the script again. Never resolve a generated file by hand.
+Main's `Cargo.lock` replaces yours: if your branch had bumped a dependency in the lock file only, run
+`cargo update -p <crate>` again.
+
 ### Benchmarks
 
 The benchmarks (`benches/` of `krishiv-router`, `krishiv-platform-catalog` and `krishiv-platform-computes`) cover
