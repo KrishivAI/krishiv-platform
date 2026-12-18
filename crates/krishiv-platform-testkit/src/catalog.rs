@@ -273,6 +273,11 @@ pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
     ),
     // `query_history_end()` reads the live row's content as the owner.
     ("query_live", &[("owner_select", "r", OWNER, WS_COND, "")]),
+    // `query_history_end()` and `query_history_rewrite()` queue a diagnosis as the owner (OP-1 piece 6).
+    (
+        "query_diagnoses_due",
+        &[("owner_insert", "a", OWNER, "", WS_COND)],
+    ),
 ];
 
 /// The tenant tables whose rows the relay stamps with a position: each has the position role's grants and two
@@ -366,6 +371,12 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "query_history",
         privilege: "INSERT (<content>)",
         why: "the ingest loop's rows and its replace of a row",
+    },
+    XorgGrant {
+        table: "query_diagnoses_due",
+        privilege: "INSERT",
+        why: "the statement housekeeping's platform end queues a failed or cancelled query's diagnosis in its \
+              record_ends statement (OP-1 piece 6)",
     },
     XorgGrant {
         table: "ingest_positions",
@@ -756,6 +767,15 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             // The interval close's and the sweep's `WHERE member_id = ...`.
             "member_id",
         ],
+    ),
+    // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
+    ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
+    // The diagnosis task's search for workspaces with due rows.
+    ("query_diagnoses_due", &["org_id", "workspace_id", "due_at"]),
+    // The diagnosis task's search for workspaces whose first pass is not done.
+    (
+        "query_diagnoses_first_pass",
+        &["org_id", "workspace_id", "done_at"],
     ),
     (
         "audit_records",
