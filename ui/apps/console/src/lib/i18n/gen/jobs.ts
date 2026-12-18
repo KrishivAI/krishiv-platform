@@ -96,6 +96,7 @@ export const copied = (): string => msg("jobs", "copied", "Copied");
 export const download = (): string => msg("jobs", "download", "Download");
 export const codeLabel = (): string => msg("jobs", "codeLabel", "The job's definition");
 export const runPageTitle = (values: { run: string | number }): string => msg("jobs", "runPageTitle", "Run {run}", values);
+export const compareRun = (): string => msg("jobs", "compareRun", "Compare with another run");
 export const runNotFoundTitle = (): string => msg("jobs", "runNotFoundTitle", "No such run");
 export const runNotFoundBody = (): string => msg("jobs", "runNotFoundBody", "It belongs to a deleted job, or you cannot read it.");
 export const runHead = (values: { job: string | number; n: string | number; trigger: string | number }): string => msg("jobs", "runHead", "{job}, version {n}, {trigger}", values);

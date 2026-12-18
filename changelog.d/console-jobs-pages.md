@@ -7,3 +7,5 @@
   schedules with the next five runs; Edit keeps what you typed when someone saved in between.
 - Added: console, Run (`/w/{ws}/jobs/{job}/runs/{run}`): what failed first, each task's attempts and their queries, and
   Cancel.
+- Added: console, Compare runs (`/w/{ws}/jobs/{job}/compare`, opened from a run): what differs between two runs of a
+  job in one sentence, the runs and their tasks side by side, and the changed lines of the definition.

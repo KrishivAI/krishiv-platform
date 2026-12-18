@@ -1927,6 +1927,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/runs/{run}/comparison": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Two runs side by side (READ on both): the parameters and the parts of the definition that differ, and for each task how long its last attempt took and what its queries read and wrote. */
+    get: operations["compare_runs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/runs/{run}/tasks": {
     parameters: {
       query?: never;
@@ -3812,6 +3829,76 @@ export interface components {
     /** @description The attempts of a run. */
     AttemptList: {
       items: components["schemas"]["Attempt"][];
+    };
+    /** @description `GET /runs/{run}/comparison?with={run}`: two runs side by side. */
+    RunComparison: {
+      /** @description The run of the path. */
+      a: components["schemas"]["Run"];
+      /** @description The run of `with`. */
+      b: components["schemas"]["Run"];
+      /** @description The parameters whose values differ. */
+      parameters: components["schemas"]["Difference"][];
+      /** @description What differs between the definitions of the two runs' versions, such as `compute`, `parameters.day` or `tasks.load.statements`; a task that only one of them has is `tasks.load`, whole. `None` when the job of one of the runs was deleted, and its versions with it. */
+      definition?: components["schemas"]["Difference"][] | null;
+      /** @description The tasks that either run has an attempt of, by key. */
+      tasks: components["schemas"]["TaskComparison"][];
+    };
+    /** @description One field that differs. */
+    Difference: {
+      /** @description Its name. */
+      field: string;
+      /** @description Its value in `a`; `None` when it is not set there. */
+      a?: unknown;
+      /** @description Its value in `b`; `None` when it is not set there. */
+      b?: unknown;
+    };
+    /** @description One task in both runs. */
+    TaskComparison: {
+      /** @description The task. */
+      task_key: string;
+      /** @description Its last attempt in `a`; `None` when it has none there. */
+      a?: null | components["schemas"]["ComparedAttempt"];
+      /** @description Its last attempt in `b`; `None` when it has none there. */
+      b?: null | components["schemas"]["ComparedAttempt"];
+    };
+    /** @description A task's last attempt in a run, as a comparison shows it. The three sums are over the attempt's queries in the query history; each is `None` when it is not known whole. */
+    ComparedAttempt: {
+      /** @description The task's kind, such as `sql`. */
+      task_kind: string;
+      /** @description The state, as in `GET /runs/{run}/tasks`. */
+      state: string;
+      /**
+       * Format: int32
+       * @description The repair pass.
+       */
+      repair_pass: number;
+      /**
+       * Format: int32
+       * @description The attempt in the pass.
+       */
+      attempt: number;
+      /** @description Its result was taken from the run that this run replays: nothing ran here, so it has no duration and no sums. */
+      replayed: boolean;
+      /**
+       * Format: int64
+       * @description How long it ran, in milliseconds; `None` when it never started or is not over.
+       */
+      duration_ms?: number | null;
+      /**
+       * Format: int64
+       * @description The bytes its queries scanned.
+       */
+      bytes_scanned?: number | null;
+      /**
+       * Format: int64
+       * @description The rows its queries read.
+       */
+      rows_read?: number | null;
+      /**
+       * Format: int64
+       * @description The rows its queries wrote.
+       */
+      rows_written?: number | null;
     };
   };
   responses: never;
@@ -9303,6 +9390,47 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Run"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  compare_runs: {
+    parameters: {
+      query: {
+        /** @description The run to compare it with: `run_…`. */
+        with: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The comparison. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RunComparison"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
