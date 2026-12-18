@@ -34,6 +34,7 @@ use axum::extract::{FromRef, Path, RawQuery, State};
 use axum::http::header::IF_MATCH;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
@@ -42,7 +43,7 @@ use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, OidcProviderId, Page, PlatformId as _, SupportId,
+    ApiError, ErrorCode, FieldProblem, OidcProviderId, Page, PlatformId as _,
 };
 use serde_json::{Map, Value, json};
 
@@ -50,7 +51,9 @@ use crate::authn::Signed;
 use crate::oidc_provider::{self, Refused};
 use crate::oidc_sign_in::OidcClientError;
 use crate::org::{self, NewOidcProvider, OidcProvider, OidcProviderPatch, ProviderTest};
-use crate::own::{Context, ListQuery, Paging, may_change, next_token, open, paging, signed};
+use crate::own::{
+    Context, ListQuery, Paging, asked_name, may_change, next_token, open, paging, signed,
+};
 use crate::routes::{AuthApi, commit, internal, store_failure};
 
 /// The class of `409` when the organization has a provider of the issuer.
@@ -254,31 +257,44 @@ async fn record(
 async fn create(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     IdempotentRequest(reservation): IdempotentRequest,
     headers: HeaderMap,
     ApiJson(body): ApiJson<NewOidcProvider>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let made = oidc_provider::create(&mut tx, org_id, &body)
-        .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    record(&context, &mut tx, &org::OIDC_PROVIDER_CREATE, &made).await?;
-    let tag = tag(&made)?;
-    let location = location(&made);
-    let body = serde_json::to_value(&made)
-        .map_err(|_| internal("the oidc provider cannot be written as JSON"))?;
-    let stored = StoredAnswer::new(StatusCode::CREATED, body)
-        .location(location)
-        .etag(tag.text());
-    idempotency::commit(tx, reservation.as_ref(), &stored)
-        .await
-        .map_err(HttpError)?;
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let created = oidc_provider::create(tx, org_id, &body)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        record(&context, tx, &org::OIDC_PROVIDER_CREATE, &created).await?;
+        let tag = tag(&created)?;
+        let location = location(&created);
+        let json = serde_json::to_value(&created)
+            .map_err(|_| internal("the oidc provider cannot be written as JSON"))?;
+        let stored = StoredAnswer::new(StatusCode::CREATED, json)
+            .location(location)
+            .etag(tag.text());
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok(stored)
+    }
+    .await;
+    let object = Object {
+        kind: "oidc_provider",
+        id: None,
+        name: asked_name(&body.name),
+    };
+    let stored = context
+        .end(attempt, &org::OIDC_PROVIDER_CREATE, object, &[], made)
+        .await?;
     Ok(stored.into_response())
 }
 
@@ -286,27 +302,40 @@ async fn create(
 async fn update(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
     ApiJson(patch): ApiJson<OidcProviderPatch>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     // A read token is refused before its `If-Match` is read.
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = provider_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let (changed, wrote) = oidc_provider::update_changed(&mut tx, org_id, id, &if_match, &patch)
-        .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    if wrote {
-        record(&context, &mut tx, &org::OIDC_PROVIDER_UPDATE, &changed).await?;
+    let provider = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let (changed, wrote) = oidc_provider::update_changed(tx, org_id, id, &if_match, &patch)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        if wrote {
+            record(&context, tx, &org::OIDC_PROVIDER_UPDATE, &changed).await?;
+        }
+        Ok(changed)
     }
-    commit(tx).await?;
+    .await;
+    let object = Object {
+        kind: "oidc_provider",
+        id: Some(&provider),
+        name: None,
+    };
+    let changed = context
+        .end(attempt, &org::OIDC_PROVIDER_UPDATE, object, &[], made)
+        .await?;
     answer(StatusCode::OK, changed)
 }
 
@@ -314,24 +343,37 @@ async fn update(
 async fn delete(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     // A read token is refused before its `If-Match` is read.
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = provider_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let gone = oidc_provider::delete(&mut tx, org_id, id, &if_match)
-        .await
-        .map_err(db)?
-        .map_err(refusal)?;
-    record(&context, &mut tx, &org::OIDC_PROVIDER_DELETE, &gone).await?;
-    commit(tx).await?;
+    let provider = id.to_string();
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let gone = oidc_provider::delete(tx, org_id, id, &if_match)
+            .await
+            .map_err(db)?
+            .map_err(refusal)?;
+        record(&context, tx, &org::OIDC_PROVIDER_DELETE, &gone).await?;
+        Ok(())
+    }
+    .await;
+    let object = Object {
+        kind: "oidc_provider",
+        id: Some(&provider),
+        name: None,
+    };
+    context
+        .end(attempt, &org::OIDC_PROVIDER_DELETE, object, &[], made)
+        .await?;
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -339,13 +381,13 @@ async fn delete(
 async fn test(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     IdempotentRequest(reservation): IdempotentRequest,
     headers: HeaderMap,
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let id = provider_id(path)?;
     let org_id = context.signed.org_id;
@@ -355,18 +397,34 @@ async fn test(
         .map_err(db)?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
     commit(tx).await?;
-    let checks = api
+    let named = provider.id.to_string();
+    // Before the change's transaction opens: the provider may take as long as the outbound deadline.
+    let probed = api
         .oidc()
         .probe(&provider.issuer)
         .await
-        .map_err(|e| internal(probe_cause(&e)))?;
-    let mut tx = open(&api, org_id).await?;
-    record(&context, &mut tx, &org::OIDC_PROVIDER_TEST, &provider).await?;
-    let body = serde_json::to_value(ProviderTest { checks })
-        .map_err(|_| internal("the provider test cannot be written as JSON"))?;
-    let stored = StoredAnswer::new(StatusCode::OK, body);
-    idempotency::commit(tx, reservation.as_ref(), &stored)
-        .await
-        .map_err(HttpError)?;
+        .map_err(|e| internal(probe_cause(&e)));
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let checks = probed?;
+        record(&context, tx, &org::OIDC_PROVIDER_TEST, &provider).await?;
+        let body = serde_json::to_value(ProviderTest { checks })
+            .map_err(|_| internal("the provider test cannot be written as JSON"))?;
+        let stored = StoredAnswer::new(StatusCode::OK, body);
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok(stored)
+    }
+    .await;
+    let object = Object {
+        kind: "oidc_provider",
+        id: Some(&named),
+        name: Some(&provider.name),
+    };
+    let stored = context
+        .end(attempt, &org::OIDC_PROVIDER_TEST, object, &[], made)
+        .await?;
     Ok(stored.into_response())
 }

@@ -199,6 +199,8 @@ pub struct RouteEntry {
     /// The request body may be left out (no content and no `Content-Type`); the documents mark it not required.
     /// The handler gives the absent body its meaning ([`RouteEntry::optional_body`]).
     pub body_optional: bool,
+    /// The handler records its own refusals ([`RouteEntry::records_own_denials`]).
+    pub records_own_denials: bool,
     /// The media type of a request body that is bytes and not JSON ([`RouteEntry::bytes_body`]).
     pub bytes_body: Option<&'static str>,
 }
@@ -236,6 +238,7 @@ impl RouteEntry {
             object: None,
             stage: Stage::Full,
             body_optional: false,
+            records_own_denials: false,
             bytes_body: None,
         }
     }
@@ -245,6 +248,14 @@ impl RouteEntry {
     #[must_use]
     pub const fn bytes_body(mut self, media_type: &'static str) -> Self {
         self.bytes_body = Some(media_type);
+        self
+    }
+
+    /// Says that the handler writes the audit record of its own `403`s (a decision on an object only the handler can
+    /// name), so the access check does not write a second one. A refusal before the handler is still recorded.
+    #[must_use]
+    pub const fn records_own_denials(mut self) -> Self {
+        self.records_own_denials = true;
         self
     }
 

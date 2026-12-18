@@ -229,6 +229,18 @@ impl Fixture {
         Ok(id)
     }
 
+    /// Every audit record of the organization: `[action, outcome, reason_class, object_name, details]`.
+    async fn audit(&self) -> Result<Vec<Value>, Box<dyn Error>> {
+        let mut conn = self.db.connect_admin().await?;
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT jsonb_build_array(action, outcome, reason_class, object_name, details)::text \
+             FROM org_audit_records ORDER BY at",
+        )
+        .fetch_all(&mut conn)
+        .await?;
+        rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+    }
+
     async fn count(&self, sql: &'static str) -> Result<i64, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let n = sqlx::query_scalar(sql).fetch_one(&mut *tx).await?;
@@ -259,6 +271,17 @@ async fn steps_that_answer_make_the_workspace_active_and_its_creator_admin() -> 
     assert_eq!(op.state, operation::OperationState::Succeeded);
     assert_eq!(op.result, Some(ResourceRef::of(WorkspaceId::from_uuid(ws))));
     assert!(f.is_admin(ws).await?);
+    let tie = serde_json::json!({ "operation": op.id.to_string(), "state": "succeeded" });
+    assert_eq!(
+        f.audit().await?,
+        [serde_json::json!([
+            "workspace.create",
+            "allowed",
+            null,
+            "Sales",
+            tie
+        ])]
+    );
     // Nothing is due any more.
     f.drive(&runner).await?;
     assert_eq!(step.runs(), 1);
@@ -356,6 +379,18 @@ async fn a_step_that_fails_for_ever_fails_the_operation_and_frees_the_name() -> 
     let error: Value = failed.error.ok_or("no error")?;
     assert_eq!(error["message"], "The storage prefix could not be made.");
     assert_eq!(error["code"], "internal");
+    // The error has no class, so its code is the reason; the attempts before left no record.
+    let tie = serde_json::json!({ "operation": op.to_string(), "state": "failed" });
+    assert_eq!(
+        f.audit().await?,
+        [serde_json::json!([
+            "workspace.create",
+            "failed",
+            "internal",
+            "Sales",
+            tie
+        ])]
+    );
     assert_eq!(f.workspace_state(ws).await?, ("deleting".to_owned(), false));
     assert_eq!(
         f.count("SELECT count(*) FROM workspaces WHERE name_key = 'sales' AND deleted_at IS NULL")

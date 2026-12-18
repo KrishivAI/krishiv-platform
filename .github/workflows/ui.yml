@@ -42,7 +42,7 @@ jobs:
           # Per job: the default ~/setup-pnpm is shared by every runner on a host, and another job's
           # install replaces it mid-run (exit 127, pnpm not found; nightly 48510280645, ui 48248936989).
           dest: ${{ runner.temp }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui/.node-version
           # No GitHub cache: on vps2 pnpm's store stays on the runner's disk (as the Rust jobs' target does), and
@@ -96,7 +96,7 @@ jobs:
           # Per job: the default ~/setup-pnpm is shared by every runner on a host, and another job's
           # install replaces it mid-run (exit 127, pnpm not found; nightly 48510280645, ui 48248936989).
           dest: ${{ runner.temp }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui/.node-version
       - name: Install (lock file frozen)
@@ -139,7 +139,7 @@ jobs:
           # Per job: the default ~/setup-pnpm is shared by every runner on a host, and another job's
           # install replaces it mid-run (exit 127, pnpm not found; nightly 48510280645, ui 48248936989).
           dest: ${{ runner.temp }}/setup-pnpm
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui/.node-version
       - name: Install (lock file frozen)

@@ -420,6 +420,8 @@ impl Jobs {
                 "Running this job needs RUN on it.",
             ));
         }
+        // Before the replay, which hands them to the database: a NUL is refused there too.
+        parameters_fit(&body.parameters)?;
         let asked = serde_json::to_value(&body.parameters)
             .map_err(|_| internal("run parameters do not serialize"))?;
         // A key that made a run answers it before the body is checked against today's definition, which may

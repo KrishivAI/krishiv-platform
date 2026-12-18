@@ -266,6 +266,10 @@
             "description": "The page state as a word; a `registered` compute is `running` or `unreachable` only.",
             "type": "string"
           },
+          "statements": {
+            "$ref": "#/components/schemas/StatementsCapability",
+            "description": "Whether a page may send statements to the compute itself, with a statement token; while not, the console\nuses `platformd`'s statement routes."
+          },
           "trust_stale": {
             "description": "A `registered` compute marked by a `--now` root rotation until its restart is confirmed: no new\nsession reaches it; null for every other backend.",
             "type": [
@@ -304,6 +308,7 @@
           "backend",
           "state",
           "privileges",
+          "statements",
           "engine_setting",
           "spark_version",
           "limits",
@@ -861,11 +866,18 @@
               "null"
             ]
           },
+          "statements": {
+            "description": "The statement routes' `host:port` (the router's `-http` host name, or the member's Spark Connect address\nwith the router off), or null while `statements` is unavailable. Never the member's admin listener.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "tls_root": {
             "oneOf": [
               {
                 "$ref": "#/components/schemas/TlsRoot",
-                "description": "The roots that verify the chain a client meets: `public`, `platform` or `admin`; null where not yet defined."
+                "description": "The roots that verify the chain a client meets: `public`, `platform` or `admin`; null where not yet defined.\nA page sends statements to the compute only under `public`: it cannot give `fetch` a root."
               },
               {
                 "type": "null"
@@ -3151,7 +3163,8 @@
                   "statement",
                   "compute",
                   "sandbox",
-                  "project deployment"
+                  "project deployment",
+                  "project plan"
                 ],
                 "type": "string"
               },
@@ -3719,6 +3732,49 @@
           "stop"
         ],
         "type": "object"
+      },
+      "StatementsCapability": {
+        "description": "`statements`: the compute's statement surface, as a page reads it before it mints a statement token.",
+        "properties": {
+          "available": {
+            "description": "True when every member that takes sessions serves the statement routes and enforces the compute's own\ntoken audience.",
+            "type": "boolean"
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementsUnavailable",
+                "description": "Why not, or null while available."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "type": "object"
+      },
+      "StatementsUnavailable": {
+        "anyOf": [
+          {
+            "enum": [
+              "no_member",
+              "engine_has_no_statements",
+              "engine_lacks_compute_audience",
+              "job_compute",
+              "registered"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "`statements.reason`.",
+        "x-krishiv-open": true
       },
       "SupportId": {
         "description": "The request's support id: its W3C trace id, also in the `X-Request-Id` header.",
