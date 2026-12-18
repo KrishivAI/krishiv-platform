@@ -29,6 +29,8 @@ toml = { workspace = true }
 # The settings `platformd` writes for a member (`Authority::member_trust`), so the tests read the real keys.
 krishiv-platform-identity = { workspace = true }
 tempfile = { workspace = true }
+# The paused clock of the create's waits.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

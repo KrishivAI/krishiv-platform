@@ -4,7 +4,7 @@
 //! object's name); each pass reads from the API server. Every [`RESYNC`] all objects are passed again, so a lost
 //! event costs one period. Passes run one at a time: one object never has two passes.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 use futures_util::stream::{self, StreamExt};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
@@ -23,36 +23,43 @@ pub const RESYNC: Duration = Duration::from_secs(30);
 /// The wait before a pass that asked to come back, or that failed.
 pub const RETRY: Duration = Duration::from_secs(2);
 
-/// The names waiting for a pass: now, or from a time on.
+/// The names waiting for a pass: now, first come first, or from a time on.
 #[derive(Debug, Default)]
 struct Queue {
-    now: BTreeSet<String>,
+    now: VecDeque<String>,
+    /// The names in `now`.
+    queued: BTreeSet<String>,
     later: BTreeMap<String, Instant>,
 }
 
 impl Queue {
     fn add(&mut self, name: String) {
         self.later.remove(&name);
-        self.now.insert(name);
+        if self.queued.insert(name.clone()) {
+            self.now.push_back(name);
+        }
     }
 
     fn retry(&mut self, name: String, at: Instant) {
-        if !self.now.contains(&name) {
+        if !self.queued.contains(&name) {
             self.later.insert(name, at);
         }
     }
 
     fn take(&mut self, now: Instant) -> Option<String> {
-        let due: Vec<String> = self
+        let mut due: Vec<(Instant, String)> = self
             .later
             .iter()
             .filter(|(_, at)| **at <= now)
-            .map(|(name, _)| name.clone())
+            .map(|(name, at)| (*at, name.clone()))
             .collect();
-        for name in due {
+        due.sort();
+        for (_, name) in due {
             self.add(name);
         }
-        self.now.pop_first()
+        let name = self.now.pop_front()?;
+        self.queued.remove(&name);
+        Some(name)
     }
 
     fn next_due(&self) -> Option<Instant> {
@@ -85,8 +92,12 @@ pub async fn run(cluster: KubeCluster, config: &OperatorConfig, stop: impl Futur
         tokio::select! {
             biased;
             () = &mut stop => return,
-            _ = resync.tick() => match cluster.objects.list(&list).await {
+            _ = resync.tick() => match cluster.list(&list).await {
                 Ok(objects) => {
+                    // A deleted object's missing settings are forgotten with it.
+                    let uids: HashSet<&String> =
+                        objects.items.iter().filter_map(|o| o.metadata.uid.as_ref()).collect();
+                    looked.retain(|uid| uids.contains(uid));
                     for name in objects.into_iter().filter_map(|o| o.metadata.name) {
                         queue.add(name);
                     }
@@ -151,5 +162,19 @@ mod tests {
         assert_eq!(queue.next_due(), None);
         queue.retry("b".to_owned(), start + RETRY);
         assert_eq!(queue.take(start + RETRY).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn names_are_passed_in_the_order_they_came_once_each() {
+        let now = Instant::now();
+        let mut queue = Queue::default();
+        for name in ["b", "a", "b"] {
+            queue.add(name.to_owned());
+        }
+        assert_eq!(queue.take(now).as_deref(), Some("b"));
+        queue.add("b".to_owned());
+        assert_eq!(queue.take(now).as_deref(), Some("a"));
+        assert_eq!(queue.take(now).as_deref(), Some("b"));
+        assert_eq!(queue.take(now), None);
     }
 }
