@@ -2791,6 +2791,7 @@ dependencies = [
  "krishiv-platform-ext",
  "krishiv-platform-identity",
  "krishiv-platform-mcp",
+ "krishiv-platform-outbound",
  "krishiv-platform-records",
  "krishiv-platform-store",
  "krishiv-platform-telemetry",
