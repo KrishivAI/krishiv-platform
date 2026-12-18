@@ -36,7 +36,7 @@ check() {
   if "$@" >/dev/null 2>&1; then echo "ok   $label"; else echo "FAIL $label"; fails=$((fails + 1)); fi
 }
 refused() { ! "$script" main; }
-signed_merge() { git rev-parse -q --verify 'HEAD^2' && git log -1 --format=%B | grep -q Signed-off-by; }
+signed_merge() { git rev-parse -q --verify 'HEAD^2' && grep -q Signed-off-by <<<"$(git log -1 --format=%B)"; }
 # side NAME: what one branch adds (a route, a dependency, a query), with the generated files written again.
 side() {
   echo "route $1" >"routes/$1"

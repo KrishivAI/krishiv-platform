@@ -19,7 +19,7 @@ merging() { git rev-parse -q --verify MERGE_HEAD >/dev/null; }
 if ! merging; then
   if ! git diff --quiet || ! git diff --cached --quiet; then die "commit your changes first"; fi
   remote=${base%%/*}
-  if git remote | grep -q -x -F -- "$remote"; then git fetch -q "$remote" "${base#*/}"; fi
+  if grep -q -x -F -- "$remote" <<<"$(git remote)"; then git fetch -q "$remote" "${base#*/}"; fi
   if git merge-base --is-ancestor "$base" HEAD; then say "$base is already merged"; exit 0; fi
   git merge -q --no-ff --no-commit "$base" >/dev/null 2>&1 || merging || die "git merge $base failed"
 elif ! git merge-base --is-ancestor MERGE_HEAD "$base"; then
