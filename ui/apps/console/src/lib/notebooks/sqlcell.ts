@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// A SQL cell's run: the statement API of the SQL editor, with the notebook
+// session's Connect session id so SQL and Python cells share temporary views and settings. The run asks for no
+// wait, the state is read until it stops, then the first page of rows. Rendering past that first page (grid,
+// charts, "Profile") comes later.
+import { api, body } from "#lib/api/client.ts";
+import type { components } from "#lib/api/schema.gen.ts";
+import { isTerminal } from "#lib/sql/statement.ts";
+
+export type Statement = components["schemas"]["Statement"];
+export type ResultPage = components["schemas"]["ResultPage"];
+
+/** Read the state this often while the statement runs. */
+export const POLL_MS = 1_000;
+
+/** A cell's run as the page shows it: `statement` once submitted, `page` once succeeded with rows, `error` when a call failed. */
+export type SqlRun = { statement?: Statement; page?: ResultPage; error?: unknown };
+
+export type SqlIo = {
+  run(text: string, compute: string, session: string): Promise<Statement>;
+  get(id: string): Promise<Statement>;
+  result(id: string): Promise<ResultPage>;
+  sleep(ms: number): Promise<void>;
+};
+
+export function sqlIo(ws: string): SqlIo {
+  return {
+    run: async (text, compute, session_id) =>
+      body(
+        await api.POST("/api/v1/w/{ws}/statements", {
+          params: { path: { ws } },
+          body: { text, compute, session_id, wait_timeout: 0 },
+        }),
+      ),
+    get: async (statement) =>
+      body(await api.GET("/api/v1/w/{ws}/statements/{statement}", { params: { path: { ws, statement } } })),
+    result: async (statement) =>
+      body(
+        await api.GET("/api/v1/w/{ws}/statements/{statement}/result", {
+          params: { path: { ws, statement }, query: {} },
+          headers: { Accept: "application/json" },
+        }),
+      ) as ResultPage,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  };
+}
+
+/**
+ * Runs `text` and reports each step through `update`. `stopped()` ends the reading (the page went, or the cell ran
+ * again); the statement itself is not cancelled here.
+ */
+export async function runSqlCell(
+  io: SqlIo,
+  req: { text: string; compute: string; session: string },
+  update: (r: SqlRun) => void,
+  stopped: () => boolean = () => false,
+): Promise<SqlRun> {
+  let run: SqlRun = {};
+  const set = (r: SqlRun) => {
+    run = r;
+    if (!stopped()) update(r);
+  };
+  try {
+    let s = await io.run(req.text, req.compute, req.session);
+    set({ statement: s });
+    while (!isTerminal(s.state)) {
+      await io.sleep(POLL_MS);
+      if (stopped()) return run;
+      s = await io.get(s.id);
+      set({ statement: s });
+    }
+    if (s.state === "succeeded" && s.statement_kind !== "command") set({ statement: s, page: await io.result(s.id) });
+  } catch (error) {
+    set({ ...run, error });
+  }
+  return run;
+}
+
+/** The rows a cell shows (past 1,000 rows, "showing 1,000 of N"). */
+export const SHOWN_ROWS = 1_000;
