@@ -9,3 +9,5 @@
   Cancel.
 - Added: console, Schedule (`/w/{ws}/jobs/schedule`): the next 7 days of scheduled runs in your time zone, with paused
   jobs greyed and the days on which the clocks change marked.
+- Added: console, Compare runs (`/w/{ws}/jobs/{job}/compare`, opened from a run): what differs between two runs of a
+  job in one sentence, the runs and their tasks side by side, and the changed lines of the definition.

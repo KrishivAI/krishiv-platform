@@ -107,7 +107,12 @@ const PAGES: {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 22,
+    controls: 23,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    controls: 27,
   },
   { path: "/w/acme/jobs/new", ready: "New job", controls: 31 },
   { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 20 },
@@ -117,6 +122,7 @@ const PAGES: {
     longReady: /daily_device_stats/,
     controls: 49,
   },
+  { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 const LONG_TEXT_WIDTHS = [390, 1440];

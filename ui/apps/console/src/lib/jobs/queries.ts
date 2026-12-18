@@ -79,6 +79,18 @@ export const runQuery = (ws: string, run: string) => ({
   retry: false,
 });
 
+/** Two runs side by side: what differs in their parameters and definitions, and each task's last attempt in both. */
+export const comparisonQuery = (ws: string, a: string, b: string) => ({
+  queryKey: keys.runComparison(ws, a, b),
+  queryFn: async () =>
+    body(
+      await api.GET("/api/v1/w/{ws}/runs/{run}/comparison", {
+        params: { path: { ws, run: a }, query: { with: b } },
+      }),
+    ),
+  retry: false,
+});
+
 /** All of a run's attempts: the newest repair pass comes last, so a cut list would miss what failed now. */
 export const runTasksQuery = (ws: string, run: string) => ({
   queryKey: keys.runTasks(ws, run),
