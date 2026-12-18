@@ -492,7 +492,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "project deployment"], str]]
 
 
 class ResultColumn(TypedDict):
