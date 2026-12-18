@@ -89,13 +89,20 @@ CREATE TABLE query_diagnoses_first_pass (
 SELECT tenancy_apply('query_diagnoses_first_pass', 'workspace', 'org_id', ARRAY['org_id', 'workspace_id', 'done_at']);
 
 -- A partition of `query_diagnoses` for every day `query_history` has one: `records_partition_ensure()` makes 8 days
--- back only, and an older failure's diagnosis would have none to go to. One transaction; it locks only the
--- partitions it makes, so a history of many days needs `max_locks_per_transaction` raised (the upgrade guide names
--- it) and otherwise fails as a whole.
-DO $parts$
+-- back only, and an older failure's diagnosis would have none to go to. Each has the vacuum settings
+-- `records_partition_ensure()` gives its own (it skips a partition that exists). One transaction; it locks the
+-- partitions it makes and the parent, a fixed number per day (`tests/records_diagnoses.rs` holds it), so a history
+-- of many days needs `max_locks_per_transaction` raised (the changelog's Upgrade line names it) and otherwise fails
+-- as a whole. A function so the test can run it on a history of older days; only the migration owner calls it.
+CREATE FUNCTION query_diagnoses_partitions_backfill()
+RETURNS integer
+LANGUAGE plpgsql
+SET search_path = pg_catalog, public, pg_temp
+AS $fn$
 DECLARE
     d date;
     part text;
+    made integer := 0;
 BEGIN
     FOR d IN
         SELECT DISTINCT (substring(pg_get_expr(c.relpartbound, c.oid) FROM $re$FROM \('([^']+)'\)$re$)::timestamptz
@@ -106,13 +113,18 @@ BEGIN
     LOOP
         part := format('query_diagnoses_p%s', to_char(d, 'YYYYMMDD'));
         CONTINUE WHEN to_regclass(format('public.%I', part)) IS NOT NULL;
-        EXECUTE format('CREATE TABLE public.%I PARTITION OF public.query_diagnoses FOR VALUES FROM (%L) TO (%L)',
+        EXECUTE format('CREATE TABLE public.%I PARTITION OF public.query_diagnoses FOR VALUES FROM (%L) TO (%L) '
+                       'WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_vacuum_insert_scale_factor = 0.02)',
                        part, d::timestamp AT TIME ZONE 'UTC', (d + 1)::timestamp AT TIME ZONE 'UTC');
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', part);
         EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', part);
+        made := made + 1;
     END LOOP;
+    RETURN made;
 END
-$parts$;
+$fn$;
+REVOKE EXECUTE ON FUNCTION query_diagnoses_partitions_backfill() FROM PUBLIC;
+SELECT query_diagnoses_partitions_backfill();
 SELECT records_partition_ensure();
 
 -- `query_history_rewrite()` of records_ingest, with one change: every replace queues the new row's diagnosis, whatever
