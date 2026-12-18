@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! [`Cluster`] over kube-rs, in the operator's one namespace. Each call is bounded by [`CALL_TIMEOUT`]; a call with
-//! no answer in that time is [`ApiError::Lost`].
+//! no answer in that time is [`ApiError::Lost`]. The client
+//! of [`client`] sends each request once.
 
 use std::future::Future;
 use std::time::Duration;
@@ -9,13 +10,24 @@ use std::time::Duration;
 use k8s_openapi::api::core::v1::{ConfigMap, Pod, Service};
 use krishiv_platform_compute_kubernetes::crd::{KrishivCompute, KrishivComputeStatus};
 use kube::api::{ApiResource, DeleteParams, DynamicObject, PostParams};
-use kube::{Api, Client};
+use kube::api::{ListParams, ObjectList};
+use kube::{Api, Client, Config};
 
 use crate::cluster::{ApiError, Cluster};
 use crate::settings::Settings;
 
 /// The bound of one API call.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// A client that never sends a request again by itself. kube's default retries 429, 503 and 504, a `POST` too, and
+/// after a 503 or 504 the first one may have made the Pod.
+///
+/// # Errors
+/// The config does not build a client.
+pub fn client(mut config: Config) -> Result<Client, kube::Error> {
+    config.default_retry = false;
+    Client::try_from(config)
+}
 
 /// The cluster's APIs in the compute namespace.
 #[derive(Clone)]
@@ -46,6 +58,14 @@ impl KubeCluster {
             config_maps: Api::namespaced(client.clone(), namespace),
             computes: Api::namespaced(client, namespace),
         }
+    }
+
+    /// The objects `params` selects.
+    ///
+    /// # Errors
+    /// The call failed or had no answer in [`CALL_TIMEOUT`].
+    pub async fn list(&self, params: &ListParams) -> Result<ObjectList<DynamicObject>, ApiError> {
+        call(self.objects.list(params)).await
     }
 }
 
@@ -84,15 +104,16 @@ impl Cluster for KubeCluster {
         found(call(self.pods.get(name)).await)
     }
 
-    async fn settings(&self, name: &str) -> Settings {
-        match found(call(self.config_maps.get(name)).await) {
+    async fn settings(&self, name: &str) -> Result<Settings, ApiError> {
+        Ok(match found(call(self.config_maps.get(name)).await) {
             Ok(Some(map)) if map.binary_data.as_ref().is_some_and(|b| !b.is_empty()) => {
                 Settings::Unreadable("the ConfigMap has binaryData".to_owned())
             }
             Ok(Some(map)) => Settings::Found(map.data.unwrap_or_default()),
             Ok(None) => Settings::Missing { again: false },
-            Err(e) => Settings::Unreadable(e.to_string()),
-        }
+            Err(e) if e.code() == Some(403) => Settings::Unreadable(e.to_string()),
+            Err(e) => return Err(e),
+        })
     }
 
     async fn write_status(
@@ -128,5 +149,51 @@ impl Cluster for KubeCluster {
     async fn delete_pod(&self, name: &str, grace_seconds: u32) -> Result<(), ApiError> {
         let params = DeleteParams::default().grace_period(grace_seconds);
         found(call(self.pods.delete(name, &params)).await).map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// A server that answers every request with `status`, and counts the `POST`s.
+    fn server(
+        status: &'static str,
+    ) -> Result<(Config, Arc<AtomicUsize>), Box<dyn std::error::Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let posts = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&posts);
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut line = String::new();
+                if BufReader::new(&stream).read_line(&mut line).is_ok() && line.starts_with("POST ")
+                {
+                    seen.fetch_add(1, Ordering::SeqCst);
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+            }
+        });
+        Ok((Config::new(url.parse()?), posts))
+    }
+
+    #[tokio::test]
+    async fn a_create_answered_503_is_sent_once() -> Result<(), Box<dyn std::error::Error>> {
+        let (config, posts) = server("503 Service Unavailable")?;
+        let cluster = KubeCluster::new(client(config)?, "krishiv-computes");
+        let mut pod = Pod::default();
+        pod.metadata.name = Some("m-abc".to_owned());
+        let answer = cluster.create_pod(&pod).await;
+        assert_eq!(answer.err().and_then(|e| e.code()), Some(503));
+        assert_eq!(posts.load(Ordering::SeqCst), 1);
+        Ok(())
     }
 }

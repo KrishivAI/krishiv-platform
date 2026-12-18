@@ -242,6 +242,26 @@ pub fn after_create(
     }
 }
 
+/// The step when the member's Service cannot be had and no retry would change that. `obj` is the object as read,
+/// before `PodCreated`, so no Pod was or will be made. `None` for an answer that a later try may get past.
+#[must_use]
+pub fn without_service(obj: &KrishivCompute, outcome: &CreateOutcome, now: &Time) -> Option<Step> {
+    let mut s = Status::of(obj);
+    match outcome {
+        CreateOutcome::AlreadyExists(_) => {
+            s.refuse(
+                reason::POD_NAME_TAKEN,
+                "a Service of this object's name has another owner",
+                now,
+            );
+        }
+        CreateOutcome::QuotaExceeded(m) => s.exit(reason::QUOTA, Some(m), now),
+        CreateOutcome::Rejected(m) => s.refuse(reason::POD_REJECTED, m, now),
+        CreateOutcome::Created(_) | CreateOutcome::Unknown(_) => return None,
+    }
+    Some(s.step(Action::None))
+}
+
 /// Whether `f` is the object's own Pod: its controller owner is the object's uid.
 fn ours(obj: &KrishivCompute, f: &PodFacts) -> bool {
     f.owner_uid.is_some() && f.owner_uid == obj.metadata.uid

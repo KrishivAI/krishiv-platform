@@ -5,6 +5,7 @@
 //! the pass that wrote it; a status write that fails ends the pass before any create.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use krishiv_platform_compute_kubernetes::crd::{KrishivCompute, Phase, condition};
@@ -19,6 +20,13 @@ use crate::settings::Settings;
 
 /// How often the answer of a create is written again after another write moved the object.
 const OUTCOME_WRITES: u32 = 3;
+/// The waits before a Pod create answered `429` is sent again. A 429 says the API server did not take the request,
+/// so no Pod was made and sending it again cannot make a second one.
+const BUSY_WAITS: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
 
 /// When the object wants its next pass, with no event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,9 +46,6 @@ pub enum PassError {
     /// An API call failed.
     #[error(transparent)]
     Api(#[from] ApiError),
-    /// The member's Service name is taken by an object that is not this one's.
-    #[error("a Service of this object's name has another owner")]
-    ServiceNameTaken,
 }
 
 /// Runs one pass of `object` at `now`. `looked` holds the uids whose settings ConfigMap was already missing once.
@@ -64,7 +69,7 @@ pub async fn run<C: Cluster>(
     let uid = obj.metadata.uid.clone().unwrap_or_default();
     let view = view(cluster, &name).await?;
     let settings = if starts(&obj) {
-        match cluster.settings(&obj.spec.engine_config_ref).await {
+        match cluster.settings(&obj.spec.engine_config_ref).await? {
             Settings::Missing { .. } => Settings::Missing {
                 again: looked.contains(&uid),
             },
@@ -84,7 +89,15 @@ pub async fn run<C: Cluster>(
             return Ok(Next::Soon);
         };
         // The Service first: it is harmless without a Pod, and a failure here costs nothing.
-        service(cluster, &obj, &member.service).await?;
+        if let Some(outcome) = service(cluster, &obj, &member.service).await?
+            && let Some(Step {
+                status: Some(status),
+                ..
+            }) = reconcile::without_service(&obj, &outcome, now)
+        {
+            cluster.write_status(&obj, &status).await?;
+            return Ok(Next::Later);
+        }
         let Some(status) = status else {
             return Ok(Next::Soon);
         };
@@ -139,55 +152,70 @@ async fn view<C: Cluster>(cluster: &C, name: &str) -> Result<PodView, ApiError> 
         .map_or(PodView::Absent, |p| PodView::Present(PodFacts::of(&p))))
 }
 
+/// Makes the member's Service. `Some` is why it cannot be had, for good; an error is worth another pass.
 async fn service<C: Cluster>(
     cluster: &C,
     obj: &KrishivCompute,
     service: &k8s_openapi::api::core::v1::Service,
-) -> Result<(), PassError> {
-    match cluster.create_service(service).await {
-        Ok(()) => Ok(()),
-        Err(e) if e.code() == Some(409) => {
-            let name = service.metadata.name.as_deref().unwrap_or_default();
-            let ours = cluster.service(name).await?.is_some_and(|s| {
+) -> Result<Option<CreateOutcome>, ApiError> {
+    let Err(error) = cluster.create_service(service).await else {
+        return Ok(None);
+    };
+    if error.code() == Some(409) {
+        let name = service.metadata.name.as_deref().unwrap_or_default();
+        let found = cluster.service(name).await?;
+        let ours =
+            found.is_some_and(|s| {
                 s.metadata.owner_references.iter().flatten().any(|o| {
                     o.controller == Some(true) && Some(&o.uid) == obj.metadata.uid.as_ref()
                 })
             });
-            if ours {
-                Ok(())
-            } else {
-                Err(PassError::ServiceNameTaken)
-            }
-        }
-        Err(e) => Err(e.into()),
+        return Ok((!ours).then_some(CreateOutcome::AlreadyExists(PodView::Absent)));
+    }
+    match refused(&error) {
+        Some(outcome) => Ok(Some(outcome)),
+        None => Err(error),
     }
 }
 
-/// Creates the Pod once and classes the answer. The create is never retried.
+/// An answer that says the create was refused and would be again.
+fn refused(error: &ApiError) -> Option<CreateOutcome> {
+    match error {
+        // A ResourceQuota's refusal says so.
+        ApiError::Status { code: 403, message } if message.contains("exceeded quota") => {
+            Some(CreateOutcome::QuotaExceeded(message.clone()))
+        }
+        ApiError::Status {
+            code: 400 | 403 | 422,
+            message,
+        } => Some(CreateOutcome::Rejected(message.clone())),
+        ApiError::Status { .. } | ApiError::Lost(_) => None,
+    }
+}
+
+/// Creates the Pod and classes the answer. It is sent again only after a `429` ([`BUSY_WAITS`]).
 async fn create<C: Cluster>(
     cluster: &C,
     name: &str,
     pod: &k8s_openapi::api::core::v1::Pod,
 ) -> Result<CreateOutcome, ApiError> {
-    let error = match cluster.create_pod(pod).await {
-        Ok(created) => return Ok(CreateOutcome::Created(PodFacts::of(&created))),
-        Err(e) => e,
+    let mut waits = BUSY_WAITS.iter();
+    let error = loop {
+        let error = match cluster.create_pod(pod).await {
+            Ok(created) => return Ok(CreateOutcome::Created(PodFacts::of(&created))),
+            Err(e) => e,
+        };
+        match waits.next() {
+            Some(wait) if error.code() == Some(429) => tokio::time::sleep(*wait).await,
+            _ => break error,
+        }
     };
-    Ok(match error {
-        ApiError::Status { code: 409, .. } => {
-            CreateOutcome::AlreadyExists(view(cluster, name).await?)
-        }
-        // A ResourceQuota's refusal says so; any other 403 does not wake again.
-        ApiError::Status { code: 403, message } if message.contains("exceeded quota") => {
-            CreateOutcome::QuotaExceeded(message)
-        }
-        ApiError::Status {
-            code: 400 | 403 | 422,
-            message,
-        } => CreateOutcome::Rejected(message),
-        ApiError::Status { .. } | ApiError::Lost(_) => {
-            CreateOutcome::Unknown(view(cluster, name).await?)
-        }
+    if error.code() == Some(409) {
+        return Ok(CreateOutcome::AlreadyExists(view(cluster, name).await?));
+    }
+    Ok(match refused(&error) {
+        Some(outcome) => outcome,
+        None => CreateOutcome::Unknown(view(cluster, name).await?),
     })
 }
 
@@ -251,6 +279,12 @@ mod tests {
         writes: Cell<u32>,
         create_pod: Option<ApiError>,
         service_of_another: bool,
+        /// What a create of the Service answers.
+        create_service: Option<ApiError>,
+        /// What the next read of the ConfigMap fails with.
+        settings_fail: RefCell<Option<ApiError>>,
+        /// How many creates of the Pod answer 429 first.
+        busy_creates: Cell<u32>,
     }
 
     impl Fake {
@@ -282,18 +316,21 @@ mod tests {
             Ok(None)
         }
 
-        async fn settings(&self, _: &str) -> Settings {
+        async fn settings(&self, _: &str) -> Result<Settings, ApiError> {
             self.saw("get settings");
-            if self.settings_missing {
-                return Settings::Missing { again: false };
+            if let Some(e) = self.settings_fail.borrow_mut().take() {
+                return Err(e);
             }
-            Settings::Found(BTreeMap::from([(
+            if self.settings_missing {
+                return Ok(Settings::Missing { again: false });
+            }
+            Ok(Settings::Found(BTreeMap::from([(
                 crate::settings::ENGINE_CONF_KEY.to_owned(),
                 format!(
                     "krishiv.auth.clientCertificates=optional\nkrishiv.auth.clientCa=file:{}\n",
                     krishiv_platform_compute_backend::CLIENT_CA_PATH
                 ),
-            )]))
+            )])))
         }
 
         async fn write_status(
@@ -317,6 +354,9 @@ mod tests {
 
         async fn create_service(&self, _: &Service) -> Result<(), ApiError> {
             self.saw("create service");
+            if let Some(e) = &self.create_service {
+                return Err(e.clone());
+            }
             if self.service_of_another {
                 return Err(ApiError::Status {
                     code: 409,
@@ -333,6 +373,13 @@ mod tests {
 
         async fn create_pod(&self, pod: &Pod) -> Result<Pod, ApiError> {
             self.saw("create pod");
+            if self.busy_creates.get() > 0 {
+                self.busy_creates.set(self.busy_creates.get() - 1);
+                return Err(ApiError::Status {
+                    code: 429,
+                    message: "too many requests".to_owned(),
+                });
+            }
             match &self.create_pod {
                 Some(e) => Err(e.clone()),
                 None => Ok(pod.clone()),
@@ -507,16 +554,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_service_of_another_owner_stops_the_pass_before_any_write() {
+    async fn a_service_of_another_owner_refuses_the_member_without_a_pod() -> Result<(), String> {
         let fake = Fake {
             service_of_another: true,
             ..Fake::default()
         };
-        assert!(pass_of(&fake, &mut HashSet::new()).await.is_err());
+        pass_of(&fake, &mut HashSet::new()).await?;
+        assert_eq!(fake.ended().1.as_deref(), Some(reason::POD_NAME_TAKEN));
         assert_eq!(
             fake.calls(),
-            ["get pod", "get settings", "create service", "get service"]
+            [
+                "get pod",
+                "get settings",
+                "create service",
+                "get service",
+                "write status"
+            ]
         );
+        Ok(())
     }
 
     #[tokio::test]
@@ -529,6 +584,60 @@ mod tests {
             .await
             .map_err(|e| e.to_string())?;
         assert!(fake.calls().is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_lost_settings_read_writes_nothing_and_the_next_pass_creates_the_pod()
+    -> Result<(), String> {
+        let fake = Fake {
+            settings_fail: RefCell::new(Some(ApiError::Lost("reset".to_owned()))),
+            ..Fake::default()
+        };
+        let mut looked = HashSet::new();
+        assert!(pass_of(&fake, &mut looked).await.is_err());
+        assert_eq!(fake.calls(), ["get pod", "get settings"]);
+        fake.calls.borrow_mut().clear();
+        pass_of(&fake, &mut looked).await?;
+        assert!(fake.calls().starts_with(&START));
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_create_answered_429_is_sent_again_a_few_times() -> Result<(), String> {
+        for (busy, creates, lost) in [(2, 3, false), (9, 4, true)] {
+            let fake = Fake {
+                busy_creates: Cell::new(busy),
+                ..Fake::default()
+            };
+            pass_of(&fake, &mut HashSet::new()).await?;
+            let sent = fake.calls().iter().filter(|c| **c == "create pod").count();
+            assert_eq!(sent, creates);
+            assert_eq!(
+                fake.ended().1.as_deref() == Some(reason::POD_CREATE_LOST),
+                lost
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_service_refused_for_good_ends_the_member_without_a_pod() -> Result<(), String> {
+        for (message, why) in [
+            ("exceeded quota: q", reason::QUOTA),
+            ("denied by policy", reason::POD_REJECTED),
+        ] {
+            let fake = Fake {
+                create_service: Some(ApiError::Status {
+                    code: 403,
+                    message: message.to_owned(),
+                }),
+                ..Fake::default()
+            };
+            pass_of(&fake, &mut HashSet::new()).await?;
+            assert_eq!(fake.ended().1.as_deref(), Some(why));
+            assert!(!fake.calls().contains(&"create pod"));
+        }
         Ok(())
     }
 }

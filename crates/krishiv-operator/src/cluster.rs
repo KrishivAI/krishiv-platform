@@ -44,8 +44,10 @@ pub trait Cluster {
     fn object(&self, name: &str) -> impl Future<Output = Result<Option<DynamicObject>, ApiError>>;
     /// GET of the Pod by name **from the API server**, never from a cache; `None` for a 404.
     fn pod(&self, name: &str) -> impl Future<Output = Result<Option<Pod>, ApiError>>;
-    /// The member's settings ConfigMap. A 404 is [`Settings::Missing`] with `again: false`.
-    fn settings(&self, name: &str) -> impl Future<Output = Settings>;
+    /// The member's settings ConfigMap. A 404 is [`Settings::Missing`] with `again: false`, a 403 or a ConfigMap
+    /// with `binaryData` is [`Settings::Unreadable`], and anything else that is no answer about the ConfigMap is the
+    /// error.
+    fn settings(&self, name: &str) -> impl Future<Output = Result<Settings, ApiError>>;
     /// Replaces the object's status, only if the object is still at `object`'s `resourceVersion`, and returns the
     /// object as written.
     fn write_status(

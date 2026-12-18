@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use krishiv_operator::config::OperatorConfig;
-use krishiv_operator::kube_cluster::KubeCluster;
+use krishiv_operator::kube_cluster::{self, KubeCluster};
 use krishiv_operator::run::run;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -45,7 +45,11 @@ fn main() -> ExitCode {
         Err(e) => return fail("runtime", &e),
     };
     runtime.block_on(async {
-        let client = match kube::Client::try_default().await {
+        let inferred = match kube::Config::infer().await {
+            Ok(inferred) => inferred,
+            Err(e) => return fail("client config", &e),
+        };
+        let client = match kube_cluster::client(inferred) {
             Ok(client) => client,
             Err(e) => return fail("client", &e),
         };
