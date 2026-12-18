@@ -12,6 +12,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::RequestedBy;
 use krishiv_platform_sandbox_backend::{Endpoint, Image};
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{OrgId, WorkspaceId};
 use krishiv_sandbox_protocol::{Credential, FileName, PutIdentity, Sensitive, Status};
 
@@ -100,10 +101,10 @@ pub struct WorkspaceSettings {
     pub limits: SessionLimits,
 }
 
-/// The settings are not to be had now. The text has no secret.
+/// The settings are not to be had now.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the workspace's settings are not available: {0}")]
-pub struct SettingsUnavailable(pub String);
+pub struct SettingsUnavailable(pub Cause);
 
 /// Reads the settings of workspaces.
 pub trait Settings: Send + Sync + 'static {

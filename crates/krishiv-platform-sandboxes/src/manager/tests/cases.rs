@@ -365,6 +365,22 @@ async fn a_request_that_cannot_be_made_writes_no_row() -> TestResult {
             ..bench.task()
         },
         CreateSandbox {
+            profile: Profile::Task,
+            ..bench.session()
+        },
+        CreateSandbox {
+            profile: Profile::Session,
+            deadline: None,
+            ..bench.task()
+        },
+        CreateSandbox {
+            requested_by: git.clone(),
+            compute: None,
+            profile: Profile::Session,
+            deadline: None,
+            ..bench.task()
+        },
+        CreateSandbox {
             deadline: Some(Duration::from_secs(5)),
             ..bench.session()
         },
@@ -404,9 +420,10 @@ async fn a_request_that_cannot_be_made_writes_no_row() -> TestResult {
     let error = refused(manager.create(request).await)?;
     assert_eq!(error.code(), ErrorCode::InvalidRequest);
 
-    bench.world.state().settings = Err(SettingsUnavailable("no answer".to_owned()));
+    bench.world.state().settings = Err(SettingsUnavailable("no answer".into()));
     let error = refused(manager.create(bench.task()).await)?;
     assert_eq!(error.code(), ErrorCode::Unavailable);
+    assert!(!error.to_string().contains("no answer"), "{error}");
     assert!(bench.world.state().specs.is_empty());
     Ok(())
 }

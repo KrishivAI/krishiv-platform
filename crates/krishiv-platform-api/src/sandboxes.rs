@@ -223,7 +223,9 @@ pub trait SandboxService: Send + Sync + 'static {
     ///
     /// **A repeat is safe.** The caller chooses the id and stores it before it calls. When the answer is lost it
     /// calls again with the same request, or asks with [`get`](Self::get): an id that exists answers the sandbox as
-    /// it is now and starts nothing. So one attempt of a task never runs in two sandboxes.
+    /// it is now and starts nothing. So one attempt of a task never runs in two sandboxes. Only the owner, the
+    /// workspace and the [`RequestedBy`] are compared: a repeat that differs in its size, deadline or compute gets the
+    /// first sandbox as it is.
     ///
     /// **A lost start fails.** The secrets are only in the process that took the request. When it ends before they
     /// are delivered, nothing can finish the start, and a repeat with the same id does not: the sandbox ends as

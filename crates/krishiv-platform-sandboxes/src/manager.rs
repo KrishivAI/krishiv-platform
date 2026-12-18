@@ -218,7 +218,13 @@ impl Manager {
             .settings
             .workspace(request.org, request.workspace, &request.requested_by)
             .await
-            .map_err(|e| ApiError::new(ErrorCode::Unavailable, e.to_string()))?;
+            .map_err(|e| {
+                ApiError::new(
+                    ErrorCode::Unavailable,
+                    "the settings of the workspace cannot be read now",
+                )
+                .with_cause(e.0)
+            })?;
         let now = inner.now();
         let egress = match network::egress(
             &settings.network,
@@ -436,6 +442,17 @@ fn check(request: &CreateSandbox) -> Result<(), ApiError> {
             "is required"
         };
         return Err(invalid("compute", problem.to_owned()));
+    }
+    // The limits and the network hang on the profile, and the purpose decides it.
+    let profile = match request.requested_by {
+        RequestedBy::Notebook(_) => Profile::Session,
+        RequestedBy::Run { .. } | RequestedBy::GitOperation { .. } => Profile::Task,
+    };
+    if request.profile != profile {
+        return Err(invalid(
+            "profile",
+            "is not the one of its purpose".to_owned(),
+        ));
     }
     if request.profile == Profile::Session && request.deadline.is_some() {
         return Err(invalid("deadline", "a session has none".to_owned()));
