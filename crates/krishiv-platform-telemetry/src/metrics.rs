@@ -13,7 +13,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The content type of [`Metrics::render`]'s text: Prometheus text exposition 0.0.4.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
@@ -137,12 +137,47 @@ pub static INSTALL_AUTHORITY_NOT_AFTER: MetricDef = MetricDef {
            epoch. Renewal starts 30 days before; past it no compute member starts.",
 };
 
+/// Alert evaluations that were kept.
+pub static ALERT_EVALUATIONS: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alert_evaluations_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Result],
+    help: "Evaluations of alerts on saved queries, counted by the copy that recorded them; `result` is the alert's \
+           state after it: `ok` (the condition does not hold, or not for long enough yet), `triggered`, `no_data` or \
+           `error` (the query failed, or the alert may not run it). One whose alert changed meanwhile is not in it.",
+};
+
+/// How late alert evaluations started.
+pub static ALERT_START_DELAY: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alert_start_delay_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[],
+    help: "Seconds from the time an alert was due to the start of its evaluation. The evaluator looks every 10 \
+           seconds, so up to 10 is usual. An alert that may not run starts nothing and is not in it.",
+};
+
+/// The alerts that fire.
+pub static ALERTS_FIRING: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alerts_firing",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "Alerts of the install that triggered and whose condition no evaluation has seen end. One copy of \
+           `platformd` evaluates at a time and reports the whole install's number; a copy that has not evaluated \
+           for a minute reports none. During a change of copies two may report it: take the maximum, not the sum.",
+};
+
+/// How long [`ALERTS_FIRING`] is reported after it was counted.
+const FIRING_HOLDS: Duration = Duration::from_secs(60);
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
     &HTTP_REQUEST_DURATION,
     &INSTALL_AUTHORITY_RENEWAL_FAILURES,
     &INSTALL_AUTHORITY_NOT_AFTER,
+    &ALERT_EVALUATIONS,
+    &ALERT_START_DELAY,
+    &ALERTS_FIRING,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -158,6 +193,16 @@ struct Distribution {
     sum: f64,
 }
 
+impl Distribution {
+    fn observe(&mut self, seconds: f64) {
+        if let Some(bucket) = BUCKETS.iter().position(|bound| seconds <= *bound) {
+            self.buckets[bucket] += 1;
+        }
+        self.count += 1;
+        self.sum += seconds;
+    }
+}
+
 /// The series of the request metrics: the counter is the histogram's count, so the two never disagree.
 /// By route first, so a request of a known route allocates nothing.
 type Requests = BTreeMap<String, BTreeMap<MethodCode, Distribution>>;
@@ -167,6 +212,17 @@ type Requests = BTreeMap<String, BTreeMap<MethodCode, Distribution>>;
 pub struct Metrics {
     requests: Mutex<Requests>,
     authority: Mutex<InstallAuthority>,
+    alerts: Mutex<Alerts>,
+}
+
+/// The series of the alerts' evaluator.
+#[derive(Debug, Clone, Default)]
+struct Alerts {
+    /// By the state after the evaluation.
+    evaluations: BTreeMap<&'static str, u64>,
+    start_delay: Distribution,
+    /// The number, and when it was counted.
+    firing: Option<(u64, Instant)>,
 }
 
 /// The install authority's series.
@@ -193,6 +249,25 @@ impl Metrics {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn alerts(&self) -> MutexGuard<'_, Alerts> {
+        self.alerts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts an alert's evaluation that was kept, by the state after it.
+    pub fn alert_evaluated(&self, state: &'static str) {
+        *self.alerts().evaluations.entry(state).or_default() += 1;
+    }
+
+    /// Counts the start of an alert's evaluation, `late` after the alert was due.
+    pub fn alert_started(&self, late: Duration) {
+        self.alerts().start_delay.observe(late.as_secs_f64());
+    }
+
+    /// Sets how many alerts of the install fire now.
+    pub fn alerts_firing(&self, count: u64) {
+        self.alerts().firing = Some((count, Instant::now()));
+    }
+
     /// Counts a failed renewal of the install authority, by why it failed.
     pub fn install_authority_renewal_failed(&self, result: &'static str) {
         *self.authority().failures.entry(result).or_default() += 1;
@@ -217,12 +292,7 @@ impl Metrics {
             Some(by_route) => by_route,
             None => requests.entry(route.to_owned()).or_default(),
         };
-        let series = by_route.entry((method, code)).or_default();
-        if let Some(bucket) = BUCKETS.iter().position(|bound| seconds <= *bound) {
-            series.buckets[bucket] += 1;
-        }
-        series.count += 1;
-        series.sum += seconds;
+        by_route.entry((method, code)).or_default().observe(seconds);
     }
 
     /// The Prometheus text of every metric that has a series.
@@ -244,7 +314,30 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {end}", def.name);
         }
+        self.render_alerts(&mut out);
         out
+    }
+
+    fn render_alerts(&self, out: &mut String) {
+        let alerts = self.alerts().clone();
+        if !alerts.evaluations.is_empty() {
+            let def = &ALERT_EVALUATIONS;
+            header(out, def);
+            for (state, count) in &alerts.evaluations {
+                let labels = label_text(def.labels, &[state]);
+                line(out, def.name, &labels, &count.to_string());
+            }
+        }
+        if alerts.start_delay.count > 0 {
+            header(out, &ALERT_START_DELAY);
+            distribution(out, &ALERT_START_DELAY, "", &alerts.start_delay);
+        }
+        if let Some((count, counted)) = alerts.firing
+            && counted.elapsed() < FIRING_HOLDS
+        {
+            header(out, &ALERTS_FIRING);
+            line(out, ALERTS_FIRING.name, "", &count.to_string());
+        }
     }
 
     fn render_requests(&self, out: &mut String) {
@@ -264,33 +357,34 @@ impl Metrics {
             let labels = label_text(HTTP_REQUESTS.labels, &key);
             line(out, HTTP_REQUESTS.name, &labels, &series.count.to_string());
         }
-        let name = HTTP_REQUEST_DURATION.name;
         header(out, &HTTP_REQUEST_DURATION);
         for (key, series) in series_of() {
             let labels = label_text(HTTP_REQUEST_DURATION.labels, &key);
-            let bucket = format!("{name}_bucket");
-            let mut below = 0;
-            for (bound, count) in BUCKETS.iter().zip(series.buckets) {
-                below += count;
-                let with_bound = format!("{labels},le=\"{bound}\"");
-                line(out, &bucket, &with_bound, &below.to_string());
-            }
-            let all = format!("{labels},le=\"+Inf\"");
-            line(out, &bucket, &all, &series.count.to_string());
-            line(
-                out,
-                &format!("{name}_sum"),
-                &labels,
-                &series.sum.to_string(),
-            );
-            line(
-                out,
-                &format!("{name}_count"),
-                &labels,
-                &series.count.to_string(),
-            );
+            distribution(out, &HTTP_REQUEST_DURATION, &labels, series);
         }
     }
+}
+
+/// The lines of one series of a histogram.
+fn distribution(out: &mut String, def: &MetricDef, labels: &str, series: &Distribution) {
+    let name = def.name;
+    let bucket = format!("{name}_bucket");
+    let comma = if labels.is_empty() { "" } else { "," };
+    let mut below = 0;
+    for (bound, count) in BUCKETS.iter().zip(series.buckets) {
+        below += count;
+        let with_bound = format!("{labels}{comma}le=\"{bound}\"");
+        line(out, &bucket, &with_bound, &below.to_string());
+    }
+    let all = format!("{labels}{comma}le=\"+Inf\"");
+    line(out, &bucket, &all, &series.count.to_string());
+    line(out, &format!("{name}_sum"), labels, &series.sum.to_string());
+    line(
+        out,
+        &format!("{name}_count"),
+        labels,
+        &series.count.to_string(),
+    );
 }
 
 /// The `# HELP` and `# TYPE` lines.
@@ -321,7 +415,11 @@ fn escaped(value: &str) -> String {
 
 /// One sample line.
 fn line(out: &mut String, name: &str, labels: &str, value: &str) {
-    let _ = writeln!(out, "{name}{{{labels}}} {value}");
+    let _ = if labels.is_empty() {
+        writeln!(out, "{name} {value}")
+    } else {
+        writeln!(out, "{name}{{{labels}}} {value}")
+    };
 }
 
 /// The metrics reference (`docs/reference/platform-metrics.md`), written from [`CATALOGUE`].
@@ -371,7 +469,12 @@ mod tests {
             );
             let unit = match def.kind {
                 MetricKind::Counter => "_total",
-                MetricKind::Histogram | MetricKind::Gauge => "_seconds",
+                MetricKind::Histogram => "_seconds",
+                // A number of things has no unit; its name must not read as a counter's.
+                MetricKind::Gauge => {
+                    assert!(!def.name.ends_with("_total"), "{}", def.name);
+                    ""
+                }
             };
             assert!(def.name.ends_with(unit), "{}", def.name);
             assert!(
@@ -472,6 +575,38 @@ mod tests {
             "{}",
             metrics.render()
         );
+    }
+
+    #[test]
+    fn the_alert_series_render_and_an_old_firing_number_does_not() {
+        let metrics = Metrics::new();
+        metrics.alert_evaluated("ok");
+        metrics.alert_evaluated("ok");
+        metrics.alert_evaluated("error");
+        metrics.alert_started(Duration::from_secs(7));
+        metrics.alerts_firing(3);
+        let text = metrics.render();
+        for want in [
+            "krishiv_platform_dashboards_alert_evaluations_total{result=\"ok\"} 2",
+            "krishiv_platform_dashboards_alert_evaluations_total{result=\"error\"} 1",
+            "# TYPE krishiv_platform_dashboards_alert_start_delay_seconds histogram",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"5\"} 0",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"10\"} 1",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"+Inf\"} 1",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_sum 7",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_count 1",
+            "# TYPE krishiv_platform_dashboards_alerts_firing gauge",
+            "krishiv_platform_dashboards_alerts_firing 3",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+        // Another copy evaluates now: this one's number is not the install's any more.
+        let Some(past) = Instant::now().checked_sub(FIRING_HOLDS) else {
+            return;
+        };
+        metrics.alerts().firing = Some((3, past));
+        let text = metrics.render();
+        assert!(!text.contains("alerts_firing"), "{text}");
     }
 
     #[test]

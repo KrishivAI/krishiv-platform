@@ -30,6 +30,7 @@ use krishiv_platform_api::statement_start::StartStatement;
 use krishiv_platform_api::store_cause;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::{PlatformId, StatementId};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -37,6 +38,7 @@ use uuid::Uuid;
 
 use crate::alert_store::bound;
 use crate::evaluate::KRISHIV_ALERT_TIMED_OUT;
+use crate::judge::State;
 
 mod rows;
 mod sweep;
@@ -72,6 +74,7 @@ pub struct AlertEvaluator {
     store: Store,
     run_as: Arc<dyn RunAs>,
     statements: Arc<dyn AlertStatements>,
+    metrics: Arc<Metrics>,
 }
 
 impl fmt::Debug for AlertEvaluator {
@@ -110,6 +113,7 @@ impl Work for AlertEvaluator {
                     });
                 }
                 if tasks.join_next().await.is_none() {
+                    self.metrics.alerts_firing(rows::firing(tx).await?);
                     return Ok(Step::Done);
                 }
             }
@@ -140,11 +144,17 @@ impl From<StoreError> for NotStarted {
 impl AlertEvaluator {
     /// The evaluator over `store`. It asks `run_as` before each evaluation and runs the statements by `statements`.
     #[must_use]
-    pub fn new(store: Store, run_as: Arc<dyn RunAs>, statements: Arc<dyn AlertStatements>) -> Self {
+    pub fn new(
+        store: Store,
+        run_as: Arc<dyn RunAs>,
+        statements: Arc<dyn AlertStatements>,
+        metrics: Arc<Metrics>,
+    ) -> Self {
         Self {
             store,
             run_as,
             statements,
+            metrics,
         }
     }
 
@@ -241,7 +251,7 @@ impl AlertEvaluator {
         }
         let id = StatementId::from_uuid(Uuid::now_v7());
         let every = copy.document.every_minutes;
-        if !rows::claim(
+        let Some(late) = rows::claim(
             &mut tx,
             at,
             due,
@@ -250,9 +260,9 @@ impl AlertEvaluator {
             PER_WORKSPACE,
         )
         .await?
-        {
+        else {
             return Ok(());
-        }
+        };
         let statement = AlertStatement {
             id,
             org_id: at.0,
@@ -266,6 +276,7 @@ impl AlertEvaluator {
         };
         self.statements.insert(&mut tx, &statement).await?;
         tx.commit().await?;
+        self.metrics.alert_started(late);
         self.statements.submit(statement);
         Ok(())
     }
@@ -280,6 +291,7 @@ impl AlertEvaluator {
         let mut tx = self.begin(at).await?;
         if rows::refuse(&mut tx, at, due, refusal).await? {
             tx.commit().await?;
+            self.metrics.alert_evaluated(State::Error.word());
         }
         Ok(())
     }
@@ -317,8 +329,11 @@ impl AlertEvaluator {
         ended: Ended,
     ) -> Result<Collected, StoreError> {
         let mut tx = self.begin(at).await?;
-        rows::record(&mut tx, at, claim, ended).await?;
+        let kept = rows::record(&mut tx, at, claim, ended).await?;
         tx.commit().await?;
+        if let Some(state) = kept {
+            self.metrics.alert_evaluated(state.word());
+        }
         Ok(Collected::Ended)
     }
 
