@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd upgrade-check` (T8 K2.1): the computes of every organization with limits 0.1 stored, on the schema
 //! before and after the column of confirmed limits, and the binary's output and exit codes.
 

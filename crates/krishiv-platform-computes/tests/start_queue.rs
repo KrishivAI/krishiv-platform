@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The queue of compute starts (T8 RT-2, K2.2) against a migrated Postgres: one entry per compute, the slots hold
 //! under concurrent passes, the fair order, the bounds and displacement, parked entries, and the turns.
 

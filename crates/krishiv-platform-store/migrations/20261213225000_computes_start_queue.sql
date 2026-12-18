@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- T8 RT-2, K2.2 (PL3b): the queue of compute starts and the install's one admission row.
 --
 -- `compute_start_queue` has one entry per compute that waits for a start slot or holds one; `compute_admission` is

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `[admission]` of `platformd.toml`: how many starts run at once, how many wait in the queue
 //! ([`crate::start_queue`]) and for how long. Read at start, held in memory; the limit on starts at once moves between
 //! its bounds in the install's one admission row, which `platformd` gives them at start.

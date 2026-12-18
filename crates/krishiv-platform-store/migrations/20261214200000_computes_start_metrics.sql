@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
--- `design/platform-specs/computes.md` sections 6.2 and 13 (T8 K2.2): what the metrics of the queue of starts read.
+-- Copyright 2026 Krishiv AI
+-- What the metrics of the queue of starts read.
 SET lock_timeout = '5s';
 
 -- The limit on starts at once and the starts that wait, parked ones among them, over the whole install. Takes no lock.

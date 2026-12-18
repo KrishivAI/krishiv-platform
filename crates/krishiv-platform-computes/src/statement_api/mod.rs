@@ -15,7 +15,7 @@
 //! row `KRISHIV_STATEMENT_NOT_RUN`, or with the start queue's class, before the resubmit window closes ([`crate::statements::not_run`]). The task
 //! outlives the request, so the console's `wait_timeout: 0` answers the id at once; it keeps the text in memory
 //! only, so a replica that dies before the submit leaves a row with no member, which the housekeeping ends
-//! `NOT_RUN` (§10 rule (1)). The other routes read only the caller's own rows (another person's id is `404`).
+//! `NOT_RUN`. The other routes read only the caller's own rows (another person's id is `404`).
 //!
 //! **`Idempotency-Key`:** the frame's middleware reserves it (a second request while the first runs is `409`); the
 //! route never commits it there, so the middleware frees it after the answer and a repeat reaches the route, where

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd.toml`: the admin's settings that are not addresses, paths or secrets (those are variables). Read once,
 //! at start. It has one section today, `[admission]`.
 

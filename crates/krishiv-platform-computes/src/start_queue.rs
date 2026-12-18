@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The queue of compute starts (T8 RT-2, K2.2): one entry per compute that waits for a start slot or holds one,
 //! admitted under the install's one admission row.
 //!

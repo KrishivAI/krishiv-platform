@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
-//! The limits that wait for an admin's confirmation (`computes.md` section 8.2; T8 K2.1): 0.1 stored a compute's limits and
+// Copyright 2026 Krishiv AI
+//! The limits that wait for an admin's confirmation (T8 K2.1): 0.1 stored a compute's limits and
 //! sent none of them to the engine, so an upgrade does not put them in force by itself
 //! ([`crate::settings::Limits::confirmed_by`]). `platformd upgrade-check` prints this list.
 

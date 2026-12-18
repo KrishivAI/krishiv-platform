@@ -32,8 +32,6 @@ pub enum MetricKind {
     Gauge,
     /// A distribution over [`BUCKETS`].
     Histogram,
-    /// A value as it is now.
-    Gauge,
 }
 
 impl MetricKind {
@@ -44,7 +42,6 @@ impl MetricKind {
             Self::Counter => "counter",
             Self::Gauge => "gauge",
             Self::Histogram => "histogram",
-            Self::Gauge => "gauge",
         }
     }
 }

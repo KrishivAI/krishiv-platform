@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Auto mode, first step (T8 K2.4): which of a compute's fields Auto may move, within which bounds, and the values in
 //! effect. Everything that acts on an idle timeout or a `concurrency` takes it from [`Auto::idle_timeout`] and
 //! [`Auto::limits`], never from the compute's own columns.

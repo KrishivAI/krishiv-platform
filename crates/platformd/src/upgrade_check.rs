@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `platformd upgrade-check`: what an admin has to look at around an upgrade. It prints the computes with limits that
-//! 0.1 stored and that had no effect there (`computes.md` section 8.2, T8 K2.1): each waits until an admin confirms it.
+//! 0.1 stored and that had no effect there (T8 K2.1): each waits until an admin confirms it.
 //!
 //! It only reads, over the database files `serve` uses, and answers the same before and after `platformd migrate`.
 //! It is a command of its own because `migrate` connects as the migration owner, which row security keeps from every

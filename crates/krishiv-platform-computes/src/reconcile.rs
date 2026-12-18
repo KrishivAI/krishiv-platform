@@ -115,7 +115,7 @@ pub enum Action {
         cause: StartCause,
     },
     /// Take the start slot of the member that will replace a running one (a resize, a `:restart`), before the old
-    /// one's drain: a compute that serves is never stopped to wait in the queue of starts (§6.2). The old member's
+    /// one's drain: a compute that serves is never stopped to wait in the queue of starts. The old member's
     /// `Stop` comes with the pass after the one that got the slot ([`Snapshot::holds_slot`]); until then it serves.
     TakeSlot {
         /// The cause the waiting entry is kept with.

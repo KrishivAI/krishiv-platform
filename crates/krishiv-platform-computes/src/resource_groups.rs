@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
-//! The resource-group document of a member (`computes.md` §8.1, §8.2): the compute's limits and its profile's
+// Copyright 2026 Krishiv AI
+//! The resource-group document of a member: the compute's limits and its profile's
 //! groups, in the shape the engine's `krishiv.workload.resourceGroups.file` takes.
 //!
 //! The root group holds what all of the compute's queries share: the running and the waiting ones. The engine reads
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::settings::{Limits, Profile};
 
-/// The tag a job's statement carries to run in the small jobs' group (jobs spec §8, line 2).
+/// The tag a job's statement carries to run in the small jobs' group.
 pub const SMALL_JOBS_TAG: &str = "krishiv.small_jobs";
 
 /// The two counts the engine requires, where the compute sets no limit. It is the largest count
@@ -21,7 +21,7 @@ const ROOT: &str = "root";
 const QUERIES: &str = "queries";
 const SMALL_JOBS: &str = "small_jobs";
 
-/// The small jobs' cap and their share of the member's memory (jobs spec §8).
+/// The small jobs' cap and their share of the member's memory.
 const SMALL_JOBS_CONCURRENCY: u32 = 4;
 const SMALL_JOBS_MEMORY: &str = "25%";
 

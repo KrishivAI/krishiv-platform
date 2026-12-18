@@ -239,7 +239,7 @@ impl Locked {
 }
 
 /// The start gate on the compute row read **without a lock**, for a path that may answer from a member that
-/// takes sessions without writing (§6.2: the gate evaluates the causes on every call). [`Gate::Open`]: the compute is
+/// takes sessions without writing. [`Gate::Open`]: the compute is
 /// live, should run and the gate passes, so a serving member may answer. [`Gate::Queued`]: its start waits for a
 /// start slot and the gate passes. [`Gate::Closed`]: deleted, absent or not asked to run: the caller goes through
 /// [`ask_start`], whose locked read answers. A refusal is the gate's.

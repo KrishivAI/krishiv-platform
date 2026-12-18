@@ -139,7 +139,7 @@ const MEMBER_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 const TLS_CERT_KEY: &str = "krishiv.server.tls.certFile";
 /// See [`TLS_CERT_KEY`].
 const TLS_KEY_KEY: &str = "krishiv.server.tls.keyFile";
-/// The engine setting that names the member's resource-group file (§8.2).
+/// The engine setting that names the member's resource-group file.
 const GROUPS_FILE_KEY: &str = "krishiv.workload.resourceGroups.file";
 
 /// The trust files of the identity directory.

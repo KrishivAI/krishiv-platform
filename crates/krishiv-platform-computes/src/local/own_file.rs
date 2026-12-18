@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
-//! The two files of a member that must be its own user's under `compute.local_users` (`computes.md` §6.8): the
+// Copyright 2026 Krishiv AI
+//! The two files of a member that must be its own user's under `compute.local_users`: the
 //! private key ([`OwnFile::Key`], HQ1-2 4b) and the resource-group file ([`OwnFile::Groups`], K2.1). The
 //! `krishiv-launch` calls `key` and `groups` write them as the member's user, mode `0600`, into the member's own
 //! directory.

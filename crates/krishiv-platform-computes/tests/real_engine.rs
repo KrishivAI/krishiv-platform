@@ -719,7 +719,7 @@ async fn a_member_without_a_group_file_refuses_a_replace() -> TestResult {
     Ok(())
 }
 
-/// What the activity poll of the idle stop (§6.3) sees: a query that runs, also one without a table, is work; an open
+/// What the activity poll of the idle stop sees: a query that runs, also one without a table, is work; an open
 /// session that does nothing is not. A result that no one has fetched yet is not seen: the engine reports none (E-k).
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]

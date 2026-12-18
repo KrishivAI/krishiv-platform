@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
--- `design/platform-specs/computes.md` section 6.2 (T8 K2.2): the install's limit on starts at once follows how long the
+-- Copyright 2026 Krishiv AI
+-- The install's limit on starts at once follows how long the
 -- backend takes for a start (additive increase, multiplicative decrease). `compute_admission.slots` is the limit now;
 -- the columns below are its bounds, which `platformd` writes at start, and what the last starts said.
 --

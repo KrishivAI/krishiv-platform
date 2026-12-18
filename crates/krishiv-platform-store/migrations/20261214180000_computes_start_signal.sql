@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
--- `design/platform-specs/computes.md` section 6.2 and `router.md` section 5.1 (T8 K2.2): a slow start lowers the limit on
+-- Copyright 2026 Krishiv AI
+-- (T8 K2.2): a slow start lowers the limit on
 -- starts at once only when another compute held a slot during it, and a wake that comes back to its place in the
 -- queue is known as the same wake.
 SET lock_timeout = '5s';

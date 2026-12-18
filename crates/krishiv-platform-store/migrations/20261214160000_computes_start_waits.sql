@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
--- `design/platform-specs/computes.md` section 6.2 (T8 K2.2): whether the entry of the caller's own compute waits for a
+-- Copyright 2026 Krishiv AI
+-- Whether the entry of the caller's own compute waits for a
 -- slot or holds one, so the wake route repeats a remembered answer only then. The queue stays closed to every role.
 SET lock_timeout = '5s';
 
