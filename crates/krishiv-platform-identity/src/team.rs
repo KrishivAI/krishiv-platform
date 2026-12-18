@@ -50,7 +50,8 @@ use uuid::Uuid;
 use crate::org::{Member, Named, Team};
 use crate::people::{live_workspaces, memberships};
 use crate::principal_state::{
-    self, Change, org_event, raise_versions, set_workspace, workspace_setting, workspaces,
+    self, Change, GRANTS_DELETE, org_event, raise_versions, set_workspace, workspace_setting,
+    workspaces,
 };
 
 /// The unique index of a team's name fold.
@@ -390,21 +391,11 @@ pub async fn delete(
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
-        // The deleted grants' objects get their version raised in the same statement.
-        let (grants,): (i64,) = sqlx::query_as(
-            "WITH gone AS (DELETE FROM grants WHERE org_id = $1 AND grantee_id = $2 \
-                           RETURNING workspace_id, object_type, object_id), \
-                  raised AS (UPDATE grant_versions v SET version = v.version + 1 \
-                             FROM (SELECT DISTINCT workspace_id, object_type, object_id FROM gone) g \
-                             WHERE v.org_id = $1 AND v.workspace_id = g.workspace_id \
-                               AND v.object_type = g.object_type AND v.object_id = g.object_id \
-                             RETURNING 1) \
-             SELECT count(*) FROM gone",
-        )
-        .bind(org_id)
-        .bind(team_id)
-        .fetch_one(&mut **tx)
-        .await?;
+        let (grants,): (i64,) = sqlx::query_as(GRANTS_DELETE)
+            .bind(org_id)
+            .bind(team_id)
+            .fetch_one(&mut **tx)
+            .await?;
         removed.grants += grants.unsigned_abs();
         for (&statement, count) in [
             "DELETE FROM role_bindings WHERE org_id = $1 AND principal_id = $2",
@@ -608,7 +599,7 @@ pub async fn remove_member(
     principal: &str,
     actor: Uuid,
 ) -> Result<Result<Member, Refused>, StoreError> {
-    let Some((member_id, _)) = principal_of(principal) else {
+    let Some((member_id, kind)) = principal_of(principal) else {
         return Ok(Err(Refused::NotMember));
     };
     if let Err(refused) = locked(tx, org_id, id, None, Lock::NoKey).await? {
@@ -616,13 +607,15 @@ pub async fn remove_member(
     }
     let removed: Option<MemberRow> = sqlx::query_as(concat!(
         "WITH m AS (DELETE FROM team_members WHERE org_id = $1 AND team_id = $2 AND principal_id = $3 \
-         RETURNING *) SELECT ",
+         AND EXISTS (SELECT 1 FROM principals k WHERE k.org_id = $1 AND k.id = $3 AND k.kind = $4) RETURNING *) SELECT ",
         member_columns!(),
         " FROM m JOIN principals p ON p.org_id = m.org_id AND p.id = m.principal_id"
     ))
     .bind(org_id)
     .bind(id.as_uuid())
     .bind(member_id)
+    // An id written with the other kind's prefix names no member, as in an add.
+    .bind(kind)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(removed) = removed else {

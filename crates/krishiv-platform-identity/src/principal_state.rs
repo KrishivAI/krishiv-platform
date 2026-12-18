@@ -147,7 +147,18 @@ pub(crate) async fn org_event(
     appended
 }
 
-/// The organization's workspaces, in id order (the lock order).
+/// Deletes the grants principal `$2` of organization `$1` holds in the transaction's workspace, raises the version of
+/// each object they were on (a share dialog's `If-Match` read before is stale after it) and answers their count.
+pub(crate) const GRANTS_DELETE: &str = "WITH gone AS (DELETE FROM grants WHERE org_id = $1 AND grantee_id = $2 \
+                           RETURNING workspace_id, object_type, object_id), \
+                  raised AS (UPDATE grant_versions v SET version = v.version + 1 \
+                             FROM (SELECT DISTINCT workspace_id, object_type, object_id FROM gone) g \
+                             WHERE v.org_id = $1 AND v.workspace_id = g.workspace_id \
+                               AND v.object_type = g.object_type AND v.object_id = g.object_id \
+                             RETURNING 1) \
+             SELECT count(*) FROM gone";
+
+/// The organization's workspaces, a deleted one included, in id order (the lock order).
 ///
 /// # Errors
 /// The database.
@@ -161,6 +172,26 @@ pub(crate) async fn workspaces(
             .fetch_all(&mut *conn)
             .await?;
     Ok(rows.into_iter().map(|(id,)| id).collect())
+}
+
+/// The workspaces of [`workspaces`] that are deleted and not yet purged (`deleted`), or the live ones. A deleted
+/// workspace answers no route until it is restored, so what a principal holds or owns there is nothing an admin can
+/// move or remove, and must not hold up a change.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn workspaces_by_state(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    deleted: bool,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM workspaces WHERE org_id = $1 AND (deleted_at IS NOT NULL) = $2 ORDER BY id",
+    )
+    .bind(org_id)
+    .bind(deleted)
+    .fetch_all(&mut *conn)
+    .await
 }
 
 /// `krishiv.workspace_id` as the transaction has it (empty when unset).

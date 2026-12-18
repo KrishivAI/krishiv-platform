@@ -130,6 +130,7 @@ impl World {
             .with_owned_kinds([CATALOGS])
             .with_limits(limits);
         let mut entries = people_routes::entries();
+        entries.push(&krishiv_platform_identity::org::PERSON_RESET);
         entries.extend(routes::entries());
         let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
         let clock = Arc::new(ManualClock::at(Timestamp::now()));
@@ -140,13 +141,14 @@ impl World {
                 api.clone(),
                 authenticate,
             ));
-        let app = routes::mount(people_routes::mount(router)?)?.finish(
-            api,
-            FrameConfig {
-                allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
-                ..FrameConfig::default()
-            },
-        )?;
+        let app = routes::mount(people_routes::mount_reset(people_routes::mount(router)?)?)?
+            .finish(
+                api,
+                FrameConfig {
+                    allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
+                    ..FrameConfig::default()
+                },
+            )?;
         Ok(Self { db, app, org, asha })
     }
 
@@ -1446,6 +1448,7 @@ async fn a_reassign_checks_the_new_owner_and_moves_every_owned_object() -> TestR
             .await?;
     tx.rollback().await?;
     assert_eq!(details["reassigned_to"], json!(cy_id), "{details}");
+    assert_eq!(details["moved_count"], json!("2"), "{details}");
     let moved_list = details["moved"].as_str().ok_or("moved")?;
     for id in [first, second] {
         assert!(
@@ -1453,5 +1456,58 @@ async fn a_reassign_checks_the_new_owner_and_moves_every_owned_object() -> TestR
             "{moved_list}"
         );
     }
+    Ok(())
+}
+
+/// A deleted workspace is as the trash: what the person owns there is neither listed nor moved, and the new owner
+/// need not be its member. Once it is restored the rule is back.
+#[tokio::test]
+async fn a_deleted_workspaces_objects_do_not_hold_up_a_reassign() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let sales = w.workspace("sales").await?;
+    let old = w.workspace("old").await?;
+    let bo = active_bo(&w, &write, sales).await?;
+    let bo_id = PersonId::from_uuid(bo);
+    let live = catalog(&w, sales, "bo_sales", bo).await?;
+    let hidden = catalog(&w, old, "bo_old", bo).await?;
+    let cy = principal(&w, "person", "active", "cy").await?;
+    w.exec(
+        Some(sales),
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        &[w.org, sales, cy],
+    )
+    .await?;
+    w.exec(
+        None,
+        "UPDATE workspaces SET deleted_at = now(), purge_after = now() + interval '7 days' \
+         WHERE org_id = $1 AND id = $2",
+        &[w.org, old],
+    )
+    .await?;
+
+    let owned = w
+        .call(&write, "GET", &format!("{BASE}/{bo_id}/owned"), None, None)
+        .await?;
+    let items = owned.body["items"].as_array().ok_or("items")?;
+    assert_eq!(items.len(), 1, "{}", owned.body);
+    let path = format!("{BASE}/{bo_id}:deactivate");
+    let to_cy = json!({"reassign_to": PersonId::from_uuid(cy).to_string()});
+    let moved = w
+        .call(&write, "POST", &path, None, Some(to_cy.clone()))
+        .await?;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+    assert_eq!(catalog_owner(&w, sales, live).await?, (cy, 2));
+    assert_eq!(catalog_owner(&w, old, hidden).await?, (bo, 1));
+
+    w.exec(
+        None,
+        "UPDATE workspaces SET deleted_at = NULL, purge_after = NULL WHERE org_id = $1 AND id = $2",
+        &[w.org, old],
+    )
+    .await?;
+    let refused = w.call(&write, "POST", &path, None, Some(to_cy)).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(REASSIGN_NOT_MEMBER));
     Ok(())
 }

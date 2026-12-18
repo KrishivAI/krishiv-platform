@@ -321,7 +321,8 @@ pub async fn reset(conn: &mut PgConnection, org_id: Uuid, id: Uuid) -> Result<()
     .await
 }
 
-/// The objects `owner` owns in every workspace of the organization, each with its workspace, by workspace id, then
+/// The objects `owner` owns in every live workspace of the organization (a deleted workspace is as the trash: its
+/// objects keep their owner, and are listed and moved again once it is restored), each with its workspace, by workspace id, then
 /// kind and id ([`owned::owned`] in each workspace, the setting put back after).
 ///
 /// # Errors
@@ -337,7 +338,7 @@ pub async fn owned_objects(
         return Ok(found);
     }
     let saved = principal_state::workspace_setting(conn).await?;
-    for workspace in principal_state::workspaces(conn, org_id).await? {
+    for workspace in principal_state::workspaces_by_state(conn, org_id, false).await? {
         principal_state::set_workspace(conn, &workspace.to_string()).await?;
         for object in owned::owned(conn, kinds, org_id, workspace, owner).await? {
             found.push((workspace, object));
