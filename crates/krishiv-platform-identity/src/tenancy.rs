@@ -10,7 +10,6 @@ use krishiv_platform_api::{Audit, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
 use crate::common::{ORG_ADMIN, ORG_USE, Setting, SettingValue, WS_ADMIN, WS_USE};
-use crate::org::Named;
 
 /// The caller's organization.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -96,7 +95,7 @@ pub static ORG_UPDATE: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "update_organization",
     summary: "Renames the organization.",
-    request: Some(schema::<Named>),
+    request: Some(schema::<OrgNamed>),
     answers: &[Answer::json(
         200,
         "The organization.",
@@ -280,8 +279,18 @@ pub const RESERVED_WORKSPACE_NAMES: &[&str] = &[
     "me",
 ];
 
-/// The body that makes or renames a workspace: [`Named`] on the wire, with the workspace name's rules in its
-/// schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).
+/// The body that renames the organization: the same wire shape as the other name bodies (one `name`), with the
+/// organization name's rules in its schema.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrgNamed {
+    /// The organization's name.
+    #[schema(schema_with = crate::field_schema::org_name)]
+    pub name: String,
+}
+
+/// The body that makes or renames a workspace: the same wire shape as the other name bodies (one `name`), with the
+/// workspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceNamed {
@@ -310,7 +319,8 @@ fn workspace_name() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
                         and not a reserved name.",
         "type": "string",
         "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
-        "not": {"anyOf": not},
+        // `not` under `krishiv-platform-http`'s `NOT_MARK`: utoipa's model drops a bare `not`, the document renames it.
+        "x-krishiv-not": {"anyOf": not},
     }))
     .unwrap_or_else(|_| {
         utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::Object(

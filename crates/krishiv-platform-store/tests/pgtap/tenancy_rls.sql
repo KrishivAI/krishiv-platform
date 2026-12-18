@@ -248,6 +248,18 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
+        ('saved_queries', 'org_id', 'workspace',
+         'INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        ('dashboards', 'org_id', 'workspace',
+         'INSERT INTO dashboards (org_id, workspace_id, id, name, document, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        ('object_versions', 'org_id', 'workspace',
+         'INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) '
+         'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
+         'note = ''renamed''', false, NULL, false, NULL),
         ('grants', 'org_id', 'workspace',
          'INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) VALUES ({org}, {ws}, gen_random_uuid(), ''compute'', ''y'', ''RUN'', '''', ''00000000-0000-4000-8000-0000000000c1'', ''00000000-0000-4000-8000-0000000000c1'')',
          'granted_at = now()', false, NULL, false, NULL),
@@ -548,6 +560,16 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('p' || o), 'admin', tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The dashboards module's tables: a saved query, a dashboard and a kept version per workspace.
+    INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'x', '{}', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO dashboards (org_id, workspace_id, id, name, document, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'x', '{}', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'

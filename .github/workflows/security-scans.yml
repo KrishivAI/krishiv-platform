@@ -175,7 +175,9 @@ jobs:
           TOKEN: ${{ steps.token.outputs.token }}
         run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/compute-check.sh
       - name: Schemathesis against openapi.json
-        # Every check, a fixed seed so a failure replays; as the scan admin when there is a token.
+        # Every check, a fixed seed so a failure replays; as the scan admin when there is a token. Two passes with the
+        # same seed: the four operations that revoke the caller's own token or session run in the second, so the main
+        # pass keeps its token to the end (before, every operation tested after the first revoke met only `401`).
         env:
           TOKEN: ${{ steps.token.outputs.token }}
           # renovate: datasource=pypi depName=schemathesis
@@ -184,8 +186,22 @@ jobs:
         run: |
           auth=()
           if [ -n "$TOKEN" ]; then auth=(--header "Authorization: Bearer $TOKEN"); fi
-          uvx --python 3.13 "schemathesis@$SCHEMATHESIS_VERSION" run openapi.json --url "$BASE" --checks all --seed 20261128 \
-            --max-examples 50 --report junit --report-dir "$RUNNER_TEMP/schemathesis" "${auth[@]}"
+          revoking=(
+            "DELETE /api/v1/me/tokens/current"
+            "DELETE /api/v1/me/tokens/{token}"
+            "POST /api/v1/me/sessions:revoke-all"
+            "POST /api/v1/auth/sign-out"
+          )
+          main=() last=()
+          for op in "${revoking[@]}"; do main+=(--exclude-name "$op"); last+=(--include-name "$op"); done
+          scan() {
+            uvx --python 3.13 "schemathesis@$SCHEMATHESIS_VERSION" run openapi.json --url "$BASE" --checks all \
+              --seed 20261128 --max-examples 50 --report junit "$@" "${auth[@]}"
+          }
+          code=0
+          scan --report-dir "$RUNNER_TEMP/schemathesis" "${main[@]}" || code=$?
+          scan --report-dir "$RUNNER_TEMP/schemathesis-revoking" "${last[@]}" || code=$?
+          exit "$code"
       - name: ZAP baseline against the console and the API
         if: ${{ !cancelled() }}
         # Exit 1 (FAIL) and 2 (WARN) both fail: every alert is fixed or listed with its reason in .zap/rules.tsv.
@@ -230,6 +246,7 @@ jobs:
           name: live-scan-reports
           path: |
             ${{ runner.temp }}/schemathesis
+            ${{ runner.temp }}/schemathesis-revoking
             ${{ runner.temp }}/zap
           if-no-files-found: ignore
 
@@ -320,7 +337,12 @@ jobs:
           "$tool" --repo "github.com/$REPO" --commit "$SHA" --format json --output scorecard.json
       - name: the result file exists and holds checks (an empty, failed or missing result fails the job and the gate)
         id: result
-        run: echo "checks=$(.github/scripts/scorecard-result.sh "scorecard.$([ "$GITHUB_REF_TYPE" = tag ] && echo json || echo sarif)")" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          # Assign first: an assignment carries the script's exit status, an `echo "$(...)"` does not.
+          if [ "$GITHUB_REF_TYPE" = tag ]; then ext=json; else ext=sarif; fi
+          n="$(.github/scripts/scorecard-result.sh "scorecard.$ext")"
+          echo "checks=$n" >> "$GITHUB_OUTPUT"
 
   gate:
     # The one result: a failed job fails; under `require` a job that did not run fails too.

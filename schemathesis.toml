@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Schemathesis settings for security-scans.yml `live` (read from the working directory). Each exception below is
-# an owner decision of 2026-12-16, scoped as narrowly as Schemathesis allows: per operation, for one check. Review
-# them again at 0.2.
+# an owner decision (2026-12-16, 2026-12-17), scoped as narrowly as Schemathesis allows: per operation, for one
+# check. Review them again at 0.2.
 
 # A made-up `page_token` is refused with `400`: the token is opaque and only the server can write a valid one, so
 # no schema can describe it. Every list route that takes `page_token`.
@@ -37,6 +37,54 @@ checks.positive_data_acceptance.expected-statuses = [
   "403",
   "404",
   "409",
+  "429",
+  "5xx",
+]
+
+# A made-up `If-Match` is refused with `412` (RFC 9110 section 13.1.1): only the server's own ETag matches, so no schema
+# can describe a value it accepts. The two PATCHes that take one and are reached as the scan's own user and org.
+[[operations]]
+include-name = [
+  "PATCH /api/v1/me",
+  "PATCH /api/v1/org",
+]
+checks.positive_data_acceptance.expected-statuses = [
+  "2xx",
+  "3xx",
+  "400",
+  "401",
+  "403",
+  "404",
+  "409",
+  "412",
+  "429",
+  "5xx",
+]
+
+# An `Idempotency-Key` sent again with a different request is refused with `422 idempotency_mismatch`: whether a key was
+# used before is server state, which no schema can describe. The POSTs that take a key and that the scan reaches: the
+# eight of the main pass and `sessions:revoke-all`, which only the second pass reaches (security-scans.yml).
+[[operations]]
+include-name = [
+  "POST /api/v1/me/credentials/passkey:begin",
+  "POST /api/v1/me/credentials/passkey:finish",
+  "POST /api/v1/me/credentials/recovery:regenerate",
+  "POST /api/v1/me/device-requests/{user_code}:approve",
+  "POST /api/v1/me/device-requests/{user_code}:deny",
+  "POST /api/v1/me/sessions:revoke-all",
+  "POST /api/v1/me/tokens",
+  "POST /api/v1/org/operations/{op}:cancel",
+  "POST /api/v1/org/workspaces",
+]
+checks.positive_data_acceptance.expected-statuses = [
+  "2xx",
+  "3xx",
+  "400",
+  "401",
+  "403",
+  "404",
+  "409",
+  "422",
   "429",
   "5xx",
 ]

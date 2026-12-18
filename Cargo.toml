@@ -81,6 +81,7 @@ krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
 krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }
 krishiv-platform-mcp-vocabulary = { path = "crates/krishiv-platform-mcp-vocabulary" }
+krishiv-platform-dashboards = { path = "crates/krishiv-platform-dashboards" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
 krishiv-platform-store = { path = "crates/krishiv-platform-store" }
 krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }
@@ -91,6 +92,9 @@ krishiv-platform-types = { path = "crates/krishiv-platform-types" }
 libc = { version = "0.2.191", default-features = false }
 # `cargo xtask log-calls` reads sources as tokens, with their lines.
 proc-macro2 = { version = "1.0", default-features = false, features = ["span-locations"] }
+# Benchmarks only (`benches/`, dev-dependency): divan's API through CodSpeed's compatibility layer, so the same
+# benchmarks run with `cargo bench` and are measured by CodSpeed in CI (`.github/workflows/codspeed.yml`).
+divan = { package = "codspeed-divan-compat", version = "6.1.0", default-features = false }
 # Property tests (money rounding).
 proptest = { version = "1.12", default-features = false, features = ["std"] }
 # The one exact decimal for prices (numeric(20,12)); serde is ours, as strings.
@@ -129,7 +133,9 @@ p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 x509-cert = { version = "0.3.1", default-features = false, features = ["builder", "pem", "std"] }
 # The outbound client (above, with aws-lc-rs), and in tests the install authority's chains checked by the verifier the
 # engine uses.
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std"] }
+# From 0.23.48 the aws-lc-rs provider puts the hybrid post-quantum group X25519MLKEM768 first, for every rustls user in
+# the tree that takes the default provider (the outbound client, tonic's engine channel). Each has a handshake test.
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
 # Deflate blocks of Iceberg manifests (catalog.md section 6.4 step 5); the pure-Rust backend.
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 # OpenAPI from code: derives only; `utoipa-axum` is not used.

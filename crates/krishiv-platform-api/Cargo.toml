@@ -28,6 +28,8 @@ uuid = { workspace = true, features = ["serde", "v4", "v7"] }
 [dev-dependencies]
 krishiv-platform-testkit = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "io-util"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true

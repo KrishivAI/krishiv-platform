@@ -68,22 +68,26 @@ cargo nextest run -p krishiv-platform-store --all-features --locked --profile ci
 Builds read the checked-in query data in `.sqlx/`. After you change a `query!`, run `cargo sqlx prepare --workspace`
 (`sqlx-cli` 0.9.1) against a migrated database and commit the result.
 
-## Benchmarks
+### Benchmarks
 
-The benchmarks measure the CPU of the request path with no database and no network (their inputs are built in the
-bench): `krishiv-platform-catalog` (`benches/catalog.rs`: name keys, locations, the Iceberg REST address, table
-metadata JSON, an append commit, the load `ETag`), `krishiv-platform-identity` (`benches/tokens.rs`: ES256 token
-signing and verification) and `krishiv-platform-computes` (`benches/result_page.rs`: an Arrow IPC batch to a
-result page's JSON rows). They use `codspeed-criterion-compat`, so the same code runs as plain criterion locally
-and instrumented under CodSpeed:
+The benchmarks (`benches/` of `krishiv-router`, `krishiv-platform-catalog` and `krishiv-platform-computes`) cover
+the CPU work on hot request paths: the router's ClientHello reader and table, the Iceberg manifest reading and name
+rules of the catalog, and the conversion of result pages from Arrow to JSON. They use
+[divan](https://docs.rs/divan) through CodSpeed's compatibility layer, and need no database. Run them locally with:
 
 ```text
-cargo bench -p krishiv-platform-catalog --bench catalog
-cargo bench -p krishiv-platform-catalog --bench catalog -- --warm-up-time 0.2 --measurement-time 0.5   # a quick look
+cargo bench -p krishiv-router -p krishiv-platform-catalog -p krishiv-platform-computes --features krishiv-platform-computes/bench
 ```
 
-End-to-end latency (a catalog call or a statement through `platformd` and Postgres) is wall-clock time and is not
-measured here.
+The `codspeed` workflow (`.github/workflows/codspeed.yml`) measures them with [CodSpeed](https://codspeed.io) on
+every pull request and push to `main`, in CPU simulation, and the CodSpeed check on the pull request reports a
+benchmark that got slower or faster. To measure them as CI does, install `cargo-codspeed` and the
+[`codspeed` CLI](https://codspeed.io/docs/cli), then:
+
+```text
+cargo codspeed build -m simulation -p krishiv-router -p krishiv-platform-catalog -p krishiv-platform-computes --features krishiv-platform-computes/bench
+codspeed run -m simulation -- cargo codspeed run
+```
 
 ## The checks a pull request must pass
 

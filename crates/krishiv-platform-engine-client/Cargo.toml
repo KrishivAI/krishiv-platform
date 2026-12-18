@@ -27,6 +27,9 @@ zeroize = { workspace = true }
 fake = ["dep:tokio", "dep:tokio-stream", "dep:tower-service", "tonic/router", "tonic/server"]
 
 [dev-dependencies]
+base64 = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+rustls = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+tokio-rustls = { workspace = true }
 tokio-stream = { workspace = true }
