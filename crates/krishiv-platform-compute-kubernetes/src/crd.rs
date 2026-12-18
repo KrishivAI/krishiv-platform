@@ -30,7 +30,7 @@ pub const CRD_REVISION_ANNOTATION: &str = "krishiv.ai/crd-revision";
 /// both). Inside `v1alpha1` every revision only adds to the one before (TA2.6).
 pub const CRD_REVISION: u32 = 1;
 
-/// What `platformd` asks for one member. Every field is a projection of Postgres (TA2.4 rule 1).
+/// What `platformd` asks for one member. Every field is a projection of Postgres.
 #[derive(CustomResource, Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[kube(
     group = "compute.krishiv.ai",
@@ -46,11 +46,11 @@ pub const CRD_REVISION: u32 = 1;
 )]
 #[serde(rename_all = "camelCase")]
 pub struct KrishivComputeSpec {
-    /// The member's id (TA4.11 form), also the `krishiv.ai/member` label.
+    /// The member's id, also the `krishiv.ai/member` label.
     pub member_id: String,
     /// The engine image as `<repository>:<version>@sha256:<digest>`: `platformd` writes the pair from its own image
     /// table, the digest pins the bytes and the tag names the engine version the operator checks. The operator admits
-    /// it only from its own allow-list (TA2.4 rule 3).
+    /// it only from its own allow-list.
     pub image: String,
     /// The Spark version the member serves (`MemberSpec::spark_version`).
     pub spark_version: String,
@@ -128,7 +128,7 @@ pub struct TrustRefs {
     pub collector_token_ref: String,
 }
 
-/// What the operator saw. Written by the operator only (TA2.4 rule 1); filled from the first pass.
+/// What the operator saw. Written by the operator only; filled from the first pass.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct KrishivComputeStatus {

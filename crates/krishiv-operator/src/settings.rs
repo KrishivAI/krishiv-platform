@@ -10,8 +10,8 @@
 //! **The ConfigMap's shape.** One `data` key, [`ENGINE_CONF_KEY`], whose value is the settings, one `KEY=VALUE` per
 //! line (blank lines and lines starting with `#` are skipped; the first `=` ends the key). A setting is not a
 //! ConfigMap key of its own: the API server allows only letters, digits, `-`, `_` and `.` there, and the trust
-//! settings name `spiffe://` principals (checked on a cluster). This is the form the engine's settings file will read
-//! , so mounting the ConfigMap can take over without a second format.
+//! settings name `spiffe://` principals (checked on a cluster). This is the form the engine's settings file will
+//! read, so mounting the ConfigMap can take over without a second format.
 //!
 //! No Pod is made, and the object is `Refused`, when:
 //! - the image's engine version is below `engine_min_version`, or its tag is not a version
