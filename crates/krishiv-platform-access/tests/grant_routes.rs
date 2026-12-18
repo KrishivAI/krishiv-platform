@@ -1577,6 +1577,76 @@ async fn an_org_admin_adds_lists_and_removes_org_grants_with_one_record_per_chan
     Ok(())
 }
 
+/// `USE` on a service principal (work may run as it) is granted and removed beside `MANAGE`, one row and one record
+/// for each verb; an agent is never granted it, and no other verb is taken.
+#[tokio::test]
+async fn use_on_a_service_principal_is_its_own_row_and_record() -> TestResult {
+    let w = world().await?;
+    w.make_org_admin(w.admin).await?;
+    let object = w.sp_object();
+    let body = |grantee: String, verbs: Value| json!({ "object": object, "grantee": grantee, "verbs": verbs });
+    let verbs = |answer: &Value| {
+        let mut verbs: Vec<String> = items(answer).into_iter().map(|i| i.1).collect();
+        verbs.sort();
+        verbs
+    };
+    let (status, answer) = w
+        .org_grant(
+            w.admin,
+            "POST",
+            body(person(w.viewer), json!(["MANAGE", "USE"])),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = w.org_grants(w.admin, &object, None).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(verbs(&answer), ["MANAGE", "USE"]);
+    let (status, answer) = w
+        .org_grant(w.admin, "DELETE", body(person(w.viewer), json!(["MANAGE"])))
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{answer}");
+    let (_, answer) = w.org_grants(w.admin, &object, None).await?;
+    assert_eq!(verbs(&answer), ["USE"]);
+
+    let mut records: Vec<_> = w
+        .org_grant_records()
+        .await?
+        .into_iter()
+        .map(|(action, _, _, kind, privilege)| (action, kind, privilege))
+        .collect();
+    records.sort();
+    let record = |action: &str, verb: &str| {
+        (
+            action.to_owned(),
+            Some("service_principal".to_owned()),
+            Some(verb.to_owned()),
+        )
+    };
+    assert_eq!(
+        records,
+        [
+            record("org_grant.create", "MANAGE"),
+            record("org_grant.create", "USE"),
+            record("org_grant.delete", "MANAGE"),
+        ]
+    );
+
+    let (status, answer) = w
+        .org_grant(w.admin, "POST", body(sp(w.agent), json!(["USE"])))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(class(&answer), AGENT_GRANT_NOT_ALLOWED, "{answer}");
+    let (status, answer) = w
+        .org_grant(w.admin, "POST", body(person(w.viewer), json!(["READ"])))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(
+        answer["error"]["details"][0]["field"], "verbs[0]",
+        "{answer}"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn org_grants_refuse_non_admins_agents_other_verbs_and_unknown_objects() -> TestResult {
     let w = world().await?;

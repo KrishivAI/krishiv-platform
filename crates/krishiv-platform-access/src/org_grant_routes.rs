@@ -6,20 +6,22 @@
 //!
 //! **Who.** An organization admin, for all three: the route table asks `manage` on the organization.
 //!
-//! **What an org grant is**: `MANAGE` on a team (`team/<team id>`) or a service principal (`service_principal/<sp
-//! id>`), `kind` the empty string. `MANAGE` on a team lets its holder add and remove the team's members, on a
-//! service principal make and revoke its tokens; the access check of those routes reads `org_grants`
-//! ([`crate::decide`]). Any other verb, and a `kind`, is `400`. The object is a team or a service principal of
-//! the organization (not an agent: its tokens are the agents module's) *(mine)*; `404` when it is none. The
-//! grantee is a person, team or service principal of the organization (`400` on `grantee` otherwise). **An agent
-//! is never granted `MANAGE`** (rule 8's grant-time half): `400` [`AGENT_GRANT_NOT_ALLOWED`] with a denied record
-//! of the route's action, in a transaction of its own.
+//! **What an org grant is**: `MANAGE` on a team (`team/<team id>`), or `MANAGE` or `USE` on a service principal
+//! (`service_principal/<sp id>`), `kind` the empty string. `MANAGE` on a team lets its holder add and remove the
+//! team's members, on a service principal make and revoke its tokens; the access check of those routes reads
+//! `org_grants` ([`crate::decide`]). `USE` on a service principal lets its holder have work run as it
+//! ([`crate::run_as`]) and nothing else; `MANAGE` covers it. Any other verb, `USE` on a team, and a `kind`, is
+//! `400`. The object is a team or a service principal of the organization (not an agent: its tokens are the
+//! agents module's) *(mine)*; `404` when it is none. The grantee is a person, team or service principal of the
+//! organization (`400` on `grantee` otherwise). **An agent is never granted either verb** (rule 8's grant-time
+//! half): `400` [`AGENT_GRANT_NOT_ALLOWED`] with a denied record of the route's action, in a transaction of its
+//! own.
 //!
 //! **A write**, in one organization transaction: an add that exists and a remove that does not are no change
-//! (the row is unique, so two adders of one row write it once); one organization record per changed row
-//! (`org_grant.create` / `org_grant.delete`: the caller, the object, `MANAGE`, the row and the grantee). No
-//! version table and no event: nothing the decision caches reads `org_grants`, and the routes that read it decide
-//! `MANAGE`, never served from rule 8's cache. `POST` answers the object's grants after the change (`200`),
+//! (the row is unique, so two adders of one row write it once); one row per verb, and one organization record per
+//! changed row (`org_grant.create` / `org_grant.delete`: the caller, the object, the verb, the row and the
+//! grantee). No version table and no event: nothing the decision caches reads `org_grants`; the routes that read it
+//! decide `MANAGE`, never served from rule 8's cache, and the run-as check reads `USE` each time it is asked. `POST` answers the object's grants after the change (`200`),
 //! `DELETE` `204`.
 //!
 //! **The answer** ([`ObjectGrants`]): no owner, no warnings, each row `direct`, by `(granted_at, id)`;
@@ -51,8 +53,34 @@ use crate::grant_routes::{
 };
 use crate::grants::{self, Grant, GrantChange, GrantSource, ObjectGrants};
 
-/// The one verb of an org grant.
-const MANAGE: &str = "MANAGE";
+/// A verb of an org grant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum OrgVerb {
+    /// Manage the object: a team's members, a service principal's tokens.
+    Manage,
+    /// Have work run as the service principal.
+    Use,
+}
+
+impl OrgVerb {
+    /// The word of `org_grants.verb` and of the API.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            OrgVerb::Manage => "MANAGE",
+            OrgVerb::Use => "USE",
+        }
+    }
+
+    /// The verb of `word`, when an object of `kind` takes it.
+    fn of(word: &str, kind: OrgKind) -> Option<Self> {
+        match (word, kind) {
+            ("MANAGE", _) => Some(OrgVerb::Manage),
+            ("USE", OrgKind::ServicePrincipal) => Some(OrgVerb::Use),
+            _ => None,
+        }
+    }
+}
 
 /// The kind of an organization object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -126,27 +154,32 @@ fn org_object_of(object: &str) -> Result<OrgObject, ApiError> {
     })
 }
 
-/// The body's verbs: `MANAGE` alone (any number of times), no `kind`.
-fn check_verbs(body: &GrantChange) -> Result<(), ApiError> {
+/// The body's verbs, each once: ones an object of `kind` takes, at least one, no `kind`.
+fn verbs_of(body: &GrantChange, kind: OrgKind) -> Result<BTreeSet<OrgVerb>, ApiError> {
     let bad = |field: &str, what: &str| {
-        Err(ApiError::invalid_fields(
+        ApiError::invalid_fields(
             "The verbs are not ones this object takes.",
             vec![problem(field, what)],
-        ))
+        )
     };
     if body.kind.is_some() {
-        return bad("kind", "only with CREATE");
+        return Err(bad("kind", "only with CREATE"));
     }
     if body.verbs.is_empty() {
-        return bad("verbs", "at least one verb");
+        return Err(bad("verbs", "at least one verb"));
     }
-    if let Some(i) = body.verbs.iter().position(|v| v != MANAGE) {
-        return bad(
-            &format!("verbs[{i}]"),
-            "not a verb this object's kind takes",
-        );
-    }
-    Ok(())
+    body.verbs
+        .iter()
+        .enumerate()
+        .map(|(i, word)| {
+            OrgVerb::of(word, kind).ok_or_else(|| {
+                bad(
+                    &format!("verbs[{i}]"),
+                    "not a verb this object's kind takes",
+                )
+            })
+        })
+        .collect()
 }
 
 /// One call of [`org_grant_write`].
@@ -156,7 +189,9 @@ pub struct OrgGrantWrite<'a> {
     pub object: OrgObject,
     /// The grantee.
     pub grantee: Uuid,
-    /// Add (`true`) or remove the grantee's `MANAGE`.
+    /// The verb. The caller has checked that the object's kind takes it.
+    pub verb: OrgVerb,
+    /// Add (`true`) or remove the grantee's `verb`.
     pub add: bool,
     /// Who grants (`org_grants.granted_by`).
     pub granted_by: Uuid,
@@ -168,8 +203,8 @@ pub struct OrgGrantWrite<'a> {
 /// Why [`org_grant_write`] refused.
 #[derive(Debug, thiserror::Error)]
 pub enum OrgWriteError {
-    /// An add would give an agent `MANAGE` (rule 8).
-    #[error("an agent is never granted MANAGE")]
+    /// An add would give an agent a right on a team or a service principal (rule 8).
+    #[error("an agent is never granted MANAGE or USE")]
     Agent,
     /// The grantee is no principal of the organization.
     #[error("no principal {0}")]
@@ -208,23 +243,25 @@ pub async fn org_grant_write(
     let row: Option<Uuid> = if call.add {
         sqlx::query_scalar(
             "INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
-             VALUES (current_setting('krishiv.org_id')::uuid, $1, $2, $3, 'MANAGE', '', $4, $5) \
+             VALUES (current_setting('krishiv.org_id')::uuid, $1, $2, $3, $4, '', $5, $6) \
              ON CONFLICT (org_id, object_type, object_id, verb, kind, grantee_id) DO NOTHING RETURNING id",
         )
         .bind(Uuid::new_v4())
         .bind(call.object.kind.word())
         .bind(&object_id)
+        .bind(call.verb.word())
         .bind(call.grantee)
         .bind(call.granted_by)
         .fetch_optional(&mut **tx)
         .await?
     } else {
         sqlx::query_scalar(
-            "DELETE FROM org_grants WHERE object_type = $1 AND object_id = $2 AND verb = 'MANAGE' \
-             AND kind = '' AND grantee_id = $3 RETURNING id",
+            "DELETE FROM org_grants WHERE object_type = $1 AND object_id = $2 AND verb = $3 \
+             AND kind = '' AND grantee_id = $4 RETURNING id",
         )
         .bind(call.object.kind.word())
         .bind(&object_id)
+        .bind(call.verb.word())
         .bind(call.grantee)
         .fetch_optional(&mut **tx)
         .await?
@@ -252,7 +289,7 @@ pub async fn org_grant_write(
         id: Some(&wire),
         name: None,
     });
-    record.privilege = Some(MANAGE);
+    record.privilege = Some(call.verb.word());
     record.details = &details;
     write_record(tx, &record).await?;
     Ok(true)
@@ -265,8 +302,8 @@ async fn object_grants(
     grantees: Option<&BTreeSet<Uuid>>,
 ) -> Result<ObjectGrants, StoreError> {
     let only: Option<Vec<Uuid>> = grantees.map(|g| g.iter().copied().collect());
-    let rows: Vec<(Uuid,)> = sqlx::query_as(
-        "SELECT grantee_id FROM org_grants WHERE object_type = $1 AND object_id = $2 \
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT grantee_id, verb FROM org_grants WHERE object_type = $1 AND object_id = $2 \
          AND ($3::uuid[] IS NULL OR grantee_id = ANY($3)) ORDER BY granted_at, id",
     )
     .bind(object.kind.word())
@@ -274,17 +311,17 @@ async fn object_grants(
     .bind(only.as_deref())
     .fetch_all(&mut **tx)
     .await?;
-    let ids: BTreeSet<Uuid> = rows.iter().map(|(id,)| *id).collect();
+    let ids: BTreeSet<Uuid> = rows.iter().map(|(id, _)| *id).collect();
     let refs = principal_refs(tx, &ids).await?;
     let items =
         rows.into_iter()
-            .map(|(id,)| {
+            .map(|(id, verb)| {
                 let grantee = refs.get(&id).cloned().ok_or_else(|| {
                     StoreError::Schema("an org grant names no principal".to_owned())
                 })?;
                 Ok(Grant {
                     grantee,
-                    verb: MANAGE.to_owned(),
+                    verb,
                     kind: String::new(),
                     source: GrantSource::Direct,
                 })
@@ -386,7 +423,7 @@ impl OrgGrantRoutes {
         add: bool,
     ) -> Result<Response, ApiError> {
         let object = org_object_of(&body.object)?;
-        check_verbs(&body)?;
+        let verbs = verbs_of(&body, object.kind)?;
         grantee_of(&body.grantee, "grantee")?;
         let mut tx = self.begin(caller.org_id).await?;
         Self::exists(&mut tx, object).await?;
@@ -404,35 +441,39 @@ impl OrgGrantRoutes {
             kind: principal.1,
         });
         record.support_id = support.as_deref();
-        let written = org_grant_write(
-            &mut tx,
-            &OrgGrantWrite {
-                object,
-                grantee,
-                add,
-                granted_by: caller.principal_id,
-                record,
-            },
-        )
-        .await;
-        match written {
-            Ok(_) => {}
-            Err(OrgWriteError::Agent) => {
-                drop(tx);
-                self.refused(caller, support.as_deref(), object).await?;
-                return Err(ApiError::new(
-                    ErrorCode::InvalidRequest,
-                    "An agent is never granted MANAGE.",
-                )
-                .with_class(AGENT_GRANT_NOT_ALLOWED, None));
+        for verb in verbs {
+            let written = org_grant_write(
+                &mut tx,
+                &OrgGrantWrite {
+                    object,
+                    grantee,
+                    verb,
+                    add,
+                    granted_by: caller.principal_id,
+                    record,
+                },
+            )
+            .await;
+            match written {
+                Ok(_) => {}
+                Err(OrgWriteError::Agent) => {
+                    drop(tx);
+                    self.refused(caller, support.as_deref(), object, verb)
+                        .await?;
+                    return Err(ApiError::new(
+                        ErrorCode::InvalidRequest,
+                        "An agent is never granted MANAGE or USE on a team or a service principal.",
+                    )
+                    .with_class(AGENT_GRANT_NOT_ALLOWED, None));
+                }
+                Err(OrgWriteError::NoGrantee(_)) => {
+                    return Err(ApiError::invalid_fields(
+                        "The grantee is not a principal of the organization.",
+                        vec![problem("grantee", "no such principal")],
+                    ));
+                }
+                Err(OrgWriteError::Store(e)) => return Err(failure(&e)),
             }
-            Err(OrgWriteError::NoGrantee(_)) => {
-                return Err(ApiError::invalid_fields(
-                    "The grantee is not a principal of the organization.",
-                    vec![problem("grantee", "no such principal")],
-                ));
-            }
-            Err(OrgWriteError::Store(e)) => return Err(failure(&e)),
         }
         if !add {
             tx.commit().await.map_err(|e| failure(&e))?;
@@ -445,12 +486,14 @@ impl OrgGrantRoutes {
         Ok((StatusCode::OK, axum::Json(answer)).into_response())
     }
 
-    /// The denied `org_grant.create` record of an add to an agent, in a transaction of its own.
+    /// The denied `org_grant.create` record of an add to an agent, in a transaction of its own; `verb` is the first
+    /// one asked for, since the call stops there.
     async fn refused(
         &self,
         caller: Caller,
         support: Option<&str>,
         object: OrgObject,
+        verb: OrgVerb,
     ) -> Result<(), ApiError> {
         let mut tx = self.begin(caller.org_id).await?;
         let principal = principal_party(&mut tx, caller.principal_id).await?;
@@ -474,7 +517,7 @@ impl OrgGrantRoutes {
             id: Some(&wire),
             name: None,
         });
-        record.privilege = Some(MANAGE);
+        record.privilege = Some(verb.word());
         record.support_id = support;
         write_denied(&mut tx, &record, denial_minute(self.clock.as_ref())).await?;
         tx.commit().await.map_err(|e| failure(&e))

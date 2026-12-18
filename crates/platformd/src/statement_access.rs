@@ -74,6 +74,8 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, WorkspaceId};
 use uuid::Uuid;
 
+use crate::run_as::compute_owner;
+
 /// The privilege a refused run lacked.
 const RUN_PRIVILEGE: &str = "RUN";
 
@@ -161,14 +163,7 @@ async fn decide_in(
     workspace_id: Uuid,
     compute_id: Uuid,
 ) -> Result<Option<(Decision, Vec<Named>)>, StoreError> {
-    let owner: Option<Uuid> = sqlx::query_scalar(
-        "SELECT owner_principal FROM computes WHERE id = $1 AND deleted_at IS NULL FOR SHARE",
-    )
-    .bind(compute_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(StoreError::Database)?;
-    let Some(owner) = owner else {
+    let Some(owner) = compute_owner(tx, compute_id).await? else {
         return Ok(None);
     };
     let path = compute_path(workspace_id, compute_id, owner);
