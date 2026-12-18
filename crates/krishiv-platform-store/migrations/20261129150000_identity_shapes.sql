@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- The shapes of identity, access and tenancy (SH1-1): the phase-1 tables.md` section 5 (`workspace_settings`,
 -- tenancy.md section 5, is the next migration). Tables only; the handlers come with ID1-x. Not here: `access_requests`
 -- (phase 2), `principals.managed_by` and `home_workspace` (the managed service principal, phase 3),

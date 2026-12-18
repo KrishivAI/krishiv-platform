@@ -59,8 +59,74 @@ const OPERATION_STATE: &[AuditField] = &[AuditField {
     secret: false,
 }];
 
+/// The change of an organization's declared cost tag keys.
+const COST_TAG_KEYS: &[AuditField] = &[AuditField {
+    name: "keys",
+    secret: false,
+}];
+
+/// The fields of a budget. Its scope and unit change only by its create and its delete.
+const BUDGET: &[AuditField] = &[
+    AuditField {
+        name: "name",
+        secret: false,
+    },
+    AuditField {
+        name: "scope",
+        secret: false,
+    },
+    AuditField {
+        name: "unit",
+        secret: false,
+    },
+    AuditField {
+        name: "amount",
+        secret: false,
+    },
+    AuditField {
+        name: "thresholds",
+        secret: false,
+    },
+    AuditField {
+        name: "forecast",
+        secret: false,
+    },
+    AuditField {
+        name: "anomaly",
+        secret: false,
+    },
+    AuditField {
+        name: "destination_ids",
+        secret: false,
+    },
+];
+
 /// The registry, in order of [`AuditAction::action`].
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
+    AuditAction {
+        action: "budget.create",
+        operations: &["create_budget"],
+        audited_read: false,
+        changes: BUDGET,
+    },
+    AuditAction {
+        action: "budget.delete",
+        operations: &["delete_budget"],
+        audited_read: false,
+        changes: BUDGET,
+    },
+    AuditAction {
+        action: "budget.update",
+        operations: &["update_budget"],
+        audited_read: false,
+        changes: BUDGET,
+    },
+    AuditAction {
+        action: "cost_tag.declare",
+        operations: &["declare_cost_tags"],
+        audited_read: false,
+        changes: COST_TAG_KEYS,
+    },
     AuditAction {
         action: "operation.cancel",
         operations: &["cancel_operation"],

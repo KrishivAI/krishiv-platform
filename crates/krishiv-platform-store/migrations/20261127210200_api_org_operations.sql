@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- `org_operations` (API0-2): an organization's long work (a workspace being created has its operation here),
 -- served at `/api/v1/org/operations/{op}`. The columns of `operations` without `workspace_id`: a table is a
 -- workspace table or an organization table and nothing between (`tenancy.md` section 4 rule 1).

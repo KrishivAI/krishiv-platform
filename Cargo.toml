@@ -75,6 +75,7 @@ krishiv-platform-compute-backend = { path = "crates/krishiv-platform-compute-bac
 krishiv-platform-logring = { path = "crates/krishiv-platform-logring" }
 krishiv-platform-compute-conformance = { path = "crates/krishiv-platform-compute-conformance" }
 krishiv-platform-computes = { path = "crates/krishiv-platform-computes" }
+krishiv-platform-cost = { path = "crates/krishiv-platform-cost" }
 krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client" }
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
 krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }

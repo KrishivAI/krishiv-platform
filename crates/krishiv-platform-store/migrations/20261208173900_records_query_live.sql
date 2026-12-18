@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 --
 -- records_query_live (AU-T3, O9a, section 12 "Query history"): one row per query the collector has seen, `queued`
 -- or `running` until its end, then `ended` (kept 8 days for the duplicate check, never deleted at the end). AU-T3

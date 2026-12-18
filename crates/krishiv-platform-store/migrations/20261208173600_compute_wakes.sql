@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- RT-T2: guard 2 of wake on connect at the manager.
 --
 -- One row per wake the manager tried, with the router's source address and its outcome `started` (true: the start

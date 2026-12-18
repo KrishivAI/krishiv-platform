@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- CM-T11 slice 1d ("The `default` compute"): the workspace's MCP compute. Setup's redeem transaction makes the
 -- compute `default` in the workspace `default` and names it here in the same transaction.
 -- `workspace_agent_settings` has more columns (the limit defaults, `mcp_enabled`, `mcp_data_tools`...); they come

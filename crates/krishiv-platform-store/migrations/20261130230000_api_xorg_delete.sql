@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- The API frame's named writes for the cross-organization role (API1-1; `api.md` section 3; TN1-4's housekeeping
 -- loop): housekeeping's `api.aged_rows` removes idempotency keys past 24 hours and finished operations past 7 days.
 -- Both tables are organization tables, so the two-modes migration left that role `SELECT` only on them; the

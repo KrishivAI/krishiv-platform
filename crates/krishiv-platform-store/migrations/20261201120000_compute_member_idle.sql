@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- CM-T4 (CM-B): the idle stop (reading CS4).
 --
 -- `idle_since` is when a running member's idle window began: null while it is busy (a running or queued query,

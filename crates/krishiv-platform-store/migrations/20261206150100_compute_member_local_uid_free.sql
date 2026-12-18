@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- CM-T3: when a member's `compute.local_users` user is free again.
 --
 -- `local_uid` is kept once written: it records which user the member ran as, and names the compute whose member

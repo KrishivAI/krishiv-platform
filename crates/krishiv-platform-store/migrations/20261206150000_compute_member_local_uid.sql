@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- CM-T3: `compute.local_users`, an operating-system user per `local` member.
 --
 -- `local_uid` (section 2) is the user of the range a member runs as. The reconcile loop takes the lowest free one

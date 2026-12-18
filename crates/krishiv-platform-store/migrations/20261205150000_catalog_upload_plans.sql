@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- An upload's declared plan (catalog.md section 5.4.3 "Bounded before the commit"): its start names the file's
 -- size and each part's size and SHA-256, recorded with `upload_id`. Part i (from 1) is element i of both arrays.
 -- A part URL is made only for a declared part and signs its size and checksum; the folder store's proxy checks

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- A WebAuthn ceremony between its `:begin` and its `:finish` (section 6a rules 2 and 5): webauthn-rs's state, which
 -- holds the challenge, kept on the server so a challenge answers once. `register` is `POST /me/credentials/passkey:*`
 -- (the person's own session began it); `second_step` is `/auth/passkey:*` after a password, bound to that sign-in's

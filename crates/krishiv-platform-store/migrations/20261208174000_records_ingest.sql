@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 --
 -- records_ingest (AU-T2 slice 2): the grants the ingest loop writes with, as the cross-organization role under the
 -- row's holder. That role reads no content column of either table: the late-Submitted fill and the engine end's

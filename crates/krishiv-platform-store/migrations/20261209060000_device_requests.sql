@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- The CLI's device sign-in (section 6a rows `/auth/device`, `/auth/token` and `/me/device-requests/{user_code}`; RFC
 -- 8628; queue row ID1-9). `POST /auth/device` makes a row with two secrets, kept as their SHA-256: the device code
 -- the CLI polls `/auth/token` with, and the user code a person types on the device page (8 characters from a

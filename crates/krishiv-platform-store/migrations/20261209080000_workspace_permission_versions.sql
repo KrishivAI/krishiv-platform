@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- workspace_permission_versions: the workspace's permission version, raised by one by every change that can
 -- change a decision in the workspace (`grant_write` today; a membership end and a role binding later), so a
 -- replica's cached decision or a catalog `ETag` (`catalog.md` "loadTable", item 5) taken before the commit is not

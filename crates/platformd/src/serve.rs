@@ -46,6 +46,7 @@
 //! container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
 use std::io;
@@ -81,13 +82,19 @@ use krishiv_platform_catalog::iceberg::routes::{
 };
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
+use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
+use krishiv_platform_cost::budgets::Budgets;
+use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
+use krishiv_platform_records::expire::UsageExpire;
+use krishiv_platform_records::hours::UsageSplit;
+use krishiv_platform_records::late::UsageLate;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -565,6 +572,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(krishiv_platform_cost::entries());
     entries
 }
 
@@ -761,8 +769,20 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         store.clone(),
         Arc::new(SystemClock),
         Arc::new(RoleCheck::new(store.clone())),
-    );
+    )
+    .rates(size_rates());
     let router = mount_usage(router, &usage)?;
+    // The organization's declared cost tag keys and the workspaces' budgets; the role check says who is an admin.
+    let budgets = Budgets::new(
+        store.clone(),
+        Arc::new(SystemClock),
+        Arc::new(RoleCheck::new(store.clone())),
+        Sizes {
+            cores: size_cores(),
+            rates: size_rates(),
+        },
+    );
+    let router = krishiv_platform_cost::mount(router, &budgets)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
@@ -952,6 +972,30 @@ async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
         .map_err(|source| ServeError::Bind { addr, source })
 }
 
+/// The cores of each size of the operator's list, on all its machines, for the usage split. A size too large for the
+/// column is left out, as one that is in no list.
+fn size_cores() -> BTreeMap<String, i32> {
+    SizeList::open_default()
+        .all()
+        .iter()
+        .filter_map(|s| {
+            Some((
+                s.name.clone(),
+                s.cpu.checked_mul(s.machines)?.try_into().ok()?,
+            ))
+        })
+        .collect()
+}
+
+/// The operator's cost of an hour of each size that has one, for the usage answer.
+fn size_rates() -> BTreeMap<String, u64> {
+    SizeList::open_default()
+        .all()
+        .iter()
+        .filter_map(|s| Some((s.name.clone(), s.cost_per_hour?)))
+        .collect()
+}
+
 impl Started {
     /// The ops listener's bound address.
     ///
@@ -1025,6 +1069,18 @@ impl Started {
             .into_iter()
             .chain(records::records_work(&self.store, &counters))
             .chain(krishiv_platform_api::housekeeping::api_work())
+            .chain([
+                Arc::new(UsageSplit::new(self.store.clone(), size_cores())) as _,
+                Arc::new(UsageLate::new(self.store.clone(), counters.clone())) as _,
+                Arc::new(UsageExpire::default()) as _,
+                Arc::new(BudgetWatch::new(
+                    self.store.clone(),
+                    Sizes {
+                        cores: size_cores(),
+                        rates: size_rates(),
+                    },
+                )) as _,
+            ])
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])

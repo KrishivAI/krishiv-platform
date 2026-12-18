@@ -302,6 +302,8 @@ ids! {
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
+    /// A budget of a workspace (CO-1; the prefix is ours).
+    BudgetId => "bud", "budget";
 }
 
 #[cfg(test)]

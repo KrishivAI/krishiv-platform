@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- HQ1-1 slice 3: the housekeeping loop asks the engine about a statement's operation
 -- ("The operation is kept").
 --

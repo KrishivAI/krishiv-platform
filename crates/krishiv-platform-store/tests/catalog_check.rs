@@ -436,6 +436,14 @@ fn fixtures() -> Vec<(By, String, String)> {
             "endpoint_labels: grants",
         ),
         owner(
+            "ALTER FUNCTION usage_late_record() SECURITY INVOKER",
+            "usage_late_record(): definer false",
+        ),
+        owner(
+            "GRANT EXECUTE ON FUNCTION usage_late_record() TO krishiv_platform_app",
+            "usage_late_record(): definer true",
+        ),
+        owner(
             "DROP FUNCTION setup_link_redeem(bytea)",
             "setup_link_redeem(bytea): a listed definer function is missing",
         ),

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 --
 -- records_history (AU-T1, O9a, 10.2 step 5): query_history, partitioned by UTC day on ended_at, and
 -- ingest_positions; the list of partitioned record tables and records_partition_ensure().
