@@ -664,7 +664,7 @@
         "examples": [
           "cred_01jde6x3rgf8xsrbaebxn7q34x"
         ],
-        "pattern": "^cred_[0-9a-hjkmnp-tv-z]{26}$",
+        "pattern": "^cred_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "CredentialKind": {
@@ -1983,7 +1983,7 @@
         "examples": [
           "idp_01jde6x3rgf8xsrbaebxn7q34x"
         ],
-        "pattern": "^idp_[0-9a-hjkmnp-tv-z]{26}$",
+        "pattern": "^idp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "Operation": {
@@ -2043,7 +2043,7 @@
         "examples": [
           "op_01jde6x3rgf8xsrbaebxn7q34x"
         ],
-        "pattern": "^op_[0-9a-hjkmnp-tv-z]{26}$",
+        "pattern": "^op_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "OperationState": {
@@ -2070,7 +2070,7 @@
         "examples": [
           "org_01jde6x3rgf8xsrbaebxn7q34x"
         ],
-        "pattern": "^org_[0-9a-hjkmnp-tv-z]{26}$",
+        "pattern": "^org_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "OrgNamed": {
@@ -2849,7 +2849,7 @@
         "examples": [
           "ses_01jde6x3rgf8xsrbaebxn7q34x"
         ],
-        "pattern": "^ses_[0-9a-hjkmnp-tv-z]{26}$",
+        "pattern": "^ses_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "Setting": {
@@ -3257,7 +3257,7 @@
         "examples": [
           "tok_01jde6x3rgf8xsrbaebxn7q34x"
         ],
-        "pattern": "^tok_[0-9a-hjkmnp-tv-z]{26}$",
+        "pattern": "^tok_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "TokenKind": {
@@ -3524,7 +3524,7 @@
         "examples": [
           "ws_01jde6x3rgf8xsrbaebxn7q34x"
         ],
-        "pattern": "^ws_[0-9a-hjkmnp-tv-z]{26}$",
+        "pattern": "^ws_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "WorkspaceNamed": {
@@ -3533,6 +3533,34 @@
         "properties": {
           "name": {
             "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name.",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^[sS][yY][sS][tT][eE][mM]$"
+                },
+                {
+                  "pattern": "^[aA][dD][mM][iI][nN]$"
+                },
+                {
+                  "pattern": "^[uU][sS][eE][rR][sS]$"
+                },
+                {
+                  "pattern": "^[dD][eE][fF][aA][uU][lL][tT]$"
+                },
+                {
+                  "pattern": "^[kK][rR][iI][sS][hH][iI][vV]$"
+                },
+                {
+                  "pattern": "^[wW][oO][rR][kK][sS][pP][aA][cC][eE]$"
+                },
+                {
+                  "pattern": "^[mM][eE]$"
+                },
+                {
+                  "pattern": "^[A-Za-z]+_[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{26}$"
+                }
+              ]
+            },
             "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
             "type": "string"
           }
@@ -4342,13 +4370,14 @@
         "operationId": "add_passkey_begin",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -4414,13 +4443,14 @@
         "operationId": "add_passkey_finish",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -4496,13 +4526,14 @@
         "operationId": "regenerate_my_recovery_codes",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -4638,13 +4669,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -4712,13 +4744,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -4929,13 +4962,14 @@
         "operationId": "revoke_my_sessions",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -5081,13 +5115,14 @@
         "operationId": "create_my_token",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -5505,13 +5540,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -5664,13 +5700,14 @@
         "operationId": "create_workspace",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -5987,13 +6024,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -6068,13 +6106,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -6378,13 +6417,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -6737,13 +6777,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -6827,13 +6868,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -6917,13 +6959,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -7152,13 +7195,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -7492,13 +7536,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -7764,13 +7809,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },
@@ -8007,13 +8053,14 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours.",
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": false,
             "schema": {
               "maxLength": 255,
               "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
               "type": "string"
             }
           },

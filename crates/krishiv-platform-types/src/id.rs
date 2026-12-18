@@ -225,15 +225,18 @@ macro_rules! ids {
 /// The regular expression of an id body's characters: [`ID_ALPHABET`] as a class.
 pub const ID_BODY_CLASS: &str = "[0-9a-hjkmnp-tv-z]";
 
-/// An id's schema in the documents: a string with its prefix and body as a pattern.
+/// An id's schema in the documents: a string with its prefix and body as a pattern. The body's first character is
+/// `0` to `7`: 26 characters of 5 bits carry 130 bits, and an id is 128 ([`decode_body`] refuses a larger first
+/// digit), so the pattern admits only bodies the parser takes.
 fn id_schema(kind: IdKind) -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
     use utoipa::openapi::schema::{ObjectBuilder, Type};
     ObjectBuilder::new()
         .schema_type(Type::String)
         .description(Some(format!("A {} id.", kind.name)))
         .pattern(Some(format!(
-            "^{}_{ID_BODY_CLASS}{{{ID_BODY_LEN}}}$",
-            kind.prefix
+            "^{}_[0-7]{ID_BODY_CLASS}{{{}}}$",
+            kind.prefix,
+            ID_BODY_LEN - 1
         )))
         .examples([kind.format(Uuid::from_u128(0x0193_5c6e_8f10_7a3b_9c2d_4e5f_6a7b_8c9d))])
         .build()
@@ -332,7 +335,7 @@ mod tests {
         assert_eq!(expanded, ID_ALPHABET.to_vec());
         let schema = serde_json::to_value(<JobId as utoipa::PartialSchema>::schema()).ok();
         let pattern = schema.as_ref().and_then(|s| s["pattern"].as_str());
-        assert_eq!(pattern, Some("^job_[0-9a-hjkmnp-tv-z]{26}$"));
+        assert_eq!(pattern, Some("^job_[0-7][0-9a-hjkmnp-tv-z]{25}$"));
     }
 
     #[test]
@@ -451,6 +454,20 @@ mod tests {
             "letter outside the alphabet"
         );
         assert!(malformed("org_"), "empty body");
+    }
+
+    #[test]
+    fn the_schema_pattern_admits_the_first_digits_the_parser_takes() {
+        // The pattern's first-character class is `[0-7]`: the largest such body parses, every body opening with a
+        // larger digit is refused, so a value the document allows is never a `malformed ... id` (live scan ST202).
+        let schema = serde_json::to_value(<OrgId as utoipa::PartialSchema>::schema()).ok();
+        let pattern = schema.as_ref().and_then(|s| s["pattern"].as_str());
+        assert_eq!(pattern, Some("^org_[0-7][0-9a-hjkmnp-tv-z]{25}$"));
+        let tail = "z".repeat(ID_BODY_LEN - 1);
+        for first in ID_ALPHABET.iter().map(|&b| char::from(b)) {
+            let parsed = format!("org_{first}{tail}").parse::<OrgId>();
+            assert_eq!(parsed.is_ok(), first <= '7', "first body character {first}");
+        }
     }
 
     #[test]

@@ -164,6 +164,7 @@ async fn status(args: &[String]) -> ExitCode {
         &args,
         platformd::probe::ops_addr(var),
         status::store(var),
+        platformd::config::console_url(var),
         note,
     )
     .await;

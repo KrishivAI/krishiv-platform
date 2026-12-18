@@ -34,6 +34,13 @@ export type QuerySummary = {
   rows: number | null;
   bytes_read: number | null;
   error_class: string | null;
+  /**
+   * The statement to cancel it by (`POST …/statements/{statement}:cancel`): set only for a live query the caller's
+   * own statement runs, and not an agent's: the route answers the statement's owner alone and only a console
+   * statement (others' and an MCP one are not found). A live row has no client tags, so a console statement's
+   * query reads `other` there.
+   */
+  cancel_by: string | null;
 };
 
 const SOURCE_SET: readonly string[] = ["sql_editor", "notebook", "job_run", "bi_tool", "agent", "other"];
@@ -41,7 +48,8 @@ const ms = (ns: number | null | undefined) => (ns == null ? null : Math.round(ns
 
 /**
  * A record as a row: the compute by its name (`computeName`, from the computes list; the record's own name once
- * it ended; else its id), the person by name, `mine` when the caller is the principal or the actor.
+ * it ended; else its id), the person by name, `mine` when the caller is the principal or the actor, `cancel_by` the
+ * statement of a live query the caller runs (the principal, not an actor for them).
  */
 export function summaryOf(
   r: QueryRecord,
@@ -67,6 +75,10 @@ export function summaryOf(
     rows: r.rows_read ?? null,
     bytes_read: r.bytes_scanned ?? null,
     error_class: r.error_class ?? null,
+    cancel_by:
+      r.phase === "live" && r.source !== "agent" && me !== undefined && r.principal_id === me && r.statement_id
+        ? r.statement_id
+        : null,
   };
 }
 
