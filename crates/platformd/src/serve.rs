@@ -278,6 +278,19 @@ pub enum ServeError {
     /// The install authority could not be made or read ([`AUTHORITY_DIR`]); the start stops (never a new one).
     #[error("{0}")]
     Authority(#[from] AuthorityError),
+    /// The install authority is due for a renewal and this machine's clock is too far from the database's to sign it;
+    /// nothing was written.
+    #[error(
+        "this machine's clock is {} s from the database's; correct the one that is wrong",
+        .off.as_secs()
+    )]
+    AuthorityClock {
+        /// How far apart the two are.
+        off: Duration,
+    },
+    /// The install authority was renewed, but the renewal's record could not be written.
+    #[error("the certificates are renewed, their record is not written: {0}")]
+    AuthorityRecord(Box<ServeError>),
     /// The directory holds another authority than the install recorded.
     #[error("{}: {}: root {found}, recorded {recorded}", crate::install_authority::MISMATCH, dir.display())]
     AuthorityMismatch {
@@ -701,19 +714,31 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let made = step("the records partition ensure", partitions::ensure(&store)).await?;
     log("records_partitions", &format!("made {made}"));
-    let authority = config
-        .authority_dir
-        .as_ref()
-        .map(|dir| Arc::new(InstallAuthority::new(store.clone(), dir.clone())));
+    // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
+    let metrics = Arc::new(Metrics::new());
+    let authority = config.authority_dir.as_ref().map(|dir| {
+        Arc::new(InstallAuthority::new(
+            store.clone(),
+            dir.clone(),
+            Arc::clone(&metrics),
+        ))
+    });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
-        let _ = authority.program_certificate().await?;
+        match authority.program_certificate().await {
+            Ok(_) => {}
+            // Only a running `serve` renews, so this one starts and renews the certificates (ended, or signed by a
+            // clock that was ahead) as it begins to serve; the compute loop reads the authority after that.
+            Err(ServeError::Authority(e)) if e.is_renewable_issuer() => {
+                log("install_authority", &format!("{e}; it is renewed now"));
+                authority.ask_renewal();
+            }
+            Err(e) => return Err(e),
+        }
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
 
-    // One registry: the public, ops and program-internal frames count into it, `/metrics` renders it.
-    let metrics = Arc::new(Metrics::new());
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
         store: store.clone(),
@@ -1071,6 +1096,7 @@ impl Started {
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])
+            .chain(self.authority.as_ref().map(|a| a.renewal_work()))
             .chain(self.extra_work)
         {
             loop_.register(work)?;
@@ -1161,6 +1187,17 @@ impl Started {
                         }
                     })
                     .await;
+            }
+        });
+        // The install authority's renewals, asked for by the housekeeping work, stop with it.
+        let mut renewals = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let authority = self.authority.clone();
+            async move {
+                match authority {
+                    Some(authority) => authority.keep(stop).await,
+                    None => stop.await,
+                }
             }
         });
         // Members of this machine reach the listener at its bound (loopback) address.
@@ -1262,6 +1299,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut renewals).await {
+            log("install_authority_renewal_failed", &e.to_string());
         }
 
         // The first real error, else the early end itself.
