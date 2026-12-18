@@ -88,3 +88,34 @@ pub trait StatementReads: Send + Sync + 'static {
     /// future leaves the statement running.
     fn read<'a>(&'a self, caller: &'a Caller, request: ReadStatement<'a>) -> ReadFuture<'a>;
 }
+
+#[cfg(test)]
+mod tests {
+    use krishiv_platform_types::{ParamValue, Parameters};
+    use serde_json::json;
+
+    use super::{ReadRows, StartStatement};
+
+    #[test]
+    fn debug_shows_counts_and_never_a_statements_text_or_values() {
+        let statement = StartStatement {
+            text: "SELECT 'secret-text-4417'".to_owned(),
+            parameters: Parameters::Named(vec![(
+                "who".to_owned(),
+                ParamValue::String("secret-value-8820".to_owned()),
+            )]),
+        };
+        let shown = format!("{statement:?}");
+        assert!(shown.contains("text_len: 25"), "{shown}");
+        assert!(!shown.contains("secret-text-4417"), "{shown}");
+        assert!(!shown.contains("secret-value-8820"), "{shown}");
+
+        let rows = ReadRows {
+            columns: vec!["n".to_owned(), "secret-column".to_owned()],
+            rows: vec![vec![json!("secret-cell-1093"), json!(1)]],
+            whole: true,
+        };
+        let shown = format!("{rows:?}");
+        assert_eq!(shown, "ReadRows { columns: 2, rows: 1, whole: true }");
+    }
+}
