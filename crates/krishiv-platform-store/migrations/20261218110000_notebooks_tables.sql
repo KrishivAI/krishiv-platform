@@ -30,7 +30,10 @@ CREATE UNIQUE INDEX notebook_sessions_live ON notebook_sessions (org_id, workspa
     WHERE ended_at IS NULL;
 CREATE INDEX notebook_sessions_idle ON notebook_sessions (last_used_at) WHERE ended_at IS NULL;
 CREATE INDEX notebook_sessions_ended ON notebook_sessions (ended_at) WHERE ended_at IS NOT NULL;
-SELECT tenancy_apply('notebook_sessions', 'workspace');
+-- Housekeeping finds the workspaces with something to end or delete, across organizations; it changes the rows inside
+-- each workspace. So its role reads these columns only, here and for the kernels.
+SELECT tenancy_apply('notebook_sessions', 'workspace',
+                     xorg_select => ARRAY['org_id', 'workspace_id', 'id', 'last_used_at', 'ended_at']);
 
 -- A kernel of a session. It outlives its session (30 days after it stopped), so it names the file and the person
 -- itself and has no foreign key to the session. `version` is also the number of its last event.
@@ -66,7 +69,8 @@ CREATE UNIQUE INDEX notebook_kernels_live ON notebook_kernels (org_id, workspace
     WHERE state <> 'stopped';
 CREATE INDEX notebook_kernels_person ON notebook_kernels (org_id, workspace_id, person_id) WHERE state <> 'stopped';
 CREATE INDEX notebook_kernels_stopped ON notebook_kernels (since) WHERE state = 'stopped';
-SELECT tenancy_apply('notebook_kernels', 'workspace');
+SELECT tenancy_apply('notebook_kernels', 'workspace',
+                     xorg_select => ARRAY['org_id', 'workspace_id', 'session_id', 'state', 'since']);
 
 -- Who is editing a file. The row stays when nobody is, because `generation` never goes back: it goes up each time
 -- the editing is given to somebody, and a save of an older generation is refused.
@@ -105,7 +109,3 @@ CREATE TABLE notebook_snapshots (
     FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id)
 );
 SELECT tenancy_apply('notebook_snapshots', 'workspace');
-
--- Housekeeping finds the workspaces with something to end or delete; it changes the rows inside each workspace.
-GRANT SELECT (org_id, workspace_id, id, last_used_at, ended_at) ON notebook_sessions TO krishiv_platform_xorg;
-GRANT SELECT (org_id, workspace_id, session_id, state, since) ON notebook_kernels TO krishiv_platform_xorg;

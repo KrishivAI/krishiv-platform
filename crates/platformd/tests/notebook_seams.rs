@@ -274,19 +274,20 @@ async fn a_notebook_opens_by_the_grants_on_its_volume() -> TestResult {
     let (status, answer) = post(public, &tickets, &s.bearer, &ticket("read")).await?;
     assert_eq!(status, 404, "{answer}");
 
-    // `READ` on the volume, with `USE` down to it, opens the session on the named compute.
+    // `READ` on the volume, with `USE` down to it, opens the session on the named compute; one that isn't there is
+    // refused. (With a session open, the create answers that session, whatever compute it names.)
     s.grant("catalog", volume.catalog, "USE").await?;
     s.grant("schema", volume.schema, "USE").await?;
     s.grant("volume", volume.volume, "READ").await?;
+    let absent = json!({ "file_id": file, "compute": "nope" }).to_string();
+    let (status, answer) = post(public, &sessions, &s.bearer, &absent).await?;
+    assert!((400..500).contains(&status), "{status} {answer}");
     let (status, answer) = post(public, &sessions, &s.bearer, &open).await?;
     assert!(matches!(status, 200 | 201), "{status} {answer}");
     let session: Value = serde_json::from_str(&answer)?;
     assert_eq!(session["compute"], "etl", "{answer}");
 
-    // A compute that isn't there is refused, and reading gives no right to edit.
-    let absent = json!({ "file_id": file, "compute": "nope" }).to_string();
-    let (status, answer) = post(public, &sessions, &s.bearer, &absent).await?;
-    assert!((400..500).contains(&status), "{status} {answer}");
+    // Reading gives no right to edit.
     let (status, answer) = post(public, &tickets, &s.bearer, &ticket("edit")).await?;
     assert_eq!(status, 403, "{answer}");
 

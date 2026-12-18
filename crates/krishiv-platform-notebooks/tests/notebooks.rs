@@ -270,7 +270,7 @@ impl World {
     fn app(&self, person: Uuid) -> TestResult<Router> {
         let table = RouteTable::new(entries()).map_err(|problem| format!("{problem:?}"))?;
         let router = ApiRouter::new(table, Listener::Public)
-            .access(Access { admin: self.cat })
+            .access(Arc::new(Access { admin: self.cat }))
             .authenticate(Extension(Caller {
                 org_id: self.org,
                 principal_id: person,

@@ -270,5 +270,6 @@ pub(crate) async fn record(
         kind: p.kind,
     });
     record.details = &all;
-    audit::write_record(tx, &record).await
+    audit::write_record(tx, &record).await?;
+    Ok(())
 }

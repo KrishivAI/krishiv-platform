@@ -6,8 +6,8 @@ use super::*;
 
 mod tickets;
 
-use krishiv_platform_api::housekeeping::{Step, Work};
 use krishiv_platform_notebooks::housekeeping::AgedNotebooks;
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
 
