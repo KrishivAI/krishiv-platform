@@ -1,0 +1,1513 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The organization's people over HTTP and the invitation page's read (`/org/people` and
+//! `/auth/invitations/{code}`; ID1-5): an add makes a `pending`
+//! person and a `kinv` code the public read answers (masked address, inviter, methods, workspaces), the one-address
+//! rule, a reinvite voids the earlier code and refuses a person who is not pending, one `404` for every code that
+//! does not work (unknown, malformed, used, expired, person no longer pending), renames with `If-Match` and no record
+//! for a no-op, and a `read` token's refusal; through the frame against a migrated database. The access decision
+//! is a check that lets the organization's first person through. Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
+
+use std::error::Error;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::connect_info::ConnectInfo;
+use axum::http::{HeaderValue, Request, StatusCode, header};
+use jiff::Timestamp;
+use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
+use krishiv_platform_api::{
+    ApiRouter, CSRF_HEADER, Caller, FrameConfig, Listener, RouteEntry, RouteTable,
+};
+use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::people_routes::{
+    self, DEACTIVATE_SELF, LAST_ADMIN, PERSON_EMAIL_TAKEN, PERSON_NOT_ACTIVE, PERSON_NOT_PENDING,
+    REASSIGN_INACTIVE, REASSIGN_KIND, REASSIGN_NOT_MEMBER, REASSIGN_SELF, REASSIGN_UNKNOWN,
+    RESET_OIDC_ONLY, RESET_SELF,
+};
+use krishiv_platform_identity::routes;
+use krishiv_platform_identity::routes::AuthApi;
+use krishiv_platform_identity::session::{self, Origin, Stage};
+use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::throttle::{Limit, SignInLimits};
+use krishiv_platform_identity::token::{self, Expiry, NewRow};
+use krishiv_platform_identity::{TokenKind, TokenScope};
+use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_store::owned::OwnedKind;
+use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::{
+    ApiError, CatalogId, ErrorCode, PersonId, PlatformId as _, TeamId, WorkspaceId,
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const BASE: &str = "/api/v1/org/people";
+
+const INVITATIONS: &str = "/api/v1/auth/invitations";
+
+const CONSOLE: &str = "https://krishiv.example.com";
+
+/// The owned kind these tests register: the catalog's `catalogs`, as `krishiv-platform-catalog` registers it.
+const CATALOGS: OwnedKind = OwnedKind {
+    table: "catalogs",
+    kind: "'catalog'",
+    owner: "owner_id",
+    touch: "version = version + 1, updated_at = now()",
+};
+
+/// Lets `admin` through and refuses anyone else.
+#[derive(Debug)]
+struct AdminOnly(Uuid);
+
+impl AccessCheck for AdminOnly {
+    fn check<'a>(
+        &'a self,
+        caller: &'a Caller,
+        _verb: &'static str,
+        _resource_kind: &'static str,
+        _entry: &'static RouteEntry,
+        _params: &'a [(String, String)],
+    ) -> CheckFuture<'a> {
+        Box::pin(async move {
+            if caller.principal_id == self.0 {
+                Ok(())
+            } else {
+                Err(ApiError::new(ErrorCode::PermissionDenied, "Not an admin."))
+            }
+        })
+    }
+}
+
+struct World {
+    db: TestDb,
+    app: Router,
+    org: Uuid,
+    asha: Uuid,
+}
+
+struct Answer {
+    status: StatusCode,
+    etag: Option<String>,
+    location: Option<String>,
+    replayed: bool,
+    body: Value,
+}
+
+impl World {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        Self::limited(SignInLimits::default()).await
+    }
+
+    /// [`Self::new`] with the sign-in routes' `limits`.
+    async fn limited(limits: SignInLimits) -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let mut tx = db.store.cross_organization().await?;
+        let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+        let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+        tx.commit().await?;
+        let made = redeem(
+            &db.store,
+            &SetupRequest {
+                code: &link.secret,
+                organization: Some("Acme"),
+                name: "Asha Rao",
+                email: "asha@example.com",
+                password: "a long enough password",
+            },
+        )
+        .await?;
+        let (org, asha) = (made.org_id, made.principal_id);
+        made.tx.commit().await?;
+
+        let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
+            .with_owned_kinds([CATALOGS])
+            .with_limits(limits);
+        let mut entries = people_routes::entries();
+        entries.push(&krishiv_platform_identity::org::PERSON_RESET);
+        entries.extend(routes::entries());
+        let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
+        let clock = Arc::new(ManualClock::at(Timestamp::now()));
+        let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
+            .idempotency(Idempotency::new(db.store.clone(), clock))
+            .access(Arc::new(AdminOnly(asha)))
+            .authenticate(axum::middleware::from_fn_with_state(
+                api.clone(),
+                authenticate,
+            ));
+        let app = routes::mount(people_routes::mount_reset(people_routes::mount(router)?)?)?
+            .finish(
+                api,
+                FrameConfig {
+                    allowed_origins: vec![HeaderValue::from_static(CONSOLE)],
+                    ..FrameConfig::default()
+                },
+            )?;
+        Ok(Self { db, app, org, asha })
+    }
+
+    /// A token of `principal` of `kind` with `scope`; its text.
+    async fn token_of(
+        &self,
+        principal: Uuid,
+        kind: TokenKind,
+        scope: TokenScope,
+    ) -> Result<String, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let made = token::create(
+            &mut tx,
+            self.org,
+            &NewRow {
+                kind,
+                principal_id: principal,
+                name: "script",
+                scope,
+                expiry: Expiry::Longest,
+                workspaces: &[],
+            },
+        )
+        .await?
+        .map_err(|r| format!("the token is made: {r:?}"))?;
+        tx.commit().await?;
+        Ok(made.text.expose().to_owned())
+    }
+
+    /// A full console session of Asha's; its cookie text. An add, a reinvite and a reset take only a session.
+    async fn session(&self) -> Result<String, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let origin = Origin {
+            client: Some("browser"),
+            address: Some("192.0.2.7"),
+        };
+        let opened = session::open(&mut tx, self.org, self.asha, Stage::Full, &origin).await?;
+        tx.commit().await?;
+        let text = opened.text.expose().to_owned();
+        assert!(text.starts_with("kses_"), "a session's text form");
+        Ok(text)
+    }
+
+    /// A token of Asha's with `scope`.
+    async fn token(&self, scope: TokenScope) -> Result<String, Box<dyn Error>> {
+        self.token_of(self.asha, TokenKind::Personal, scope).await
+    }
+
+    /// A live workspace of the organization; its id.
+    async fn workspace(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let ws = Uuid::new_v4();
+        let label = format!("l{}", ws.simple());
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', $1)")
+            .bind(&label)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, $3, $3, $4, 'eu-1')",
+        )
+        .bind(self.org)
+        .bind(ws)
+        .bind(name)
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(ws)
+    }
+
+    /// Runs `sql` with `binds` in a transaction of the workspace `ws` (`None`: of the organization).
+    async fn exec(&self, ws: Option<Uuid>, sql: &'static str, binds: &[Uuid]) -> TestResult {
+        let mut tx = match ws {
+            Some(ws) => self.db.store.workspace(self.org, ws).await?,
+            None => self.db.store.organization(self.org).await?,
+        };
+        let mut query = sqlx::query(sql);
+        for b in binds {
+            query = query.bind(*b);
+        }
+        query.execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The count `sql` (binds `org`, `principal`) answers in the workspace `ws` (`None`: the organization).
+    async fn count(
+        &self,
+        ws: Option<Uuid>,
+        sql: &'static str,
+        principal: Uuid,
+    ) -> Result<i64, Box<dyn Error>> {
+        let mut tx = match ws {
+            Some(ws) => self.db.store.workspace(self.org, ws).await?,
+            None => self.db.store.organization(self.org).await?,
+        };
+        let (n,): (i64,) = sqlx::query_as(sql)
+            .bind(self.org)
+            .bind(principal)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        Ok(n)
+    }
+
+    async fn call(
+        &self,
+        token: &str,
+        method: &str,
+        uri: &str,
+        if_match: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        self.keyed(token, method, uri, if_match, None, body).await
+    }
+
+    /// [`Self::call`] with an `Idempotency-Key`.
+    async fn keyed(
+        &self,
+        token: &str,
+        method: &str,
+        uri: &str,
+        if_match: Option<&str>,
+        key: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let mut request = Request::builder().method(method).uri(uri);
+        // A session's text goes in the cookie, as the console sends it; any other text is a bearer token.
+        request = if token.is_empty() {
+            request
+        } else if token.starts_with("kses_") {
+            request
+                .header(header::COOKIE, format!("{}={token}", session::COOKIE))
+                .header(header::ORIGIN, CONSOLE)
+                .header(CSRF_HEADER, "1")
+        } else {
+            request.header(header::AUTHORIZATION, format!("Bearer {token}"))
+        };
+        if let Some(tag) = if_match {
+            request = request.header(header::IF_MATCH, tag);
+        }
+        if let Some(key) = key {
+            request = request.header(IDEMPOTENCY_KEY, key);
+        }
+        let body = match body {
+            Some(v) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(v.to_string())
+            }
+            None => Body::empty(),
+        };
+        let response = self.app.clone().oneshot(request.body(body)?).await?;
+        let status = response.status();
+        let etag = response
+            .headers()
+            .get(header::ETAG)
+            .map(|v| v.to_str().map(str::to_owned))
+            .transpose()?;
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .map(|v| v.to_str().map(str::to_owned))
+            .transpose()?;
+        let replayed = response
+            .headers()
+            .get(IDEMPOTENCY_REPLAYED)
+            .is_some_and(|v| v.as_bytes() == b"true");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)?
+        };
+        Ok(Answer {
+            status,
+            etag,
+            location,
+            replayed,
+            body,
+        })
+    }
+
+    /// `(object_id, object_name)` of the organization's audit records with `action`, oldest first.
+    async fn records(
+        &self,
+        action: &str,
+    ) -> Result<Vec<(Option<String>, Option<String>)>, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let rows = sqlx::query_as(
+            "SELECT object_id, object_name FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+        )
+        .bind(action)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows)
+    }
+}
+
+fn class(body: &Value) -> Option<&str> {
+    body.pointer("/error/class").and_then(Value::as_str)
+}
+
+/// `POST /api/v1/org/people` of `name` and `email` by `token`.
+async fn add(w: &World, token: &str, name: &str, email: &str) -> Result<Answer, Box<dyn Error>> {
+    w.call(
+        token,
+        "POST",
+        BASE,
+        None,
+        Some(json!({"name": name, "email": email})),
+    )
+    .await
+}
+
+/// The text at `pointer` in `body`.
+fn text<'b>(body: &'b Value, pointer: &str) -> Result<&'b str, Box<dyn Error>> {
+    body.pointer(pointer)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("no text at {pointer} in {body}").into())
+}
+
+/// The public read of `code`.
+async fn read(w: &World, code: &str) -> Result<Answer, Box<dyn Error>> {
+    w.call("", "GET", &format!("{INVITATIONS}/{code}"), None, None)
+        .await
+}
+
+#[tokio::test]
+async fn an_add_makes_a_pending_person_and_a_code_the_page_reads() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "  Bo Li ", "Bo@Example.com").await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let id = text(&added.body, "/person/id")?.to_owned();
+    assert!(id.parse::<PersonId>().is_ok());
+    assert_eq!(
+        added.location.as_deref(),
+        Some(format!("{BASE}/{id}").as_str())
+    );
+    assert_eq!(added.etag.as_deref(), Some("\"1\""));
+    assert_eq!(text(&added.body, "/person/name")?, "Bo Li");
+    assert_eq!(text(&added.body, "/person/state")?, "pending");
+    assert_eq!(
+        added.body.pointer("/person/needs_reset"),
+        Some(&json!(false))
+    );
+    let code = text(&added.body, "/invitation/code")?.to_owned();
+    assert!(code.starts_with("kinv_"), "{code}");
+    assert_eq!(
+        text(&added.body, "/invitation/url")?,
+        format!("https://krishiv.example.com/invite/{code}")
+    );
+    assert!(text(&added.body, "/invitation/expires_at")?.ends_with('Z'));
+
+    let page = read(&w, &code).await?;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert_eq!(text(&page.body, "/purpose")?, "invite");
+    assert_eq!(text(&page.body, "/organization")?, "Acme");
+    assert_eq!(text(&page.body, "/inviter")?, "Asha Rao");
+    assert_eq!(text(&page.body, "/email")?, "B***@Example.com");
+    assert_eq!(
+        text(&page.body, "/expires_at")?,
+        text(&added.body, "/invitation/expires_at")?
+    );
+    assert_eq!(page.body.pointer("/methods/password"), Some(&json!(true)));
+    assert_eq!(page.body.pointer("/workspaces"), Some(&json!([])));
+    // The code is stored hashed only.
+    let stored = w
+        .count(
+            None,
+            "SELECT count(*) FROM invitations WHERE org_id = $1 AND principal_id = $2 AND kind = 'invite' \
+             AND used_at IS NULL AND expires_at > now() + interval '6 days 23 hours'",
+            id.parse::<PersonId>()?.as_uuid(),
+        )
+        .await?;
+    assert_eq!(stored, 1);
+    assert_eq!(
+        w.records("person.add").await?,
+        vec![(Some(id.clone()), Some("Bo Li".to_owned()))]
+    );
+
+    // The person reads back pending, in the list and alone.
+    let one = w
+        .call(&write, "GET", &format!("{BASE}/{id}"), None, None)
+        .await?;
+    assert_eq!(one.status, StatusCode::OK);
+    assert_eq!(text(&one.body, "/state")?, "pending");
+    let listed = w.call(&write, "GET", BASE, None, None).await?;
+    let names: Vec<&str> = listed.body["items"]
+        .as_array()
+        .ok_or("items")?
+        .iter()
+        .filter_map(|p| p["name"].as_str())
+        .collect();
+    assert_eq!(names, ["Asha Rao", "Bo Li"]);
+    Ok(())
+}
+
+/// The public read of `code` from the client address `peer`: status, `Retry-After`, body.
+async fn read_from(
+    w: &World,
+    code: &str,
+    peer: &str,
+) -> Result<(StatusCode, Option<String>, Value), Box<dyn Error>> {
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("{INVITATIONS}/{code}"))
+        .extension(ConnectInfo(peer.parse::<SocketAddr>()?))
+        .body(Body::empty())?;
+    let response = w.app.clone().oneshot(request).await?;
+    let status = response.status();
+    let retry_after = response
+        .headers()
+        .get(header::RETRY_AFTER)
+        .map(|v| v.to_str().map(str::to_owned))
+        .transpose()?;
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    Ok((status, retry_after, body))
+}
+
+/// The page is limited per client address before the code is looked up: past the limit a live code and an unknown
+/// one get the same `429`, another address keeps its own count.
+#[tokio::test]
+async fn the_page_is_limited_per_client_address_before_the_lookup() -> TestResult {
+    let window = Duration::from_secs(600);
+    let w = World::limited(SignInLimits::new(
+        Limit { tries: 3, window },
+        Limit { tries: 100, window },
+    ))
+    .await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let code = text(&added.body, "/invitation/code")?.to_owned();
+
+    let (a, b) = ("192.0.2.7:40000", "192.0.2.8:40000");
+    for _ in 0..2 {
+        let (status, _, body) = read_from(&w, &code, a).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let (status, _, _) = read_from(&w, "kinv_unknown", a).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // The fourth read from `a` is refused, the live code as the unknown one, alike.
+    let (live, wait, live_body) = read_from(&w, &code, a).await?;
+    assert_eq!(live, StatusCode::TOO_MANY_REQUESTS, "{live_body}");
+    let wait: u64 = wait.as_deref().ok_or("no Retry-After")?.parse()?;
+    assert!((1..=600).contains(&wait), "{wait}");
+    assert_eq!(
+        live_body.pointer("/error/details/reason"),
+        Some(&json!("peer_address"))
+    );
+    let (unknown, _, unknown_body) = read_from(&w, "kinv_unknown", a).await?;
+    assert_eq!(unknown, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        unknown_body.pointer("/error/class"),
+        live_body.pointer("/error/class")
+    );
+    assert_eq!(
+        unknown_body.pointer("/error/details"),
+        live_body.pointer("/error/details")
+    );
+
+    // Another address has its own count.
+    let (status, _, body) = read_from(&w, &code, b).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_page_shows_the_workspaces_an_admin_added_the_person_to() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo", "bo@example.com").await?;
+    let bo = text(&added.body, "/person/id")?
+        .parse::<PersonId>()?
+        .as_uuid();
+    let ws = w.workspace("Sales").await?;
+    w.exec(
+        Some(ws),
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        &[w.org, ws, bo, w.asha],
+    )
+    .await?;
+    let page = read(&w, text(&added.body, "/invitation/code")?).await?;
+    assert_eq!(
+        page.body.pointer("/workspaces"),
+        Some(&json!([{"name": "Sales", "role": "member"}]))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_address_is_one_live_persons() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    // Asha's own address, in another case and with spaces.
+    let taken = add(&w, &write, "Other", " ASHA@example.com ").await?;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    assert_eq!(class(&taken.body), Some(PERSON_EMAIL_TAKEN));
+    // A retried add under one key is no replay of a code: the second is the same `409`.
+    let first = w
+        .keyed(
+            &write,
+            "POST",
+            BASE,
+            None,
+            Some("k-1"),
+            Some(json!({"name": "Bo", "email": "bo@example.com"})),
+        )
+        .await?;
+    assert_eq!(first.status, StatusCode::CREATED);
+    let again = w
+        .keyed(
+            &write,
+            "POST",
+            BASE,
+            None,
+            Some("k-1"),
+            Some(json!({"name": "Bo", "email": "bo@example.com"})),
+        )
+        .await?;
+    assert!(!again.replayed);
+    assert_eq!(again.status, StatusCode::CONFLICT);
+    assert_eq!(class(&again.body), Some(PERSON_EMAIL_TAKEN));
+    // A deactivated person's address is free again.
+    let bo = text(&first.body, "/person/id")?
+        .parse::<PersonId>()?
+        .as_uuid();
+    w.exec(
+        None,
+        "UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND id = $2",
+        &[w.org, bo],
+    )
+    .await?;
+    let reused = add(&w, &write, "Bo Two", "bo@example.com").await?;
+    assert_eq!(reused.status, StatusCode::CREATED, "{}", reused.body);
+    for (name, email, field) in [
+        ("", "x@example.com", "name"),
+        ("X", "no-at", "email"),
+        ("X", "a b@example.com", "email"),
+        ("X", "@example.com", "email"),
+    ] {
+        let refused = add(&w, &write, name, email).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{email}");
+        assert_eq!(
+            refused
+                .body
+                .pointer("/error/details/0/field")
+                .and_then(Value::as_str),
+            Some(field)
+        );
+    }
+    assert_eq!(w.records("person.add").await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reinvite_voids_the_earlier_code_and_takes_only_a_pending_person() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo", "bo@example.com").await?;
+    let id = text(&added.body, "/person/id")?.to_owned();
+    let first = text(&added.body, "/invitation/code")?.to_owned();
+    let again = w
+        .call(&write, "POST", &format!("{BASE}/{id}:reinvite"), None, None)
+        .await?;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    let second = text(&again.body, "/code")?.to_owned();
+    assert_ne!(first, second);
+    assert_eq!(read(&w, &first).await?.status, StatusCode::NOT_FOUND);
+    assert_eq!(read(&w, &second).await?.status, StatusCode::OK);
+    assert_eq!(
+        w.records("person.reinvite").await?,
+        vec![(Some(id.clone()), Some("Bo".to_owned()))]
+    );
+
+    let asha = PersonId::from_uuid(w.asha);
+    let active = w
+        .call(
+            &write,
+            "POST",
+            &format!("{BASE}/{asha}:reinvite"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(active.status, StatusCode::CONFLICT);
+    assert_eq!(class(&active.body), Some(PERSON_NOT_PENDING));
+    for unknown in [
+        PersonId::from_uuid(Uuid::new_v4()).to_string(),
+        TeamId::from_uuid(Uuid::new_v4()).to_string(),
+        "nope".to_owned(),
+    ] {
+        let missing = w
+            .call(
+                &write,
+                "POST",
+                &format!("{BASE}/{unknown}:reinvite"),
+                None,
+                None,
+            )
+            .await?;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND, "{unknown}");
+    }
+    assert_eq!(w.records("person.reinvite").await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_code_that_does_not_work_is_one_404() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let expired = add(&w, &write, "Bo", "bo@example.com").await?;
+    let bo = text(&expired.body, "/person/id")?
+        .parse::<PersonId>()?
+        .as_uuid();
+    w.exec(
+        None,
+        "UPDATE invitations SET expires_at = clock_timestamp() - interval '1 second' \
+         WHERE org_id = $1 AND principal_id = $2",
+        &[w.org, bo],
+    )
+    .await?;
+    let activated = add(&w, &write, "Cy", "cy@example.com").await?;
+    let cy = text(&activated.body, "/person/id")?
+        .parse::<PersonId>()?
+        .as_uuid();
+    w.exec(
+        None,
+        "UPDATE principals SET state = 'active' WHERE org_id = $1 AND id = $2",
+        &[w.org, cy],
+    )
+    .await?;
+    let live = text(&expired.body, "/invitation/code")?;
+    // Another organization's id in the text: its rows are not this one's.
+    let elsewhere = format!(
+        "kinv_{}_{}",
+        krishiv_platform_types::OrgId::from_uuid(Uuid::new_v4())
+            .to_string()
+            .split_once('_')
+            .map_or("", |(_, b)| b),
+        &live[live.len() - 52..]
+    );
+    let mut tampered = live.to_owned();
+    tampered.pop();
+    tampered.push(if live.ends_with('0') { '1' } else { '0' });
+    let nope = read(&w, "nope").await?;
+    assert_eq!(nope.status, StatusCode::NOT_FOUND);
+    for code in [
+        live.to_owned(),
+        text(&activated.body, "/invitation/code")?.to_owned(),
+        elsewhere,
+        tampered,
+        "kinv_x".to_owned(),
+        "kpat_abc".to_owned(),
+    ] {
+        let answer = read(&w, &code).await?;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{code}");
+        assert_eq!(
+            answer.body.pointer("/error/code"),
+            nope.body.pointer("/error/code")
+        );
+        assert_eq!(
+            answer.body.pointer("/error/message"),
+            nope.body.pointer("/error/message")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rename_needs_the_version_and_a_no_op_writes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo", "bo@example.com").await?;
+    let id = text(&added.body, "/person/id")?.to_owned();
+    let uri = format!("{BASE}/{id}");
+    let stale = w
+        .call(
+            &write,
+            "PATCH",
+            &uri,
+            Some("\"7\""),
+            Some(json!({"name": "Bo Li"})),
+        )
+        .await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    let renamed = w
+        .call(
+            &write,
+            "PATCH",
+            &uri,
+            Some("\"1\""),
+            Some(json!({"name": " Bo Li "})),
+        )
+        .await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    assert_eq!(text(&renamed.body, "/name")?, "Bo Li");
+    assert_eq!(renamed.etag.as_deref(), Some("\"2\""));
+    for body in [json!({"name": "Bo Li"}), json!({})] {
+        let same = w
+            .call(&write, "PATCH", &uri, Some("\"2\""), Some(body))
+            .await?;
+        assert_eq!(same.status, StatusCode::OK);
+        assert_eq!(same.etag.as_deref(), Some("\"2\""));
+    }
+    let bad = w
+        .call(
+            &write,
+            "PATCH",
+            &uri,
+            Some("\"2\""),
+            Some(json!({"name": ""})),
+        )
+        .await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let unknown = w
+        .call(
+            &write,
+            "PATCH",
+            &format!("{BASE}/nope"),
+            Some("\"1\""),
+            Some(json!({"name": "X"})),
+        )
+        .await?;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        w.records("person.update").await?,
+        vec![(Some(id), Some("Bo Li".to_owned()))]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_read_token_changes_nothing() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let read_token = w.token(TokenScope::Read).await?;
+    let added = add(&w, &write, "Bo", "bo@example.com").await?;
+    let id = text(&added.body, "/person/id")?.to_owned();
+    assert_eq!(
+        w.call(&read_token, "GET", BASE, None, None).await?.status,
+        StatusCode::OK
+    );
+    for (method, uri, if_match, body) in [
+        (
+            "POST",
+            BASE.to_owned(),
+            None,
+            Some(json!({"name": "C", "email": "c@example.com"})),
+        ),
+        (
+            "PATCH",
+            format!("{BASE}/{id}"),
+            Some("\"1\""),
+            Some(json!({"name": "C"})),
+        ),
+        ("POST", format!("{BASE}/{id}:reinvite"), None, None),
+    ] {
+        let refused = w.call(&read_token, method, &uri, if_match, body).await?;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_token_cannot_add_reinvite_or_reset() -> TestResult {
+    let w = World::new().await?;
+    let console = w.session().await?;
+    let write = w.token(TokenScope::Write).await?;
+    let added = add(&w, &console, "Bo", "bo@example.com").await?;
+    assert_eq!(added.status, StatusCode::CREATED, "{}", added.body);
+    let id = text(&added.body, "/person/id")?.to_owned();
+    for (uri, body) in [
+        (
+            BASE.to_owned(),
+            Some(json!({"name": "C", "email": "c@example.com"})),
+        ),
+        (format!("{BASE}/{id}:reinvite"), None),
+        (format!("{BASE}/{id}:reset-credentials"), None),
+    ] {
+        let refused = w.call(&write, "POST", &uri, None, body).await?;
+        assert_eq!(
+            refused.status,
+            StatusCode::FORBIDDEN,
+            "{uri}: {}",
+            refused.body
+        );
+        assert_eq!(
+            class(&refused.body),
+            Some("KRISHIV_SESSION_REQUIRED"),
+            "{uri}"
+        );
+    }
+    assert_eq!(w.records("person.add").await?.len(), 1);
+    assert!(w.records("person.reinvite").await?.is_empty());
+    assert!(w.records("person.reset_credentials").await?.is_empty());
+    // A rename hands out no code: a `write` token may make it.
+    let renamed = w
+        .call(
+            &write,
+            "PATCH",
+            &format!("{BASE}/{id}"),
+            added.etag.as_deref(),
+            Some(json!({"name": "Bo Li"})),
+        )
+        .await?;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.body);
+    Ok(())
+}
+
+/// Bo, added and then signed in (`active`), with a password, a session, a personal and a CLI token, and an MCP token
+/// id in `ws`; Bo's id.
+async fn active_bo(w: &World, write: &str, ws: Uuid) -> Result<Uuid, Box<dyn Error>> {
+    let added = add(w, write, "Bo", "bo@example.com").await?;
+    let bo = text(&added.body, "/person/id")?
+        .parse::<PersonId>()?
+        .as_uuid();
+    w.exec(
+        None,
+        "UPDATE principals SET state = 'active' WHERE org_id = $1 AND id = $2",
+        &[w.org, bo],
+    )
+    .await?;
+    w.exec(
+        None,
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         VALUES ($1, gen_random_uuid(), $2, 'password', uuid_send(gen_random_uuid()))",
+        &[w.org, bo],
+    )
+    .await?;
+    w.exec(
+        None,
+        "INSERT INTO sessions (org_id, id, hash, principal_id, expires_at) \
+         VALUES ($1, gen_random_uuid(), uuid_send(gen_random_uuid()), $2, now() + interval '1 hour')",
+        &[w.org, bo],
+    )
+    .await?;
+    w.token_of(bo, TokenKind::Personal, TokenScope::Read)
+        .await?;
+    w.token_of(bo, TokenKind::Cli, TokenScope::Read).await?;
+    w.exec(
+        Some(ws),
+        "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
+         VALUES ($1, $2, gen_random_uuid()::text, $3, 'client', now() + interval '1 hour')",
+        &[w.org, ws, bo],
+    )
+    .await?;
+    Ok(bo)
+}
+
+const CREDENTIALS: &str =
+    "SELECT count(*) FROM credentials WHERE org_id = $1 AND principal_id = $2";
+const SESSIONS: &str = "SELECT count(*) FROM sessions WHERE org_id = $1 AND principal_id = $2";
+const PERSONAL: &str =
+    "SELECT count(*) FROM api_tokens WHERE org_id = $1 AND principal_id = $2 AND kind = 'personal'";
+const CLI: &str =
+    "SELECT count(*) FROM api_tokens WHERE org_id = $1 AND principal_id = $2 AND kind = 'cli'";
+const MCP: &str = "SELECT count(*) FROM mcp_token_ids WHERE org_id = $1 AND principal_id = $2";
+
+#[tokio::test]
+async fn a_reset_ends_every_way_in_and_a_second_voids_the_first_code() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    // The admin's own token, which the reset of another person must leave.
+    w.token(TokenScope::Read).await?;
+    let ws = w.workspace("sales").await?;
+    let bo = active_bo(&w, &write, ws).await?;
+    // A CLI device request Bo approved and the CLI has not redeemed yet.
+    w.exec(
+        None,
+        "INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at, state, \
+         principal_id, decided_at) VALUES ($1, gen_random_uuid(), sha256('d'), sha256('u'), 'cli', \
+         now() + interval '10 minutes', 'approved', $2, now())",
+        &[w.org, bo],
+    )
+    .await?;
+    let path = format!("{BASE}/{}:reset-credentials", PersonId::from_uuid(bo));
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let first = text(&reset.body, "/code")?.to_owned();
+    assert!(first.starts_with("kinv_"), "{first}");
+    for (what, sql) in [
+        ("credentials", CREDENTIALS),
+        ("sessions", SESSIONS),
+        ("personal tokens", PERSONAL),
+        ("CLI tokens", CLI),
+    ] {
+        assert_eq!(w.count(None, sql, bo).await?, 0, "{what}");
+    }
+    assert_eq!(w.count(Some(ws), MCP, bo).await?, 0, "MCP token ids");
+    let approved = "SELECT count(*) FROM device_requests WHERE org_id = $1 AND principal_id = $2 \
+                    AND state = 'approved'";
+    assert_eq!(
+        w.count(None, approved, bo).await?,
+        0,
+        "approved device requests"
+    );
+    // The admin's own token is untouched.
+    assert_eq!(w.count(None, PERSONAL, w.asha).await?, 1);
+    let page = read(&w, &first).await?;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+
+    let again = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    let second = text(&again.body, "/code")?.to_owned();
+    assert_eq!(read(&w, &first).await?.status, StatusCode::NOT_FOUND);
+    assert_eq!(read(&w, &second).await?.status, StatusCode::OK);
+    assert_eq!(
+        w.records("person.reset_credentials").await?,
+        vec![
+            (
+                Some(PersonId::from_uuid(bo).to_string()),
+                Some("Bo".to_owned())
+            );
+            2
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reset_refuses_the_caller_a_person_not_active_and_oidc_only() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let reset = |id: String| format!("{BASE}/{id}:reset-credentials");
+
+    let own = w
+        .call(
+            &write,
+            "POST",
+            &reset(PersonId::from_uuid(w.asha).to_string()),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(own.status, StatusCode::BAD_REQUEST, "{}", own.body);
+    assert_eq!(class(&own.body), Some(RESET_SELF));
+
+    let added = add(&w, &write, "Bo", "bo@example.com").await?;
+    let bo = text(&added.body, "/person/id")?.to_owned();
+    let pending = w
+        .call(&write, "POST", &reset(bo.clone()), None, None)
+        .await?;
+    assert_eq!(pending.status, StatusCode::CONFLICT, "{}", pending.body);
+    assert_eq!(class(&pending.body), Some(PERSON_NOT_ACTIVE));
+    // The pending person's invitation still works: a refused reset changed nothing.
+    let code = text(&added.body, "/invitation/code")?;
+    assert_eq!(read(&w, code).await?.status, StatusCode::OK);
+
+    for unknown in [
+        PersonId::from_uuid(Uuid::new_v4()).to_string(),
+        TeamId::from_uuid(Uuid::new_v4()).to_string(),
+    ] {
+        let missing = w
+            .call(&write, "POST", &reset(unknown.clone()), None, None)
+            .await?;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND, "{unknown}");
+    }
+
+    w.exec(
+        None,
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', '\"oidc_only\"') \
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        &[w.org],
+    )
+    .await?;
+    let oidc = w.call(&write, "POST", &reset(bo), None, None).await?;
+    assert_eq!(oidc.status, StatusCode::CONFLICT, "{}", oidc.body);
+    assert_eq!(class(&oidc.body), Some(RESET_OIDC_ONLY));
+    assert!(w.records("person.reset_credentials").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_revoke_all_ends_sessions_and_cli_tokens_and_keeps_the_rest() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let ws = w.workspace("sales").await?;
+    let bo = active_bo(&w, &write, ws).await?;
+    let path = format!("{BASE}/{}/sessions:revoke-all", PersonId::from_uuid(bo));
+    let revoked = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(revoked.status, StatusCode::NO_CONTENT, "{}", revoked.body);
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 0);
+    assert_eq!(w.count(None, CLI, bo).await?, 0);
+    assert_eq!(w.count(None, PERSONAL, bo).await?, 1);
+    assert_eq!(w.count(None, CREDENTIALS, bo).await?, 1);
+    assert_eq!(w.count(Some(ws), MCP, bo).await?, 1);
+    let again = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(again.status, StatusCode::NO_CONTENT);
+    assert_eq!(w.records("session.revoke_all").await?.len(), 2);
+
+    let unknown = format!(
+        "{BASE}/{}/sessions:revoke-all",
+        PersonId::from_uuid(Uuid::new_v4())
+    );
+    assert_eq!(
+        w.call(&write, "POST", &unknown, None, None).await?.status,
+        StatusCode::NOT_FOUND
+    );
+    let read_only = w.token(TokenScope::Read).await?;
+    assert_ne!(
+        w.call(&read_only, "POST", &path, None, None).await?.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(w.records("session.revoke_all").await?.len(), 2);
+    Ok(())
+}
+
+const STATE: &str =
+    "SELECT count(*) FROM principals WHERE org_id = $1 AND id = $2 AND state = 'deactivated'";
+const EVENTS: &str = "SELECT count(*) FROM outbox WHERE org_id = $1 AND subject_id = $2 \
+                      AND type = 'principal.state_changed'";
+
+#[tokio::test]
+async fn a_deactivate_ends_every_way_in_and_a_reactivate_lets_the_person_back() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let ws = w.workspace("sales").await?;
+    let bo = active_bo(&w, &write, ws).await?;
+    let id = PersonId::from_uuid(bo);
+    let off = w
+        .call(
+            &write,
+            "POST",
+            &format!("{BASE}/{id}:deactivate"),
+            None,
+            Some(json!({})),
+        )
+        .await?;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.body);
+    assert_eq!(text(&off.body, "/state")?, "deactivated");
+    assert_eq!(w.count(None, STATE, bo).await?, 1);
+    for (what, sql) in [
+        ("sessions", SESSIONS),
+        ("personal tokens", PERSONAL),
+        ("CLI tokens", CLI),
+    ] {
+        assert_eq!(w.count(None, sql, bo).await?, 0, "{what}");
+    }
+    assert_eq!(w.count(Some(ws), MCP, bo).await?, 0, "MCP token ids");
+    // Credentials stay: a reactivated person signs in as before.
+    assert_eq!(w.count(None, CREDENTIALS, bo).await?, 1);
+    assert_eq!(w.count(None, EVENTS, bo).await?, 1);
+
+    // Deactivated already: answered as it is, no second record or event.
+    let again = w
+        .call(
+            &write,
+            "POST",
+            &format!("{BASE}/{id}:deactivate"),
+            None,
+            Some(json!({})),
+        )
+        .await?;
+    assert_eq!(again.status, StatusCode::OK, "{}", again.body);
+    assert_eq!(w.records("person.deactivate").await?.len(), 1);
+    assert_eq!(w.count(None, EVENTS, bo).await?, 1);
+
+    let on = w
+        .call(
+            &write,
+            "POST",
+            &format!("{BASE}/{id}:reactivate"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    assert_eq!(text(&on.body, "/state")?, "active");
+    assert_eq!(w.count(None, EVENTS, bo).await?, 2);
+    assert_eq!(
+        w.count(None, PERSONAL, bo).await?,
+        0,
+        "old tokens stay deleted"
+    );
+    let still = w
+        .call(
+            &write,
+            "POST",
+            &format!("{BASE}/{id}:reactivate"),
+            None,
+            None,
+        )
+        .await?;
+    assert_eq!(still.status, StatusCode::OK, "{}", still.body);
+    assert_eq!(
+        w.records("person.reactivate").await?,
+        vec![(Some(id.to_string()), Some("Bo".to_owned()))]
+    );
+    Ok(())
+}
+
+/// `POST {BASE}/{person}:{verb}` by `write` (a deactivate with an empty object); the answer.
+async fn act(w: &World, write: &str, person: &str, verb: &str) -> Result<Answer, Box<dyn Error>> {
+    let body = (verb == "deactivate").then(|| json!({}));
+    w.call(
+        write,
+        "POST",
+        &format!("{BASE}/{person}:{verb}"),
+        None,
+        body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_person_who_never_accepted_is_reactivated_as_pending() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let ws = w.workspace("sales").await?;
+    // Deactivated while `pending`: back to `pending`, and a reinvite works again.
+    let added = add(&w, &write, "Cy", "cy@example.com").await?;
+    let cy = text(&added.body, "/person/id")?.to_owned();
+    assert_eq!(
+        act(&w, &write, &cy, "deactivate").await?.status,
+        StatusCode::OK
+    );
+    let on = act(&w, &write, &cy, "reactivate").await?;
+    assert_eq!(on.status, StatusCode::OK, "{}", on.body);
+    assert_eq!(text(&on.body, "/state")?, "pending");
+    let reinvited = act(&w, &write, &cy, "reinvite").await?;
+    assert_eq!(reinvited.status, StatusCode::OK, "{}", reinvited.body);
+
+    // Reset (credentials gone) and then deactivated: `pending` as well.
+    let bo = active_bo(&w, &write, ws).await?;
+    let id = PersonId::from_uuid(bo).to_string();
+    let reset = act(&w, &write, &id, "reset-credentials").await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    assert_eq!(
+        act(&w, &write, &id, "deactivate").await?.status,
+        StatusCode::OK
+    );
+    let back = act(&w, &write, &id, "reactivate").await?;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+    assert_eq!(text(&back.body, "/state")?, "pending");
+    assert_eq!(w.count(None, EVENTS, bo).await?, 2);
+    assert_eq!(w.records("person.reactivate").await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deactivate_refuses_the_caller_and_the_last_admin() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let ws = w.workspace("sales").await?;
+    let own = w
+        .call(
+            &write,
+            "POST",
+            &format!("{BASE}/{}:deactivate", PersonId::from_uuid(w.asha)),
+            None,
+            Some(json!({})),
+        )
+        .await?;
+    assert_eq!(own.status, StatusCode::BAD_REQUEST, "{}", own.body);
+    assert_eq!(class(&own.body), Some(DEACTIVATE_SELF));
+
+    // Bo is the only active organization admin once Asha's binding is gone.
+    let bo = active_bo(&w, &write, ws).await?;
+    w.exec(
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, bo],
+    )
+    .await?;
+    w.exec(
+        None,
+        "DELETE FROM org_role_bindings WHERE org_id = $1 AND principal_id = $2",
+        &[w.org, w.asha],
+    )
+    .await?;
+    let path = format!("{BASE}/{}:deactivate", PersonId::from_uuid(bo));
+    let last = w.call(&write, "POST", &path, None, Some(json!({}))).await?;
+    assert_eq!(last.status, StatusCode::CONFLICT, "{}", last.body);
+    assert_eq!(class(&last.body), Some(LAST_ADMIN));
+    assert_eq!(w.count(None, STATE, bo).await?, 0);
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 1, "nothing was deleted");
+
+    w.exec(
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, w.asha],
+    )
+    .await?;
+    let done = w.call(&write, "POST", &path, None, Some(json!({}))).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    assert_eq!(w.records("person.deactivate").await?.len(), 1);
+    Ok(())
+}
+
+/// A live catalog in `ws` owned by `owner`; its id.
+async fn catalog(w: &World, ws: Uuid, name: &str, owner: Uuid) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    sqlx::query(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, $3, $4, $4, 'managed', $5, $5)",
+    )
+    .bind(w.org)
+    .bind(ws)
+    .bind(id)
+    .bind(name)
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// The owner and version of the catalog `id` in `ws`.
+async fn catalog_owner(w: &World, ws: Uuid, id: Uuid) -> Result<(Uuid, i64), Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, ws).await?;
+    let row =
+        sqlx::query_as("SELECT owner_id, version FROM catalogs WHERE org_id = $1 AND id = $2")
+            .bind(w.org)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    Ok(row)
+}
+
+/// An `active` person or a `team` named `name`; its id.
+async fn principal(w: &World, kind: &str, state: &str, name: &str) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::new_v4();
+    let mut tx = w.db.store.organization(w.org).await?;
+    let email = (kind == "person").then(|| format!("{name}@example.com"));
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+         VALUES ($1, $2, $3, $4, $4, $5, $5, $6)",
+    )
+    .bind(w.org)
+    .bind(id)
+    .bind(kind)
+    .bind(name)
+    .bind(email)
+    .bind(state)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn a_reassign_checks_the_new_owner_and_moves_every_owned_object() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let sales = w.workspace("sales").await?;
+    let ops = w.workspace("ops").await?;
+    let bo = active_bo(&w, &write, sales).await?;
+    let bo_id = PersonId::from_uuid(bo);
+    let first = catalog(&w, sales, "bo_sales", bo).await?;
+    let second = catalog(&w, ops, "bo_ops", bo).await?;
+    let others = catalog(&w, sales, "asha_sales", w.asha).await?;
+    let cy = principal(&w, "person", "active", "cy").await?;
+    let dee = principal(&w, "person", "pending", "dee").await?;
+    let team = principal(&w, "team", "active", "analysts").await?;
+
+    let owned = w
+        .call(&write, "GET", &format!("{BASE}/{bo_id}/owned"), None, None)
+        .await?;
+    assert_eq!(owned.status, StatusCode::OK, "{}", owned.body);
+    let mut listed: Vec<(String, String)> = owned.body["items"]
+        .as_array()
+        .ok_or("items")?
+        .iter()
+        .map(|o| (o["workspace"].to_string(), o["id"].to_string()))
+        .collect();
+    listed.sort();
+    let mut expected = vec![
+        (
+            json!(WorkspaceId::from_uuid(sales).to_string()).to_string(),
+            json!(CatalogId::from_uuid(first).to_string()).to_string(),
+        ),
+        (
+            json!(WorkspaceId::from_uuid(ops).to_string()).to_string(),
+            json!(CatalogId::from_uuid(second).to_string()).to_string(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(listed, expected, "{}", owned.body);
+
+    let path = format!("{BASE}/{bo_id}:deactivate");
+    for (target, want, status) in [
+        (bo_id.to_string(), REASSIGN_SELF, StatusCode::BAD_REQUEST),
+        (
+            PersonId::from_uuid(Uuid::new_v4()).to_string(),
+            REASSIGN_UNKNOWN,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "not an id".to_owned(),
+            REASSIGN_UNKNOWN,
+            StatusCode::BAD_REQUEST,
+        ),
+        // Cy's id with a team's prefix names no principal.
+        (
+            TeamId::from_uuid(cy).to_string(),
+            REASSIGN_UNKNOWN,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            PersonId::from_uuid(dee).to_string(),
+            REASSIGN_INACTIVE,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            TeamId::from_uuid(team).to_string(),
+            REASSIGN_KIND,
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let refused = w
+            .call(
+                &write,
+                "POST",
+                &path,
+                None,
+                Some(json!({"reassign_to": target})),
+            )
+            .await?;
+        assert_eq!(refused.status, status, "{target}: {}", refused.body);
+        assert_eq!(
+            class(&refused.body),
+            Some(want),
+            "{target}: {}",
+            refused.body
+        );
+    }
+
+    // Cy is a member of sales only: ops is listed and nothing moves.
+    w.exec(
+        Some(sales),
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        &[w.org, sales, cy],
+    )
+    .await?;
+    let cy_id = PersonId::from_uuid(cy).to_string();
+    let outside = w
+        .call(
+            &write,
+            "POST",
+            &path,
+            None,
+            Some(json!({"reassign_to": cy_id})),
+        )
+        .await?;
+    assert_eq!(outside.status, StatusCode::CONFLICT, "{}", outside.body);
+    assert_eq!(class(&outside.body), Some(REASSIGN_NOT_MEMBER));
+    assert_eq!(
+        outside.body.pointer("/error/details/workspaces"),
+        Some(&json!([WorkspaceId::from_uuid(ops).to_string()])),
+        "{}",
+        outside.body
+    );
+    assert_eq!(catalog_owner(&w, sales, first).await?, (bo, 1));
+    assert_eq!(w.count(None, STATE, bo).await?, 0);
+    assert!(w.records("person.deactivate").await?.is_empty());
+
+    w.exec(
+        Some(ops),
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        &[w.org, ops, cy],
+    )
+    .await?;
+    let moved = w
+        .call(
+            &write,
+            "POST",
+            &path,
+            None,
+            Some(json!({"reassign_to": cy_id})),
+        )
+        .await?;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+    assert_eq!(catalog_owner(&w, sales, first).await?, (cy, 2));
+    assert_eq!(catalog_owner(&w, ops, second).await?, (cy, 2));
+    assert_eq!(catalog_owner(&w, sales, others).await?, (w.asha, 1));
+    let after = w
+        .call(&write, "GET", &format!("{BASE}/{bo_id}/owned"), None, None)
+        .await?;
+    assert_eq!(after.body["items"], json!([]), "{}", after.body);
+
+    let mut tx = w.db.store.organization(w.org).await?;
+    let (details,): (Value,) =
+        sqlx::query_as("SELECT details FROM org_audit_records WHERE action = 'person.deactivate'")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    assert_eq!(details["reassigned_to"], json!(cy_id), "{details}");
+    assert_eq!(details["moved_count"], json!("2"), "{details}");
+    let moved_list = details["moved"].as_str().ok_or("moved")?;
+    for id in [first, second] {
+        assert!(
+            moved_list.contains(&CatalogId::from_uuid(id).to_string()),
+            "{moved_list}"
+        );
+    }
+    Ok(())
+}
+
+/// A deleted workspace is as the trash: what the person owns there is neither listed nor moved, and the new owner
+/// need not be its member. Once it is restored the rule is back.
+#[tokio::test]
+async fn a_deleted_workspaces_objects_do_not_hold_up_a_reassign() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let sales = w.workspace("sales").await?;
+    let old = w.workspace("old").await?;
+    let bo = active_bo(&w, &write, sales).await?;
+    let bo_id = PersonId::from_uuid(bo);
+    let live = catalog(&w, sales, "bo_sales", bo).await?;
+    let hidden = catalog(&w, old, "bo_old", bo).await?;
+    let cy = principal(&w, "person", "active", "cy").await?;
+    w.exec(
+        Some(sales),
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        &[w.org, sales, cy],
+    )
+    .await?;
+    w.exec(
+        None,
+        "UPDATE workspaces SET deleted_at = now(), purge_after = now() + interval '7 days' \
+         WHERE org_id = $1 AND id = $2",
+        &[w.org, old],
+    )
+    .await?;
+
+    let owned = w
+        .call(&write, "GET", &format!("{BASE}/{bo_id}/owned"), None, None)
+        .await?;
+    let items = owned.body["items"].as_array().ok_or("items")?;
+    assert_eq!(items.len(), 1, "{}", owned.body);
+    let path = format!("{BASE}/{bo_id}:deactivate");
+    let to_cy = json!({"reassign_to": PersonId::from_uuid(cy).to_string()});
+    let moved = w
+        .call(&write, "POST", &path, None, Some(to_cy.clone()))
+        .await?;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.body);
+    assert_eq!(catalog_owner(&w, sales, live).await?, (cy, 2));
+    assert_eq!(catalog_owner(&w, old, hidden).await?, (bo, 1));
+
+    w.exec(
+        None,
+        "UPDATE workspaces SET deleted_at = NULL, purge_after = NULL WHERE org_id = $1 AND id = $2",
+        &[w.org, old],
+    )
+    .await?;
+    let refused = w.call(&write, "POST", &path, None, Some(to_cy)).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(REASSIGN_NOT_MEMBER));
+    Ok(())
+}
