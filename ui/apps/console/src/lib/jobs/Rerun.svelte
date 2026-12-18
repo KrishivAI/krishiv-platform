@@ -14,16 +14,9 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import {
-    attemptStateView,
-    firstFailure,
-    repairTasks,
-    replaySplit,
-    runStateView,
-    type Attempt,
-    type Run,
-  } from "./model.ts";
-  import { jobQuery, jobVersionQuery } from "./queries.ts";
+  import { attemptStateView, firstFailure, runStateView, type Attempt, type Run } from "./model.ts";
+  import { jobQuery } from "./queries.ts";
+  import { jobVersionQuery, repairTasks, replaySplit } from "./rerun.ts";
 
   let {
     ws,
