@@ -42,6 +42,7 @@
     "one": "[Mövéd {count} fîlé tö {path} ··········]",
     "other": "[Mövéd {count} fîléš tö {path} ··········]"
   },
+  "filesAsItIs": "[{size}, mödîfîéd {when} ········]",
   "filesDelete": "[Délété ·]",
   "filesDeleteOf": "[Délété {name} ····]",
   "filesDeleteTitle": "[Délété {name}? ····]",
