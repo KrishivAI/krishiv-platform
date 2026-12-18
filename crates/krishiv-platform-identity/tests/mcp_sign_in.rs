@@ -395,6 +395,33 @@ async fn signing_out_everywhere_ends_every_consent_and_its_tokens() -> TestResul
 }
 
 #[tokio::test]
+async fn signing_out_everywhere_ends_the_tokens_of_every_workspace() -> TestResult {
+    let mut w = World::new().await?;
+    w.signed_in("j1").await?;
+    let other = Uuid::new_v4();
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', 'stock-1')")
+        .execute(&mut admin)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, state) \
+         VALUES ($1, $2, 'stock', 'stock', 'stock-1', 'eu-1', 'active')",
+    )
+    .bind(w.org)
+    .bind(other)
+    .execute(&mut admin)
+    .await?;
+    w.ws = other;
+    w.signed_in("j2").await?;
+    assert_eq!(w.left().await?, (2, 2, 2));
+    let mut tx = w.db.store.organization(w.org).await?;
+    session::end_all(&mut tx, w.org, w.person).await?;
+    tx.commit().await?;
+    assert_eq!(w.left().await?, (0, 0, 0));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_consent_waiting_on_a_sign_out_everywhere_makes_no_code() -> TestResult {
     let w = World::new().await?;
     let mut out = w.db.store.organization(w.org).await?;

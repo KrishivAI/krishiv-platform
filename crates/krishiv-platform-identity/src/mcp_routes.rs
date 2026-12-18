@@ -274,7 +274,7 @@ async fn decide(
     };
     let to = answered(asked.redirect, &[outcome], body.request.state.as_deref());
     Ok(ApiJson(ClientDecided {
-        redirect_to: Secret::new(to.into()),
+        redirect_to: Secret::new(String::from(to)),
     })
     .into_response())
 }
@@ -382,7 +382,7 @@ fn rest<'a>(
     let workspace = request
         .resource
         .as_deref()
-        .and_then(|r| workspace_of(api.origin(), r))
+        .and_then(|r| workspace_of(&api.origin(), r))
         .ok_or("invalid_target")?;
     Ok((challenge, workspace))
 }

@@ -495,7 +495,7 @@ async fn an_allowed_client_gets_a_code_that_redeems_and_a_denied_one_gets_none()
     let records = w.records("client.consent").await?;
     let decisions: Vec<_> = records
         .iter()
-        .map(|(_, _, details)| details.get("decision").and_then(Value::as_str))
+        .map(|(_, _, details)| details.as_ref()?.get("decision")?.as_str())
         .collect();
     assert_eq!(decisions, [Some("deny"), Some("allow")], "{records:?}");
     assert!(
