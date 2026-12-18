@@ -297,7 +297,11 @@ async fn a_lost_attempts_retry_runs_once_its_work_is_gone() -> TestResult {
         &copy.runner.metrics,
         &["krishiv_platform_jobs_leases_taken_over_total 1"],
     );
-    assert_eq!(copy.runner.stops.load(Ordering::SeqCst), 3);
+    // Three asks until the lost attempt's work was gone, then the Sweeper's one close of the retry's session.
+    let closed =
+        "SELECT concat_ws(' ', attempt, state, session_closed_at IS NOT NULL) FROM task_attempts";
+    becomes(&db, w, closed, &["1 lost t", "2 succeeded t"]).await?;
+    assert_eq!(copy.runner.stops.load(Ordering::SeqCst), 4);
     assert_eq!(copy.runner.started(), ["a 2"]);
     assert_eq!(copy.stop().await?, NONE);
     Ok(())
