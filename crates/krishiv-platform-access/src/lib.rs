@@ -8,7 +8,8 @@
 //! [`check::DecisionCheck`] serves through the cache for the route kinds it can name as a path (ID1-6 part 3);
 //! [`write::grant_write`] is the one writer of `grants` (section 6a); [`grant_routes`] serves a workspace's `…/grants`,
 //! [`purge`] deletes a purged securable's, and [`explain`] its `access:explain` (section 4 rule 6); [`org_grant_routes`]
-//! serves `/org/grants` and holds the one writer of `org_grants`.
+//! serves `/org/grants` and holds the one writer of `org_grants`; [`workspace_admin`] gives the identity
+//! module's member routes the same decision under the same locks.
 //!
 //! **One shape for both scopes.** `GET`, `POST` and `DELETE` of `…/grants` take and answer the same types on the
 //! workspace and on the organization; `POST` adds the verbs of [`grants::GrantChange`] and `DELETE` removes them, so the
@@ -28,6 +29,7 @@ pub mod read;
 pub mod role_routes;
 pub mod roles;
 pub mod shared;
+pub mod workspace_admin;
 pub mod write;
 
 use krishiv_platform_api::RouteEntry;
