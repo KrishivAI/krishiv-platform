@@ -6,8 +6,8 @@
 //! (ended ones), for the console's Queries pages, the CLI and agents. The tables and their writers are the
 //! store's (AU-T1, the collector AU-T2).
 //!
-//! [`audit`]: the search over `audit_records` and `org_audit_records` (§12 rows "Search audit", "Organization audit"
-//! and "One record").
+//! [`audit`]: the search over `audit_records` and `org_audit_records` (the audit spec's rows "Search audit",
+//! "Organization audit" and "One record").
 //!
 //! AU-T2 so far: [`ingest`], a collector batch checked before its transaction, and [`collect`], the one-machine
 //! collector task that drives a member's collector.
