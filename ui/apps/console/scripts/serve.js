@@ -16,13 +16,31 @@ const { "script-src": hashes } = JSON.parse(readFileSync(join(root, "csp-script-
 export const permissionsPolicy =
   "publickey-credentials-get=(self), publickey-credentials-create=(self), clipboard-write=(self), camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), display-capture=(), screen-wake-lock=(), xr-spatial-tracking=()";
 
+/**
+ * The object store's public address (`KRISHIV_OBJECT_STORE_PUBLIC_URL`, as platformd reads it): upload part URLs go
+ * there, so its origin joins `connect-src`. Only an `http(s)` URL with no user info, path,
+ * query or fragment; anything else stops the server.
+ * @param {string | undefined} raw
+ * @returns {string[]}
+ */
+function storeOrigins(raw) {
+  if (raw === undefined || raw === "") return [];
+  const url = new URL(raw);
+  const bare = url.username === "" && url.password === "" && url.search === "" && url.hash === "";
+  if (!["http:", "https:"].includes(url.protocol) || !bare || !["", "/"].includes(url.pathname)) {
+    throw new Error(`KRISHIV_OBJECT_STORE_PUBLIC_URL is not an origin: ${raw}`);
+  }
+  return [url.origin];
+}
+const connect = ["'self'", ...storeOrigins(process.env.KRISHIV_OBJECT_STORE_PUBLIC_URL)];
+
 export const policy = [
   "default-src 'none'",
   `script-src 'self' ${hashes.join(" ")}`,
   "style-src 'self'",
   "img-src 'self' blob:",
   "font-src 'self'",
-  "connect-src 'self'",
+  `connect-src ${connect.join(" ")}`,
   "manifest-src 'self'",
   // U5 plans the graph layout in a Web Worker from our own origin.
   "worker-src 'self'",

@@ -3,7 +3,7 @@
 // The menus of the frame: the workspace menu in the page map's order, each entry shown only when the capability report
 // names it (hidden means absent, X8), paths under `/w/{ws}`; the organization menu, shown whole to an organization
 // administrator and not at all to anyone else, paths under `/org`.
-import { keys } from "#lib/query.ts";
+import { frameKeys as keys } from "#lib/frame-query.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
 /** A palette command. */
@@ -38,7 +38,7 @@ export const NEW_MENU: readonly NewEntry[] = [
   { create: "job", path: "/jobs/new" },
   { create: "pipeline", path: "/pipelines/new" },
   { create: "compute", path: "/computes/new" },
-  { create: "table", path: "/catalog/new-table" },
+  { create: "table", path: "/catalog/~new-table" },
   { create: "ingest", path: "/ingest/new" },
   { create: "catalog", path: "/catalog?new=catalog" },
   { create: "connection", path: "/catalog?new=connection" },
@@ -46,11 +46,12 @@ export const NEW_MENU: readonly NewEntry[] = [
 
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
- * an area whose page ships in a later release (catalog, files, pipelines, audit, usage in 0.1): its entry
+ * an area whose page ships in a later release (files, pipelines, audit, usage): its entry
  * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
  */
 export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "home",
+  "catalog",
   "sql",
   "computes",
   "queries",
