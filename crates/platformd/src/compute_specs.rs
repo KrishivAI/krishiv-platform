@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The compute manager's spec resolver for the `local` backend ([`PlatformSpecs`]): what a member of an
+//! The compute manager's spec resolver for the `local` and `kubernetes` backends ([`PlatformSpecs`]): what a member of an
 //! installed compute runs, the trust it is given and the activity the idle stop reads.
 //!
 //! - **The engine.** One configured binary and its version ([`MemberEngine`]): until a release catalog exists every
@@ -29,7 +29,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_computes::backend::{
-    BackendError, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken, TrustMaterial,
+    BackendError, BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken,
+    TrustMaterial,
 };
 use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
@@ -54,7 +55,7 @@ pub const RENEW_LEFT: Duration = Duration::from_secs(14 * 24 * 3600);
 /// The engine setting that names the member (engine need CM-E1).
 pub const MEMBER_ID_KEY: &str = "krishiv.server.memberId";
 
-/// The engine binary every `local` member runs.
+/// The engine every member runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberEngine {
     /// What a member runs: a binary (`local` members) or an image (`kubernetes` members).
@@ -108,7 +109,7 @@ pub struct CatalogWiring {
     pub storage_folder: PathBuf,
 }
 
-/// The `local` backend's spec resolver (see the module doc).
+/// The spec resolver (see the module doc).
 pub struct PlatformSpecs {
     engine: MemberEngine,
     sizes: SizeList,
@@ -340,10 +341,12 @@ pub fn program_tls(
 
 /// The member's admin address: its host (from `address`) and, for `kubernetes`, its Service's fixed
 /// [`ADMIN_PORT`]; for `local`, the reference's `admin_port`.
-fn admin_address(member: &MemberRow) -> Result<String, BackendError> {
+fn admin_address(
+    address: Option<&str>,
+    reference: Option<&BackendRef>,
+) -> Result<String, BackendError> {
     let no_address = || unavailable("the member has no address");
-    let address = member.address.as_deref().ok_or_else(no_address)?;
-    let reference = member.backend_ref.as_ref();
+    let address = address.ok_or_else(no_address)?;
     if reference
         .and_then(|r| r.get("backend"))
         .and_then(Value::as_str)
@@ -422,8 +425,11 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
     ) -> Result<Activity, BackendError> {
         let tls = self.member_tls(MemberId(member.id))?;
-        let client =
-            AdminClient::connect_lazy(&admin_address(member)?, Some(&tls)).map_err(unavailable)?;
+        let client = AdminClient::connect_lazy(
+            &admin_address(member.address.as_deref(), member.backend_ref.as_ref())?,
+            Some(&tls),
+        )
+        .map_err(unavailable)?;
         if client.busy().await.map_err(unavailable)? {
             Ok(Activity::Busy)
         } else {
@@ -473,6 +479,17 @@ impl Specs for PlatformSpecs {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
+    #[test]
+    fn a_kubernetes_members_admin_address_is_its_service_on_the_admin_port() {
+        let reference = super::kubernetes::reference(super::MemberId(Uuid::from_u128(1)));
+        assert_eq!(
+            super::admin_address(Some("member.ns.svc:15002"), Some(&reference)).ok(),
+            Some(format!("member.ns.svc:{}", super::ADMIN_PORT))
+        );
+    }
+
     #[test]
     fn the_backend_client_ca_stand_in_is_the_authority_one() {
         assert_eq!(

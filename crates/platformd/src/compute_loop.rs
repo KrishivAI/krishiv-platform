@@ -94,8 +94,18 @@ pub const KUBERNETES_EPHEMERAL_BYTES: &str = "KRISHIV_COMPUTES_KUBERNETES_EPHEME
 pub const KUBERNETES_QUEUE: &str = "KRISHIV_COMPUTES_KUBERNETES_QUEUE";
 /// The default ephemeral storage of a `kubernetes` member.
 pub const DEFAULT_EPHEMERAL_BYTES: u64 = 20 << 30;
-/// The drain grace a member's object is made with; a stop writes its own.
-const DRAIN_GRACE_SECONDS: u32 = 60;
+/// The policy of the pass.
+fn policy() -> Policy {
+    Policy::default()
+}
+
+/// The drain grace a `kubernetes` member's object is made with: the pass's own, in whole seconds rounded up. A
+/// graceful stop keeps it, so it must not end before the pass's kill.
+fn drain_grace_seconds() -> u32 {
+    let grace = policy().drain_grace;
+    let whole = grace.as_secs() + i64::from(grace.subsec_nanos() > 0);
+    u32::try_from(whole).unwrap_or(u32::MAX)
+}
 /// The longest one lookup of a member's Service name takes.
 const LOOKUP_BOUND: Duration = Duration::from_secs(2);
 
@@ -244,7 +254,7 @@ impl KubernetesComputes {
                 namespace,
                 ephemeral_storage_bytes: BTreeMap::new(),
                 default_ephemeral_storage_bytes: ephemeral,
-                drain_grace_seconds: DRAIN_GRACE_SECONDS,
+                drain_grace_seconds: drain_grace_seconds(),
                 queue_name: set(KUBERNETES_QUEUE),
             },
         }))
@@ -454,7 +464,7 @@ async fn execute<B: ComputeBackend>(
         backend,
         specs,
         clock: Timestamp::now,
-        policy: Policy::default(),
+        policy: policy(),
         local_users: None,
         on_failure: |f| {
             log(
@@ -596,6 +606,8 @@ async fn prepare(
 mod tests {
     use std::collections::HashMap;
 
+    use jiff::SignedDuration;
+
     use super::*;
 
     fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
@@ -659,6 +671,11 @@ mod tests {
             DEFAULT_EPHEMERAL_BYTES
         );
         assert_eq!(got.kubernetes.queue_name, None);
+        assert!(
+            SignedDuration::from_secs(i64::from(got.kubernetes.drain_grace_seconds))
+                >= policy().drain_grace,
+            "a graceful stop is not cut before the pass's kill"
+        );
 
         for skip in 1..kube.len() {
             let mut pairs = kube.to_vec();

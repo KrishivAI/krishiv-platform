@@ -333,6 +333,14 @@ async fn a_stop_writes_its_grace_and_is_unavailable_until_the_member_ended()
     let fake = Fake::default();
     let b = backend(&fake);
     let r = b.create(&spec(10)).await?;
+    b.signal_stop(&r).await?;
+    let kept = fake.state().objects.values().next().cloned();
+    // A graceful stop keeps the grace the object was made with.
+    assert_eq!(kept.map(|o| o.spec.drain_grace_seconds), Some(300));
+    let r = b.create(&spec(11)).await?;
+    fake.state()
+        .objects
+        .retain(|_, o| o.spec.member_id == spec(11).member_id.0.to_string());
     fake.state().stalled = true;
     let answer = b.stop(&r, Duration::from_secs(45)).await;
     assert!(

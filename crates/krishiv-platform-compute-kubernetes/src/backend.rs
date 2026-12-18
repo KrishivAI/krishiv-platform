@@ -76,7 +76,8 @@ pub struct KubernetesConfig {
     pub ephemeral_storage_bytes: BTreeMap<String, u64>,
     /// The ephemeral storage of a size not in the map.
     pub default_ephemeral_storage_bytes: u64,
-    /// The drain grace an object is made with; a stop writes its own.
+    /// The drain grace an object is made with and a graceful stop keeps: no shorter than the reconcile pass's.
+    /// [`ComputeBackend::stop`] writes its own.
     pub drain_grace_seconds: u32,
     /// The Kueue local queue, when Kueue is present.
     pub queue_name: Option<String>,
@@ -143,7 +144,9 @@ fn member_of(r: &BackendRef) -> Result<MemberId, BackendError> {
         .ok_or_else(|| foreign("the reference names no member"))
 }
 
-fn reference(m: MemberId) -> BackendRef {
+/// The reference of `m`'s member.
+#[must_use]
+pub fn reference(m: MemberId) -> BackendRef {
     let mut o = Map::new();
     o.insert("backend".into(), Value::from(KIND));
     o.insert("member".into(), Value::from(m.0.to_string()));
