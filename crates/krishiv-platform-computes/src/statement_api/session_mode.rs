@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! What a statement's session may do, by its mode: the groups it acts with, and the class and words of each refusal.
+
+use krishiv_platform_engine_client::SessionMode;
+
+/// The groups the calls of a statement that only reads act with. The engine binds a session to them, so they never change in a
+/// row's life: they follow the row's mode ([`groups`]), not the person's teams. The member's configuration (`platformd` writes it)
+/// allows the platform's principal to act for this group and maps it to the role `RUN` gives; what the person may read
+/// is checked by name.
+pub const STATEMENT_GROUPS: &[&str] = &["krishiv-platform-statements"];
+
+/// The groups of a statement that may write: only ever with [`SessionMode::Write`].
+pub const WRITE_GROUPS: &[&str] = &["krishiv-platform-writes"];
+
+/// The groups of a session of `mode`.
+#[must_use]
+pub const fn groups(mode: SessionMode) -> &'static [&'static str] {
+    match mode {
+        SessionMode::Read => STATEMENT_GROUPS,
+        SessionMode::Write => WRITE_GROUPS,
+    }
+}
+
+/// The class of a statement the engine says failed and whose error it no longer has.
+pub const ERROR_LOST: &str = "KRISHIV_STATEMENT_ERROR_LOST";
+
+/// The class of a statement refused because its session only reads (the engine's
+/// `KRISHIV_MCP_STATEMENT_NOT_ALLOWED`, whose name and text are not for a person here).
+pub const READ_ONLY: &str = "KRISHIV_STATEMENT_READ_ONLY";
+
+/// What a [`READ_ONLY`] refusal says.
+pub const READ_ONLY_MESSAGE: &str = "This statement ran in a session that only reads tables by name. Reading a file \
+     path, writing, creating or dropping objects, SET and temporary views are refused. Writing needs the role operator \
+     or admin in the workspace, and a compute whose engine takes writes: restart a compute that was started before the \
+     last upgrade. Each statement runs in a session of its own, so a setting or a temporary view would not last to the \
+     next statement.";
+
+/// The class of a statement refused because its session, which may write, names every table (the engine's
+/// `KRISHIV_SESSION_MODE_NOT_ALLOWED`, whose text names the engine's header).
+pub const NOT_BY_NAME: &str = "KRISHIV_STATEMENT_NOT_ALLOWED";
+
+/// What a [`NOT_BY_NAME`] refusal says.
+pub const NOT_BY_NAME_MESSAGE: &str = "A statement reads and writes tables by name. A file path, a LOCATION, client \
+     code, SET and temporary views are refused. Each statement runs in a session of its own, so a setting or a \
+     temporary view would not last to the next statement.";
+
+/// What the refusal of a request's `catalog` with a `schema` says: the engine sets them with a `USE`, which it does
+/// not support of a namespace in a declared catalog, as every workspace catalog is.
+pub(super) const POSITION_MESSAGE: &str = "In this release a statement cannot start in a schema of a workspace catalog. Leave \
+     out `schema`, and name each table with its schema: schema.table, or catalog.schema.table.";
+
+/// What a [`READ_ONLY`] refusal of a request's `catalog` or `schema` says: the engine (0.3.2) refuses to set them in a
+/// session that only reads.
+pub const READ_ONLY_POSITION_MESSAGE: &str = "The compute's engine version takes no `catalog` or `schema` with a \
+     statement. Leave both out, and name each table in full: catalog.schema.table.";
+
+/// The class of a statement refused because its compute's engine does not confirm the session's mode.
+pub const ENGINE_NOT_READ_ONLY: &str = "KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY";
+
+/// What an [`ENGINE_NOT_READ_ONLY`] refusal says.
+pub const ENGINE_NOT_READ_ONLY_MESSAGE: &str = "The compute's engine version does not support read-only sessions, \
+     which every statement needs, so the statement was refused. Whoever runs this Krishiv installation must upgrade \
+     its engine.";

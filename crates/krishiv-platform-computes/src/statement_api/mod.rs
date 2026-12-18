@@ -41,6 +41,7 @@ mod read;
 mod refusals;
 mod rows;
 mod run;
+mod session_mode;
 mod wire;
 
 use std::sync::Arc;
@@ -63,12 +64,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId, Works
 use serde_json::Value;
 use uuid::Uuid;
 
-pub use connect::{
-    ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, KEEP_EVERY,
-    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, READ_ONLY,
-    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, TlsSource, WRITE_GROUPS,
-    groups,
-};
+pub use connect::{ConnectEngine, KEEP_EVERY, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, TlsSource};
 pub use engine::{
     CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL, Page,
     PageLimits, PageRead, Progress, RELEASE_CALL, SUBMIT_CALL, StatementEngine, Submission,
@@ -80,6 +76,11 @@ pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
 #[doc(hidden)]
 pub use rows::convert_all;
 pub use rows::{ResultTypes, STORED_TYPES_MAX};
+pub use session_mode::{
+    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NOT_BY_NAME,
+    NOT_BY_NAME_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE,
+    STATEMENT_GROUPS, WRITE_GROUPS, groups,
+};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,
