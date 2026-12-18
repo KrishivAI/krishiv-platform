@@ -260,6 +260,25 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) '
          'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
          'note = ''renamed''', false, NULL, false, NULL),
+        ('alerts', 'org_id', 'workspace',
+         'INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        -- A child's own-scope insert makes its alert too.
+        ('alert_states', 'org_id', 'workspace',
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', gen_random_uuid()) RETURNING id) '
+         'INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a',
+         'state = ''ok''', false, NULL, false, NULL),
+        ('alert_evaluations', 'org_id', 'workspace',
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', gen_random_uuid()) RETURNING id) '
+         'INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) '
+         'SELECT {org}, {ws}, id, gen_random_uuid(), 1, ''ok'', now(), now() FROM a',
+         'observed = 2', false, NULL, false, NULL),
         ('grants', 'org_id', 'workspace',
          'INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) VALUES ({org}, {ws}, gen_random_uuid(), ''compute'', ''y'', ''RUN'', '''', ''00000000-0000-4000-8000-0000000000c1'', ''00000000-0000-4000-8000-0000000000c1'')',
          'granted_at = now()', false, NULL, false, NULL),
@@ -571,6 +590,15 @@ BEGIN
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author)
     SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- An alert with its state and one evaluation per workspace.
+    INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'x', '{}', gen_random_uuid(), gen_random_uuid(), '{}',
+           gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_states (org_id, workspace_id, alert_id)
+    SELECT org_id, workspace_id, id FROM alerts;
+    INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at)
+    SELECT org_id, workspace_id, id, gen_random_uuid(), 1, 'ok', now(), now() FROM alerts;
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);

@@ -19,7 +19,7 @@ pub const MAX_PARAMETERS: usize = 32;
 pub const MAX_SQL_BYTES: usize = 1 << 20;
 
 /// A saved query definition.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SavedQuery {
     /// The document version, [`DOCUMENT_VERSION`] when written by this crate.
@@ -40,7 +40,7 @@ pub struct SavedQuery {
 }
 
 /// A named, typed parameter of a saved query.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Parameter {
     /// The name, `[a-z][a-z0-9_]*`; the statement reads it as `:name` and a dashboard variable of the same name
@@ -55,7 +55,7 @@ pub struct Parameter {
 }
 
 /// The Spark type a parameter binds as.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ParameterType {
     /// `STRING`.

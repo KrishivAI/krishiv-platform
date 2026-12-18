@@ -1,0 +1,1200 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The saved query and dashboard routes: list, create, read, change and delete, the kept versions, the difference
+//! of two of them and a restore. Both kinds run the same handlers.
+//!
+//! **Who sees and changes an object.** Its creator holds every verb on it; anyone else needs the verb on the kind in
+//! the workspace, which [`HoldsCheck`] answers (until objects are shared one by one, a workspace admin's). Hidden
+//! means absent: an object the caller may not read is `404`, in the list as by id; one they may read but not change
+//! is `403`.
+//!
+//! **A dashboard may start to read only a saved query its author may read.** Otherwise a save would tell whether a
+//! hidden name exists. Names the document already had are not asked about again, so a person who may change a shared
+//! dashboard can save it.
+//!
+//! **A restore is a save of an old document.** It passes the same checks, takes `If-Match`, and always makes a
+//! version of its own.
+//!
+//! **Not here yet:** the audit records (`dashboard.create` and the others): they come with the writer every module
+//! uses.
+
+use std::fmt::Display;
+use std::sync::Arc;
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, RawQuery};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
+use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::page::{decode, encode, filters_of};
+use krishiv_platform_api::{
+    ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
+    MountError, QueryParam, RouteEntry, VersionField, store_error, time_text,
+};
+use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{
+    ApiError, DashboardId, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId,
+    PlatformId, SavedQueryId, ServicePrincipalId, WorkspaceId,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::api::{ObjectAuthor, ObjectDiff, ObjectSummary, ObjectVersion, RestoreVersion, request};
+use crate::diff::diff;
+use crate::document::Dashboard;
+use crate::saved_query::SavedQuery;
+use crate::store::{self, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow};
+
+/// No saved query of that id that the caller may read.
+pub const KRISHIV_SAVED_QUERY_NOT_FOUND: &str = "KRISHIV_SAVED_QUERY_NOT_FOUND";
+/// No dashboard of that id that the caller may read.
+pub const KRISHIV_DASHBOARD_NOT_FOUND: &str = "KRISHIV_DASHBOARD_NOT_FOUND";
+/// The object has no kept version of that number.
+pub const KRISHIV_OBJECT_VERSION_NOT_FOUND: &str = "KRISHIV_OBJECT_VERSION_NOT_FOUND";
+/// The document fails its check; `details` say why.
+pub const KRISHIV_OBJECT_DOCUMENT_INVALID: &str = "KRISHIV_OBJECT_DOCUMENT_INVALID";
+/// A live object of the kind already has the name.
+pub const KRISHIV_OBJECT_NAME_TAKEN: &str = "KRISHIV_OBJECT_NAME_TAKEN";
+/// The document reads a saved query that the workspace does not have, or that the caller may not read.
+pub const KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND: &str = "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND";
+
+/// What the routes on one object need: use of the workspace. Which objects a caller sees is this module's rule.
+pub(crate) const WORKSPACE_USE: Credential = Credential::Needs {
+    verb: "use",
+    resource_kind: "workspace",
+};
+
+/// A kind of object as the routes serve it.
+pub trait Resource: Document + Clone + PartialEq + Send + Sync + 'static {
+    /// Its id type.
+    type Id: PlatformId + Display;
+    /// The body of a create.
+    type Create: DeserializeOwned + Into<(String, Self, Option<String>)> + Send;
+    /// The body of a change.
+    type Update: DeserializeOwned + Into<(Self, Option<String>)> + Send;
+    /// The object as the API answers it.
+    type Object: Serialize + From<Parts<Self>> + Send;
+    /// A kept version with its document.
+    type Version: Serialize + From<(ObjectVersion, Self)> + Send;
+    /// The kind in a sentence.
+    const LABEL: &'static str;
+    /// The path segment of the collection.
+    const COLLECTION: &'static str;
+    /// The class of a `404`.
+    const NOT_FOUND: &'static str;
+}
+
+/// What an answer about one object is made of.
+#[derive(Debug, Clone)]
+pub struct Parts<D> {
+    id: String,
+    stored: Stored<D>,
+    created_by: ObjectAuthor,
+    created_at: String,
+    updated_at: String,
+}
+
+macro_rules! resource {
+    (
+        $document:ident, id $id:ident, label $label:literal, word $word:literal, plural $plural:literal,
+        collection $collection:literal, param $param:literal, not_found $not_found:ident,
+        bodies $create:ident $update:ident $object:ident $version:ident,
+        entries $module:ident $entries:ident
+    ) => {
+        #[doc = concat!("`POST /", $collection, "`.")]
+        #[derive(Debug, Clone, PartialEq, Deserialize, utoipa::ToSchema)]
+        #[serde(deny_unknown_fields)]
+        pub struct $create {
+            /// `[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does
+            /// not change: other documents and `krishiv.yaml` name the object by it.
+            pub name: String,
+            /// The document of version 1.
+            pub document: $document,
+            /// A note for the version, at most 500 characters.
+            #[serde(default)]
+            pub note: Option<String>,
+        }
+
+        #[doc = concat!("`PATCH /", $collection, "/{", $param, "}`.")]
+        #[derive(Debug, Clone, PartialEq, Deserialize, utoipa::ToSchema)]
+        #[serde(deny_unknown_fields)]
+        pub struct $update {
+            /// The new document, whole.
+            pub document: $document,
+            /// A note for the version, at most 500 characters.
+            #[serde(default)]
+            pub note: Option<String>,
+        }
+
+        #[doc = concat!("A ", $label, " with its current document.")]
+        #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+        pub struct $object {
+            /// The id.
+            pub id: String,
+            /// The name.
+            pub name: String,
+            /// The current document, in the form a create takes. A later release may hold kinds this one does not
+            /// know.
+            #[schema(value_type = Object)]
+            pub document: $document,
+            /// Who made it.
+            pub created_by: ObjectAuthor,
+            /// When it was created (RFC 3339).
+            pub created_at: String,
+            /// When it last changed.
+            pub updated_at: String,
+            /// The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
+            pub version: u64,
+        }
+
+        #[doc = concat!("A kept version of a ", $label, " with its document.")]
+        #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
+        pub struct $version {
+            /// The number as text.
+            pub id: String,
+            /// From 1, without gaps.
+            pub number: u64,
+            /// Who saved it.
+            pub author: ObjectAuthor,
+            /// When (RFC 3339).
+            pub saved_at: String,
+            /// The note given with the save.
+            pub note: Option<String>,
+            /// The document of this version.
+            #[schema(value_type = Object)]
+            pub document: $document,
+        }
+
+        impl From<$create> for (String, $document, Option<String>) {
+            fn from(body: $create) -> Self {
+                (body.name, body.document, body.note)
+            }
+        }
+
+        impl From<$update> for ($document, Option<String>) {
+            fn from(body: $update) -> Self {
+                (body.document, body.note)
+            }
+        }
+
+        impl From<Parts<$document>> for $object {
+            fn from(parts: Parts<$document>) -> Self {
+                Self {
+                    id: parts.id,
+                    name: parts.stored.name,
+                    document: parts.stored.document,
+                    created_by: parts.created_by,
+                    created_at: parts.created_at,
+                    updated_at: parts.updated_at,
+                    version: parts.stored.version,
+                }
+            }
+        }
+
+        impl From<(ObjectVersion, $document)> for $version {
+            fn from((version, document): (ObjectVersion, $document)) -> Self {
+                Self {
+                    id: version.id,
+                    number: version.number,
+                    author: version.author,
+                    saved_at: version.saved_at,
+                    note: version.note,
+                    document,
+                }
+            }
+        }
+
+        impl Resource for $document {
+            type Id = $id;
+            type Create = $create;
+            type Update = $update;
+            type Object = $object;
+            type Version = $version;
+            const LABEL: &'static str = $label;
+            const COLLECTION: &'static str = $collection;
+            const NOT_FOUND: &'static str = $not_found;
+        }
+
+        #[doc = concat!("The route entries of `/", $collection, "`.")]
+        pub mod $module {
+            use super::*;
+
+            /// The list.
+            pub static LIST: RouteEntry = RouteEntry::new(
+                Method::Get,
+                concat!("/api/v1/w/{ws}/", $collection),
+                WORKSPACE_USE,
+                Audit::ReadNotRecorded,
+            )
+            .phase(2)
+            .lists(&["name", "id"])
+            .query(&[
+                QueryParam::one_of("created_by", "`me`: only the caller's own.", &["me"]),
+                QueryParam::optional("name", "Only the one of this name."),
+            ])
+            .doc(Doc {
+                operation_id: concat!("list_", $plural),
+                summary: concat!("The workspace's ", $label, " objects the caller may read, by name, without their documents."),
+                request: None,
+                answers: &[Answer::json(200, "One page.", page_of::<ObjectSummary>)],
+            });
+
+            /// The create.
+            pub static CREATE: RouteEntry = RouteEntry::new(
+                Method::Post,
+                concat!("/api/v1/w/{ws}/", $collection),
+                Credential::Needs {
+                    verb: "create",
+                    resource_kind: $word,
+                },
+                Audit::Action(concat!($word, ".create")),
+            )
+            .phase(2)
+            .versioned(VersionField::Version)
+            .doc(Doc {
+                operation_id: concat!("create_", $word),
+                summary: concat!("Creates a ", $label, " and its version 1. A name in use is `409`."),
+                request: Some(request::<$create>),
+                answers: &[Answer::json(201, concat!("The ", $label, "."), schema::<$object>)],
+            });
+
+            /// The read.
+            pub static GET: RouteEntry = RouteEntry::new(
+                Method::Get,
+                concat!("/api/v1/w/{ws}/", $collection, "/{", $param, "}"),
+                WORKSPACE_USE,
+                Audit::ReadNotRecorded,
+            )
+            .phase(2)
+            .versioned(VersionField::Version)
+            .doc(Doc {
+                operation_id: concat!("get_", $word),
+                summary: concat!("One ", $label, " with its current document. `ETag` is the `version`."),
+                request: None,
+                answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
+            });
+
+            /// The change.
+            pub static UPDATE: RouteEntry = RouteEntry::new(
+                Method::Patch,
+                concat!("/api/v1/w/{ws}/", $collection, "/{", $param, "}"),
+                WORKSPACE_USE,
+                Audit::Action(concat!($word, ".update")),
+            )
+            .phase(2)
+            .versioned(VersionField::Version)
+            .doc(Doc {
+                operation_id: concat!("update_", $word),
+                summary: "Saves a new document, whole, and keeps its version. At most one version is kept a minute \
+                          for each person. `If-Match` takes the `version` (stale: `412`).",
+                request: Some(request::<$update>),
+                answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
+            });
+
+            /// The delete.
+            pub static DELETE: RouteEntry = RouteEntry::new(
+                Method::Delete,
+                concat!("/api/v1/w/{ws}/", $collection, "/{", $param, "}"),
+                WORKSPACE_USE,
+                Audit::Action(concat!($word, ".delete")),
+            )
+            .phase(2)
+            .versioned(VersionField::Version)
+            .doc(Doc {
+                operation_id: concat!("delete_", $word),
+                summary: concat!("Deletes a ", $label, "; its name is free at once. `If-Match` takes the `version`."),
+                request: None,
+                answers: &[Answer::empty(204, "Deleted.")],
+            });
+
+            /// The kept versions.
+            pub static VERSIONS: RouteEntry = RouteEntry::new(
+                Method::Get,
+                concat!("/api/v1/w/{ws}/", $collection, "/{", $param, "}/versions"),
+                WORKSPACE_USE,
+                Audit::ReadNotRecorded,
+            )
+            .phase(2)
+            .lists(&["number, newest first", "id"])
+            .doc(Doc {
+                operation_id: concat!("list_", $word, "_versions"),
+                summary: "The kept versions, newest first, without their documents.",
+                request: None,
+                answers: &[Answer::json(200, "One page of versions.", page_of::<ObjectVersion>)],
+            });
+
+            /// One kept version.
+            pub static VERSION: RouteEntry = RouteEntry::new(
+                Method::Get,
+                concat!("/api/v1/w/{ws}/", $collection, "/{", $param, "}/versions/{number}"),
+                WORKSPACE_USE,
+                Audit::ReadNotRecorded,
+            )
+            .phase(2)
+            .doc(Doc {
+                operation_id: concat!("get_", $word, "_version"),
+                summary: "One kept version with its document.",
+                request: None,
+                answers: &[Answer::json(200, "The version.", schema::<$version>)],
+            });
+
+            /// The difference of two kept versions.
+            pub static DIFF: RouteEntry = RouteEntry::new(
+                Method::Get,
+                concat!("/api/v1/w/{ws}/", $collection, "/{", $param, "}/diff"),
+                WORKSPACE_USE,
+                Audit::ReadNotRecorded,
+            )
+            .phase(2)
+            .query(&[
+                QueryParam::required("from", "The number of the version to start from."),
+                QueryParam::optional("to", "The number of the version to compare with; the newest when absent."),
+            ])
+            .doc(Doc {
+                operation_id: concat!("diff_", $word, "_versions"),
+                summary: "What changed from one kept version to another, by path; a text of several lines also line by \
+                          line.",
+                request: None,
+                answers: &[Answer::json(200, "The changes.", schema::<ObjectDiff>)],
+            });
+
+            /// The restore.
+            pub static RESTORE: RouteEntry = RouteEntry::new(
+                Method::Post,
+                concat!("/api/v1/w/{ws}/", $collection, "/{", $param, "}:restore"),
+                WORKSPACE_USE,
+                Audit::Action(concat!($word, ".restore")),
+            )
+            .phase(2)
+            .versioned(VersionField::Version)
+            .doc(Doc {
+                operation_id: concat!("restore_", $word),
+                summary: "Saves a kept version's document as the current one, in a new version: nothing is lost. \
+                          `If-Match` takes the `version` (stale: `412`).",
+                request: Some(request::<RestoreVersion>),
+                answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
+            });
+
+            /// Every entry of the kind.
+            pub(super) static $entries: Entries = Entries {
+                list: &LIST,
+                create: &CREATE,
+                get: &GET,
+                update: &UPDATE,
+                delete: &DELETE,
+                versions: &VERSIONS,
+                version: &VERSION,
+                diff: &DIFF,
+                restore: &RESTORE,
+            };
+        }
+    };
+}
+
+resource! {
+    SavedQuery, id SavedQueryId, label "saved query", word "saved_query", plural "saved_queries",
+    collection "saved-queries", param "saved_query", not_found KRISHIV_SAVED_QUERY_NOT_FOUND,
+    bodies CreateSavedQuery UpdateSavedQuery SavedQueryObject SavedQueryVersion,
+    entries saved_queries SAVED_QUERIES
+}
+
+resource! {
+    Dashboard, id DashboardId, label "dashboard", word "dashboard", plural "dashboards",
+    collection "dashboards", param "dashboard", not_found KRISHIV_DASHBOARD_NOT_FOUND,
+    bodies CreateDashboard UpdateDashboard DashboardObject DashboardVersion,
+    entries dashboards DASHBOARDS
+}
+
+/// One kind's entries.
+struct Entries {
+    list: &'static RouteEntry,
+    create: &'static RouteEntry,
+    get: &'static RouteEntry,
+    update: &'static RouteEntry,
+    delete: &'static RouteEntry,
+    versions: &'static RouteEntry,
+    version: &'static RouteEntry,
+    diff: &'static RouteEntry,
+    restore: &'static RouteEntry,
+}
+
+impl Entries {
+    fn all(&self) -> [&'static RouteEntry; 9] {
+        [
+            self.list,
+            self.create,
+            self.get,
+            self.update,
+            self.delete,
+            self.versions,
+            self.version,
+            self.diff,
+            self.restore,
+        ]
+    }
+}
+
+/// The entries [`mount`] serves.
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    let mut entries = saved_queries::SAVED_QUERIES.all().to_vec();
+    entries.extend(dashboards::DASHBOARDS.all());
+    entries
+}
+
+/// The routes over a store, with the access module's answer to what a caller holds.
+#[derive(Clone)]
+pub struct Dashboards {
+    store: Store,
+    holds: Arc<dyn HoldsCheck>,
+}
+
+impl std::fmt::Debug for Dashboards {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Dashboards").finish_non_exhaustive()
+    }
+}
+
+/// The list's query.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListQuery {
+    page_size: Option<u32>,
+    page_token: Option<PageToken>,
+    created_by: Option<String>,
+    name: Option<String>,
+}
+
+/// The versions list's query.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PageQuery {
+    page_size: Option<u32>,
+    page_token: Option<PageToken>,
+}
+
+/// The diff's query.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiffQuery {
+    from: u64,
+    to: Option<u64>,
+}
+
+fn internal(cause: impl Into<Cause>) -> ApiError {
+    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
+}
+
+fn bad_field(field: &str, problem: &str) -> ApiError {
+    ApiError::invalid_fields(
+        format!("`{field}` {problem}."),
+        vec![FieldProblem {
+            field: field.to_owned(),
+            problem: problem.to_owned(),
+        }],
+    )
+}
+
+fn not_found<D: Resource>(id: &str) -> ApiError {
+    ApiError::not_found()
+        .with_class(D::NOT_FOUND, None)
+        .with_cause(Cause::new("object ").length_of(id))
+}
+
+fn no_version() -> ApiError {
+    ApiError::not_found().with_class(KRISHIV_OBJECT_VERSION_NOT_FOUND, None)
+}
+
+/// A store call's refusal as the API answers it.
+fn refused(error: StoreError) -> ApiError {
+    match error {
+        StoreError::Invalid(problem) => {
+            let text = problem.to_string();
+            ApiError::invalid_fields(
+                "The document cannot be saved.",
+                vec![FieldProblem {
+                    field: "document".to_owned(),
+                    problem: text,
+                }],
+            )
+            .with_class(KRISHIV_OBJECT_DOCUMENT_INVALID, None)
+        }
+        StoreError::Name(_) => bad_field(
+            "name",
+            "is lower-case letters, digits and `_`, starts with a letter and has at most 64 characters",
+        ),
+        StoreError::NameTaken(name) => ApiError::new(
+            ErrorCode::Conflict,
+            format!("The name `{name}` is taken in this workspace."),
+        )
+        .with_class(KRISHIV_OBJECT_NAME_TAKEN, None),
+        StoreError::Stale => ApiError::stale_version(),
+        StoreError::NoSavedQuery(name) => ApiError::invalid_fields(
+            format!("There is no saved query `{name}` in this workspace."),
+            vec![FieldProblem {
+                field: "document".to_owned(),
+                problem: format!("reads the saved query `{name}`, which does not exist"),
+            }],
+        )
+        .with_class(KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND, None),
+        StoreError::Note => bad_field("note", "has at most 500 characters"),
+        StoreError::Json(_) => internal("a stored document does not read"),
+        StoreError::Db(error) => store_error(krishiv_platform_store::StoreError::from(error)),
+    }
+}
+
+fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<WorkspaceId>()
+        .map(|ws| ws.as_uuid())
+        .map_err(|_| {
+            ApiError::not_found().with_cause(Cause::new("not a workspace id: ").length_of(text))
+        })
+}
+
+fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
+    caller
+        .map(|Extension(c)| c)
+        .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
+}
+
+/// A JSON object body as `T` (serde reads a struct from an array by position too, so that is refused first).
+fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+    if body.trim_ascii_start().first() != Some(&b'{') {
+        return Err(ApiError::new(
+            ErrorCode::InvalidRequest,
+            "The body must be a JSON object.",
+        ));
+    }
+    serde_json::from_slice(body).map_err(|e| {
+        ApiError::new(
+            ErrorCode::InvalidRequest,
+            format!("The body does not read: {e}."),
+        )
+    })
+}
+
+/// A principal's API form; one with no row reads as a person.
+fn author(id: Uuid, kind: Option<&str>) -> ObjectAuthor {
+    let text = match kind {
+        Some("service") => ServicePrincipalId::from_uuid(id).to_string(),
+        _ => PersonId::from_uuid(id).to_string(),
+    };
+    ObjectAuthor {
+        kind: kind.unwrap_or("person").to_owned(),
+        id: text,
+    }
+}
+
+fn object_of<D: Resource>(stored: Stored<D>, head: &Head) -> Result<D::Object, ApiError> {
+    Ok(D::Object::from(Parts {
+        id: D::Id::from_uuid(stored.id).to_string(),
+        stored,
+        created_by: author(head.created_by, head.created_by_kind.as_deref()),
+        created_at: time_text(head.created_micros)?,
+        updated_at: time_text(head.updated_micros)?,
+    }))
+}
+
+fn summary_of<D: Resource>(row: &ListRow) -> Result<ObjectSummary, ApiError> {
+    Ok(ObjectSummary {
+        id: D::Id::from_uuid(row.id).to_string(),
+        name: row.name.clone(),
+        title: row.title.clone(),
+        created_by: author(row.head.created_by, row.head.created_by_kind.as_deref()),
+        created_at: time_text(row.head.created_micros)?,
+        updated_at: time_text(row.head.updated_micros)?,
+        version: row.version,
+    })
+}
+
+fn version_of(row: &VersionRow) -> Result<ObjectVersion, ApiError> {
+    Ok(ObjectVersion {
+        id: row.n.to_string(),
+        number: row.n,
+        author: author(row.author, row.author_kind.as_deref()),
+        saved_at: time_text(row.at_micros)?,
+        note: row.note.clone(),
+    })
+}
+
+/// Cuts `rows` to a page of `size`; whether there are more.
+fn cut<T>(rows: &mut Vec<T>, size: u32) -> bool {
+    let room = usize::try_from(size).unwrap_or(usize::MAX);
+    let more = rows.len() > room;
+    rows.truncate(room);
+    more
+}
+
+fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
+    match next {
+        Some(token) => Page::with_next(items, token),
+        None => Page::last(items),
+    }
+}
+
+/// An object the caller may read.
+struct Found<D> {
+    id: Uuid,
+    stored: Stored<D>,
+    head: Head,
+}
+
+impl Dashboards {
+    /// Over `store`; `holds` answers whether a caller holds a verb on a kind in a workspace.
+    #[must_use]
+    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>) -> Self {
+        Self { store, holds }
+    }
+
+    async fn holds(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        kind: store::Kind,
+        ws: Uuid,
+    ) -> Result<bool, ApiError> {
+        let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
+        self.holds.holds(caller, verb, kind.word(), &params).await
+    }
+
+    async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
+        self.store
+            .workspace(caller.org_id, ws)
+            .await
+            .map_err(store_error)
+    }
+
+    /// The object `{id}`, if the caller may read it.
+    async fn readable<D: Resource>(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        ws: Uuid,
+        text: &str,
+    ) -> Result<Found<D>, ApiError> {
+        let missing = || not_found::<D>(text);
+        let id = text.parse::<D::Id>().map_err(|_| missing())?.as_uuid();
+        let at = (caller.org_id, ws);
+        let head = store::head(tx, D::KIND, at, id)
+            .await
+            .map_err(refused)?
+            .ok_or_else(missing)?;
+        if head.created_by != caller.principal_id
+            && !self.holds(caller, "read", D::KIND, ws).await?
+        {
+            return Err(missing());
+        }
+        let stored = store::get::<D>(tx, at, id)
+            .await
+            .map_err(refused)?
+            .ok_or_else(missing)?;
+        Ok(Found { id, stored, head })
+    }
+
+    /// Refuses a change by a caller who may only read the object.
+    async fn may_change<D: Resource>(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        ws: Uuid,
+        found: &Found<D>,
+    ) -> Result<(), ApiError> {
+        if found.head.created_by == caller.principal_id
+            || self.holds(caller, verb, D::KIND, ws).await?
+        {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "Changing this {} needs {} on it.",
+                D::LABEL,
+                verb.to_uppercase()
+            ),
+        ))
+    }
+
+    /// Refuses a document that starts to read a saved query the caller may not read, as if it did not exist.
+    async fn references<D: Resource>(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        ws: Uuid,
+        document: &D,
+        current: Option<&D>,
+    ) -> Result<(), ApiError> {
+        let had = current.map(D::saved_query_names).unwrap_or_default();
+        let new: Vec<&str> = document
+            .saved_query_names()
+            .into_iter()
+            .filter(|name| !had.contains(name))
+            .collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let at = (caller.org_id, ws);
+        let other = store::saved_query_of_another(tx, at, &new, caller.principal_id)
+            .await
+            .map_err(refused)?;
+        match other {
+            Some(name)
+                if !self
+                    .holds(caller, "read", store::Kind::SavedQuery, ws)
+                    .await? =>
+            {
+                Err(refused(StoreError::NoSavedQuery(name)))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    async fn list<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        query: &ListQuery,
+        raw: Option<&str>,
+    ) -> Result<Page<ObjectSummary>, ApiError> {
+        let size = PageSize::new(query.page_size)?.get();
+        let mine = match query.created_by.as_deref() {
+            None => false,
+            Some("me") => true,
+            Some(_) => return Err(bad_field("created_by", "is `me`")),
+        };
+        let filters = filters_of(raw);
+        let now = jiff::Timestamp::now();
+        let after = match &query.page_token {
+            None => None,
+            Some(token) => match decode(token, &filters, now)?.as_slice() {
+                [Value::String(name)] => Some(name.clone()),
+                _ => return Err(bad_field("page_token", "is not valid")),
+            },
+        };
+        let all = !mine && self.holds(caller, "read", D::KIND, ws).await?;
+        let filter = ListFilter {
+            created_by: (!all).then_some(caller.principal_id),
+            name: query.name.as_deref(),
+            after: after.as_deref(),
+        };
+        let mut tx = self.begin(caller, ws).await?;
+        let mut rows = store::list(&mut tx, D::KIND, (caller.org_id, ws), filter, size + 1)
+            .await
+            .map_err(refused)?;
+        tx.rollback().await.map_err(store_error)?;
+        let more = cut(&mut rows, size);
+        let next = rows
+            .last()
+            .filter(|_| more)
+            .map(|last| encode(vec![json!(last.name)], &filters, now));
+        let items = rows.iter().map(summary_of::<D>).collect::<Result<_, _>>()?;
+        Ok(page(items, next))
+    }
+
+    async fn create<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        body: &[u8],
+        reservation: Option<&Reservation>,
+    ) -> Result<Response, ApiError> {
+        let (name, document, note): (String, D, Option<String>) =
+            object_body::<D::Create>(body)?.into();
+        let mut tx = self.begin(caller, ws).await?;
+        self.references(&mut tx, caller, ws, &document, None)
+            .await?;
+        let at = (caller.org_id, ws);
+        let stored = store::create(
+            &mut tx,
+            at,
+            &name,
+            &document,
+            caller.principal_id,
+            note.as_deref(),
+        )
+        .await
+        .map_err(refused)?;
+        let location = format!(
+            "/api/v1/w/{}/{}/{}",
+            WorkspaceId::from_uuid(ws),
+            D::COLLECTION,
+            D::Id::from_uuid(stored.id)
+        );
+        let answer = Self::answer(&mut tx, at, stored, StatusCode::CREATED)
+            .await?
+            .location(location);
+        idempotency::commit(tx, reservation, &answer).await?;
+        Ok(answer.into_response())
+    }
+
+    /// The object just written, as the answer its transaction keeps for a repeated request.
+    async fn answer<D: Resource>(
+        tx: &mut TenantTx,
+        at: (Uuid, Uuid),
+        stored: Stored<D>,
+        status: StatusCode,
+    ) -> Result<StoredAnswer, ApiError> {
+        let head = store::head(tx, D::KIND, at, stored.id)
+            .await
+            .map_err(refused)?
+            .ok_or_else(|| internal("the object just written is not found"))?;
+        let tag = ETag(stored.version).text();
+        let object = serde_json::to_value(object_of(stored, &head)?)
+            .map_err(|_| internal("an object does not serialize"))?;
+        Ok(StoredAnswer::new(status, object).etag(tag))
+    }
+
+    async fn get<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        id: &str,
+    ) -> Result<Response, ApiError> {
+        let mut tx = self.begin(caller, ws).await?;
+        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
+        tx.rollback().await.map_err(store_error)?;
+        let tag = ETag(found.stored.version);
+        Ok((tag, ApiJson(object_of(found.stored, &found.head)?)).into_response())
+    }
+
+    async fn update<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        id: &str,
+        if_match: &IfMatch,
+        body: &[u8],
+    ) -> Result<Response, ApiError> {
+        let (document, note): (D, Option<String>) = object_body::<D::Update>(body)?.into();
+        let mut tx = self.begin(caller, ws).await?;
+        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
+        self.may_change(caller, "write", ws, &found).await?;
+        self.references(&mut tx, caller, ws, &document, Some(&found.stored.document))
+            .await?;
+        let at = (caller.org_id, ws);
+        let stored = store::save(
+            &mut tx,
+            at,
+            found.id,
+            if_match,
+            &document,
+            caller.principal_id,
+            note.as_deref(),
+        )
+        .await
+        .map_err(refused)?
+        .ok_or_else(|| not_found::<D>(id))?;
+        let answer = Self::answer(&mut tx, at, stored, StatusCode::OK).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(answer.into_response())
+    }
+
+    async fn delete<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        id: &str,
+        if_match: &IfMatch,
+    ) -> Result<Response, ApiError> {
+        let mut tx = self.begin(caller, ws).await?;
+        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
+        self.may_change(caller, "manage", ws, &found).await?;
+        let deleted = store::delete(&mut tx, D::KIND, (caller.org_id, ws), found.id, if_match)
+            .await
+            .map_err(refused)?;
+        if !deleted {
+            return Err(not_found::<D>(id));
+        }
+        tx.commit().await.map_err(store_error)?;
+        Ok(StatusCode::NO_CONTENT.into_response())
+    }
+
+    async fn versions<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        id: &str,
+        query: &PageQuery,
+        raw: Option<&str>,
+    ) -> Result<Page<ObjectVersion>, ApiError> {
+        let size = PageSize::new(query.page_size)?.get();
+        let filters = filters_of(raw);
+        let now = jiff::Timestamp::now();
+        let before = match &query.page_token {
+            None => None,
+            Some(token) => match decode(token, &filters, now)?.as_slice() {
+                [Value::Number(n)] => n.as_u64(),
+                _ => return Err(bad_field("page_token", "is not valid")),
+            },
+        };
+        let mut tx = self.begin(caller, ws).await?;
+        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
+        let mut rows = store::versions(&mut tx, (caller.org_id, ws), found.id, before, size + 1)
+            .await
+            .map_err(refused)?;
+        tx.rollback().await.map_err(store_error)?;
+        let more = cut(&mut rows, size);
+        let next = rows
+            .last()
+            .filter(|_| more)
+            .map(|last| encode(vec![json!(last.n)], &filters, now));
+        let items = rows.iter().map(version_of).collect::<Result<_, _>>()?;
+        Ok(page(items, next))
+    }
+
+    /// Version `n` of an object the caller may read, with its document as stored.
+    async fn kept(
+        tx: &mut TenantTx,
+        at: (Uuid, Uuid),
+        id: Uuid,
+        n: u64,
+    ) -> Result<(VersionRow, Value), ApiError> {
+        store::version(tx, at, id, n)
+            .await
+            .map_err(refused)?
+            .ok_or_else(no_version)
+    }
+
+    async fn version<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        id: &str,
+        number: &str,
+    ) -> Result<D::Version, ApiError> {
+        let mut tx = self.begin(caller, ws).await?;
+        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
+        let n = number.parse().map_err(|_| no_version())?;
+        let (row, document) = Self::kept(&mut tx, (caller.org_id, ws), found.id, n).await?;
+        tx.rollback().await.map_err(store_error)?;
+        let document = serde_json::from_value(document)
+            .map_err(|_| internal("a kept document does not read"))?;
+        Ok(D::Version::from((version_of(&row)?, document)))
+    }
+
+    async fn diff<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        id: &str,
+        query: &DiffQuery,
+    ) -> Result<ObjectDiff, ApiError> {
+        let at = (caller.org_id, ws);
+        let mut tx = self.begin(caller, ws).await?;
+        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
+        let to = match query.to {
+            Some(n) => n,
+            None => store::versions(&mut tx, at, found.id, None, 1)
+                .await
+                .map_err(refused)?
+                .first()
+                .map(|newest| newest.n)
+                .ok_or_else(no_version)?,
+        };
+        let (_, before) = Self::kept(&mut tx, at, found.id, query.from).await?;
+        let (_, after) = Self::kept(&mut tx, at, found.id, to).await?;
+        tx.rollback().await.map_err(store_error)?;
+        // Two long statements are compared line by line: off the async threads.
+        let changes = tokio::task::spawn_blocking(move || diff(&before, &after))
+            .await
+            .map_err(|_| internal("a diff did not end"))?;
+        Ok(ObjectDiff {
+            from: query.from,
+            to,
+            changes,
+        })
+    }
+
+    async fn restore<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        id: &str,
+        if_match: &IfMatch,
+        body: &[u8],
+        reservation: Option<&Reservation>,
+    ) -> Result<Response, ApiError> {
+        let body: RestoreVersion = object_body(body)?;
+        let at = (caller.org_id, ws);
+        let mut tx = self.begin(caller, ws).await?;
+        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
+        self.may_change(caller, "write", ws, &found).await?;
+        let (_, document) = Self::kept(&mut tx, at, found.id, body.number).await?;
+        let document: D = serde_json::from_value(document)
+            .map_err(|_| internal("a kept document does not read"))?;
+        self.references(&mut tx, caller, ws, &document, Some(&found.stored.document))
+            .await?;
+        let stored = store::restore(
+            &mut tx,
+            at,
+            found.id,
+            if_match,
+            &document,
+            caller.principal_id,
+            body.note.as_deref(),
+        )
+        .await
+        .map_err(refused)?
+        .ok_or_else(|| not_found::<D>(id))?;
+        let answer = Self::answer(&mut tx, at, stored, StatusCode::OK).await?;
+        idempotency::commit(tx, reservation, &answer).await?;
+        Ok(answer.into_response())
+    }
+}
+
+/// Mounts the saved query and dashboard routes.
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount<S>(router: ApiRouter<S>, api: &Dashboards) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let router = mount_kind::<SavedQuery, S>(router, api, &saved_queries::SAVED_QUERIES)?;
+    mount_kind::<Dashboard, S>(router, api, &dashboards::DASHBOARDS)
+}
+
+fn mount_kind<D, S>(
+    router: ApiRouter<S>,
+    api: &Dashboards,
+    entries: &Entries,
+) -> Result<ApiRouter<S>, MountError>
+where
+    D: Resource,
+    S: Clone + Send + Sync + 'static,
+{
+    type SignedIn = Option<Extension<Caller>>;
+    let at = |caller: SignedIn, ws: &str| -> Result<(Caller, Uuid), HttpError> {
+        Ok((
+            signed_in(caller).map_err(HttpError)?,
+            workspace_of(ws).map_err(HttpError)?,
+        ))
+    };
+    let (list, create, get, update, delete, versions, version, diff, restore) = (
+        api.clone(),
+        api.clone(),
+        api.clone(),
+        api.clone(),
+        api.clone(),
+        api.clone(),
+        api.clone(),
+        api.clone(),
+        api.clone(),
+    );
+    router
+        .mount(
+            entries.list,
+            move |caller: SignedIn,
+                  Path(ws): Path<String>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<ListQuery>| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                list.list::<D>(&caller, ws, &query, raw.as_deref())
+                    .await
+                    .map(ApiJson)
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.create,
+            move |caller: SignedIn,
+                  Path(ws): Path<String>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  body: Bytes| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                create
+                    .create::<D>(&caller, ws, &body, reservation.as_ref())
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.get,
+            move |caller: SignedIn, Path((ws, id)): Path<(String, String)>| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                get.get::<D>(&caller, ws, &id).await.map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.update,
+            move |caller: SignedIn,
+                  Path((ws, id)): Path<(String, String)>,
+                  if_match: IfMatch,
+                  body: Bytes| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                update
+                    .update::<D>(&caller, ws, &id, &if_match, &body)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.delete,
+            move |caller: SignedIn,
+                  Path((ws, id)): Path<(String, String)>,
+                  if_match: IfMatch| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                delete
+                    .delete::<D>(&caller, ws, &id, &if_match)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.versions,
+            move |caller: SignedIn,
+                  Path((ws, id)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<PageQuery>| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                versions
+                    .versions::<D>(&caller, ws, &id, &query, raw.as_deref())
+                    .await
+                    .map(ApiJson)
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.version,
+            move |caller: SignedIn,
+                  Path((ws, id, number)): Path<(String, String, String)>| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                version
+                    .version::<D>(&caller, ws, &id, &number)
+                    .await
+                    .map(ApiJson)
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.diff,
+            move |caller: SignedIn,
+                  Path((ws, id)): Path<(String, String)>,
+                  ApiQuery(query): ApiQuery<DiffQuery>| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                diff.diff::<D>(&caller, ws, &id, &query)
+                    .await
+                    .map(ApiJson)
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.restore,
+            move |caller: SignedIn,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  if_match: IfMatch,
+                  body: Bytes| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                restore
+                    .restore::<D>(&caller, ws, &id, &if_match, &body, reservation.as_ref())
+                    .await
+                    .map_err(HttpError)
+            },
+        )
+}

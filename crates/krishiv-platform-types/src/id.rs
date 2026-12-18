@@ -302,6 +302,12 @@ ids! {
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
+    /// A saved query (the prefix is ours, DB-1).
+    SavedQueryId => "sqry", "saved query";
+    /// A dashboard (the prefix is ours, DB-1).
+    DashboardId => "dash", "dashboard";
+    /// An alert on a saved query (the prefix is ours, DB-1); an alert rule of the workspace's health is another kind.
+    AlertId => "alert", "alert";
 }
 
 #[cfg(test)]
