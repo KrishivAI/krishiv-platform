@@ -528,7 +528,9 @@ pub(crate) fn odd(what: &str) -> StoreError {
 
 #[cfg(test)]
 mod tests {
-    use krishiv_platform_api::project_kind::{KindFuture, KindObject, ManagedFields, NeededRight};
+    use krishiv_platform_api::project_kind::{
+        KindChange, KindFuture, KindObject, ManagedFields, NeededRight,
+    };
     use krishiv_platform_store::TenantTx;
     use serde_json::json;
 
@@ -568,6 +570,14 @@ mod tests {
 
         fn rights(&self, _: &str, _: KindAction, _: &str) -> Vec<NeededRight> {
             Vec::new()
+        }
+
+        fn apply<'a>(
+            &'a self,
+            _: &'a mut TenantTx,
+            _: KindChange<'a>,
+        ) -> KindFuture<'a, Option<KindObject>> {
+            Box::pin(async { Ok(None) })
         }
     }
 

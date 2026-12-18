@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use krishiv_platform_api::project_kind::{
-    KindAction, KindFuture, KindObject, ManagedFields, NeededRight, ProjectKind,
+    KindAction, KindChange, KindFuture, KindObject, ManagedFields, NeededRight, ProjectKind,
 };
 use krishiv_platform_projects::plan::{BUNDLE_GONE, LIVE_PLANS, TARGET_TAKEN};
 use krishiv_platform_store::TenantTx;
@@ -82,6 +82,14 @@ impl ProjectKind for Schemas {
             }];
         }
         Vec::new()
+    }
+
+    fn apply<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: KindChange<'a>,
+    ) -> KindFuture<'a, Option<KindObject>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
