@@ -11,6 +11,7 @@
 //! writes for one ([`ProtocolErrors`]) takes the protocol's body. A protocol root takes a bearer credential only: the frame
 //! drops the request's `Cookie` header.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -94,10 +95,12 @@ pub struct ErrorLine {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
     /// The route template that matched (`/v1/workspaces/{id}`, an action as `/v1/jobs/{id}:cancel`), never the
-    /// path with its ids; `None` when no route matched: a `404` from the fallback, and a refusal of the frame
-    /// (origin, deadline) or of the authentication layer set with `authenticate`, which answer before routing (the
-    /// per-route access check answers `401` with the route set). A `404` may carry one: an inner `/-/` form a
-    /// client sends itself is refused after the route is recorded.
+    /// path with its ids. When no route matched (a `404` from the fallback, and a refusal of the frame (origin,
+    /// deadline) or of the authentication layer set with `authenticate`, which answer before routing) it is the
+    /// request's path as [`unmatched_route`] writes it: every segment after `/api/v1/<scope>` a `*`, since a path
+    /// may carry a setup code, an invitation code or a device user code. A `404` may carry a template: an inner
+    /// `/-/` form a client sends itself is refused after the route is recorded. `None` only on a line of a layer
+    /// outside the frame ([`finish`]), which knows no path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
     /// The caller's own `X-Request-Id`, when it passed [`crate::trace`]'s check (at most
@@ -112,7 +115,88 @@ pub struct ErrorLine {
 struct RequestInfo {
     method: axum::http::Method,
     route: RouteSlot,
+    /// The request's path, logged as [`unmatched_route`] writes it when no route matched (written only then).
+    path: Option<axum::http::Uri>,
+    /// The segments [`unmatched_route`] keeps.
+    known: KnownSegments,
     request_id: Option<String>,
+}
+
+/// The longest route an unmatched request logs, in bytes; a longer one is cut and ends in `...`.
+pub const MAX_UNMATCHED_ROUTE: usize = 128;
+
+/// The first path segments an unmatched request's route keeps: the router's own, so a client's text is never
+/// logged. `roots` are the first segments of the route paths and the protocol roots (`api`, `iceberg`); `scopes`
+/// the segments after `/api/v1` (`w`, `org`, `me`, `auth`). Built by `krishiv_platform_api::ApiRouter::finish`
+/// into [`FrameConfig::known_segments`]; empty by default, so every segment but `/api/v1` is then `*`.
+#[derive(Debug, Clone, Default)]
+pub struct KnownSegments(Arc<KnownInner>);
+
+#[derive(Debug, Default)]
+struct KnownInner {
+    roots: BTreeSet<String>,
+    scopes: BTreeSet<String>,
+}
+
+impl KnownSegments {
+    /// The segments of route paths (`/api/v1/w/{ws}/home`) and protocol roots (`/iceberg`); a segment with a
+    /// parameter (`{ws}`) or a `:` is not a known one.
+    pub fn from_paths<'a>(paths: impl IntoIterator<Item = &'a str>) -> Self {
+        let literal = |s: &&str| !s.is_empty() && !s.contains(['{', '}', ':']);
+        let mut inner = KnownInner::default();
+        for path in paths {
+            let mut segments = path.split('/').skip(1);
+            let Some(first) = segments.next().filter(literal) else {
+                continue;
+            };
+            inner.roots.insert(first.to_owned());
+            if first == "api"
+                && segments.next() == Some("v1")
+                && let Some(scope) = segments.next().filter(literal)
+            {
+                inner.scopes.insert(scope.to_owned());
+            }
+        }
+        Self(Arc::new(inner))
+    }
+}
+
+/// The route logged for a request no route matched: its path (no query) with every segment after
+/// `/api/v1/<scope>` written `*`, and outside `/api/v1/` every segment after the first. A path's later segments
+/// may carry a setup code, an invitation code or a device user code, which a log line never holds. The scope (and
+/// outside `/api/v1/` the first segment) is kept only when it is one of the router's own ([`KnownSegments`]),
+/// else it too is `*`, so a code a client puts there is not logged either. An empty segment stays empty. At most
+/// [`MAX_UNMATCHED_ROUTE`] bytes; the work stops at that bound whatever the path's length.
+#[must_use]
+pub fn unmatched_route(path: &str, known: &KnownSegments) -> String {
+    let api = path == "/api/v1" || path.starts_with("/api/v1/");
+    let mut route = String::with_capacity(path.len().min(MAX_UNMATCHED_ROUTE + 2));
+    for (i, segment) in path.split('/').skip(1).enumerate() {
+        route.push('/');
+        let keep = match (api, i) {
+            // `api` and `v1`: `api` holds only when the path starts `/api/v1`.
+            (true, 0 | 1) => true,
+            (true, 2) => known.0.scopes.contains(segment),
+            (false, 0) => known.0.roots.contains(segment),
+            _ => false,
+        };
+        if keep {
+            route.push_str(segment);
+        } else if !segment.is_empty() {
+            route.push('*');
+        }
+        if route.len() > MAX_UNMATCHED_ROUTE {
+            break;
+        }
+    }
+    if route.is_empty() {
+        route.push('/');
+    }
+    if route.len() > MAX_UNMATCHED_ROUTE {
+        route.truncate(MAX_UNMATCHED_ROUTE - 3);
+        route.push_str("...");
+    }
+    route
 }
 
 impl RequestInfo {
@@ -129,7 +213,11 @@ impl RequestInfo {
             code,
             cause,
             method: Some(method_label(&self.method).to_owned()),
-            route: self.route.0.get().cloned(),
+            route: self.route.0.get().cloned().or_else(|| {
+                self.path
+                    .as_ref()
+                    .map(|uri| unmatched_route(uri.path(), &self.known))
+            }),
             request_id: self.request_id.clone(),
         }
     }
@@ -262,6 +350,9 @@ pub struct FrameConfig {
     pub deadline: Duration,
     /// Where a cause of an answer is logged.
     pub error_log: ErrorLog,
+    /// The segments an unmatched request's logged route keeps; `krishiv_platform_api::ApiRouter::finish` sets
+    /// them from its routes.
+    pub known_segments: KnownSegments,
     /// Where each answer is counted. A program passes its own [`Metrics`], the registry its ops listener serves
     /// (`krishiv_platform_api::serve`'s `/metrics`); the default is a fresh registry that nothing renders.
     pub metrics: Arc<Metrics>,
@@ -275,6 +366,7 @@ impl Default for FrameConfig {
             allowed_origins: Vec::new(),
             deadline: REQUEST_DEADLINE,
             error_log: ErrorLog::default(),
+            known_segments: KnownSegments::default(),
             metrics: Arc::default(),
             kept_budget: Arc::default(),
         }
@@ -399,6 +491,7 @@ async fn framed(
     );
     let refused = origin_refusal(config, request.method(), headers);
     let route = RouteSlot::default();
+    let path = Some(request.uri().clone());
     let method = request.method().clone();
     let request_id = client.client_request_id.clone();
     request.extensions_mut().insert(support_id);
@@ -429,6 +522,8 @@ async fn framed(
     let info = RequestInfo {
         method,
         route,
+        path,
+        known: config.known_segments.clone(),
         request_id,
     };
     let (response, code) =
@@ -499,6 +594,8 @@ pub fn finish(
     let info = RequestInfo {
         method: method.clone(),
         route: RouteSlot::default(),
+        path: None,
+        known: KnownSegments::default(),
         request_id: None,
     };
     finish_in(response, support_id, &info, log, None).0
@@ -665,6 +762,8 @@ mod tests {
         let info = RequestInfo {
             method: axum::http::Method::GET,
             route: RouteSlot::default(),
+            path: Some(axum::http::Uri::from_static("/auth/callback?code=x")),
+            known: KnownSegments::default(),
             request_id: None,
         };
         info.route.set("/auth/callback");
@@ -690,6 +789,90 @@ mod tests {
                 request_id: None,
             }]
         );
+    }
+
+    fn known() -> KnownSegments {
+        KnownSegments::from_paths([
+            "/api/v1/w/{ws}/home",
+            "/api/v1/auth/setup/{code}",
+            "/api/v1/me/device-requests/{user_code}/-/approve",
+            "/api/v1/operations",
+            "/api/v1/{x}/y",
+            "/iceberg",
+            "/{root}/x",
+        ])
+    }
+
+    #[test]
+    fn an_unmatched_route_keeps_only_known_segments() {
+        let known = known();
+        for (path, route) in [
+            ("/api/v1/no/such/route", "/api/v1/*/*/*"),
+            ("/api/v1/auth/setup/K7Q2-XR9P", "/api/v1/auth/*/*"),
+            (
+                "/api/v1/auth/invitations/abcdefgh:accept",
+                "/api/v1/auth/*/*",
+            ),
+            (
+                "/api/v1/me/device-requests/WDJB-MJHT:approve",
+                "/api/v1/me/*/*",
+            ),
+            ("/api/v1/w/ws1/home", "/api/v1/w/*/*"),
+            ("/api/v1/operations", "/api/v1/operations"),
+            ("/api/v1/me/", "/api/v1/me/"),
+            ("/api/v1/", "/api/v1/"),
+            ("/api/v1", "/api/v1"),
+            ("/api/v2/w/x", "/api/*/*/*"),
+            ("/api", "/api"),
+            ("/iceberg/v1/config", "/iceberg/*/*"),
+            // A code where the scope or the first segment stands is not logged, whatever its letters.
+            ("/api/v1/K7Q2XR9P", "/api/v1/*"),
+            ("/api/v1/wdjbmjht", "/api/v1/*"),
+            ("/api/v1/wdjb-mjht", "/api/v1/*"),
+            ("/api/v1/me:revoke", "/api/v1/*"),
+            ("/api/v1/{x}", "/api/v1/*"),
+            ("/wdjbmjht", "/*"),
+            ("/setup/K7Q2-XR9P", "/*/*"),
+            ("/{root}", "/*"),
+            ("/", "/"),
+            ("", "/"),
+            ("//x", "//*"),
+            ("/%2e%2e/secret", "/*/*"),
+        ] {
+            assert_eq!(unmatched_route(path, &known), route, "{path}");
+        }
+        // With no known segments only `/api/v1` is kept.
+        let none = KnownSegments::default();
+        assert_eq!(unmatched_route("/api/v1/w/x", &none), "/api/v1/*/*");
+        assert_eq!(unmatched_route("/iceberg", &none), "/*");
+        let long = format!("/api/v1/w{}", "/x".repeat(10_000));
+        let cut = unmatched_route(&long, &known);
+        assert_eq!(cut.len(), MAX_UNMATCHED_ROUTE);
+        assert!(cut.starts_with("/api/v1/w/*/*"), "{cut}");
+        assert!(cut.ends_with("..."), "{cut}");
+        let exact = format!("/api/v1/w{}", "/x".repeat((MAX_UNMATCHED_ROUTE - 9) / 2));
+        assert!(unmatched_route(&exact, &known).len() <= MAX_UNMATCHED_ROUTE);
+        assert!(!unmatched_route(&exact, &known).ends_with("..."));
+        let slashes = "/".repeat(65_536);
+        assert_eq!(unmatched_route(&slashes, &known).len(), MAX_UNMATCHED_ROUTE);
+    }
+
+    #[test]
+    fn a_line_with_no_route_logs_the_unmatched_one() {
+        let info = RequestInfo {
+            method: axum::http::Method::GET,
+            route: RouteSlot::default(),
+            path: Some(axum::http::Uri::from_static(
+                "/api/v1/auth/setup/K7Q2-XR9P?x=1",
+            )),
+            known: known(),
+            request_id: None,
+        };
+        let line = info.line(new_support_id(), 404, "not_found", Cause::default());
+        assert_eq!(line.route.as_deref(), Some("/api/v1/auth/*/*"));
+        info.route.set("/api/v1/auth/setup/{code}");
+        let line = info.line(new_support_id(), 404, "not_found", Cause::default());
+        assert_eq!(line.route.as_deref(), Some("/api/v1/auth/setup/{code}"));
     }
 
     #[test]

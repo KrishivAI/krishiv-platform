@@ -34,8 +34,8 @@ use crate::idempotency::{Idempotency, idempotency};
 use crate::internal::{Check, InternalAuth, check};
 use crate::openapi::{Answer, Doc, schema};
 use crate::respond::{
-    BODY_LIMIT, FrameConfig, Framed, HttpError, ProtocolErrors, ProtocolRoot, RouteSlot, frame,
-    frame_protocols, mark_protocol,
+    BODY_LIMIT, FrameConfig, Framed, HttpError, KnownSegments, ProtocolErrors, ProtocolRoot,
+    RouteSlot, frame, frame_protocols, mark_protocol,
 };
 use crate::route::{
     Audit, Credential, Listener, Method, PathShape, RouteEntry, RouteTable, Stability,
@@ -443,7 +443,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     ///
     /// # Errors
     /// [`MountError::Unmounted`] when an entry of this listener has no handler; [`MountError::KeysAfterMount`].
-    pub fn finish(self, state: S, config: FrameConfig) -> Result<Router, MountError> {
+    pub fn finish(self, state: S, mut config: FrameConfig) -> Result<Router, MountError> {
         let unmounted: Vec<String> = self
             .table
             .on(self.listener)
@@ -456,6 +456,13 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
         if self.keys_after_mount {
             return Err(MountError::KeysAfterMount);
         }
+        // An unmatched request's logged route keeps only this router's own first segments and scopes.
+        config.known_segments = KnownSegments::from_paths(
+            self.routes
+                .keys()
+                .map(String::as_str)
+                .chain(self.protocols.iter().map(|p| p.root)),
+        );
         let mut routes = Router::new();
         for (path, methods) in self.routes {
             // The mark is checked both ways: an inner form answers only a request `split_action` rewrote, so a
