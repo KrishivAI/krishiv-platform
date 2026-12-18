@@ -24,9 +24,10 @@ pub struct RunRequest {
     /// The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.
     #[serde(default)]
     pub schema: Option<String>,
-    /// Named parameter values; not taken yet: a request with any is refused.
+    /// The statement's parameters, bound by the engine as values (never spliced into the text): an object binds
+    /// `:name` markers by name, an array binds `?` markers in order.
     #[serde(default)]
-    pub parameters: Option<Map<String, Value>>,
+    pub parameters: Option<WireParameters>,
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
@@ -39,9 +40,39 @@ impl std::fmt::Debug for RunRequest {
             .field("compute", &self.compute)
             .field("catalog", &self.catalog)
             .field("schema", &self.schema)
-            .field("parameters", &self.parameters.as_ref().map(Map::len))
+            .field(
+                "parameters",
+                &self.parameters.as_ref().map(WireParameters::len),
+            )
             .field("wait_timeout", &self.wait_timeout)
             .finish()
+    }
+}
+
+/// `RunRequest.parameters`: by name or by position, never both.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(untagged)]
+pub enum WireParameters {
+    /// Each `:name` marker's value under its name (`[A-Za-z_][A-Za-z0-9_]*`).
+    Named(Map<String, Value>),
+    /// The `?` markers' values, in order.
+    Positional(Vec<Value>),
+}
+
+impl WireParameters {
+    /// How many parameters.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Named(m) => m.len(),
+            Self::Positional(v) => v.len(),
+        }
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 

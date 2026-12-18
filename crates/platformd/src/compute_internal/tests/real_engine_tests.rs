@@ -383,6 +383,7 @@ async fn run_at(
         text: text.to_owned(),
         catalog: catalog.map(str::to_owned),
         schema: schema.map(str::to_owned),
+        parameters: Default::default(),
     };
     match engine.submit(&submission).await? {
         Submitted::Accepted { .. } => Ok(Outcome::Ended(
@@ -571,6 +572,7 @@ impl Lab {
                 root: Some(Relation {
                     sql: Some(Sql {
                         query: text.to_owned(),
+                        ..Sql::default()
                     }),
                     catalog: None,
                 }),

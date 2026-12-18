@@ -20,6 +20,9 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::statement_start::{
+    StartStatement, StartStatements, StatementStarts as _,
+};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
@@ -31,6 +34,7 @@ use krishiv_platform_computes::statement_api::{
 use krishiv_platform_computes::statements::{
     MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, RESUBMIT_WINDOW, RESULT_LIFE, ROW_TOO_LARGE, Sqlstate,
 };
+use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId, WorkspaceId};
@@ -678,6 +682,77 @@ async fn a_repeat_answers_the_row_and_another_request_is_a_mismatch() -> TestRes
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parameters_reach_the_submit_and_are_part_of_the_request() -> TestResult {
+    let w = World::new("stmtapiparam").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+
+    let with = |day: &str| {
+        json!({
+            "text": "SELECT * FROM t WHERE d = :day AND id IN (SELECT explode(:ids))",
+            "compute": "etl",
+            "parameters": {"day": {"value": day, "type": "DATE"}, "ids": [1, 2]},
+        })
+    };
+    let (status, first) = w.run(with("2026-12-01"), Some("p")).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let id = id_of(&first)?;
+    w.state_until(&id, |b| b["state"] == "running").await?;
+    let submitted = w.engine.script().submitted.clone();
+    let Parameters::Named(values) = &submitted[0].parameters else {
+        return Err(format!("named parameters: {:?}", submitted[0].parameters).into());
+    };
+    let value = |name: &str| {
+        values
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(value("day"), Some(ParamValue::Date(20_788)));
+    assert_eq!(
+        value("ids"),
+        Some(ParamValue::Array {
+            element: ParamType::Int,
+            values: vec![ParamValue::Int(1), ParamValue::Int(2)],
+        })
+    );
+
+    // The same request under the key is the same statement; other values under it are another request.
+    let (status, again) = w.run(with("2026-12-01"), Some("p")).await?;
+    assert_eq!(
+        (status, id_of(&again)?),
+        (StatusCode::OK, id.clone()),
+        "{again}"
+    );
+    let (status, other) = w.run(with("2026-12-02"), Some("p")).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{other}");
+    assert_eq!(other["error"]["code"], "idempotency_mismatch");
+
+    // Positional values bind `?` in order.
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT ?, ?", "compute": "etl", "parameters": ["a", null]}),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let positional = w
+        .engine
+        .script()
+        .submitted
+        .last()
+        .map(|s| s.parameters.clone());
+    assert_eq!(
+        positional,
+        Some(Parameters::Positional(vec![
+            ParamValue::String("a".to_owned()),
+            ParamValue::Null(ParamType::Void),
+        ]))
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn refusals_before_any_row() -> TestResult {
     let w = World::new("stmtapiref").await?;
     serving(&w).await?;
@@ -697,11 +772,27 @@ async fn refusals_before_any_row() -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, body) = w
         .run(
-            json!({"text": "SELECT :a", "compute": "etl", "parameters": {"a": 1}}),
+            json!({"text": "SELECT :a", "compute": "etl", "parameters": {"a": {"value": "2026-13-01", "type": "DATE"}}}),
             None,
         )
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("Parameter `a`") && message.contains("not a date"),
+        "{body}"
+    );
+    let (status, body) = w
+        .run(
+            json!({"text": "SELECT :a", "compute": "etl", "parameters": "a"}),
+            None,
+        )
+        .await?;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "an object or an array: {body}"
+    );
     let (status, body) = w
         .run(
             json!({"text": "SELECT 1", "compute": "etl", "wait_timeout": 31}),
@@ -1575,5 +1666,105 @@ async fn a_run_that_does_not_wait_leaves_the_refusals_message_to_the_state() -> 
         .state_until(&id_of(&body)?, |b| b["state"] == "failed")
         .await?;
     assert_eq!(body["error"]["message"], "at 'x'", "{body}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_module_starts_statements_as_the_caller() -> TestResult {
+    let w = World::new("stmtapistarts").await?;
+    serving(&w).await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = |compute| StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute,
+        recorder: &recorder,
+        statements: ["SELECT :a", "SELECT 2"]
+            .map(|text| StartStatement {
+                text: text.to_owned(),
+                parameters: Parameters::Named(vec![("a".to_owned(), ParamValue::BigInt(1))]),
+            })
+            .to_vec(),
+    };
+    let started = api.start(&caller, request(Some("etl"))).await?;
+    assert_eq!(started.len(), 2);
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: Some(1) });
+    for id in started {
+        // Its caller reads it as a statement of their own.
+        w.state_until(&id?.to_string(), |b| b["state"] == "succeeded")
+            .await?;
+    }
+    {
+        let script = w.engine.script();
+        let mut texts: Vec<_> = script.submitted.iter().map(|s| s.text.as_str()).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["SELECT 2", "SELECT :a"]);
+        assert!(
+            script.submitted.iter().all(|s| s.parameters
+                == Parameters::Named(vec![("a".to_owned(), ParamValue::BigInt(1))]))
+        );
+    }
+
+    // Absent, hidden and the default that is not there read alike; a denial keeps its chain. Nothing starts.
+    let class = |e: ApiError| (e.status(), e.class().map(str::to_owned));
+    let absent = (404, Some("KRISHIV_COMPUTE_NOT_FOUND".to_owned()));
+    for compute in [Some("nothing"), None] {
+        let refused = api.start(&caller, request(compute)).await.map_err(class);
+        assert_eq!(refused.err().as_ref(), Some(&absent), "{compute:?}");
+    }
+    for (decision, answer) in [
+        (RunDecision::Hidden, absent.clone()),
+        (RunDecision::Denied { chain: json!([]) }, (403, None)),
+    ] {
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, decision);
+        let refused = api.start(&caller, request(Some("etl"))).await;
+        assert_eq!(refused.map_err(class).err(), Some(answer));
+    }
+    assert_eq!(w.engine.script().submitted.len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
+    let w = World::new("stmtapistartstop").await?;
+    ask_stop(&w.db.store, &w.key, &CLEAR).await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let request = StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        recorder: &Recorder::default(),
+        statements: vec![StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::None,
+        }],
+    };
+    let started = api.start(&caller, request).await?;
+    let classes: Vec<_> = started
+        .iter()
+        .map(|s| s.as_ref().err().and_then(ApiError::class))
+        .collect();
+    assert_eq!(classes, [Some("KRISHIV_COMPUTE_STOPPED")]);
     Ok(())
 }
