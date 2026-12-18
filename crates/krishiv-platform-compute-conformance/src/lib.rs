@@ -23,6 +23,9 @@ use krishiv_platform_compute_backend::{
 pub trait Pause: Sync {
     /// Wait once.
     fn pause(&self) -> impl Future<Output = ()> + Send;
+    /// A start was refused with the retryable `error` and is tried again. The suite passes when a later try works,
+    /// so the caller says it here: a backend whose first start always fails must not pass without a word.
+    fn start_refused(&self, step: &'static str, error: &BackendError);
 }
 
 /// Ends a member's process from outside the backend, as a crash or an out-of-memory kill does.
@@ -128,7 +131,10 @@ async fn start<B: ComputeBackend, P: Pause>(
 ) -> Result<(), ConformanceFailure> {
     for _ in 1..attempts {
         match backend.start(r).await {
-            Err(e) if e.is_retryable() => pause.pause().await,
+            Err(e) if e.is_retryable() => {
+                pause.start_refused(step, &e);
+                pause.pause().await;
+            }
             answer => return call(step, answer),
         }
     }
@@ -137,7 +143,7 @@ async fn start<B: ComputeBackend, P: Pause>(
 
 /// Checks that `found`, the reference `list` gave, names the object of `r`. A start may make the object again
 /// under another reference while `r` stays good (Docker after a port clash), so two references are the same when
-/// both see the same member in the same state.
+/// both see the same member at the same address in the same state.
 async fn same_object<B: ComputeBackend>(
     step: &'static str,
     backend: &B,
@@ -151,6 +157,7 @@ async fn same_object<B: ComputeBackend>(
             let of_r = call(step, backend.observe(r).await)?;
             of_found.state != ObservedState::Absent
                 && of_found.state == of_r.state
+                && of_found.address == of_r.address
                 && of_found.reported_member == of_r.reported_member
                 && of_found.finished_at == of_r.finished_at
         }

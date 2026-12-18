@@ -65,16 +65,19 @@ async fn the_registry_is_answered_whole_without_a_credential() -> TestResult {
         .collect();
     assert_eq!(body, json!({ "actions": expected }));
     // One entry spelled out, so the shape is pinned and not only mirrored.
+    let cancel = body["actions"]
+        .as_array()
+        .and_then(|all| all.iter().find(|a| a["action"] == "operation.cancel"));
     assert_eq!(
-        body["actions"][0],
-        json!({
+        cancel,
+        Some(&json!({
             "action": "operation.cancel",
             "resource": "operation",
             "verb": "cancel",
             "operations": ["cancel_operation"],
             "audited_read": false,
             "changes": [{"name": "state", "secret": false}],
-        })
+        }))
     );
     Ok(())
 }

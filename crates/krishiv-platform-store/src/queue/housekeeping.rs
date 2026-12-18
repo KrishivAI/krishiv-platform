@@ -67,13 +67,17 @@ pub struct PassReport {
 /// The store's own work, registered by every process that runs the loop: the removal of expired setup and
 /// recovery links (`tenancy.md` section 5, `setup_links`), of ended sign-in steps, passkey ceremonies and
 /// consents to MCP clients ([`ExpiredSignIns`]) and of the outbox's old rows
-/// ([`OutboxRemoval`](crate::outbox::OutboxRemoval), without holds; phase 2's webhooks add theirs).
+/// ([`OutboxRemoval`](crate::outbox::OutboxRemoval), which keeps what a webhook endpoint has not been sent:
+/// [`EndpointHold`](crate::webhooks::EndpointHold)).
 #[must_use]
 pub fn store_work() -> Vec<Arc<dyn Work>> {
     vec![
         Arc::new(ExpiredSetupLinks),
         Arc::new(ExpiredSignIns::default()),
-        Arc::new(crate::outbox::OutboxRemoval::default()),
+        Arc::new(
+            crate::outbox::OutboxRemoval::default()
+                .holding(Arc::new(crate::webhooks::EndpointHold)),
+        ),
     ]
 }
 
