@@ -24,6 +24,7 @@
     TASK_KINDS,
     type JobFormValues,
     type Problems,
+    unclaimed,
     zoneChoices,
     zoneName,
   } from "#lib/jobs/form.ts";
@@ -58,7 +59,9 @@
     error instanceof ApiError && error.status === 400 ? serverProblems(error.body?.details) : {},
   );
   const problems = $derived<Problems>({ ...(tried ? checked : {}), ...server });
-  // An error that names no field is shown above the form; one that does sits at its field.
+  // An error that names no field is shown above the form; one that does sits at its field, or in the callout when the
+  // form has no such field.
+  const unplaced = $derived(unclaimed(problems, values));
   const general = $derived(error !== null && error !== undefined && Object.keys(server).length === 0);
   const browserZones = Intl.supportedValuesOf("timeZone");
   // The saved schedules' zones stay choosable even when this browser does not list them.
@@ -130,7 +133,10 @@
 <form class="stack jb-form" novalidate onsubmit={submit} bind:this={form}>
   {#if general}<ErrorState {error} />{/if}
   {#if tried && Object.keys(problems).length > 0}
-    <p class="k-callout k-callout--warn" role="alert">{em.formProblems({ count: Object.keys(problems).length })}</p>
+    <div class="k-callout k-callout--warn" role="alert">
+      <p>{em.formProblems({ count: Object.keys(problems).length })}</p>
+      {#each unplaced as [pointer, problem] (pointer)}<p><span class="mono">{pointer}</span>: {problem}</p>{/each}
+    </div>
   {/if}
   <!-- Disabled while a save is pending: a value typed then would be lost to the answer. -->
   <fieldset class="stack" disabled={busy}>
@@ -192,13 +198,23 @@
                   <p class="k-field-msg" id="{id}-t{i}-key-e">{problems[`${at}/key`]}</p>
                 {/if}
               </div>
-              <div class="k-field">
+              <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
                 <label for="{id}-t{i}-kind">{em.formKind()}</label>
-                <select id="{id}-t{i}-kind" class="k-select" bind:value={task.kind}>
-                  {#each TASK_KINDS as k (k)}
+                <!-- The server does not run Python tasks yet: only a task saved as one (it has a file) shows the type. -->
+                <select
+                  id="{id}-t{i}-kind"
+                  class="k-select"
+                  bind:value={task.kind}
+                  aria-invalid={invalid(`${at}/kind`)}
+                  aria-describedby={described(`t${i}-kind`, `${at}/kind`)}
+                >
+                  {#each TASK_KINDS.filter((k) => k === "sql" || task.kind === k || task.file !== "") as k (k)}
                     <option value={k}>{k === "sql" ? em.kindSql() : em.kindPython()}</option>
                   {/each}
                 </select>
+                {#if invalid(`${at}/kind`)}
+                  <p class="k-field-msg" id="{id}-t{i}-kind-e">{problems[`${at}/kind`]}</p>
+                {/if}
               </div>
             </div>
             {#if task.kind === "sql"}
@@ -305,6 +321,7 @@
     <section class="k-panel" aria-labelledby="{id}-when">
       <div class="k-panel-head"><h2 id="{id}-when">{em.formWhen()}</h2></div>
       <div class="k-panel-body stack">
+        {#if problems["/definition/triggers"]}<p class="k-field-msg">{problems["/definition/triggers"]}</p>{/if}
         {#if values.triggers.length === 0}<p class="help">{em.formManualOnly()}</p>{/if}
         {#each values.triggers as trigger, i (i)}
           {@const at = `/definition/triggers/${i}`}
@@ -377,7 +394,7 @@
       <div class="k-panel-head"><h2 id="{id}-settings">{em.formSettings()}</h2></div>
       <div class="k-panel-body stack">
         <div class="jb-grid">
-          <div class="k-field">
+          <div class="k-field" class:k-field--error={invalid("/definition/compute")}>
             <label for="{id}-compute">{em.formCompute()}</label>
             <input
               id="{id}-compute"
@@ -385,9 +402,13 @@
               bind:value={values.compute}
               autocomplete="off"
               spellcheck="false"
-              aria-describedby="{id}-compute-h"
+              aria-invalid={invalid("/definition/compute")}
+              aria-describedby={described("compute", "/definition/compute", true)}
             />
             <p class="help" id="{id}-compute-h">{em.formComputeHelp()}</p>
+            {#if invalid("/definition/compute")}
+              <p class="k-field-msg" id="{id}-compute-e">{problems["/definition/compute"]}</p>
+            {/if}
           </div>
           <div class="k-field" class:k-field--error={invalid("/definition/timeout_seconds")}>
             <label for="{id}-timeout">{em.formJobTimeLimit()}</label>

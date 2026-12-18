@@ -34,16 +34,17 @@ test("a two-task job with a daily schedule, its next five runs in its time zone"
   // The new task's key takes focus and it runs after the last one.
   await expect(page.getByLabel("Key").nth(1)).toBeFocused();
   await page.getByLabel("Key").nth(1).fill("aggregate");
-  await page.getByLabel("Type").nth(1).selectOption("python");
+  // The server does not run Python tasks yet, so a new task has no such type.
+  await expect(page.getByLabel("Type").nth(1).getByRole("option")).toHaveText(["SQL"]);
   const second = page.getByRole("group", { name: "Task 2: aggregate" });
   await expect(second.getByRole("checkbox", { name: "extract" })).toBeChecked();
 
-  // A Python task without its file is stopped here, at the file.
+  // A task without a statement is stopped here, at the statement.
   await page.getByRole("button", { name: "Create job" }).click();
   await expect(page.getByRole("alert")).toHaveText("1 field needs a change before saving.");
-  await expect(page.getByLabel("File", { exact: true })).toBeFocused();
-  await expect(page.getByText("A Python task names its file.")).toBeVisible();
-  await page.getByLabel("File", { exact: true }).fill("jobs/aggregate.py");
+  await expect(second.getByLabel("Statement 1")).toBeFocused();
+  await expect(page.getByText("A SQL task has at least one statement.")).toBeVisible();
+  await second.getByLabel("Statement 1").fill("SELECT count(*) FROM stats");
 
   await page.getByRole("button", { name: "Add a schedule" }).click();
   await page.getByLabel("Time zone").selectOption("Asia/Kolkata");
@@ -71,8 +72,8 @@ test("a two-task job with a daily schedule, its next five runs in its time zone"
         },
         {
           key: "aggregate",
-          kind: "python",
-          file: "jobs/aggregate.py",
+          kind: "sql",
+          statements: ["SELECT count(*) FROM stats"],
           after: ["extract"],
           retries: 0,
           retry_backoff_seconds: 30,
@@ -130,6 +131,46 @@ const EDIT: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": { json: DAILY },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { items: [] } },
 };
+
+test("every refusal of a save is read: at the type, the compute and the schedules, and one no field has", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      status: 400,
+      json: {
+        error: {
+          code: "invalid_request",
+          class: "KRISHIV_JOB_DEFINITION_INVALID",
+          message: "The job's definition cannot be saved.",
+          details: [
+            { field: "/definition/triggers", problem: "a job has at most 10 triggers" },
+            { field: "/definition/compute", problem: "no such compute" },
+            { field: "/definition/tasks/1/kind", problem: "python tasks are not run yet" },
+            { field: "/definition/tasks/1/run_if", problem: "run_if needs after" },
+          ],
+          support_id: "stub-400",
+        },
+      },
+    },
+  });
+  await page.getByLabel("Retries").first().fill("2");
+  await page.getByRole("button", { name: "Save a new version" }).click();
+  // A task saved as Python keeps its type; the answer's first field takes focus.
+  const kind = page.getByLabel("Type").nth(1);
+  await expect(kind).toBeFocused();
+  await expect(kind).toHaveValue("python");
+  await expect(kind).toHaveAccessibleDescription("python tasks are not run yet");
+  const compute = page.getByLabel("Compute", { exact: true });
+  await expect(compute).toHaveAttribute("aria-invalid", "true");
+  await expect(compute).toHaveAccessibleDescription(/^no such compute/);
+  await expect(page.getByRole("region", { name: "When it runs" })).toContainText("a job has at most 10 triggers");
+  const callout = page.getByRole("alert");
+  await expect(callout).toContainText("4 fields need a change before saving.");
+  await expect(callout).toContainText("/definition/tasks/1/run_if: run_if needs after");
+  await expect(callout).not.toContainText("no such compute");
+});
 
 test("Edit sends only the changed definition with If-Match, and a rename alone", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats", {
