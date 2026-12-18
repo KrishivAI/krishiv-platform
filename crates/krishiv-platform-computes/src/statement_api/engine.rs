@@ -69,6 +69,9 @@ pub struct Submission {
     pub schema: Option<String>,
     /// The statement's parameters, checked (their `Debug` shows names and types, never values).
     pub parameters: Parameters,
+    /// Whether it was started as one that only reads, so it must write nothing whatever the principal may. Every
+    /// session is read-only today; an engine that lets a statement write must still refuse it to one that says so.
+    pub only_reads: bool,
 }
 
 impl std::fmt::Debug for Submission {
@@ -79,6 +82,7 @@ impl std::fmt::Debug for Submission {
             .field("catalog", &self.catalog)
             .field("schema", &self.schema)
             .field("parameters", &self.parameters)
+            .field("only_reads", &self.only_reads)
             .finish()
     }
 }
