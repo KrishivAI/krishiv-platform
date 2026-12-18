@@ -14,7 +14,8 @@ on:
   workflow_dispatch:
 permissions: {}
 concurrency:
-  group: codspeed-${{ github.ref }}
+  # By PR number: a merged PR's late run has `refs/heads/main` as its ref and would cancel main's measurement.
+  group: codspeed-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
