@@ -905,13 +905,6 @@ pub const CROSS_ORG_UNIQUE: &[CrossOrgUnique] = &[
         columns: &["id"],
         predicate: None,
     },
-    // Two sandboxes of one local user could read each other's files, whichever organizations they belong to.
-    CrossOrgUnique {
-        table: "sandboxes",
-        index: "sandboxes_local_uid",
-        columns: &["local_uid"],
-        predicate: Some("(local_uid IS NOT NULL)"),
-    },
 ];
 
 /// The foreign keys from a tenant table to an install-wide one.

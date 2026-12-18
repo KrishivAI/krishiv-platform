@@ -55,6 +55,8 @@ CREATE TABLE sandboxes (
     -- The install key its control credential is derived with. The credential itself is stored nowhere.
     control_key_id uuid,
     -- `local-process` with a range of users: the sandbox's own user, held until none of its processes is left.
+    -- No unique index: it would span organizations. Whoever hands a user out takes one install-wide lock for it, as
+    -- `compute_members.local_uid` does.
     local_uid bigint CHECK (local_uid > 0),
 
     lease_until timestamptz NOT NULL,
@@ -87,7 +89,6 @@ CREATE TABLE sandboxes (
 CREATE UNIQUE INDEX sandboxes_id ON sandboxes (id);
 -- What the loop reads: every sandbox that is not over.
 CREATE INDEX sandboxes_live ON sandboxes (check_at) WHERE state NOT IN ('destroyed', 'refused');
-CREATE UNIQUE INDEX sandboxes_local_uid ON sandboxes (local_uid) WHERE local_uid IS NOT NULL;
 CREATE INDEX sandboxes_owner ON sandboxes (org_id, owner_principal_id)
     WHERE state NOT IN ('destroyed', 'refused');
 SELECT tenancy_apply('sandboxes', 'workspace');

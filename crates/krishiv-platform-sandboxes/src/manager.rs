@@ -9,8 +9,6 @@
 mod look;
 mod start;
 mod sweep;
-#[cfg(test)]
-mod tests;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -509,3 +507,6 @@ fn agent_time(ms: Option<i64>, now: Timestamp) -> Option<Timestamp> {
     let at = Timestamp::from_millisecond(ms?).ok()?;
     Some(at.min(now))
 }
+
+#[cfg(test)]
+mod tests;
