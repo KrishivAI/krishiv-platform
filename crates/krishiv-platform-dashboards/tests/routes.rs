@@ -661,3 +661,43 @@ async fn a_record_names_the_object_and_a_failed_change_keeps_only_its_record() -
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_record_of_a_refused_create_leaves_out_a_name_that_is_not_valid() -> TestResult {
+    let f = Fixture::new().await?;
+    let mine = app(&f, f.me, &[])?;
+    // The dashboards read a query that exists, so only the name is wrong.
+    let made = make(
+        &mine,
+        &f.path("saved-queries"),
+        "revenue",
+        query("SELECT 1"),
+    )
+    .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let long = "x".repeat(65);
+    let names = ["a\u{0}b", long.as_str(), "Bad Name"];
+    for (collection, document) in [
+        ("saved-queries", query("SELECT 1")),
+        ("dashboards", board("A", "revenue")),
+    ] {
+        for name in names {
+            let refused = make(&mine, &f.path(collection), name, document.clone()).await?;
+            assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{name:?}");
+        }
+    }
+
+    let left = records(&f).await?;
+    let outline: Vec<_> = left
+        .iter()
+        .skip(1)
+        .map(|[action, outcome, reason, kind, id, name]| {
+            assert!(!reason.is_empty(), "{action}");
+            [action, outcome, kind, id, name].map(String::as_str)
+        })
+        .collect();
+    let query = ["saved_query.create", "failed", "saved_query", "", ""];
+    let board = ["dashboard.create", "failed", "dashboard", "", ""];
+    assert_eq!(outline, [query, query, query, board, board, board]);
+    Ok(())
+}

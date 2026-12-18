@@ -697,14 +697,15 @@ impl Act<'_> {
     }
 }
 
-/// The object a record names. A create that failed made none, so it has a name only.
+/// The object a record names. A create that failed made none, so it has no id, and its name is the caller's own text:
+/// the record has it only when it is a valid name.
 fn recorded<'a, D: Resource>(id: Option<&'a str>, name: &'a str) -> Changed<'a> {
     Changed {
         table: RecordTable::Workspace,
         object: Object {
             kind: D::KIND.word(),
             id,
-            name: Some(name),
+            name: crate::document::check_name(name).is_ok().then_some(name),
         },
         changes: &[],
         details: &[],
