@@ -116,11 +116,7 @@
         </li>
       {/each}
     </ul>
-    {#if connections.hasNextPage}
-      <button class="k-btn k-btn--ghost" type="button" onclick={() => connections.fetchNextPage()}>
-        {m.folderMore()}
-      </button>
-    {/if}
+    <More list={connections} label={m.folderMore()} />
   {/if}
 </div>
 

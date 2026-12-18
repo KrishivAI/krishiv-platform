@@ -14,6 +14,7 @@
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.connection ?? "");
@@ -80,9 +81,9 @@
           <Loading lines={2} />
         {:else if hidden}
           <p class="muted">{m.sessionsHidden()}</p>
-        {:else if sessions.isError}
+        {:else if sessions.isError && !sessions.isFetchNextPageError}
           <ErrorState error={sessions.error} onRetry={() => sessions.refetch()} />
-        {:else if held.length === 0}
+        {:else if held.length === 0 && !sessions.hasNextPage}
           <p class="muted">{m.sessionsNone()}</p>
         {:else}
           <table class="k-grid k-grid--cards" aria-label={m.sessions()}>
@@ -99,11 +100,7 @@
               {/each}
             </tbody>
           </table>
-          {#if sessions.hasNextPage}
-            <button class="k-btn k-btn--ghost" type="button" onclick={() => sessions.fetchNextPage()}>
-              {m.dbMore()}
-            </button>
-          {/if}
+          <More list={sessions} label={m.dbMore()} />
         {/if}
       </section>
     </div>

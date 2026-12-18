@@ -361,7 +361,7 @@ test.describe("Recently deleted filters", () => {
   test("a failed Show more keeps the rows, and Retry reads only the next page", async ({ page }) => {
     const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
     const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
-    await open(page, "/w/acme/catalog/~deleted");
+    await open(page, "/w/acme/catalog/__deleted");
     const tokens: (string | null)[] = [];
     await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
       const token = new URL(route.request().url()).searchParams.get("page_token");
@@ -1417,6 +1417,53 @@ test.describe("Table from a file", () => {
     await expect(typeOf(page, "order_id")).toHaveCount(0);
     await expect(page.getByRole("group", { name: /1 row in only does not read as bigint/ })).toBeVisible();
     expect((runs[1]?.postDataJSON() as { text: string }).text).toContain("sep => ';'");
+  });
+
+  const RESULT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-read/result";
+  /** The read's result in pages: `answer` gets each page token asked for, after it is recorded. */
+  async function resultPages(page: Page, answer: (token: string | null) => { status?: number; json: unknown }) {
+    const tokens: (string | null)[] = [];
+    await page.route(
+      (u) => u.pathname === RESULT,
+      (route) => {
+        const token = new URL(route.request().url()).searchParams.get("page_token");
+        tokens.push(token);
+        return route.fulfill(answer(token));
+      },
+    );
+    return tokens;
+  }
+
+  test("a result page that fails is asked for once, and Retry asks for it again", async ({ page }) => {
+    await openPage(page);
+    const columns = [{ name: "n", type: "string" }];
+    let gone = true;
+    const tokens = await resultPages(page, (token) => {
+      if (token === null) return { json: { columns, rows: [["1"]], next_page_token: "p2" } };
+      if (gone) return { status: 410, json: { error: { code: "gone", message: "The result is no longer kept." } } };
+      return { json: { columns, rows: [["2"]] } };
+    });
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    const failed = page.getByRole("alert").filter({ hasText: "The result is no longer kept." });
+    await expect(failed).toBeVisible();
+    // Long enough for a loop of requests to show.
+    await page.waitForTimeout(500);
+    expect(tokens).toEqual([null, "p2"]);
+    gone = false;
+    await failed.getByRole("button").click();
+    await expect(typeOf(page, "n")).toHaveValue("bigint");
+    expect(tokens).toEqual([null, "p2", "p2"]);
+  });
+
+  test("1,000 rows are enough for the columns although the result goes on", async ({ page }) => {
+    await openPage(page);
+    const rows = Array.from({ length: 1000 }, (_, i) => [String(i)]);
+    const tokens = await resultPages(page, () => ({
+      json: { columns: [{ name: "n", type: "string" }], rows, next_page_token: "p2" },
+    }));
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await expect(typeOf(page, "n")).toHaveValue("bigint");
+    expect(tokens).toEqual([null]);
   });
 
   test("another date pattern asks again instead of keeping the old choice", async ({ page }) => {

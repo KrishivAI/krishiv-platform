@@ -30,6 +30,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const uid = $props.id();
@@ -162,9 +163,9 @@
   {#if chosen === ""}
     {#if list.isPending || caps.isPending}
       <Loading lines={5} />
-    {:else if list.isError}
+    {:else if list.isError && !list.isFetchNextPageError}
       <ErrorState read error={list.error} onRetry={() => list.refetch()} />
-    {:else if existing.length === 0 && !canCreate}
+    {:else if existing.length === 0 && !canCreate && !list.hasNextPage}
       <Empty title={m.connectNone()} body={m.connectNoneBody()} icon="lock" />
     {:else}
       <form class="stack x-form" novalidate onsubmit={first} bind:this={element} aria-label={m.connectTitle()}>
@@ -176,10 +177,8 @@
               {#each existing as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
             </select>
           </div>
-          {#if list.hasNextPage}
-            <button class="k-btn k-btn--ghost" type="button" onclick={() => list.fetchNextPage()}>{m.dbMore()}</button>
-          {/if}
         {/if}
+        <More {list} label={m.dbMore()} />
         {#if making}
           <fieldset class="stack" disabled={create.isPending}>
             {#each Object.entries(FIELDS) as [name, text] (name)}
