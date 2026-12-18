@@ -585,10 +585,11 @@ fn a_form_route_has_its_media_type_and_its_own_error_body() -> Result<(), String
     let body = operation["requestBody"]["content"].as_object();
     let types: Vec<&String> = body.into_iter().flat_map(serde_json::Map::keys).collect();
     assert_eq!(types, ["application/x-www-form-urlencoded"]);
-    assert_eq!(
-        operation["responses"]["default"]["content"]["application/json"]["schema"]["type"],
-        "array"
-    );
+    let error = operation["responses"]["default"]["content"]["application/json"]["schema"]["$ref"]
+        .as_str()
+        .and_then(|r| r.strip_prefix('#'))
+        .and_then(|r| doc.pointer(r));
+    assert_eq!(error.map(|e| &e["type"]), Some(&"array".into()));
     let table = RouteTable::new(vec![&EMPTY_FORM]).map_err(|p| format!("{p:?}"))?;
     let problems = document(&table, Surface::Public).err().unwrap_or_default();
     assert_eq!(problems.len(), 1, "{problems:?}");

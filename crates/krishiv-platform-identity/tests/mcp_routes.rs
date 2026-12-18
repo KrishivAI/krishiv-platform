@@ -26,7 +26,7 @@ use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{McpClientId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{McpClientId, PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use url::Url;
@@ -681,7 +681,7 @@ async fn a_code_buys_a_token_and_each_refresh_token_the_next_one() -> TestResult
     .bind(&claims.jti)
     .fetch_one(&mut *tx)
     .await?;
-    let record: (Option<Uuid>, Option<String>, Option<Value>) = sqlx::query_as(
+    let record: (Option<String>, Option<String>, Option<Value>) = sqlx::query_as(
         "SELECT principal_id, token_id, details FROM audit_records WHERE action = 'mcp_token.issue'",
     )
     .fetch_one(&mut *tx)
@@ -696,7 +696,10 @@ async fn a_code_buys_a_token_and_each_refresh_token_the_next_one() -> TestResult
     assert!(apart < 5.0, "the row and the token end together: {apart}");
     assert_eq!(
         (record.0, record.1.as_deref()),
-        (Some(w.person), Some(claims.jti.as_str()))
+        (
+            Some(PersonId::from_uuid(w.person).to_string()),
+            Some(claims.jti.as_str())
+        )
     );
     let grant = record.2.as_ref().and_then(|d| d.get("grant_type"));
     assert_eq!(grant, Some(&json!("authorization_code")));

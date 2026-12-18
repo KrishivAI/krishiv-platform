@@ -758,8 +758,8 @@ async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
             "UPDATE principals SET state = 'active' WHERE id = $1",
         ),
         (
-            "UPDATE workspaces SET deleted_at = now() WHERE id = (SELECT workspace_id FROM mcp_token_ids WHERE principal_id = $1)",
-            "UPDATE workspaces SET deleted_at = NULL WHERE id = (SELECT workspace_id FROM mcp_token_ids WHERE principal_id = $1)",
+            "UPDATE workspaces SET deleted_at = now() WHERE id IN (SELECT workspace_id FROM mcp_token_ids WHERE principal_id = $1)",
+            "UPDATE workspaces SET deleted_at = NULL WHERE id IN (SELECT workspace_id FROM mcp_token_ids WHERE principal_id = $1)",
         ),
         ("DELETE FROM mcp_token_ids WHERE principal_id = $1", ""),
     ] {
