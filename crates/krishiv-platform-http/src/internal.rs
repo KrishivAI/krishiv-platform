@@ -110,11 +110,13 @@ pub enum Profile {
     Exec,
     /// An app replica or a worker (phase 3).
     Service,
+    /// One attempt of a job's task (as the job's `run_as` principal), or one Git operation (as its person).
+    Task,
 }
 
 impl Profile {
     /// Every profile.
-    pub const ALL: &[Self] = &[Self::Session, Self::Exec, Self::Service];
+    pub const ALL: &[Self] = &[Self::Session, Self::Exec, Self::Service, Self::Task];
 
     /// The claim's value.
     #[must_use]
@@ -123,6 +125,7 @@ impl Profile {
             Self::Session => "session",
             Self::Exec => "exec",
             Self::Service => "service",
+            Self::Task => "task",
         }
     }
 

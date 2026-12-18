@@ -306,6 +306,8 @@ ids! {
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
+    /// A deployment of a project to a target. The prefix is ours.
+    ProjectDeploymentId => "dep", "project deployment";
 }
 
 #[cfg(test)]

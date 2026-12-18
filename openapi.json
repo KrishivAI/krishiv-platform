@@ -2940,7 +2940,8 @@
                   "file",
                   "file write handle",
                   "statement",
-                  "compute"
+                  "compute",
+                  "project deployment"
                 ],
                 "type": "string"
               },

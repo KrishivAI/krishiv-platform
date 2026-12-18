@@ -16,6 +16,7 @@ pub mod openapi;
 pub mod respond;
 pub mod route;
 pub mod trace;
+pub mod workspace_token;
 
 pub use caller::{Caller, CallerToken, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
 pub use extract::{ApiJson, ApiQuery, ETag, IfMatch};
