@@ -141,6 +141,8 @@ export const weekFiresQuery = (ws: string, from: string, to: string) => ({
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: FirePage) => last.next_page_token ?? undefined,
   staleTime: 60_000,
+  // A busy week is a dozen pages, and they change only when a job is edited: not read again at every focus.
+  refetchOnWindowFocus: false,
 });
 
 /** The next five fires of a schedule not saved yet, from the server's own cron evaluator. */
