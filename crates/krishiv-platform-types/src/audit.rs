@@ -214,6 +214,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
     action("person.update", &["update_person"]),
+    action("project_deployment.cancel", &["cancel_project_deployment"]),
     action("project_deployment.create", &["create_project_deployment"]),
     AuditAction {
         audited_read: true,

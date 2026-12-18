@@ -5,7 +5,9 @@
 
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
 use krishiv_platform_api::project_kind::ProjectKind;
-use krishiv_platform_projects::deploy::{LOSE, OBJECT_MOVED, PLAN_GONE, TARGET_MOVED};
+use krishiv_platform_projects::deploy::{
+    CANCEL, ENDED, LOSE, OBJECT_MOVED, PLAN_GONE, TARGET_MOVED,
+};
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ProjectDeploymentId, ProjectPlanId};
@@ -438,5 +440,84 @@ async fn a_deploy_that_needs_the_room_of_an_older_deployment_takes_its_files_and
     );
     // Only the upload of `four` is left.
     assert_eq!(bundles, 1);
+    Ok(())
+}
+
+/// Asks `who`'s `app` to cancel the deployment `id` of `prod` of `sales`: the status and the body.
+async fn cancel(w: &World, app: &Router, id: &str) -> TestResult<(StatusCode, Value)> {
+    let ws = WorkspaceId::from_uuid(w.ws);
+    let request = Request::post(format!(
+        "/api/v1/w/{ws}/projects/sales/targets/prod/deployments/{id}:cancel"
+    ))
+    .body(Body::empty())?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 20).await?;
+    Ok((status, serde_json::from_slice(&body)?))
+}
+
+/// Whether someone asked to cancel the only deployment.
+async fn cancel_asked(w: &World) -> TestResult<bool> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let asked = sqlx::query_scalar("SELECT cancel_asked_at IS NOT NULL FROM project_deployments")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(asked)
+}
+
+#[tokio::test]
+async fn an_admin_or_the_owner_cancels_an_applying_deployment_once_and_not_an_ended_one()
+-> TestResult {
+    let w = world().await?;
+    let kinds: Arc<Schemas> = Arc::default();
+    let ann = app(&w, w.ann, MAKER_ANN(&w), &kinds)?;
+    let id = planned(
+        &w,
+        &ann,
+        b"tar",
+        json!([{"address": "schema/w.new", "spec": {}}]),
+    )
+    .await?;
+    let deployed = deploy(&w, &ann, &json!({"plan": id}), None).await?;
+    assert_eq!(deployed.status, StatusCode::ACCEPTED, "{}", deployed.body);
+    let id = deployed.body["id"].as_str().ok_or("no id")?.to_owned();
+    // Bob neither owns the target nor administers the workspace: he does not see it.
+    let stranger = Access {
+        maker: None,
+        admin: None,
+    };
+    let bob = app(&w, w.bob, stranger, &kinds)?;
+    assert_eq!(cancel(&w, &bob, &id).await?.0, StatusCode::NOT_FOUND);
+    assert!(!cancel_asked(&w).await?);
+    // As an admin he may; the deployment applies until the loop takes the cancel.
+    let admin = Access {
+        maker: Some(w.ann),
+        admin: Some(w.bob),
+    };
+    let bob = app(&w, w.bob, admin, &kinds)?;
+    let (status, answer) = cancel(&w, &bob, &id).await?;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    assert_eq!(answer["id"], id.as_str(), "{answer}");
+    assert_eq!(answer["outcome"], "applying", "{answer}");
+    assert!(cancel_asked(&w).await?);
+    // Asking again, also as the owner, changes nothing and writes no second record.
+    assert_eq!(cancel(&w, &ann, &id).await?.0, StatusCode::ACCEPTED);
+    let cancels = actions(&w).await?;
+    let cancels = cancels.iter().filter(|a| *a == CANCEL).count();
+    assert_eq!(cancels, 1);
+    // A deployment that is not the target's, or not one at all.
+    let other = ProjectDeploymentId::from_uuid(Uuid::new_v4()).to_string();
+    assert_eq!(cancel(&w, &ann, &other).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(cancel(&w, &ann, "nope").await?.0, StatusCode::NOT_FOUND);
+    // Once it has ended, a cancel is refused.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE project_deployments SET outcome = 'partial', ended_at = now()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (status, answer) = cancel(&w, &ann, &id).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"]["class"], ENDED, "{answer}");
     Ok(())
 }

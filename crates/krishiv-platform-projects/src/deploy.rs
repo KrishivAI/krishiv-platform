@@ -33,6 +33,9 @@ use crate::stored;
 /// The action of the record of an accepted deployment.
 pub const ACCEPT: &str = "project_deployment.create";
 
+/// The action of the record of a deployment someone asked to cancel.
+pub const CANCEL: &str = "project_deployment.cancel";
+
 /// The action of the record of a deployment that lost its files and resources, for good.
 pub const LOSE: &str = "project_deployment.lose_files";
 
@@ -44,6 +47,9 @@ pub const TARGET_MOVED: &str = "KRISHIV_PROJECT_TARGET_MOVED";
 
 /// The class of the `409` of an object that moved since the plan.
 pub const OBJECT_MOVED: &str = "KRISHIV_PROJECT_OBJECT_MOVED";
+
+/// The class of the `409` of a cancel of a deployment that has ended.
+pub const ENDED: &str = "KRISHIV_PROJECT_DEPLOYMENT_ENDED";
 
 /// What a deployment is accepted from.
 #[derive(Debug, Clone, Copy)]
@@ -271,6 +277,54 @@ pub async fn accept(
     });
     write_record(tx, &record).await.map_err(store_error)?;
     Ok(id)
+}
+
+/// Asks the loop to cancel the deployment `id` of the target row `target` (design note "Cancel"): the resource in
+/// progress finishes, the others are marked not run. Asking again changes nothing and writes no second record.
+///
+/// # Errors
+/// `404` if the target has no such deployment, `409` ([`ENDED`]) if it has ended; the store refused.
+pub async fn cancel(tx: &mut TenantTx, target: Uuid, id: Uuid) -> Result<(), ApiError> {
+    let row: Option<(String, bool)> = sqlx::query_as(
+        "SELECT outcome, cancel_asked_at IS NOT NULL FROM project_deployments \
+         WHERE target_id = $1 AND id = $2 FOR UPDATE",
+    )
+    .bind(target)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(refused)?;
+    let (outcome, asked) = row.ok_or_else(ApiError::not_found)?;
+    if outcome != "applying" {
+        return Err(ApiError::new(
+            ErrorCode::Conflict,
+            format!("This deployment has ended: it is `{outcome}`."),
+        )
+        .with_class(ENDED, None)
+        .with_hint("What it applied stays; plan again to change it."));
+    }
+    if asked {
+        return Ok(());
+    }
+    sqlx::query("UPDATE project_deployments SET cancel_asked_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(refused)?;
+    let text = ProjectDeploymentId::from_uuid(id).to_string();
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        CANCEL,
+        Outcome::Allowed,
+    );
+    record.object = Some(Object {
+        kind: "project_deployment",
+        id: Some(&text),
+        name: None,
+    });
+    write_record(tx, &record).await.map_err(store_error)?;
+    Ok(())
 }
 
 /// Writes the record of each deployment of `ids` that lost its files and resources, with `cause`: the request that

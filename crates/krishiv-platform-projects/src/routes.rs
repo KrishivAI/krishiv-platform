@@ -255,6 +255,31 @@ pub static DEPLOY: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel`. The owner, the person of
+/// a per-person row, or an admin of the workspace with `?person=`: those who see the target.
+pub static CANCEL: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::Action(deploy::CANCEL),
+)
+.phase(2)
+.query(PERSON)
+.doc(Doc {
+    operation_id: "cancel_project_deployment",
+    summary: "Cancels a deployment that is applying: the resource in progress finishes, the others are not run, and \
+              it ends `cancelled`. What was applied stays. Asking again changes nothing; `409` once it has ended.",
+    request: None,
+    answers: &[Answer::json(
+        202,
+        "The deployment, still applying until the loop takes the cancel.",
+        schema::<ProjectDeploymentDetail>,
+    )],
+});
+
 /// The body of [`DEPLOY`].
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -276,6 +301,7 @@ pub fn project_entries() -> Vec<&'static RouteEntry> {
         &GET_BUNDLE,
         &PLAN,
         &DEPLOY,
+        &CANCEL,
     ]
 }
 
@@ -680,6 +706,23 @@ impl Projects {
         Ok(answer)
     }
 
+    /// Asks to cancel a deployment; see [`CANCEL`].
+    async fn cancel(
+        &self,
+        caller: &Caller,
+        at: &TargetPath,
+        id: &str,
+        person: Option<&str>,
+    ) -> Result<(StatusCode, ApiJson<ProjectDeploymentDetail>), ApiError> {
+        let deployment = reads::deployment_id(id)?.as_uuid();
+        let (mut tx, _, found) = self.find(caller, at, person).await?;
+        let target = found.row.ok_or_else(ApiError::not_found)?;
+        deploy::cancel(&mut tx, target, deployment).await?;
+        let detail = reads::one_deployment(&mut tx, &found, id).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok((StatusCode::ACCEPTED, ApiJson(detail)))
+    }
+
     /// The `400` of a request with problems, with the names among its checked resources that another object holds
     /// added, so that one answer lists every problem. Finding those needs the target; a refusal of that (`404`,
     /// `403`, `409`) gives the problems found so far, as before, and a store failure is answered as one.
@@ -901,6 +944,26 @@ where
                 )
                 .await
                 .map(IntoResponse::into_response)
+                .map_err(HttpError)
+        },
+    )?;
+    let canceller = projects.clone();
+    let router = router.mount(
+        &CANCEL,
+        move |caller: Option<Extension<Caller>>,
+              Path((ws, project, target, id)): Path<(String, String, String, String)>,
+              ApiQuery(query): ApiQuery<TargetQuery>,
+              body: Bytes| async move {
+            let caller = signed_in(caller)?;
+            no_fields(&body).map_err(HttpError)?;
+            let at = TargetPath {
+                ws,
+                project,
+                target,
+            };
+            canceller
+                .cancel(&caller, &at, &id, query.person.as_deref())
+                .await
                 .map_err(HttpError)
         },
     )?;
