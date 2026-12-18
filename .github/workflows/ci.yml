@@ -797,6 +797,8 @@ jobs:
         run: .github/scripts/xtask.sh pr-size --base "$BASE_SHA"
       - name: changelog fragment
         run: .github/scripts/xtask.sh changelog --base "$BASE_SHA"
+      - name: migrations on the base branch are unchanged
+        run: .github/scripts/xtask.sh frozen-migrations --base "$BASE_SHA"
 
   security-review:
     needs: changes
