@@ -22,8 +22,9 @@
 //! principal, the request's support id). A refusal the handler decides writes one denied record of the route's
 //! action in a transaction of its own: `MANAGE` missing (`403`) and rule 8's agent refusal (`400`
 //! [`AGENT_GRANT_NOT_ALLOWED`]; a missing `MANAGE` is recorded as `permission_denied`). Every denied record of this
-//! crate's routes goes through `write_denied`, which counts it first. `POST` answers the object's grants after the
-//! change (`200`), `DELETE` `204`.
+//! crate's routes goes through `write_denied`, which counts it first. A write that was allowed and then fails (no
+//! such grantee) leaves one `failed` record with the grantee and the verbs ([`Attempt`]). `POST` answers the
+//! object's grants after the change (`200`), `DELETE` `204`.
 //!
 //! **The body** ([`GrantChange`]): `verbs` are the wire words (`USE`, `READ`, `WRITE`, `RUN`, `RUN CODE`,
 //! `CREATE`, `MANAGE`); `kind` is required with `CREATE` and refused without it; each verb must be one the object's
@@ -41,6 +42,7 @@ use axum::Extension;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, HttpError, MountError, RouteEntry,
 };
@@ -51,8 +53,8 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, PersonId, PlatformId, ServicePrincipalId, SupportId, TeamId,
-    WorkspaceId,
+    ApiError, ErrorCode, FieldProblem, HiddenObject, PersonId, PlatformId, ServicePrincipalId,
+    TeamId, WorkspaceId,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -374,14 +376,13 @@ impl GrantRoutes {
     async fn change(
         &self,
         caller: Caller,
-        support: Option<String>,
+        recorder: &Recorder,
         ws: &str,
         body: GrantChange,
         entry: &'static RouteEntry,
     ) -> Result<Response, ApiError> {
-        let add = std::ptr::eq(entry, &grants::GRANT_ADD);
         let workspace = workspace_of(ws)?;
-        let (kind, wire_id) = parse_object(&body.object)?;
+        let (kind, _) = parse_object(&body.object)?;
         let verbs = verbs_of(kind, &body)?;
         let grantee = grantee_of(&body.grantee, "grantee")?;
         let found = self.resolve(caller.org_id, workspace, &body.object).await?;
@@ -391,12 +392,11 @@ impl GrantRoutes {
         let Some(object) = found.as_deref().and_then(<[Named]>::last) else {
             return Err(ApiError::not_found());
         };
-        if decided == Outcome::Allowed {
-            grantee_in(&mut tx, &body.grantee, "grantee").await?;
-        }
+        // The object's own id, not the body's spelling of it.
+        let wire_id = object.wire.as_str();
         let refusal = Refusal {
             caller,
-            support: support.as_deref(),
+            recorder,
             workspace,
             entry,
             kind,
@@ -404,7 +404,7 @@ impl GrantRoutes {
         };
         match decided {
             Outcome::Allowed => {}
-            Outcome::Hidden => return Err(ApiError::not_found()),
+            Outcome::Hidden => return Err(hidden(kind, wire_id)),
             Outcome::Denied | Outcome::Inactive(_) => {
                 drop(tx);
                 self.refused(&refusal, None).await?;
@@ -416,18 +416,76 @@ impl GrantRoutes {
             }
         }
 
-        let entries: Vec<Entry> = verbs.iter().map(|&verb| Entry { verb, grantee }).collect();
+        let call = Change {
+            caller,
+            recorder,
+            workspace,
+            entry,
+            kind,
+            object,
+            path: found.as_deref().unwrap_or_default(),
+            verbs: &verbs,
+            grantee,
+            grantee_wire: &body.grantee,
+        };
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let made = self.write_change(attempt.tx(), &call).await;
+        if let Err(error) = &made
+            && error.class() == Some(AGENT_GRANT_NOT_ALLOWED)
+        {
+            drop(attempt);
+            self.refused(&refusal, Some(AGENT_GRANT_NOT_ALLOWED))
+                .await?;
+            return made;
+        }
+        let words: BTreeSet<&str> = verbs.iter().map(|v| v.columns().0).collect();
+        let words: Vec<&str> = words.into_iter().collect();
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: kind.word(),
+                id: Some(wire_id),
+                name: None,
+            },
+            changes: &[],
+            details: &[
+                ("grantee_id", &grantee.to_string()),
+                ("verbs", &words.join(",")),
+            ],
+            compute_id: None,
+        };
+        attempt
+            .end(recorder, entry, &on, made.map_err(HttpError))
+            .await
+            .map_err(|e| e.0)
+    }
+
+    /// Makes the allowed `call` in `tx`, with a record per changed row, and gives the route's answer. The caller
+    /// commits.
+    async fn write_change(
+        &self,
+        tx: &mut TenantTx,
+        call: &Change<'_>,
+    ) -> Result<Response, ApiError> {
+        grantee_in(tx, call.grantee_wire, "grantee").await?;
+        let add = std::ptr::eq(call.entry, &grants::GRANT_ADD);
+        let grantee = call.grantee;
+        let entries: Vec<Entry> = call
+            .verbs
+            .iter()
+            .map(|&verb| Entry { verb, grantee })
+            .collect();
         let none: &[Entry] = &[];
         let (adds, removes) = if add {
             (entries.as_slice(), none)
         } else {
             (none, entries.as_slice())
         };
-        let principal = principal_party(&mut tx, caller.principal_id).await?;
+        let principal = principal_party(tx, call.caller.principal_id).await?;
         let mut record = AuditRecord::new(
             Uuid::nil(),
             RecordTable::Workspace,
-            action(entry),
+            action(call.entry),
             RecordOutcome::Allowed,
         );
         record.principal = Some(Party {
@@ -435,72 +493,61 @@ impl GrantRoutes {
             name: None,
             kind: principal.1,
         });
-        record.support_id = support.as_deref();
+        call.recorder.fill(&mut record);
         let actor =
-            serde_json::json!({ "principal_id": caller.principal_id.to_string() }).to_string();
-        let written = write::grant_write(
-            &mut tx,
+            serde_json::json!({ "principal_id": call.caller.principal_id.to_string() }).to_string();
+        write::grant_write(
+            tx,
             &GrantWrite {
-                workspace,
-                kind,
-                object_id: &object.node.id,
+                workspace: call.workspace,
+                kind: call.kind,
+                object_id: &call.object.node.id,
+                object_wire: &call.object.wire,
                 adds,
                 removes,
-                granted_by: caller.principal_id,
+                granted_by: call.caller.principal_id,
                 if_match: None,
                 record,
                 actor: &actor,
             },
         )
-        .await;
-        match written {
-            Ok(_) => {}
-            Err(WriteError::Agent { .. }) => {
-                drop(tx);
-                self.refused(&refusal, Some(AGENT_GRANT_NOT_ALLOWED))
-                    .await?;
-                return Err(ApiError::new(
-                    ErrorCode::InvalidRequest,
-                    "An agent is never granted MANAGE, WRITE or a secret's READ.",
-                )
-                .with_class(AGENT_GRANT_NOT_ALLOWED, None));
+        .await
+        .map_err(|error| match error {
+            WriteError::Agent { .. } => ApiError::new(
+                ErrorCode::InvalidRequest,
+                "An agent is never granted MANAGE, WRITE or a secret's READ.",
+            )
+            .with_class(AGENT_GRANT_NOT_ALLOWED, None),
+            WriteError::NoGrantee(_) => ApiError::invalid_fields(
+                "The grantee is not a principal of the organization.",
+                vec![problem("grantee", "no such principal")],
+            ),
+            WriteError::Both(_) => unkeyed("a row is both added and removed"),
+            WriteError::Stale { .. } => {
+                unkeyed("the object's grants version changed during the write")
             }
-            Err(WriteError::NoGrantee(_)) => {
-                return Err(ApiError::invalid_fields(
-                    "The grantee is not a principal of the organization.",
-                    vec![problem("grantee", "no such principal")],
-                ));
-            }
-            Err(WriteError::Both(_)) => return Err(unkeyed("a row is both added and removed")),
-            Err(WriteError::Stale { .. }) => {
-                return Err(unkeyed(
-                    "the object's grants version changed during the write",
-                ));
-            }
-            Err(WriteError::Store(e)) => return Err(failure(&e)),
-        }
+            WriteError::Store(e) => failure(&e),
+        })?;
         if !add {
-            tx.commit().await.map_err(|e| failure(&e))?;
             return Ok(StatusCode::NO_CONTENT.into_response());
         }
-        let mut own: BTreeSet<Uuid> = teams_of(&mut tx, caller.principal_id)
+        let mut own: BTreeSet<Uuid> = teams_of(tx, call.caller.principal_id)
             .await
             .map_err(|e| failure(&e))?
             .into_iter()
             .collect();
-        own.insert(caller.principal_id);
+        own.insert(call.caller.principal_id);
         let answer = object_grants(
             &self.store,
-            &mut tx,
-            caller.org_id,
-            workspace,
-            found.as_deref().unwrap_or_default(),
+            tx,
+            call.caller.org_id,
+            call.workspace,
+            call.path,
             &Viewer { manage: true, own },
             None,
         )
         .await
         .map_err(|e| failure(&e))?;
-        tx.commit().await.map_err(|e| failure(&e))?;
         Ok((StatusCode::OK, axum::Json(answer)).into_response())
     }
 
@@ -532,7 +579,7 @@ impl GrantRoutes {
             name: None,
         });
         record.privilege = Some("MANAGE");
-        record.support_id = refusal.support;
+        refusal.recorder.fill(&mut record);
         write_denied(&mut tx, &record, denial_minute(self.clock.as_ref())).await?;
         tx.commit().await.map_err(|e| failure(&e))
     }
@@ -595,14 +642,38 @@ pub(crate) async fn write_denied(
     Ok(())
 }
 
+/// The `404` of the object `wire_id` that its caller may not see; the access check records it.
+pub(crate) fn hidden(kind: Kind, wire_id: &str) -> ApiError {
+    ApiError::hidden_object(HiddenObject {
+        kind: kind.word(),
+        id: wire_id.to_owned(),
+        privilege: "MANAGE",
+    })
+}
+
 fn unkeyed(cause: &'static str) -> ApiError {
     ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
+}
+
+/// A grant change its caller may make.
+struct Change<'a> {
+    caller: Caller,
+    recorder: &'a Recorder,
+    workspace: Uuid,
+    entry: &'static RouteEntry,
+    kind: Kind,
+    object: &'a Named,
+    path: &'a [Named],
+    verbs: &'a [Verb],
+    grantee: Uuid,
+    /// The grantee as the body names it.
+    grantee_wire: &'a str,
 }
 
 /// What a refused write's record names.
 pub(crate) struct Refusal<'a> {
     pub(crate) caller: Caller,
-    pub(crate) support: Option<&'a str>,
+    pub(crate) recorder: &'a Recorder,
     pub(crate) workspace: Uuid,
     pub(crate) entry: &'static RouteEntry,
     pub(crate) kind: Kind,
@@ -617,7 +688,7 @@ struct GrantsQuery {
     grantee: Option<String>,
 }
 
-fn action(entry: &'static RouteEntry) -> &'static str {
+pub(crate) fn action(entry: &'static RouteEntry) -> &'static str {
     match entry.audit {
         Audit::Action(action) | Audit::AuditedRead(action) => action,
         Audit::ReadNotRecorded => "",
@@ -818,12 +889,11 @@ where
         .mount(
             &grants::GRANT_ADD,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  recorder: Recorder,
                   Path(ws): Path<String>,
                   ApiJson(body): ApiJson<GrantChange>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
-                add.change(caller, support, &ws, body, &grants::GRANT_ADD)
+                add.change(caller, &recorder, &ws, body, &grants::GRANT_ADD)
                     .await
                     .map_err(HttpError)
             },
@@ -831,13 +901,12 @@ where
         .mount(
             &grants::GRANT_REMOVE,
             move |caller: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  recorder: Recorder,
                   Path(ws): Path<String>,
                   ApiJson(body): ApiJson<GrantChange>| async move {
                 let caller = signed_in(caller)?;
-                let support = support.map(|Extension(s)| s.to_string());
                 remove
-                    .change(caller, support, &ws, body, &grants::GRANT_REMOVE)
+                    .change(caller, &recorder, &ws, body, &grants::GRANT_REMOVE)
                     .await
                     .map_err(HttpError)
             },
