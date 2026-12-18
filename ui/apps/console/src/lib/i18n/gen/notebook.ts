@@ -198,11 +198,11 @@ export const gitOpenBothLabel = (values: { path: string | number }): string => m
 export const gitCloseBoth = (): string => msg("notebook", "gitCloseBoth", "Close");
 export const gitCloseBothLabel = (values: { path: string | number }): string => msg("notebook", "gitCloseBothLabel", "Close both versions of {path}", values);
 export const gitKeepMine = (): string => msg("notebook", "gitKeepMine", "Keep mine");
-export const gitKeepMineLabel = (values: { path: string | number }): string => msg("notebook", "gitKeepMineLabel", "Keep my version of {path}", values);
+export const gitKeepMineLabel = (values: { path: string | number }): string => msg("notebook", "gitKeepMineLabel", "Keep mine: {path}", values);
 export const gitTakeTheirs = (): string => msg("notebook", "gitTakeTheirs", "Take theirs");
-export const gitTakeTheirsLabel = (values: { path: string | number }): string => msg("notebook", "gitTakeTheirsLabel", "Take their version of {path}", values);
+export const gitTakeTheirsLabel = (values: { path: string | number }): string => msg("notebook", "gitTakeTheirsLabel", "Take theirs: {path}", values);
 export const gitUseEdited = (): string => msg("notebook", "gitUseEdited", "Use as edited");
-export const gitUseEditedLabel = (values: { path: string | number }): string => msg("notebook", "gitUseEditedLabel", "Use {path} as it is now", values);
+export const gitUseEditedLabel = (values: { path: string | number }): string => msg("notebook", "gitUseEditedLabel", "Use as edited: {path}", values);
 export const gitMine = (): string => msg("notebook", "gitMine", "Mine");
 export const gitTheirs = (): string => msg("notebook", "gitTheirs", "Theirs");
 export const gitSideAbsent = (): string => msg("notebook", "gitSideAbsent", "Deleted on this side. Taking it deletes the file.");

@@ -6,6 +6,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { NB_FILE, NOTEBOOK, relayNotebook, stubApi } from "./stubs";
+import { fitsEverywhere } from "./widths";
 
 type Json = Record<string, unknown>;
 const WS = "ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -140,7 +141,7 @@ async function openPanel(page: Page, git: Git): Promise<void> {
 const press = (page: Page, name: string) => panel(page).getByRole("button", { name, exact: true }).click();
 async function axeProblems(page: Page) {
   const { violations } = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22a", "wcag22aa"])
     .analyze();
   return violations.map((v) => ({ id: v.id, nodes: v.nodes.map((n) => n.target.join(" ")) }));
 }
@@ -257,7 +258,7 @@ test("a pull's conflict is opened, settled with theirs and committed whole", asy
   await expect(conflicts.getByRole("region", { name: "Theirs" })).toHaveText("SELECT 'theirs'");
   expect(await axeProblems(page)).toEqual([]);
 
-  await press(page, `Take their version of ${NB}`);
+  await press(page, `Take theirs: ${NB}`);
   await expect(conflicts.getByText("Every file is settled.")).toBeVisible();
   git.ends.commit = { copy: copyOf({ ahead: 3, changes: [], changes_total: 0 }) };
   await press(page, "Commit the merge");
@@ -361,11 +362,16 @@ test("discard asks first and sends the chosen files", async ({ page }) => {
   expect(git.asked).toEqual([{ action: "discard", body: { paths: [NB, "lib/clean.py"] } }]);
 });
 
-test("the panel fits a phone", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 900 });
+test("the open panel fits every screen size, light and dark", async ({ page }) => {
+  const git = await open(page);
+  await openPanel(page, git);
+  await fitsEverywhere(page, panel(page));
+});
+
+test("a merge with both versions open fits every screen size, light and dark", async ({ page }) => {
   const git = await open(page, copyOf({ merging: true, conflicts: [conflictOf("unsettled")] }));
   await openPanel(page, git);
   await press(page, `Open both versions of ${NB}`);
   await expect(panel(page).getByRole("region", { name: "Theirs" })).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await fitsEverywhere(page, panel(page));
 });
