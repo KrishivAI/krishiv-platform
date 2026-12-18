@@ -345,14 +345,14 @@ impl World {
         Ok(v)
     }
 
-    /// `(object_id, object_name)` of the organization's audit records with `action`, oldest first.
+    /// `(object_id, object_name)` of the organization's audit records of `action` that was done, oldest first.
     async fn records(
         &self,
         action: &str,
     ) -> Result<Vec<(Option<String>, Option<String>)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows = sqlx::query_as(
-            "SELECT object_id, object_name FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT object_id, object_name FROM org_audit_records WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
@@ -386,11 +386,11 @@ impl World {
         Ok(id)
     }
 
-    /// The details of the organization's audit records with `action`, oldest first.
+    /// The details of the organization's audit records of `action` that was done, oldest first.
     async fn details(&self, action: &str) -> Result<Vec<Value>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows: Vec<(Option<String>,)> = sqlx::query_as(
-            "SELECT details::text FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT details::text FROM org_audit_records WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
@@ -463,11 +463,11 @@ impl World {
         self.call(&t, "POST", &in_ws(ws), None, Some(body)).await
     }
 
-    /// `(action, details)` of the audit records of `ws`, oldest first.
+    /// `(action, details)` of the audit records of what was done in `ws`, oldest first.
     async fn workspace_records(&self, ws: Uuid) -> Result<Vec<(String, Value)>, Box<dyn Error>> {
         let mut tx = self.db.store.workspace(self.org, ws).await?;
         let rows: Vec<(String, Option<String>)> =
-            sqlx::query_as("SELECT action, details::text FROM audit_records ORDER BY at, id")
+            sqlx::query_as("SELECT action, details::text FROM audit_records WHERE outcome = 'allowed' ORDER BY at, id")
                 .fetch_all(&mut *tx)
                 .await?;
         tx.rollback().await?;
@@ -692,15 +692,12 @@ async fn only_its_owner_the_owning_team_and_admins_see_an_agent() -> TestResult 
 }
 
 #[tokio::test]
-async fn a_change_needs_the_version_and_one_that_changes_nothing_writes_nothing() -> TestResult {
+async fn a_change_of_a_stale_version_is_refused_and_one_that_changes_nothing_writes_nothing()
+-> TestResult {
     let w = World::new().await?;
     let t = w.token(TokenScope::Write).await?;
     let agent = w.agent("Support", person(w.asha)).await?;
     let body = json!({"purpose": "Answers tickets.", "software": "Acme 2"});
-    let missing = w
-        .call(&t, "PATCH", &agent.uri, None, Some(body.clone()))
-        .await?;
-    assert_eq!(missing.status, StatusCode::PRECONDITION_REQUIRED);
     let stale = w
         .call(&t, "PATCH", &agent.uri, Some("\"7\""), Some(body.clone()))
         .await?;
@@ -720,7 +717,8 @@ async fn a_change_needs_the_version_and_one_that_changes_nothing_writes_nothing(
             &t,
             "PATCH",
             &agent.uri,
-            Some("\"2\""),
+            // No version: the last write wins.
+            None,
             Some(json!({"software": ""})),
         )
         .await?;
