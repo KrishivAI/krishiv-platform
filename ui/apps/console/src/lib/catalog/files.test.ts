@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "#lib/api/client.ts";
+import { api, ApiError } from "#lib/api/client.ts";
 import {
   cleanPrefix,
   crumbs,
@@ -92,6 +92,14 @@ describe("a page's own protocol", () => {
     await expect(downloadUrl("acme", "vol_1", "a")).rejects.toEqual(new DownloadFailed("bad_url"));
     linkTo("https://store.example/a");
     expect(await downloadUrl("acme", "vol_1", "a")).toBe("https://store.example/a");
+  });
+  it("knows a store without download links by the refusal's class, not its code", async () => {
+    const refuse = (error: object) => vi.spyOn(api, "GET").mockRejectedValue(new ApiError(409, error as never));
+    const base = { code: "not_ready", message: "No links.", support_id: "s" };
+    refuse({ ...base, class: "KRISHIV_FILE_URL_UNAVAILABLE" });
+    await expect(downloadUrl("acme", "vol_1", "a")).rejects.toMatchObject({ reason: "folder_store" });
+    refuse(base);
+    await expect(downloadUrl("acme", "vol_1", "a")).rejects.toMatchObject({ reason: "request" });
   });
   it("keeps a part the store holds although its answer was lost", async () => {
     const answer = (data: unknown) => ({ data, response: new Response() }) as never;
