@@ -23,6 +23,12 @@
 //! workspace row); the raised `event_seq` is in every cached decision's stamp of that principal ([`crate::cache`]),
 //! so a replica that missed the event does not serve the `USE` an organization admin had *(mine)*.
 //!
+//! **The decision is made again under the locks** ([`RoleRoutes::decided`]): the route's gate read the caller's right in
+//! a transaction of its own, so a right lost since would still write one change, and these routes make admins. A
+//! workspace `PUT` decides `MANAGE` on the workspace as a grant change does (`GrantRoutes::manage_in`), an
+//! organization `PUT` reads that the caller is still an active organization admin after the `org_admin` rows are
+//! locked. A caller who is not any more gets `403` and a denied record, and nothing changes.
+//!
 //! **Lists** are by `(name, id)` of the principal, one item a principal with its roles.
 
 use std::collections::BTreeSet;
@@ -49,10 +55,11 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::decide::failure;
+use crate::decision::{Kind, Node, Outcome};
 use crate::grant_read::principal_refs;
 use crate::grant_routes::{
-    AGENT_GRANT_NOT_ALLOWED, denial_minute, grantee_of, prefix_fits, principal_party, problem,
-    signed_in, workspace_of, write_denied,
+    AGENT_GRANT_NOT_ALLOWED, GrantRoutes, denial_minute, grantee_of, prefix_fits, principal_party,
+    problem, signed_in, workspace_of, write_denied,
 };
 use crate::roles::{self, Role, RoleBinding, Roles};
 
@@ -79,6 +86,24 @@ struct ListQuery {
 enum Scope {
     Workspace(Uuid),
     Organization,
+}
+
+impl Scope {
+    /// Where a change's record goes.
+    const fn table(self) -> RecordTable {
+        match self {
+            Scope::Workspace(_) => RecordTable::Workspace,
+            Scope::Organization => RecordTable::Organization,
+        }
+    }
+
+    /// A change's audit action.
+    const fn action(self) -> &'static str {
+        match self {
+            Scope::Workspace(_) => "role_binding.set",
+            Scope::Organization => "org_role_binding.set",
+        }
+    }
 }
 
 fn role_word(role: Role) -> &'static str {
@@ -211,6 +236,47 @@ impl RoleRoutes {
         Ok((StatusCode::OK, axum::Json(answer)).into_response())
     }
 
+    /// Takes the locks of a change in `scope` and decides again, in `tx`, that `caller` may make it (module doc):
+    /// `None` when it may not any more. The organization's answer is its `org_admin` rows, now locked, with each
+    /// principal's state; a workspace's is empty.
+    async fn decided(
+        tx: &mut TenantTx,
+        caller: Caller,
+        scope: Scope,
+    ) -> Result<Option<Vec<(Uuid, String)>>, ApiError> {
+        match scope {
+            Scope::Workspace(ws) => {
+                let nodes = [Node {
+                    kind: Kind::Workspace,
+                    id: ws.to_string(),
+                    owner: None,
+                }];
+                let decided = GrantRoutes::manage_in(tx, caller, ws, &nodes).await?;
+                Ok((decided == Outcome::Allowed).then(Vec::new))
+            }
+            Scope::Organization => {
+                let admins: Vec<(Uuid, String)> = sqlx::query_as(
+                    "SELECT b.principal_id, p.state FROM org_role_bindings b \
+                     JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
+                     WHERE b.role = 'org_admin' ORDER BY b.principal_id FOR UPDATE OF b",
+                )
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(|e| failure(&StoreError::from(e)))?;
+                // A statement of its own: the one above read the states before it waited for the rows.
+                let active: bool = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM principals WHERE id = $1 AND state = 'active')",
+                )
+                .bind(caller.principal_id)
+                .fetch_one(&mut **tx)
+                .await
+                .map_err(|e| failure(&StoreError::from(e)))?;
+                let admin = admins.iter().any(|(id, _)| *id == caller.principal_id);
+                Ok((active && admin).then_some(admins))
+            }
+        }
+    }
+
     /// `PUT …/role-bindings/{principal}` of `scope`.
     async fn put(
         &self,
@@ -233,6 +299,29 @@ impl RoleRoutes {
             ));
         }
         let mut tx = self.begin(caller.org_id, scope).await?;
+        let Some(admins) = Self::decided(&mut tx, caller, scope).await? else {
+            drop(tx);
+            let mut tx = self.begin(caller.org_id, scope).await?;
+            let party = principal_party(&mut tx, caller.principal_id).await?;
+            let record = Record {
+                caller: &party,
+                target: principal,
+                roles: &wanted,
+                support: support.as_deref(),
+                table: scope.table(),
+                action: scope.action(),
+                minute: denial_minute(self.clock.as_ref()),
+            };
+            record
+                .write(&mut tx, Some(ErrorCode::PermissionDenied.as_str()))
+                .await?;
+            tx.commit().await.map_err(|e| failure(&e))?;
+            return Err(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "You do not have the access this needs.",
+            )
+            .with_hint("Ask an admin of the workspace or the organization."));
+        };
         let found: Option<(String, String)> =
             sqlx::query_as("SELECT kind, state FROM principals WHERE id = $1")
                 .bind(target)
@@ -241,10 +330,6 @@ impl RoleRoutes {
                 .map_err(|e| failure(&StoreError::from(e)))?;
         let Some((kind, state)) = found.filter(|(kind, _)| prefix_fits(principal, kind)) else {
             return Err(ApiError::not_found());
-        };
-        let action = match scope {
-            Scope::Workspace(_) => "role_binding.set",
-            Scope::Organization => "org_role_binding.set",
         };
         let party = principal_party(&mut tx, caller.principal_id).await?;
         let target_wire = principal_party(&mut tx, target).await?.0;
@@ -280,8 +365,8 @@ impl RoleRoutes {
                         target: &target_wire,
                         roles: &wanted,
                         support: support.as_deref(),
-                        table: RecordTable::Workspace,
-                        action,
+                        table: scope.table(),
+                        action: scope.action(),
                         minute: denial_minute(self.clock.as_ref()),
                     };
                     record.write(&mut tx, Some(AGENT_GRANT_NOT_ALLOWED)).await?;
@@ -292,17 +377,6 @@ impl RoleRoutes {
                     )
                     .with_class(AGENT_GRANT_NOT_ALLOWED, None));
                 }
-                // The workspace's lock: two writers of its roles queue here.
-                sqlx::query(
-                    "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) \
-                     VALUES (current_setting('krishiv.org_id')::uuid, $1, 0) \
-                     ON CONFLICT (org_id, workspace_id) \
-                     DO UPDATE SET version = workspace_permission_versions.version",
-                )
-                .bind(ws)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| failure(&StoreError::from(e)))?;
             }
             Scope::Organization => {
                 if kind != "person" || state == "deactivated" {
@@ -311,14 +385,6 @@ impl RoleRoutes {
                         vec![problem("principal", "not an active or pending person")],
                     ));
                 }
-                let admins: Vec<(Uuid, String)> = sqlx::query_as(
-                    "SELECT b.principal_id, p.state FROM org_role_bindings b \
-                     JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
-                     WHERE b.role = 'org_admin' ORDER BY b.principal_id FOR UPDATE OF b",
-                )
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(|e| failure(&StoreError::from(e)))?;
                 let is_admin = admins.iter().any(|(id, _)| *id == target);
                 let others = admins
                     .iter()
@@ -347,11 +413,8 @@ impl RoleRoutes {
                 target: &target_wire,
                 roles: &wanted,
                 support: support.as_deref(),
-                table: match scope {
-                    Scope::Workspace(_) => RecordTable::Workspace,
-                    Scope::Organization => RecordTable::Organization,
-                },
-                action,
+                table: scope.table(),
+                action: scope.action(),
                 minute: denial_minute(self.clock.as_ref()),
             };
             record.write(&mut tx, None).await?;

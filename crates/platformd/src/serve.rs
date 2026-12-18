@@ -36,7 +36,11 @@
 //! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
 //! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
 //! ([`krishiv_platform_access::entries`]; grants resolve the `workspace` kind only, every other kind is `404` until
-//! its module registers a resolver with `GrantRoutes::with`). A cookie session's
+//! its module registers a resolver with `GrantRoutes::with`). **The gate honours less than these routes write:** they
+//! write and explain by the full decision, the gate reads memberships and the roles bound to the caller itself. So a
+//! role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace given by a grant
+//! have no effect on `serve`'s routes until it decides with the full decision, although `access:explain` says they
+//! hold. A cookie session's
 //! state-changing request is admitted only from the console's origin ([`CONSOLE_URL`], the frame's
 //! `allowed_origins`); the sign-in routes' host is that origin's. The public table holds only the entries of
 //! mounted modules: [`krishiv_platform_api::ApiRouter::finish`] refuses an unmounted one. The Iceberg REST catalog

@@ -33,6 +33,8 @@
 //!    and `create`, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
 //!    a member nor holds a role nor is the organization admin gets `404` (hidden means absent, rule 5); one who
 //!    sees the workspace but lacks the verb gets `403`.
+//!    **Which roles count** is the full decision's rule, so this gate is never wider than it: a person's only while
+//!    it is a member of the workspace, an agent's only `viewer`.
 //! 5. Anything else is refused.
 //!
 //! A bearer token's scope and workspace limit are applied by the frame's gate before this check
@@ -154,8 +156,12 @@ impl RoleCheck {
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2), \
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL), \
                EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1), \
-               coalesce((SELECT array_agg(role ORDER BY role) FROM role_bindings \
-                         WHERE workspace_id = $2 AND principal_id = $1), '{}'), \
+               coalesce((SELECT array_agg(b.role ORDER BY b.role) FROM role_bindings b \
+                         JOIN principals p ON p.org_id = b.org_id AND p.id = b.principal_id \
+                         WHERE b.workspace_id = $2 AND b.principal_id = $1 \
+                           AND (p.kind <> 'agent' OR b.role = 'viewer') \
+                           AND (p.kind <> 'person' OR EXISTS (SELECT 1 FROM workspace_members m \
+                             WHERE m.workspace_id = $2 AND m.principal_id = $1))), '{}'), \
                coalesce((SELECT kind <> 'agent' FROM principals WHERE id = $1), false) \
                  AND EXISTS (SELECT 1 FROM org_grants WHERE object_type = $3 AND object_id = $4 \
                    AND verb = 'MANAGE' AND kind = '' AND (grantee_id = $1 OR grantee_id IN \
