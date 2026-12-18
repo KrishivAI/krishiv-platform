@@ -1,0 +1,36 @@
+# Codecov configuration. Informational only: nothing here blocks a merge.
+# The numbers come from coverage.yml's run of main; a pull request uploads none.
+codecov:
+  require_ci_to_pass: false
+
+coverage:
+  precision: 1
+  round: down
+  range: "60...90"
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        target: 80%
+        informational: true
+
+comment:
+  layout: "condensed_header, diff, files"
+  behavior: default
+  require_changes: false
+
+github_checks:
+  annotations: false
+
+# What the coverage run leaves out, each for a reason: tests and test support are not the product; xtask is repository
+# tooling; generated protobuf code is not ours to test.
+ignore:
+  - "**/tests/**"
+  - "**/*_tests.rs"
+  - "xtask/**"
+  - "**/krishiv-platform-testkit/**"
+  - "**/*.pb.rs"
+  - "**/benches/**"
+  - "**/examples/**"

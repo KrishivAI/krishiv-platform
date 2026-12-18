@@ -104,6 +104,85 @@
   overflow-wrap: anywhere;
 }
 
+/* ---------- Schedule ---------- */
+/* Seven equal day columns beside the hour: a long job name breaks inside its own. */
+.jb-week {
+  table-layout: fixed;
+}
+.k-grid.jb-week :is(th, td) {
+  height: auto;
+  padding: 10px 8px;
+  vertical-align: top;
+  white-space: normal;
+}
+.jb-week :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--border);
+}
+.k-grid.jb-week .jb-hour {
+  white-space: nowrap;
+  width: 88px;
+}
+.jb-plans {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.jb-plan {
+  border-left: 3px solid var(--info);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+  padding-left: 8px;
+}
+.jb-plan a {
+  font-weight: 600;
+  min-width: 0;
+}
+.jb-plan .k-badge {
+  height: auto;
+  max-width: 100%;
+  overflow-wrap: normal;
+  padding-inline: 6px;
+  white-space: normal;
+}
+.jb-plan .k-badge::before {
+  flex: none;
+}
+.jb-plan-last {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  min-width: 0;
+}
+.jb-plan-time {
+  flex-basis: 100%;
+}
+.jb-plan--paused,
+.jb-plan--paused a {
+  border-color: var(--border);
+  color: var(--muted);
+}
+.jb-day {
+  margin-bottom: var(--space-4);
+}
+.jb-day h2 {
+  font-size: 15px;
+  margin: 0 0 var(--space-2);
+}
+.jb-cut {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: var(--space-3);
+}
+
 /* ---------- Job editor (JobForm.svelte) ---------- */
 .jb-form {
   max-width: 880px;
