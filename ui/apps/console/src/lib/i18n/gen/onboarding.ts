@@ -37,7 +37,7 @@ export const sampleQuery = (): string => msg("onboarding", "sampleQuery", "Run t
 export const sampleRetry = (): string => msg("onboarding", "sampleRetry", "Load again");
 export const ownData = (): string => msg("onboarding", "ownData", "Connect your own data");
 export const ownDataNoRight = (): string => msg("onboarding", "ownDataNoRight", "Connecting your own data needs the right to create a connection. Ask a workspace admin.");
-export const ownDataNote = (): string => msg("onboarding", "ownDataNote", "The connection form is the only place a connection string is typed. Tell your agent the table's name afterwards.");
+export const ownDataNote = (): string => msg("onboarding", "ownDataNote", "Set up the connection yourself, never through your agent. Tell your agent the table's name afterwards.");
 export const queryTitle = (): string => msg("onboarding", "queryTitle", "Run a first query");
 export const queryBody = (): string => msg("onboarding", "queryBody", "Your agent runs a query through MCP and shows you the rows. This step is done when a query of yours through MCP has finished.");
 export const queryEditor = (): string => msg("onboarding", "queryEditor", "Or run the sample query in the SQL editor");

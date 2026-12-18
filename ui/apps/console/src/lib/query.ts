@@ -129,6 +129,8 @@ export const keys = {
   /** Every grants answer of the workspace, for a change that touches one object or what it inherits. */
   grantAll: (ws: string) => ["w", ws, "grant"] as const,
   grants: (ws: string, object: string, grantee: string) => ["w", ws, "grant", object, grantee] as const,
+  /** Whether the caller holds MANAGE on an object (its own `access:explain`): under `grant`, so a change reads it again. */
+  manages: (ws: string, object: string) => ["w", ws, "grant", object, "~manage"] as const,
   // `workspace_setting` and `workspace`: the subject types of `workspace_setting.set` and
   // `workspace.renamed`, for the settings page.
   settings: (ws: string) => ["w", ws, "workspace_setting", "list"] as const,
@@ -164,9 +166,16 @@ export const keys = {
   // U1: a name in the address to its id (under `object`, so a rename or drop event reads it again), a catalog or
   // schema page's own read, a table's commits (`table.committed`), and Recently deleted (`object.dropped`,
   // `object.undropped`).
-  lookup: (ws: string, name: string) => ["w", ws, "object", "lookup", name] as const,
+  lookup: (ws: string, name: string, kind?: string) => ["w", ws, "object", "lookup", name, kind ?? ""] as const,
   catalog: (ws: string, cat: string) => ["w", ws, "catalog", "one", cat] as const,
   schema: (ws: string, sch: string) => ["w", ws, "schema", "one", sch] as const,
+  // External databases: `connection` is the subject type of `connection.*`; a registered database's live lists sit
+  // under its catalog, so a change of the catalog reads them again.
+  connections: (ws: string) => ["w", ws, "connection", "list"] as const,
+  connection: (ws: string, con: string) => ["w", ws, "connection", "one", con] as const,
+  connectionCapabilities: (ws: string, con: string) => ["w", ws, "connection", "one", con, "capabilities"] as const,
+  connectionSessions: (ws: string, con: string) => ["w", ws, "connection", "one", con, "sessions"] as const,
+  foreign: (ws: string, cat: string, ...parts: string[]) => ["w", ws, "catalog", "foreign", cat, ...parts] as const,
   commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
   dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
   /** Every folder of a volume, for an upload that ends while another folder is open. */

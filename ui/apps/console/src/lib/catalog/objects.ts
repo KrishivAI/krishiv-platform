@@ -8,8 +8,10 @@ import type { components } from "#lib/api/schema.gen.ts";
 import { keys } from "#lib/query.ts";
 
 export type LookupAnswer = components["schemas"]["LookupAnswer"];
+export type LookupItem = components["schemas"]["LookupItem"];
 export type CommitItem = components["schemas"]["CommitItem"];
 export type UndropAnswer = components["schemas"]["UndropAnswer"];
+export type PurgeAnswer = components["schemas"]["PurgeAnswer"];
 export type DroppedObject = components["schemas"]["DroppedObject"];
 export type DroppedList = components["schemas"]["DroppedList"];
 
@@ -17,14 +19,14 @@ type Page<T> = { items: T[]; next_page_token?: string | null };
 const next = <T>(last: Page<T>) => last.next_page_token ?? undefined;
 
 /**
- * The console's own pages under `/w/{ws}/catalog/` start with this (`~deleted`, `~new-table`): a catalog name never
- * does, so no name is reserved.
+ * The console's own pages under `/w/{ws}/catalog/` start with this (`__deleted`, `__new-table`): the catalog reserves
+ * `__` at every level, so no name a person can create is taken.
  */
-export const PAGE_PREFIX = "~";
+export const PAGE_PREFIX = "__";
 
 /**
  * The address segments after `/catalog/` as a dotted name for the lookup, each part quoted as SQL quotes it;
- * undefined for the explorer's root, a console page (`~...`) or more than three parts.
+ * undefined for the explorer's root, a console page (`__...`) or more than three parts.
  */
 export function addressName(segments: readonly string[]): string | undefined {
   if (segments.length === 0 || segments.length > 3) return undefined;
@@ -51,9 +53,14 @@ export function addressOf(ws: string, ...parts: string[]): string {
   return `/w/${encodeURIComponent(ws)}/catalog/${parts.map(encodeURIComponent).join("/")}`;
 }
 
-export const lookupQuery = (ws: string, name: string) => ({
-  queryKey: keys.lookup(ws, name),
-  queryFn: async () => body(await api.GET("/api/v1/w/{ws}/lookup", { params: { path: { ws }, query: { name } } })),
+/**
+ * Every visible securable of a dotted name, relations first: a table and a function may share one.
+ * `kind` leaves at most one. None visible is a 404, never an empty list.
+ */
+export const lookupQuery = (ws: string, name: string, kind?: string) => ({
+  queryKey: keys.lookup(ws, name, kind),
+  queryFn: async () =>
+    body(await api.GET("/api/v1/w/{ws}/lookup", { params: { path: { ws }, query: { name, kind } } })),
 });
 
 export const catalogQuery = (ws: string, cat: string) => ({
@@ -92,20 +99,24 @@ export const DROPPED_KINDS = [
   "registered_model",
 ] as const satisfies readonly DroppedKind[];
 
-export type DroppedFilters = { kind?: DroppedKind; within?: string };
+export type DroppedFilters = { kind?: DroppedKind; within?: string; parent?: string };
 
 /**
- * Recently deleted's filters from its address: `kind` (one of {@link DROPPED_KINDS}, anything else is ignored) and
- * `within` (a catalog or schema id, live or dropped). `name` is that folder's dotted name, for the page's line only:
- * see {@link withinName}.
+ * Recently deleted's filters from its address: `kind` (one of {@link DROPPED_KINDS}, anything else is ignored),
+ * `within` (a dropped schema or catalog id: what went with its drop) and `parent` (a schema or catalog id, live or
+ * dropped: what was directly in it, however it was dropped). `name` is that folder's dotted name, for the page's line
+ * only: see {@link withinName}.
  */
 export function droppedFilters(params: Pick<URLSearchParams, "get">): DroppedFilters & { name?: string } {
   const kind = params.get("kind");
   const within = params.get("within")?.trim();
+  const parent = params.get("parent")?.trim();
   const name = params.get("name")?.trim();
   return {
     ...(DROPPED_KINDS.find((k) => k === kind) ? { kind: kind as DroppedKind } : {}),
-    ...(within ? { within, ...(name ? { name } : {}) } : {}),
+    ...(within ? { within } : {}),
+    ...(parent ? { parent } : {}),
+    ...((within || parent) && name ? { name } : {}),
   };
 }
 
@@ -113,10 +124,9 @@ export function droppedFilters(params: Pick<URLSearchParams, "get">): DroppedFil
 export function droppedSearch(filters: DroppedFilters & { name?: string }): string {
   const q = new URLSearchParams();
   if (filters.kind) q.set("kind", filters.kind);
-  if (filters.within) {
-    q.set("within", filters.within);
-    if (filters.name) q.set("name", filters.name);
-  }
+  if (filters.within) q.set("within", filters.within);
+  if (filters.parent) q.set("parent", filters.parent);
+  if ((filters.within || filters.parent) && filters.name) q.set("name", filters.name);
   const s = q.toString();
   return s ? `?${s}` : "";
 }
@@ -140,7 +150,13 @@ export const droppedQuery = (ws: string, filters: DroppedFilters) => ({
       await api.GET("/api/v1/w/{ws}/dropped", {
         params: {
           path: { ws },
-          query: { kind: filters.kind, within: filters.within, page_size: "100", page_token: pageParam },
+          query: {
+            kind: filters.kind,
+            within: filters.within,
+            parent: filters.parent,
+            page_size: "100",
+            page_token: pageParam,
+          },
         },
       }),
     ),
@@ -189,11 +205,25 @@ export type UndropRefusal = "gone" | "name_taken" | "parent_dropped" | "forbidde
 
 /**
  * What an undrop's error means on the page: past the period, the name taken (ask for a new one), its schema or
- * catalog still in the trash (`409 not_ready`), not allowed, or another error.
+ * catalog still in the trash (`409 not_ready`), not allowed to create this kind there, or another error (a `403
+ * quota_exceeded` too: its message says which limit).
  */
 export function undropRefusal(error: Pick<ApiError, "status" | "code">): UndropRefusal {
   if (error.status === 404) return "gone";
   if (error.status === 409) return error.code === "not_ready" ? "parent_dropped" : "name_taken";
+  if (error.status === 403) return error.code === "quota_exceeded" ? "other" : "forbidden";
+  return "other";
+}
+
+export type PurgeRefusal = "gone" | "too_large" | "forbidden" | "other";
+
+/**
+ * What a purge's error means on the page: no longer in the trash, past the purge safety stop (nothing was purged), a
+ * workspace admin's to purge (files, or another owner's rows under it), or another error.
+ */
+export function purgeRefusal(error: Pick<ApiError, "status" | "code">): PurgeRefusal {
+  if (error.status === 404) return "gone";
+  if (error.status === 409 && error.code === "KRISHIV_PURGE_TOO_LARGE") return "too_large";
   if (error.status === 403) return "forbidden";
   return "other";
 }
@@ -253,15 +283,15 @@ export function nameParts(name: string): string[] {
   return parts;
 }
 
-/** PURGE now (J17 "PURGE one"): not undoable. `held` when a folder purge has not emptied it yet (202). */
-export async function purge(ws: string, item: Pick<DroppedObject, "id" | "kind">): Promise<"purged" | "held"> {
-  const call =
+/** PURGE now (J17 "PURGE one"): not undoable. Once answered it is gone for every reader; its files go after it. */
+export async function purge(ws: string, item: Pick<DroppedObject, "id" | "kind">): Promise<PurgeAnswer> {
+  return body(
     item.kind === "catalog"
       ? await api.POST("/api/v1/w/{ws}/catalogs/{cat}:purge", { params: { path: { ws, cat: item.id } } })
       : item.kind === "schema"
         ? await api.POST("/api/v1/w/{ws}/schemas/{sch}:purge", { params: { path: { ws, sch: item.id } } })
-        : await api.POST("/api/v1/w/{ws}/objects/{id}:purge", { params: { path: { ws, id: item.id } } });
-  return call.response.status === 202 ? "held" : "purged";
+        : await api.POST("/api/v1/w/{ws}/objects/{id}:purge", { params: { path: { ws, id: item.id } } }),
+  );
 }
 
 export type ObjectItem = components["schemas"]["ObjectItem"];

@@ -12,7 +12,10 @@ import {
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
+  EXTERNAL,
+  GRANTS,
   lookedUp,
+  SCHEMA_PAGE,
   NOW,
   onboarding,
   setupLink,
@@ -105,8 +108,9 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
     longReady: "main.sales",
-    controls: 19,
-    overrides: lookedUp("sch_sales", "schema", "main.sales"),
+    controls: 25,
+    part: "form h2",
+    overrides: SCHEMA_PAGE,
   },
   {
     path: "/w/acme/catalog/main/sales/order",
@@ -123,7 +127,61 @@ const PAGES: {
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
   },
-  { path: "/w/acme/catalog/~deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
+  { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
+  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
+  {
+    path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
+    ready: "Table from a file",
+    controls: 23,
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
+      },
+    },
+  },
+  // External databases (J15.3): a new connection's form, the second step, and a connection's page.
+  {
+    path: "/w/acme/catalog/__connect",
+    ready: "Register a database",
+    controls: 22,
+    part: "[id$='-secret']",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, create: ["connection"] },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections": { json: { items: [] } },
+    },
+  },
+  {
+    path: "/w/acme/catalog/__connect?connection=con_crm",
+    ready: "Register a database",
+    controls: 20,
+    part: "[id$='-schemas']",
+    overrides: EXTERNAL,
+  },
+  {
+    path: "/w/acme/catalog/__connections/con_crm",
+    ready: "crm_pg",
+    longReady: "crm_pg",
+    controls: 17,
+    part: "table",
+    overrides: EXTERNAL,
+  },
+  // A table's Grants tab for a person with MANAGE: the rows, Remove on the direct one, the grant form (its own chunk).
+  {
+    path: "/w/acme/catalog/main/sales/order?tab=grants",
+    ready: "main.sales.order",
+    longReady: "main.sales.order",
+    controls: 23,
+    part: "[role=tabpanel] form h2",
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
+        json: { items: [{ id: "tbl_order", kind: "table", full_name: "main.sales.order" }] },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants": { json: GRANTS },
+      "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
+    },
+  },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 const LONG_TEXT_WIDTHS = [390, 1440];

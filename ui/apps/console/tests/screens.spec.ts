@@ -7,7 +7,9 @@ import { expect, test } from "@playwright/test";
 import {
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
+  EXTERNAL,
   lookedUp,
+  SCHEMA_PAGE,
   NOW,
   setupLink,
   stubApi,
@@ -117,7 +119,8 @@ const PAGES: Screen[] = [
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
     at: NOW,
-    overrides: lookedUp("sch_sales", "schema", "main.sales"),
+    part: "form h2",
+    overrides: SCHEMA_PAGE,
   },
   {
     name: "catalog-table",
@@ -136,10 +139,27 @@ const PAGES: Screen[] = [
   },
   {
     name: "catalog-deleted",
-    path: "/w/acme/catalog/~deleted",
+    path: "/w/acme/catalog/__deleted",
     ready: "Recently deleted",
     at: NOW,
     overrides: DROPPED_PAGE,
+  },
+  { name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Table from a file", at: NOW },
+  {
+    name: "catalog-connect",
+    path: "/w/acme/catalog/__connect?connection=con_crm",
+    ready: "Register a database",
+    at: NOW,
+    part: "[id$='-schemas']",
+    overrides: EXTERNAL,
+  },
+  {
+    name: "catalog-connection",
+    path: "/w/acme/catalog/__connections/con_crm",
+    ready: "crm_pg",
+    at: NOW,
+    part: "table",
+    overrides: EXTERNAL,
   },
 ];
 

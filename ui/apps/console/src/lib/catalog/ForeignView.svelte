@@ -1,0 +1,172 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- What a registered database holds at one level (U1.5): the database's schemas, a schema's tables, or a table's
+     columns with the database's own row estimate. "Read the lists again" is REFRESH FOREIGN CATALOG: the server runs
+     it at most once in ten seconds and says when the last one was. -->
+<script lang="ts">
+  import { resolve } from "$app/paths";
+  import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { api, body } from "#lib/api/client.ts";
+  import * as m from "#lib/i18n/gen/external.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { keys } from "#lib/query.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import {
+    foreignSchemasQuery,
+    foreignTableQuery,
+    foreignTablesQuery,
+    needsCompute,
+    type ForeignTable,
+  } from "./external.ts";
+  import { catalogQuery } from "./objects.ts";
+
+  let { ws, cat, parts }: { ws: string; cat: string; parts: string[] } = $props();
+
+  const client = useQueryClient();
+  const sch = $derived(parts[1] ?? "");
+  const tbl = $derived(parts[2] ?? "");
+  const catalog = createQuery(() => catalogQuery(ws, cat));
+  const external = $derived(catalog.data?.kind === "foreign");
+  const schemas = createInfiniteQuery(() => ({
+    ...foreignSchemasQuery(ws, cat),
+    enabled: external && sch === "",
+    retry: false,
+  }));
+  const tables = createInfiniteQuery(() => ({
+    ...foreignTablesQuery(ws, cat, sch),
+    enabled: external && sch !== "" && tbl === "",
+    retry: false,
+  }));
+  const table = createQuery(() => ({
+    ...foreignTableQuery(ws, cat, sch, tbl),
+    enabled: external && tbl !== "",
+    retry: false,
+  }));
+  const list = $derived(sch === "" ? schemas : tables);
+  const shown = $derived(tbl === "" ? list : table);
+  type Child = { id: string; name: string } & Partial<ForeignTable>;
+  const children = $derived<Child[]>(
+    sch === ""
+      ? (schemas.data?.pages.flatMap((p) => p.items) ?? [])
+      : (tables.data?.pages.flatMap((p) => p.items) ?? []),
+  );
+  const pathOf = (name: string) => [...parts, name].map(encodeURIComponent).join("/");
+  const number = $derived(new Intl.NumberFormat(locale()));
+  const time = $derived(
+    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "medium" }),
+  );
+  const at = (iso: string) => time.format(Date.parse(iso));
+
+  const refresh = createMutation(() => ({
+    mutationFn: async () =>
+      body(await api.POST("/api/v1/w/{ws}/catalogs/{cat}:refresh", { params: { path: { ws, cat } } })),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.foreign(ws, cat) }),
+  }));
+</script>
+
+{#if catalog.isPending}
+  <Loading />
+{:else if catalog.isError}
+  <ErrorState read error={catalog.error} onRetry={() => catalog.refetch()} />
+{:else if !external}
+  <Empty title={m.dbNotExternal()} body={m.dbNothingBody()} icon="db" />
+{:else}
+  <div class="row">
+    <span class="k-badge">{m.external()}</span>
+    {#if catalog.data.connection}
+      <a
+        href={resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: catalog.data.connection })}
+      >
+        {m.dbConnection()}
+      </a>
+    {/if}
+    <span class="spacer"></span>
+    <button class="k-btn k-btn--sm" type="button" disabled={refresh.isPending} onclick={() => refresh.mutate()}>
+      {m.dbRefresh()}
+    </button>
+  </div>
+  <p role="status" class="muted">
+    {#if refresh.data}
+      {refresh.data.refreshed
+        ? m.dbRefreshed({ when: at(refresh.data.refreshed_at) })
+        : m.dbRefreshedRecently({ when: at(refresh.data.refreshed_at) })}
+    {/if}
+  </p>
+  {#if refresh.isError}<ErrorState error={refresh.error} title={m.dbRefreshFailed()} />{/if}
+
+  <h2>{tbl !== "" ? m.dbColumns() : sch !== "" ? m.dbTables() : m.dbSchemas()}</h2>
+  {#if shown.isPending}
+    <Loading />
+  {:else if shown.isError && needsCompute(shown.error)}
+    <Empty title={m.dbNoCompute({ name: parts[0] ?? "" })} body={m.dbNoComputeBody()} icon="cpu">
+      {#snippet actions()}
+        <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.dbComputes()}</a>
+        <button class="k-btn" type="button" onclick={() => shown.refetch()}>{m.dbRetry()}</button>
+      {/snippet}
+    </Empty>
+  {:else if shown.isError}
+    <ErrorState read error={shown.error} onRetry={() => shown.refetch()} />
+  {:else if tbl !== "" && table.data}
+    {@const t = table.data}
+    {#if t.comment}<p>{t.comment}</p>{/if}
+    {#if t.estimated_rows != null}
+      <p class="muted">
+        {m.dbRows({ rows: number.format(t.estimated_rows) })}.
+        {t.last_analyzed_at ? m.dbAnalyzed({ when: at(t.last_analyzed_at) }) : m.dbNeverAnalyzed()}
+      </p>
+    {/if}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.dbColumns()}>
+      <table class="k-grid">
+        <thead>
+          <tr><th>{m.dbColumn()}</th><th>{m.dbType()}</th><th>{m.dbNull()}</th><th>{m.dbComment()}</th></tr>
+        </thead>
+        <tbody>
+          {#each t.columns as c (c.name)}
+            <tr>
+              <td>{c.name}</td>
+              <td>{c.type}</td>
+              <td>{c.nullable === undefined ? "" : c.nullable ? m.checkYes() : m.checkNo()}</td>
+              <td>{c.comment ?? ""}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {:else if children.length === 0}
+    <Empty title={m.dbNothing()} body={m.dbNothingBody()} icon="db" />
+  {:else}
+    <ul class="x-list" aria-label={sch === "" ? m.dbSchemas() : m.dbTables()}>
+      {#each children as c (c.id)}
+        <li>
+          <a href={resolve("/(app)/w/[ws]/catalog/__database/[...path]", { ws, path: pathOf(c.name) })}>{c.name}</a>
+          {#if c.kind && c.kind !== "table"}<span class="k-badge">{c.kind}</span>{/if}
+          {#if c.has_primary_key === false && c.kind === "table"}<span class="k-badge">{m.dbNoKey()}</span>{/if}
+          {#if c.estimated_rows != null}
+            <span class="muted">{m.dbRows({ rows: number.format(c.estimated_rows) })}</span>
+          {/if}
+        </li>
+      {/each}
+    </ul>
+    {#if list.hasNextPage}
+      <button class="k-btn k-btn--ghost" type="button" onclick={() => list.fetchNextPage()}>{m.dbMore()}</button>
+    {/if}
+  {/if}
+{/if}
+
+<style>
+  .x-list {
+    display: grid;
+    gap: var(--space-2);
+    padding: 0;
+    list-style: none;
+  }
+  .x-list li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+  }
+</style>

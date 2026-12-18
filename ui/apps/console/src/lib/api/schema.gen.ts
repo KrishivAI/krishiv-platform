@@ -1591,7 +1591,8 @@ export interface paths {
     /** Catalogs the caller may USE (hidden means absent, X8), by name then id (TA4.3). */
     get: operations["list_catalogs"];
     put?: never;
-    post?: never;
+    /** Registers a database as a catalog; needs CREATE FOREIGN CATALOG on the connection and CREATE CATALOG on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    post: operations["create_catalog"];
     delete?: never;
     options?: never;
     head?: never;
@@ -1745,7 +1746,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A dotted name to the object's id and kind, with the alias rules; 404 when not visible (X8). */
+    /** Dotted name to the ids and kinds of the securables that have it, with the alias rules; 404 when none is visible (X8). Draft shapes of the catalog API: not yet in openapi.json. */
     get: operations["lookup_name"];
     put?: never;
     post?: never;
@@ -1864,7 +1865,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** Recently deleted: the soft-deleted securables the caller may undrop (owner or workspace admin), newest drop first, before their purge_after. Draft shapes of the catalog API: not yet in openapi.json. */
+    /** Recently deleted: the soft-deleted securables the caller owns or dropped (all of them for a workspace admin), newest drop first, before their purge_after. Without within, parent and name only the roots of each drop. Draft shapes of the catalog API: not yet in openapi.json. */
     get: operations["list_dropped"];
     put?: never;
     post?: never;
@@ -2002,7 +2003,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Purges a dropped object now: its rows, grants and (for a managed one) files. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json. */
+    /** Purges a dropped object now: its rows, grants and (for a managed one) files. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json. */
     post: operations["purge_object"];
     delete?: never;
     options?: never;
@@ -2019,7 +2020,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Purges a dropped schema and the tree dropped with it now. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json. */
+    /** Purges a dropped schema and everything in the trash under it for good, also what was dropped before it. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json. */
     post: operations["purge_schema"];
     delete?: never;
     options?: never;
@@ -2036,8 +2037,145 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Purges a dropped catalog and the tree dropped with it now. Not undoable. 403 neither owner nor workspace admin; 404 not in the trash or not visible. Draft shapes of the catalog API: not yet in openapi.json. */
+    /** Purges a dropped catalog and everything in the trash under it for good, also what was dropped before it. Not undoable. 403: it or a row under it has files (a workspace admin's to purge) or another owner; 404: not in the trash, past its purge_after, or not in the caller's list; 409 KRISHIV_PURGE_TOO_LARGE: past the purge safety stop, nothing was purged. Draft shapes of the catalog API: not yet in openapi.json. */
     post: operations["purge_catalog"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Connections the caller may USE, by name. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    get: operations["list_connections"];
+    put?: never;
+    /** Creates a connection; needs CREATE CONNECTION on the workspace. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    post: operations["create_connection"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One connection. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    get: operations["get_connection"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}:test": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Tests it from a compute; a second call answers the test already running. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    post: operations["test_connection"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}/capabilities": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What the last test found; 404 before the first one. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    get: operations["get_connection_capabilities"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Who holds sessions on the database; needs MANAGE. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    get: operations["list_connection_sessions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/catalogs/{cat}:refresh": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Reads a registered database's schemas and tables again. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    post: operations["refresh_catalog"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The tables of a registered database, by schema name; 409 not_ready when no compute is there to ask. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    get: operations["list_foreign_tables"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One table of a registered database. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    get: operations["get_foreign_table"];
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -3582,8 +3720,25 @@ export interface components {
       id: string;
       /** @description Open value: an unknown kind is kept as text. */
       kind:
-        ("catalog" | "schema" | "table" | "view" | "function" | "volume" | "registered_model" | "metric_view") | string;
-      /** @description The dotted name at the drop. */
+        | (
+            | "catalog"
+            | "schema"
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
+      /** @description The dotted name at the drop, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
       name: string;
       /** @description RFC 3339. */
       dropped_at: string;
@@ -3592,7 +3747,11 @@ export interface components {
       dropped_by_name?: string | null;
       /** @description RFC 3339, fixed at the drop; UNDROP answers 404 from then on. */
       purge_after: string;
-      /** @description The id of the dropped schema or catalog this went with (CASCADE), so the page groups it under its parent. */
+      /** @description The schema of an object, the catalog of a schema; null for a catalog. */
+      parent_id: string | null;
+      /** @description That parent is in the trash itself: :undrop answers 409 not_ready until it is undropped. */
+      parent_dropped: boolean;
+      /** @description The id of the root of the CASCADE this went with (the schema or catalog the drop named); null for a root, for a row dropped alone, and when its parent was dropped later (parent_dropped says that). */
       within?: string | null;
       /** @description Objects dropped with it (a schema's or catalog's tree). */
       children: number;
@@ -3600,11 +3759,15 @@ export interface components {
       grants: number;
       /** @description A live object holds the name now; UNDROP needs as_name. */
       name_taken: boolean;
+      /** @description What :purge would delete: every row in the trash under it, also those dropped before it on their own, and itself. */
+      purge_rows: number;
+      /** @description The stored bytes of the tables among them. */
+      purge_bytes: number;
     };
     DroppedList: {
       items: components["schemas"]["DroppedObject"][];
       next_page_token?: string | null;
-      /** @description The workspace's period (7 in the open edition). */
+      /** @description The trash period in days a drop gets now (7 in the open edition), for the page's text only: each row counts down from its own purge_after. */
       retention_days: number;
     };
     /** @description One declared part of an upload. Draft shapes of the files API: not yet in openapi.json. */
@@ -3888,6 +4051,10 @@ export interface components {
       created_at: string;
       /** @description The row's version (ETag, TA4.5). */
       version: number;
+      /** @description A foreign catalog's connection id. */
+      connection?: string | null;
+      /** @description When a foreign catalog's lists were last refreshed. */
+      refreshed_at?: string | null;
     };
     /** @description GET /catalogs/{cat}/schemas item. Draft shapes of the catalog API: not yet in openapi.json. */
     SchemaItem: {
@@ -3906,9 +4073,25 @@ export interface components {
       id: string;
       schema_id: string;
       /** @description Open value: an unknown kind is kept as text. */
-      kind: ("table" | "view" | "function" | "volume" | "registered_model" | "metric_view") | string;
+      kind:
+        | (
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
       name: string;
-      /** @description catalog.schema.name */
+      /** @description catalog.schema.name, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
       full_name: string;
       owner: string;
       comment?: string | null;
@@ -3917,17 +4100,12 @@ export interface components {
       version: number;
       /** @description The kind's own fields (a table's format, location, managed flag; a volume's kind; a view's dialects). */
       details: Record<string, never>;
-      /** @description Tables, views and metric views, in GET /objects/{id} only (absent from lists and other kinds). A draft; the tree and the object page's Columns tab read it. */
+      /** @description Tables, views, metric views, materialized views and streaming tables, in GET /objects/{id} only (absent from lists and other kinds). */
       columns?: components["schemas"]["CatalogColumn"][];
     };
-    /** @description GET /lookup?name= answer. Draft shapes of the catalog API: not yet in openapi.json. */
+    /** @description GET /lookup?name=&kind= answer: every visible securable of that name, relations (tables and views) first, then by kind; a table and a function may share a name. No visible one is 404, never an empty list. Draft shapes of the catalog API: not yet in openapi.json. */
     LookupAnswer: {
-      id: string;
-      /** @description Open value: an unknown kind is kept as text. */
-      kind:
-        ("catalog" | "schema" | "table" | "view" | "function" | "volume" | "registered_model" | "metric_view") | string;
-      /** @description The dotted name it resolved to (an alias resolved to its target). */
-      full_name: string;
+      items: components["schemas"]["LookupItem"][];
     };
     /** @description GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json. */
     CommitItem: {
@@ -3943,12 +4121,57 @@ export interface components {
       /** @description RESTORE TABLE ... TO VERSION AS OF <snapshot_id>; null without a snapshot. */
       restore_statement?: string | null;
     };
+    /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
+    PurgeAnswer: {
+      id: string;
+      /** @description Open value: an unknown kind is kept as text. */
+      kind:
+        | (
+            | "catalog"
+            | "schema"
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
+      /** @description Itself and every row in the trash under it. */
+      purged_rows: number;
+      /** @description The stored bytes of the tables among them. */
+      purged_bytes: number;
+    };
     /** @description POST ...:undrop answer: what came back. Draft shapes of the catalog API: not yet in openapi.json. */
     UndropAnswer: {
       id: string;
       /** @description Open value: an unknown kind is kept as text. */
       kind:
-        ("catalog" | "schema" | "table" | "view" | "function" | "volume" | "registered_model" | "metric_view") | string;
+        | (
+            | "catalog"
+            | "schema"
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
       full_name: string;
       restored_children: number;
       /** @description Left in the trash: their own purge_after had passed (CASCADE). */
@@ -3970,11 +4193,151 @@ export interface components {
       /** @description Every declared part, in order. */
       parts: components["schemas"]["CompletedPart"][];
     };
+    LookupItem: {
+      id: string;
+      /** @description Open value: an unknown kind is kept as text. */
+      kind:
+        | (
+            | "catalog"
+            | "schema"
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
+      /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
+      full_name: string;
+    };
     /** @description The answer to read_file. Draft shapes of the files API: not yet in openapi.json. */
     FileRead: {
       file: components["schemas"]["FileEntry"];
       /** @description GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes. */
       url: string;
+    };
+    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. */
+    ConnectionOptions: {
+      host: string;
+      port?: number;
+      database: string;
+      user: string;
+      /** @description 1 to 64; 4 by default. */
+      "read.max_sessions"?: number;
+      "read.statement_timeout_seconds"?: number;
+      "read.max_estimated_rows"?: number;
+      "read.replica_host"?: string | null;
+    };
+    /** @description A connection. */
+    Connection: {
+      id: string;
+      name: string;
+      /** @description postgres; open value. */
+      kind: string;
+      options: components["schemas"]["ConnectionOptions"];
+      /** @description The secret's name; its value never leaves the server. */
+      secret_ref: string;
+      owner: string;
+      created_at: string;
+      version: number;
+    };
+    ConnectionList: {
+      items: components["schemas"]["Connection"][];
+      next_page_token?: string | null;
+    };
+    /** @description POST /connections. */
+    CreateConnection: {
+      name: string;
+      /** @enum {string} */
+      kind: "postgres";
+      options: components["schemas"]["ConnectionOptions"];
+      secret_ref: string;
+    };
+    /** @description One answer of the connection test, with the fix when it is no. */
+    Capability: {
+      ok: boolean;
+      reason?: string | null;
+      fix?: string | null;
+    };
+    /** @description What the last test found; no column value is in it. */
+    ConnectionCapabilities: {
+      checked_at: string;
+      checked_on_compute?: string | null;
+      server_version?: string | null;
+      /** @description rds, aurora, neon, ...; open value. */
+      service?: string | null;
+      is_replica?: boolean;
+      can_query: components["schemas"]["Capability"];
+      can_replicate: components["schemas"]["Capability"];
+      can_fresh_read: components["schemas"]["Capability"];
+      can_sync: components["schemas"]["Capability"];
+      warnings: string[];
+      identity_by_address?: boolean;
+    };
+    /** @description Sessions one compute holds on the database now. */
+    ConnectionSession: {
+      /** @description The compute's name. */
+      compute: string;
+      kind: string;
+      slots: number;
+      granted_at: string;
+    };
+    ConnectionSessionList: {
+      items: components["schemas"]["ConnectionSession"][];
+      next_page_token?: string | null;
+    };
+    /** @description POST /catalogs for a registered database. */
+    CreateForeignCatalog: {
+      name: string;
+      /** @enum {string} */
+      kind: "foreign";
+      /** @description The connection's id. */
+      connection: string;
+      options: {
+        database: string;
+        /** @description Only these schemas; all the database user can see when absent. */
+        schemas?: string[];
+      };
+    };
+    /** @description The last refresh; `refreshed` is false when one ran less than 10 seconds ago. */
+    CatalogRefresh: {
+      generation: number;
+      refreshed_at: string;
+      refreshed: boolean;
+    };
+    /** @description A table of a registered database, as the database lists it now. */
+    ForeignTable: {
+      name: string;
+      /** @description table or view; open value. */
+      kind: string;
+      comment?: string | null;
+      /** @description The database's own estimate. */
+      estimated_rows?: number | null;
+      has_primary_key?: boolean;
+    };
+    ForeignTableList: {
+      items: components["schemas"]["ForeignTable"][];
+      next_page_token?: string | null;
+    };
+    /** @description One table with its columns. No column value and no value statistic is in it. */
+    ForeignTableDetail: {
+      name: string;
+      /** @description table or view; open value. */
+      kind: string;
+      comment?: string | null;
+      /** @description The database's own estimate. */
+      estimated_rows?: number | null;
+      has_primary_key?: boolean;
+      last_analyzed_at?: string | null;
+      columns: components["schemas"]["CatalogColumn"][];
     };
   };
   responses: never;
@@ -8587,6 +8950,41 @@ export interface operations {
       };
     };
   };
+  create_catalog: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateForeignCatalog"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CatalogItem"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   list_schemas: {
     parameters: {
       query?: {
@@ -8889,8 +9287,10 @@ export interface operations {
   lookup_name: {
     parameters: {
       query: {
-        /** @description One to three dotted parts, quoted parts allowed: acme, acme.sales, acme.sales.orders. */
+        /** @description One to three dotted parts as SQL writes them: acme, acme.sales, acme.`my table`. */
         name: string;
+        /** @description Only a securable of this kind (catalog, schema or an object kind); absent, every one of that name. */
+        kind?: string;
       };
       header?: never;
       path: {
@@ -9130,10 +9530,14 @@ export interface operations {
   list_dropped: {
     parameters: {
       query?: {
-        /** @description catalog, schema, table, view, function, volume, registered_model; absent, all. */
+        /** @description catalog, schema, table, view, metric_view, materialized_view, streaming_table, function, volume, registered_model, index; absent, all. */
         kind?: string;
-        /** @description A catalog or schema id: only what was dropped inside it. */
+        /** @description A dropped schema or catalog id: only the rows that went with its drop, at every level under it. */
         within?: string;
+        /** @description A schema or catalog id, live or dropped: only the rows directly in it, however they were dropped. */
+        parent?: string;
+        /** @description Only rows whose own (last) name part is this, compared as names are, not quoted; newest drop first. */
+        name?: string;
         page_size?: string;
         page_token?: string;
       };
@@ -9431,19 +9835,14 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Held: a folder purge has not emptied it yet; the sweeper finishes it. */
+      /** @description Gone from the trash for every reader; the sweeper deletes the files and rows. */
       202: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
-      };
-      /** @description Purged. */
-      204: {
-        headers: {
-          [name: string]: unknown;
+        content: {
+          "application/json": components["schemas"]["PurgeAnswer"];
         };
-        content?: never;
       };
       /** @description The error object (TA4.6). */
       default: {
@@ -9468,19 +9867,14 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Held: a folder purge has not emptied it yet; the sweeper finishes it. */
+      /** @description Gone from the trash for every reader; the sweeper deletes the files and rows. */
       202: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
-      };
-      /** @description Purged. */
-      204: {
-        headers: {
-          [name: string]: unknown;
+        content: {
+          "application/json": components["schemas"]["PurgeAnswer"];
         };
-        content?: never;
       };
       /** @description The error object (TA4.6). */
       default: {
@@ -9505,19 +9899,316 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Held: a folder purge has not emptied it yet; the sweeper finishes it. */
+      /** @description Gone from the trash for every reader; the sweeper deletes the files and rows. */
       202: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          "application/json": components["schemas"]["PurgeAnswer"];
+        };
       };
-      /** @description Purged. */
-      204: {
+      /** @description The error object (TA4.6). */
+      default: {
         headers: {
           [name: string]: unknown;
         };
-        content?: never;
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_connections: {
+    parameters: {
+      query?: {
+        page_size?: string;
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConnectionList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_connection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateConnection"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Connection"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_connection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Connection"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  test_connection: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_connection_capabilities: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConnectionCapabilities"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_connection_sessions: {
+    parameters: {
+      query?: {
+        page_size?: string;
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConnectionSessionList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  refresh_catalog: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        cat: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CatalogRefresh"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_foreign_tables: {
+    parameters: {
+      query?: {
+        page_size?: string;
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        cat: string;
+        sch: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ForeignTableList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_foreign_table: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        cat: string;
+        sch: string;
+        tbl: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ForeignTableDetail"];
+        };
       };
       /** @description The error object (TA4.6). */
       default: {

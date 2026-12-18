@@ -55,7 +55,7 @@ describe("entries without a page in this build", () => {
     ).map((e) => e.id);
     expect(shown).toEqual(["home", "catalog", "sql", "computes", "queries", "access", "settings"]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
-    expect(created).toEqual(["/sql", "/computes/new"]);
+    expect(created).toEqual(["/sql", "/computes/new", "/catalog/__new-table", "/catalog/__connect"]);
   });
 
   it("are exactly the ones whose route is missing", () => {

@@ -1,10 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Recently deleted, `/w/{ws}/catalog/~deleted` (journey J17):
+<!-- Recently deleted, `/w/{ws}/catalog/__deleted` (journey J17):
      what was dropped and can still come back, newest first, a schema's or catalog's tree under it, days left before
-     the purge, Undrop (grants come back with it) and Delete now (PURGE). Filters live in the address: `?kind=` and
-     `?within=<catalog or schema id>` (a dropped folder's tree, or a live folder's "Recently deleted here"). A reused name asks for a new one
-     (UNDROP ... AS). The list holds only rows the caller may undrop (owner or workspace admin), so a 403 is a race.
+     the purge, Undrop (grants come back with it) and Delete now (PURGE). Filters live in the address: `?kind=`,
+     `?within=<dropped catalog or schema id>` (what went with its drop) and `?parent=<catalog or schema id>` (what
+     was directly in it: a live folder's "Recently deleted here"). A row whose schema or catalog is still in the trash
+     says so and offers no Undrop until that comes back. A reused name asks for a new one
+     (UNDROP ... AS). The list holds only rows the caller owns or dropped (all for a workspace admin); a 403 means it may not
+     create that kind in the parent. Delete now is refused (403) to a non-admin for anything with files.
      The routes follow the catalog API's draft shapes until platformd serves them. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- filterHref: this page resolved, plus its own query string (droppedSearch) */
@@ -22,15 +25,18 @@
     groupDropped,
     nameParts,
     purge,
+    purgeRefusal,
     undrop,
     undropRefusal,
     withinName,
     type DroppedFilters,
     type DroppedKind,
     type DroppedObject,
+    type PurgeAnswer,
     type UndropAnswer,
   } from "#lib/catalog/objects.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -42,8 +48,10 @@
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
   const filters = $derived(droppedFilters(page.url.searchParams));
-  const filtered = $derived(filters.kind !== undefined || filters.within !== undefined);
-  const list = createInfiniteQuery(() => droppedQuery(ws, { kind: filters.kind, within: filters.within }));
+  const filtered = $derived(filters.kind !== undefined || filters.within !== undefined || filters.parent !== undefined);
+  const list = createInfiniteQuery(() =>
+    droppedQuery(ws, { kind: filters.kind, within: filters.within, parent: filters.parent }),
+  );
   const items = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const inside = $derived(withinName(filters.name, items));
   const groups = $derived(groupDropped(items));
@@ -78,7 +86,7 @@
   };
 
   const FOLDERS: ReadonlySet<DroppedKind> = new Set(["catalog", "schema"]);
-  const here = $derived(resolve("/(app)/w/[ws]/catalog/~deleted", { ws }));
+  const here = $derived(resolve("/(app)/w/[ws]/catalog/__deleted", { ws }));
   /** The address of this page with these filters (resolved, so links and `goto` agree). */
   const filterHref = (next: DroppedFilters & { name?: string }) => here + droppedSearch(next);
 
@@ -135,19 +143,37 @@
     }
   }
 
+  function gone(name: string, answer: PurgeAnswer) {
+    done = {
+      text: answer.purged_rows > 1 ? m.purgeDoneRows({ name, count: answer.purged_rows }) : m.purgeDone({ name }),
+      note: answer.purged_bytes > 0 ? m.purgeFreeing({ size: dataBytes(answer.purged_bytes, locale()) }) : undefined,
+    };
+  }
+
   async function purgeNow(item: DroppedObject) {
     busy = item.id;
     delete refused[item.id];
     try {
-      const how = await purge(ws, item);
-      done = { text: how === "held" ? m.purgeHeld({ name: item.name }) : m.purgeDone({ name: item.name }) };
+      gone(item.name, await purge(ws, item));
       purgeOpen = false;
       await refresh();
     } catch (e) {
       purgeOpen = false;
-      const why = e instanceof ApiError ? undropRefusal(e) : "other";
-      refused[item.id] = why === "forbidden" ? m.undropForbidden() : e instanceof Error ? e.message : String(e);
-      if (why === "gone") await refresh();
+      const why = e instanceof ApiError ? purgeRefusal(e) : "other";
+      if (why === "gone") {
+        // The list read again no longer has the row, so the status line says it, not the row.
+        done = { text: m.purgeGone({ name: item.name }) };
+        await refresh();
+        return;
+      }
+      refused[item.id] =
+        why === "forbidden"
+          ? m.purgeForbidden()
+          : why === "too_large"
+            ? m.purgeTooLarge()
+            : e instanceof Error
+              ? e.message
+              : String(e);
     } finally {
       busy = undefined;
     }
@@ -174,7 +200,7 @@
         <Icon name="cd" small />
       </span>
     </div>
-    {#if filters.within}
+    {#if filters.within || filters.parent}
       <p class="d-within">
         <span>{inside ? m.deletedWithin({ name: inside }) : m.deletedWithinSome()}</span>
         <a href={filterHref({ kind: filters.kind })}>{m.deletedShowAll()}</a>
@@ -221,7 +247,12 @@
           {:else if g.children.length > 0}
             <span>{m.deletedWith({ count: g.children.length })}</span>
           {/if}
-          <button type="button" class="k-btn" disabled={busy !== undefined} onclick={() => bringBack(g.item)}>
+          <button
+            type="button"
+            class="k-btn"
+            disabled={busy !== undefined || g.item.parent_dropped}
+            onclick={() => bringBack(g.item)}
+          >
             {m.undrop()}
           </button>
           <button
@@ -235,7 +266,11 @@
           >
             {m.purge()}
           </button>
-          {#if refused[g.item.id]}<p role="alert">{refused[g.item.id]}</p>{/if}
+          {#if refused[g.item.id]}
+            <p role="alert">{refused[g.item.id]}</p>
+          {:else if g.item.parent_dropped}
+            <p>{m.undropParentDropped()}</p>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -269,7 +304,11 @@
     busy={busy !== undefined}
     onconfirm={() => purgeNow(item)}
   >
-    <p>{m.purgeBody()}</p>
+    <p>
+      {m.purgeRows({ count: item.purge_rows })}
+      {#if item.purge_bytes > 0}{m.purgeSize({ size: dataBytes(item.purge_bytes, locale()) })}{/if}
+    </p>
+    <p>{FOLDERS.has(item.kind) ? m.purgeFolderBody() : m.purgeBody()}</p>
   </Confirm>
 {/if}
 

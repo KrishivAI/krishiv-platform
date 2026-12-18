@@ -37,8 +37,11 @@
     "/(app)/w/[ws]/queries/[id]": "query-and-profile",
     "/(app)/w/[ws]/catalog": "home-or-list",
     "/(app)/w/[ws]/catalog/[...path]": "home-or-list",
-    "/(app)/w/[ws]/catalog/~deleted": "home-or-list",
-    "/(app)/w/[ws]/catalog/~new-table": "home-or-list",
+    "/(app)/w/[ws]/catalog/__deleted": "home-or-list",
+    "/(app)/w/[ws]/catalog/__new-table": "home-or-list",
+    "/(app)/w/[ws]/catalog/__connect": "home-or-list",
+    "/(app)/w/[ws]/catalog/__connections/[connection]": "home-or-list",
+    "/(app)/w/[ws]/catalog/__database/[...path]": "home-or-list",
     "/(app)/w/[ws]/onboarding": "home-or-list"
   }
 }

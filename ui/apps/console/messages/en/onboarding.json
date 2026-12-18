@@ -30,7 +30,7 @@
   "sampleRetry": "Load again",
   "ownData": "Connect your own data",
   "ownDataNoRight": "Connecting your own data needs the right to create a connection. Ask a workspace admin.",
-  "ownDataNote": "The connection form is the only place a connection string is typed. Tell your agent the table's name afterwards.",
+  "ownDataNote": "Set up the connection yourself, never through your agent. Tell your agent the table's name afterwards.",
   "queryTitle": "Run a first query",
   "queryBody": "Your agent runs a query through MCP and shows you the rows. This step is done when a query of yours through MCP has finished.",
   "queryEditor": "Or run the sample query in the SQL editor",

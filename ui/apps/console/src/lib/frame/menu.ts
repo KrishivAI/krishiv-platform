@@ -38,10 +38,10 @@ export const NEW_MENU: readonly NewEntry[] = [
   { create: "job", path: "/jobs/new" },
   { create: "pipeline", path: "/pipelines/new" },
   { create: "compute", path: "/computes/new" },
-  { create: "table", path: "/catalog/~new-table" },
+  { create: "table", path: "/catalog/__new-table" },
   { create: "ingest", path: "/ingest/new" },
   { create: "catalog", path: "/catalog?new=catalog" },
-  { create: "connection", path: "/catalog?new=connection" },
+  { create: "connection", path: "/catalog/__connect" },
 ];
 
 /**
@@ -60,7 +60,7 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
 ]);
 
 /** The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). */
-export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "compute"]);
+export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "compute", "table", "connection"]);
 
 /** The entries a capability report allows, in menu order; an id this console does not know is skipped. */
 export function allowed<T>(entries: readonly T[], ids: readonly string[] | undefined, id: (e: T) => string): T[] {

@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Grants of one object, of everyone or of one principal (and its teams): where each row comes from; a direct grant is
-     removed here (asks first), an inherited or role row is not. Grant gives a member one verb on the object. -->
+     removed here (asks first), an inherited or role row is not. Grant gives a member one verb on the object. `fixed`:
+     the page names the object (a catalog page), so there is no object field; `manage` false hides grant and revoke
+     (a person without MANAGE; the server refuses them anyway). -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
@@ -30,11 +32,15 @@
     object,
     prefill,
     onobject,
+    fixed = false,
+    manage = true,
   }: {
     ws: string;
     object: string;
     prefill?: { grantee: string; verb: string } | undefined;
-    onobject: (object: string) => void;
+    onobject?: ((object: string) => void) | undefined;
+    fixed?: boolean;
+    manage?: boolean;
   } = $props();
   const id = $props.id();
   const client = useQueryClient();
@@ -53,7 +59,7 @@
     const ref = objectRef(typed);
     objectError = ref === undefined ? m.objectRequired() : "";
     if (ref === undefined) objectInput?.focus();
-    else onobject(ref);
+    else onobject?.(ref);
   }
 
   let done = $state("");
@@ -127,21 +133,23 @@
 
 <form class="stack" onsubmit={show} novalidate>
   <div class="a-form-row">
-    <div class="k-field" class:k-field--error={objectError}>
-      <label for="{id}-o">{m.object()}</label>
-      <input
-        id="{id}-o"
-        class="k-input mono"
-        bind:this={objectInput}
-        bind:value={typed}
-        autocomplete="off"
-        spellcheck="false"
-        aria-invalid={objectError ? "true" : undefined}
-        aria-describedby={objectError ? `${id}-o-e ${id}-o-h` : `${id}-o-h`}
-      />
-      <p class="help" id="{id}-o-h">{m.objectHelp()}</p>
-      {#if objectError}<p class="k-field-msg" id="{id}-o-e">{objectError}</p>{/if}
-    </div>
+    {#if !fixed}
+      <div class="k-field" class:k-field--error={objectError}>
+        <label for="{id}-o">{m.object()}</label>
+        <input
+          id="{id}-o"
+          class="k-input mono"
+          bind:this={objectInput}
+          bind:value={typed}
+          autocomplete="off"
+          spellcheck="false"
+          aria-invalid={objectError ? "true" : undefined}
+          aria-describedby={objectError ? `${id}-o-e ${id}-o-h` : `${id}-o-h`}
+        />
+        <p class="help" id="{id}-o-h">{m.objectHelp()}</p>
+        {#if objectError}<p class="k-field-msg" id="{id}-o-e">{objectError}</p>{/if}
+      </div>
+    {/if}
     <div class="k-field">
       <label for="{id}-f">{m.grantee()}</label>
       <span class="k-select-wrap">
@@ -152,7 +160,7 @@
       </span>
     </div>
   </div>
-  <div class="a-actions"><button class="k-btn k-btn--primary">{m.show()}</button></div>
+  {#if !fixed}<div class="a-actions"><button class="k-btn k-btn--primary">{m.show()}</button></div>{/if}
 </form>
 
 {#if done}
@@ -193,7 +201,7 @@
             <th>{m.colGrantee()}</th>
             <th>{m.colVerb()}</th>
             <th>{m.colSource()}</th>
-            <th><span class="sr-only">{m.colActions()}</span></th>
+            {#if manage}<th><span class="sr-only">{m.colActions()}</span></th>{/if}
           </tr>
         </thead>
         <tbody>
@@ -203,18 +211,20 @@
               <td class="lead" data-label={m.colGrantee()}>{nameOf(g.grantee)}</td>
               <td data-label={m.colVerb()}>{word}</td>
               <td data-label={m.colSource()}>{sourceWord(g.source)}</td>
-              <td data-label={m.colActions()}>
-                {#if g.source === "direct"}
-                  <button
-                    class="k-btn k-btn--sm"
-                    aria-label={m.revokeName({ verb: word, name: nameOf(g.grantee) })}
-                    disabled={revoke.isPending}
-                    onclick={() => askRevoke(g)}
-                  >
-                    {m.revoke()}
-                  </button>
-                {/if}
-              </td>
+              {#if manage}
+                <td data-label={m.colActions()}>
+                  {#if g.source === "direct"}
+                    <button
+                      class="k-btn k-btn--sm"
+                      aria-label={m.revokeName({ verb: word, name: nameOf(g.grantee) })}
+                      disabled={revoke.isPending}
+                      onclick={() => askRevoke(g)}
+                    >
+                      {m.revoke()}
+                    </button>
+                  {/if}
+                </td>
+              {/if}
             </tr>
           {/each}
         </tbody>
@@ -222,68 +232,70 @@
     </div>
   {/if}
 
-  <form class="k-card stack" onsubmit={submitGrant} aria-labelledby="{id}-g" novalidate>
-    <h2 id="{id}-g">{m.grantTitle({ object })}</h2>
-    {#if give.isError && give.variables}
-      <ErrorState
-        error={give.error}
-        title={m.grantFailed({
-          verb: verbWord(give.variables.verb, give.variables.kind),
-          name: give.variables.name,
-          reason: reason(give.error),
-        })}
-      />
-    {/if}
-    <div class="a-form-row">
-      <div class="k-field" class:k-field--error={whoError}>
-        <label for="{id}-w">{m.grantWho()}</label>
-        <span class="k-select-wrap">
-          <select
-            id="{id}-w"
-            class="k-select"
-            bind:this={whoSelect}
-            bind:value={who}
-            aria-invalid={whoError ? "true" : undefined}
-            aria-describedby={whoError ? `${id}-w-e` : undefined}
-          >
-            <option value="">{m.addChoose()}</option>
-            {#each members.data ?? [] as mb (mb.id)}<option value={mb.id}>{mb.name}</option>{/each}
-          </select><Icon name="cd" small />
-        </span>
-        {#if whoError}<p class="k-field-msg" id="{id}-w-e">{whoError}</p>{/if}
-      </div>
-      <div class="k-field">
-        <label for="{id}-v">{m.verb()}</label>
-        <span class="k-select-wrap">
-          <select id="{id}-v" class="k-select" bind:value={verb}>
-            {#each VERBS as v (v)}<option value={v}>{v}</option>{/each}
-          </select><Icon name="cd" small />
-        </span>
-      </div>
-      {#if verb === "CREATE"}
-        <div class="k-field" class:k-field--error={kindError}>
-          <label for="{id}-k">{m.createKind()}</label>
-          <input
-            id="{id}-k"
-            class="k-input mono"
-            bind:this={kindInput}
-            bind:value={createKind}
-            autocomplete="off"
-            spellcheck="false"
-            aria-invalid={kindError ? "true" : undefined}
-            aria-describedby={kindError ? `${id}-k-e ${id}-k-h` : `${id}-k-h`}
-          />
-          <p class="help" id="{id}-k-h">{m.createKindHelp()}</p>
-          {#if kindError}<p class="k-field-msg" id="{id}-k-e">{kindError}</p>{/if}
-        </div>
+  {#if manage}
+    <form class="k-card stack" onsubmit={submitGrant} aria-labelledby="{id}-g" novalidate>
+      <h2 id="{id}-g">{m.grantTitle({ object })}</h2>
+      {#if give.isError && give.variables}
+        <ErrorState
+          error={give.error}
+          title={m.grantFailed({
+            verb: verbWord(give.variables.verb, give.variables.kind),
+            name: give.variables.name,
+            reason: reason(give.error),
+          })}
+        />
       {/if}
-    </div>
-    <div class="a-actions">
-      <button class="k-btn k-btn--primary" disabled={give.isPending}>
-        {give.isPending ? m.granting() : m.grant()}
-      </button>
-    </div>
-  </form>
+      <div class="a-form-row">
+        <div class="k-field" class:k-field--error={whoError}>
+          <label for="{id}-w">{m.grantWho()}</label>
+          <span class="k-select-wrap">
+            <select
+              id="{id}-w"
+              class="k-select"
+              bind:this={whoSelect}
+              bind:value={who}
+              aria-invalid={whoError ? "true" : undefined}
+              aria-describedby={whoError ? `${id}-w-e` : undefined}
+            >
+              <option value="">{m.addChoose()}</option>
+              {#each members.data ?? [] as mb (mb.id)}<option value={mb.id}>{mb.name}</option>{/each}
+            </select><Icon name="cd" small />
+          </span>
+          {#if whoError}<p class="k-field-msg" id="{id}-w-e">{whoError}</p>{/if}
+        </div>
+        <div class="k-field">
+          <label for="{id}-v">{m.verb()}</label>
+          <span class="k-select-wrap">
+            <select id="{id}-v" class="k-select" bind:value={verb}>
+              {#each VERBS as v (v)}<option value={v}>{v}</option>{/each}
+            </select><Icon name="cd" small />
+          </span>
+        </div>
+        {#if verb === "CREATE"}
+          <div class="k-field" class:k-field--error={kindError}>
+            <label for="{id}-k">{m.createKind()}</label>
+            <input
+              id="{id}-k"
+              class="k-input mono"
+              bind:this={kindInput}
+              bind:value={createKind}
+              autocomplete="off"
+              spellcheck="false"
+              aria-invalid={kindError ? "true" : undefined}
+              aria-describedby={kindError ? `${id}-k-e ${id}-k-h` : `${id}-k-h`}
+            />
+            <p class="help" id="{id}-k-h">{m.createKindHelp()}</p>
+            {#if kindError}<p class="k-field-msg" id="{id}-k-e">{kindError}</p>{/if}
+          </div>
+        {/if}
+      </div>
+      <div class="a-actions">
+        <button class="k-btn k-btn--primary" disabled={give.isPending}>
+          {give.isPending ? m.granting() : m.grant()}
+        </button>
+      </div>
+    </form>
+  {/if}
 {/if}
 
 {#if revoking}

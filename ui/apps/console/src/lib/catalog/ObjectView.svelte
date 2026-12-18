@@ -2,7 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- An object's page under the lookup (U1.2): read by id, its comment changed on
      the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Columns, Details and History.
-     Sample (SampleView) runs on the person's compute; Grants is named and lands later in T13. The tab is kept in the address (`?tab=`). -->
+     Sample (SampleView) runs on the person's compute; Grants (GrantsView, its own chunk) lists and changes the object's
+     grants. The tab is kept in the address (`?tab=`). -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -198,7 +199,7 @@
       {#await import("./FilesView.svelte")}
         <Loading />
       {:then { default: FilesView }}
-        <FilesView {ws} vol={o.id} name={o.name} />
+        <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} />
       {/await}
     {:else if tab === "columns"}
       {#if (o.columns ?? []).length === 0}
@@ -265,7 +266,11 @@
     {:else if tab === "sample"}
       <SampleView {ws} parts={nameParts(o.full_name)} />
     {:else}
-      <Empty title={m.tabPending()} body={m.tabPendingBody()} icon="db" />
+      {#await import("./GrantsView.svelte")}
+        <Loading />
+      {:then { default: GrantsView }}
+        <GrantsView {ws} object="{o.kind}/{o.id}" />
+      {/await}
     {/if}
   </div>
 
@@ -306,6 +311,12 @@
   }
   .o-panel {
     margin-top: var(--space-4);
+  }
+  /* Five tabs do not fit a phone: they wrap to a second row instead of scrolling out of sight (as a compute's). */
+  @media (max-width: 767px) {
+    .o-tabs {
+      flex-wrap: wrap;
+    }
   }
   .o-masked {
     margin-left: var(--space-2);

@@ -29,7 +29,12 @@
     uploadFile,
   } from "./files.ts";
 
-  let { ws, vol, name }: { ws: string; vol: string; name: string } = $props();
+  let { ws, vol, name, fullName }: { ws: string; vol: string; name: string; fullName: string } = $props();
+
+  /** Files "Table from a file" reads (CSV, TSV, JSON, Parquet), and the link that opens it on one. */
+  const TABLE_FILE = /\.(csv|tsv|tab|json|jsonl|ndjson|parquet|pq)$/i;
+  const tableHref = (path: string) =>
+    `/w/${encodeURIComponent(ws)}/catalog/__new-table?${new URLSearchParams({ volume: fullName, path })}`;
 
   const client = useQueryClient();
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
@@ -218,7 +223,7 @@
           <tr>
             <th scope="col">{m.filesName()}</th><th scope="col">{m.filesSize()}</th><th scope="col">
               {m.filesModified()}
-            </th><th scope="col"><span class="sr-only">{m.filesDownloadShort()}</span></th>
+            </th><th scope="col"><span class="f-sr">{m.filesActions()}</span></th>
           </tr>
         </thead>
         <tbody>
@@ -249,6 +254,12 @@
                 >
                   {m.filesDownloadShort()}
                 </button>
+                {#if TABLE_FILE.test(f.path)}
+                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a console page with its query -->
+                  <a href={tableHref(f.path)} aria-label={m.filesMakeTableOf({ file: f.path.slice(prefix.length) })}>
+                    {m.filesMakeTable()}
+                  </a>
+                {/if}
               </td>
             </tr>
           {/each}
@@ -313,5 +324,13 @@
     .k-grid--cards td.f-none {
       display: none;
     }
+  }
+  .f-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 </style>
