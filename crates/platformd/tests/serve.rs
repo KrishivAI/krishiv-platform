@@ -19,9 +19,11 @@ use krishiv_platform_catalog::iceberg::ENDPOINTS as ICEBERG_ENDPOINTS;
 use krishiv_platform_catalog::iceberg::routes::ROOT as ICEBERG_ROOT;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_catalog::samples::tpch;
+use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{DEFAULT_WORKSPACE, SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
+use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::migrate::Release;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
@@ -69,6 +71,8 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        egress: Egress::default(),
+        oidc_secrets: EnvOrFile::env_only(),
     })
 }
 
