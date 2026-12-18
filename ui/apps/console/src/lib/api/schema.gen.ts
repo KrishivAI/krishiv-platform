@@ -1649,6 +1649,145 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/notebook-sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** The caller's session for one notebook: the compute its SQL and Python cells run on and the Connect session they share. Idempotent per person and file: a second call answers the same session. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["create_notebook_session"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/notebook-sessions/{s}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["get_notebook_session"];
+    put?: never;
+    post?: never;
+    /** Ends the session and stops its kernels. Not yet served: the notebooks backend's shape as the console proposes it. */
+    delete: operations["delete_notebook_session"];
+    options?: never;
+    head?: never;
+    /** Moves the session to another compute: a new Connect session, so temporary views and settings are gone. Not yet served: the notebooks backend's shape as the console proposes it. */
+    patch: operations["switch_notebook_compute"];
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/notebook-sessions/{s}:rotate-connect-session": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** After the engine ended the Connect session for being idle: a compare-and-set from `old`, so callers at the same time end with one new id. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["rotate_connect_session"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/notebook-sessions/{s}/kernels/{k}:stop": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Stops one kernel of the session now; its outputs and the file stay. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["stop_kernel"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/notebook-tickets": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. Not yet served: the notebooks backend's shape as the console proposes it. */
+    post: operations["create_notebook_ticket"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/notebook-presence/{file}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Who is editing the notebook and since when; no content. 404 without read access to the file. Not yet served: the notebooks backend's shape as the console proposes it. */
+    get: operations["get_notebook_presence"];
+    put?: never;
+    post?: never;
+    /** Gives up the caller's own editing row. Not yet served: the notebooks backend's shape as the console proposes it. */
+    delete: operations["release_notebook_presence"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The versions of a file whose bytes are still held, or the files deleted at its path. Not yet on main: the catalog's shape from its pending branch. */
+    get: operations["list_file_versions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Makes an earlier version of a file its current one, or brings back a deleted file. Not yet on main: the catalog's shape from its pending branch. */
+    post: operations["restore_file"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/onboarding": {
     parameters: {
       query?: never;
@@ -1927,6 +2066,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/runs/{run}/comparison": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Two runs side by side (READ on both): the parameters and the parts of the definition that differ, and for each task how long its last attempt took and what its queries read and wrote. */
+    get: operations["compare_runs"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/runs/{run}/tasks": {
     parameters: {
       query?: never;
@@ -1965,6 +2121,107 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    CreateNotebookSession: {
+      /** @description The notebook's catalog file id: a rename or move keeps it. */
+      file_id: string;
+      /** @description A compute the caller may use; absent, the last one used for this file, else the workspace's default. */
+      compute?: string;
+    };
+    SwitchNotebookCompute: {
+      compute: string;
+    };
+    RotateConnectSession: {
+      /** @description The Connect session id the engine ended. */
+      old: string;
+    };
+    ConnectSessionId: {
+      connect_session_id: string;
+    };
+    NotebookSession: {
+      id: string;
+      file_id: string;
+      /** @description The compute's name. */
+      compute: string;
+      /** @description SQL cells send it with each statement; Python cells share it. */
+      connect_session_id: string;
+      kernels: components["schemas"]["Kernel"][];
+      /** Format: date-time */
+      created_at: string;
+    };
+    Kernel: {
+      id: string;
+      /** @enum {string} */
+      language: "python";
+      /** @enum {string} */
+      state: "starting" | "ready" | "restarting" | "stopped";
+      /**
+       * @description While `starting`: the stage it is in.
+       * @enum {string}
+       */
+      stage?: "queued" | "sandbox" | "environment" | "kernel" | "session";
+      /**
+       * @description While `stopped`: why.
+       * @enum {string}
+       */
+      reason?: "user" | "idle" | "lifetime" | "admin" | "crash";
+      /** @description While `stopped`: some output never reached the store. */
+      outputs_lost?: boolean;
+      /**
+       * Format: date-time
+       * @description Set from 10 minutes before an idle stop, and from an hour before the lifetime ends: the earlier of the two. While a cell runs only the lifetime applies. True at the read; a later cell moves it.
+       */
+      stops_at?: string;
+      /**
+       * @description With `stops_at`: which stop it is.
+       * @enum {string}
+       */
+      stop_reason?: "idle" | "lifetime";
+      /** @description A label for the session's kernels, never an order: the page tells a restarted kernel from the one it knew. */
+      kernel_no: number;
+      /** Format: date-time */
+      since: string;
+    };
+    NotebookTicketRequest: {
+      file_id?: string;
+      /** @description Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`). */
+      git_copy_id?: string;
+      /** @enum {string} */
+      right: "read" | "edit" | "run";
+      /** @description With `run`: the kernel the socket is for (the caller's own). */
+      kernel_id?: string;
+      /** @description With `edit`: take editing over from the person holding it. */
+      take_over?: boolean;
+    };
+    NotebookTicket: {
+      /** @description Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel socket; never with the cookie. */
+      ticket: string;
+      /** @enum {string} */
+      right: "read" | "edit" | "run";
+      /** @description With `edit`: the editing row's generation, to read only. A save after a take over is refused with `KRISHIV_NOTEBOOK_BEING_EDITED`; a stale `If-Match` with `KRISHIV_NOTEBOOK_CHANGED`. */
+      generation?: number;
+      /** Format: date-time */
+      expires_at: string;
+    };
+    NotebookHandover: {
+      /** @enum {string} */
+      state: "handing_over";
+      /** @description Ask again after this many milliseconds (500 today). */
+      retry_after_ms: number;
+      holder: {
+        id: string;
+        name: string;
+      };
+    };
+    NotebookPresence: {
+      file_id: string;
+      /** @description Absent when nobody is editing. */
+      holder?: {
+        id: string;
+        name: string;
+      };
+      /** Format: date-time */
+      since?: string;
+    };
     Version: {
       platform: string;
       api: string;
@@ -2444,6 +2701,96 @@ export interface components {
     };
     /** @description An opaque page token, as the server wrote it. */
     PageToken: string;
+    /** @description A deleted file of the path: what an undelete (`:restore` with `file_id`) names. */
+    DeletedFile: {
+      /**
+       * Format: date-time
+       * @description RFC 3339.
+       */
+      deleted_at: string;
+      /** @description The file's id. */
+      file_id: components["schemas"]["FileId"];
+      /** @description Whether it has more versions than these. */
+      more_versions: boolean;
+      /** @description The deleted row's token, the undelete's `if_version`. */
+      version: string;
+      /** @description Its newest versions whose bytes are still held, newest first, at most 100; none when it cannot come back. */
+      versions: components["schemas"]["FileVersionEntry"][];
+    };
+    /** @description A file as a list or a completed upload shows it. */
+    FileEntry: {
+      /** @description The file's id. */
+      file_id: components["schemas"]["FileId"];
+      /**
+       * Format: date-time
+       * @description RFC 3339.
+       */
+      modified_at: string;
+      /** @description The principal that wrote the current version, with its name; absent for bytes written outside the platform. */
+      modified_by?: components["schemas"]["PrincipalRef"];
+      /** @description The path in the volume. */
+      path: string;
+      /**
+       * Format: int64
+       * @description Bytes.
+       */
+      size: number;
+      /** @description The current version's token (`If-Match` / `if_version` of the next write). */
+      version: string;
+    };
+    /**
+     * @description A file id.
+     * @example fil_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    FileId: string;
+    /** @description A version of a file whose bytes are still held. */
+    FileVersionEntry: {
+      /**
+       * Format: date-time
+       * @description RFC 3339.
+       */
+      committed_at: string;
+      /** @description What made it. */
+      kind: components["schemas"]["VersionKind"];
+      /**
+       * Format: int64
+       * @description Bytes; absent when they were not recorded.
+       */
+      size?: number;
+      /**
+       * @description The version's name, which `:restore` takes: `s<number>`, or `x<store version id>` for an outside write found
+       *     only in the store's history.
+       */
+      version: string;
+      /** @description The principal that wrote it, with its name; absent for bytes written outside the platform. */
+      written_by?: components["schemas"]["PrincipalRef"];
+    };
+    /**
+     * @description The answer to `GET /volumes/{vol}/files/{path}/versions`: the versions of the file at the path or, with
+     *     `deleted=true`, the files deleted there. `page_size` counts the one it lists.
+     */
+    FileVersionList: {
+      /** @description With `deleted=true`: the files deleted at the path, the newest delete first. */
+      deleted?: components["schemas"]["DeletedFile"][];
+      /** @description The next page's token; absent on the last page. */
+      next_page_token?: components["schemas"]["PageToken"];
+      /** @description The live file's versions, newest first; empty with `deleted=true`. */
+      versions: components["schemas"]["FileVersionEntry"][];
+    };
+    /**
+     * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
+     *     `file_id`, brings back a file deleted at the path.
+     */
+    RestoreRequest: {
+      /** @description The deleted file to bring back. */
+      file_id?: components["schemas"]["FileId"];
+      /** @description The file's `version` as the caller read it; with `file_id`, the deleted file's. */
+      if_version: string;
+      /** @description The version's name, as `list_file_versions` gives it. */
+      version: string;
+    };
+    /** @description How a version came to be. */
+    VersionKind: ("save" | "outside") | string;
     /** @description A WebAuthn ceremony's first half: the options for the browser's authenticator call. */
     PasskeyChallenge: {
       /** @description Names this ceremony in its `:finish`. */
@@ -3144,6 +3491,8 @@ export interface components {
         [key: string]: unknown;
       };
       wait_timeout?: number;
+      /** @description A notebook session's Connect session id (`NotebookSession.connect_session_id`): the statement runs in that engine session, beside the notebook's Python cells. Not yet served: the console's proposal. */
+      session_id?: string;
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -3812,6 +4161,76 @@ export interface components {
     /** @description The attempts of a run. */
     AttemptList: {
       items: components["schemas"]["Attempt"][];
+    };
+    /** @description `GET /runs/{run}/comparison?with={run}`: two runs side by side. */
+    RunComparison: {
+      /** @description The run of the path. */
+      a: components["schemas"]["Run"];
+      /** @description The run of `with`. */
+      b: components["schemas"]["Run"];
+      /** @description The parameters whose values differ. */
+      parameters: components["schemas"]["Difference"][];
+      /** @description What differs between the definitions of the two runs' versions, such as `compute`, `parameters.day` or `tasks.load.statements`; a task that only one of them has is `tasks.load`, whole. `None` when the job of one of the runs was deleted, and its versions with it. */
+      definition?: components["schemas"]["Difference"][] | null;
+      /** @description The tasks that either run has an attempt of, by key. */
+      tasks: components["schemas"]["TaskComparison"][];
+    };
+    /** @description One field that differs. */
+    Difference: {
+      /** @description Its name. */
+      field: string;
+      /** @description Its value in `a`; `None` when it is not set there. */
+      a?: unknown;
+      /** @description Its value in `b`; `None` when it is not set there. */
+      b?: unknown;
+    };
+    /** @description One task in both runs. */
+    TaskComparison: {
+      /** @description The task. */
+      task_key: string;
+      /** @description Its last attempt in `a`; `None` when it has none there. */
+      a?: null | components["schemas"]["ComparedAttempt"];
+      /** @description Its last attempt in `b`; `None` when it has none there. */
+      b?: null | components["schemas"]["ComparedAttempt"];
+    };
+    /** @description A task's last attempt in a run, as a comparison shows it. The three sums are over the attempt's queries in the query history; each is `None` when it is not known whole. */
+    ComparedAttempt: {
+      /** @description The task's kind, such as `sql`. */
+      task_kind: string;
+      /** @description The state, as in `GET /runs/{run}/tasks`. */
+      state: string;
+      /**
+       * Format: int32
+       * @description The repair pass.
+       */
+      repair_pass: number;
+      /**
+       * Format: int32
+       * @description The attempt in the pass.
+       */
+      attempt: number;
+      /** @description Its result was taken from the run that this run replays: nothing ran here, so it has no duration and no sums. */
+      replayed: boolean;
+      /**
+       * Format: int64
+       * @description How long it ran, in milliseconds; `None` when it never started or is not over.
+       */
+      duration_ms?: number | null;
+      /**
+       * Format: int64
+       * @description The bytes its queries scanned.
+       */
+      bytes_scanned?: number | null;
+      /**
+       * Format: int64
+       * @description The rows its queries read.
+       */
+      rows_read?: number | null;
+      /**
+       * Format: int64
+       * @description The rows its queries wrote.
+       */
+      rows_written?: number | null;
     };
   };
   responses: never;
@@ -8527,6 +8946,426 @@ export interface operations {
       };
     };
   };
+  create_notebook_session: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateNotebookSession"];
+      };
+    };
+    responses: {
+      /** @description The session. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NotebookSession"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_notebook_session: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The notebook session's id. */
+        s: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The session. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NotebookSession"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_notebook_session: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The notebook session's id. */
+        s: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Ended. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  switch_notebook_compute: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The notebook session's id. */
+        s: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["SwitchNotebookCompute"];
+      };
+    };
+    responses: {
+      /** @description The session on its new compute. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NotebookSession"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  rotate_connect_session: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The notebook session's id. */
+        s: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RotateConnectSession"];
+      };
+    };
+    responses: {
+      /** @description The current Connect session. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ConnectSessionId"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  stop_kernel: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The notebook session's id. */
+        s: string;
+        /** @description The kernel's id. */
+        k: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The kernel as it stops. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Kernel"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_notebook_ticket: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NotebookTicketRequest"];
+      };
+    };
+    responses: {
+      /** @description The ticket. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NotebookTicket"];
+        };
+      };
+      /** @description Handing over: ask again after `retry_after_ms`. */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NotebookHandover"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_notebook_presence: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The notebook's file id. */
+        file: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The presence. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["NotebookPresence"];
+        };
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  release_notebook_presence: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description The notebook's file id. */
+        file: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Given up. */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The error object. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_file_versions: {
+    parameters: {
+      query?: {
+        /** @description With `true`, the files deleted at the path, in place of the live file's versions. */
+        deleted?: "true" | "false";
+        /** @description The most versions, or deleted files, of one page. */
+        page_size?: number;
+        /** @description The `next_page_token` of the page before. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        vol: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of versions, or of deleted files with `deleted=true`, newest first. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FileVersionList"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  restore_file: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        vol: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RestoreRequest"];
+      };
+    };
+    responses: {
+      /** @description The file. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FileEntry"];
+        };
+      };
+      /** @description The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   wsOnboarding: {
     parameters: {
       query?: never;
@@ -9303,6 +10142,47 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Run"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  compare_runs: {
+    parameters: {
+      query: {
+        /** @description The run to compare it with: `run_…`. */
+        with: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        run: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The comparison. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["RunComparison"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

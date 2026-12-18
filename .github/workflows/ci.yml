@@ -46,10 +46,13 @@ on:
         required: false
 permissions: {}
 concurrency:
+  # A pull request run is grouped by its number, never by `github.ref`: once the PR is merged, a late event (a body
+  # edit, a label, a re-run) gets `refs/heads/main` as its ref and would cancel main's run.
   # In a call from nightly.yml, `github.workflow` and `github.event_name` are the caller's. A scheduled or
   # dispatched run gets a group of its own, so nothing cancels it and it cancels nothing.
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
+  # Only a pull request's older run is cancelled: a running push to main finishes, so main gets a verdict.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
 jobs:
@@ -152,89 +155,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      - name: Postgres for the database tests (TN0-1, PF0-8)
+      - name: Postgres and MinIO for the database and storage tests (TN0-1, PF0-8, ST-T3)
         if: needs.changes.outputs.heavy == 'true'
-        # A missing Postgres fails the tests, never skips them (testkit). vps2's runner user has rootless Docker;
-        # the container is this run's own, on a loopback port, and is removed in the last step.
-        run: |
-          if ! docker info >/dev/null 2>&1 && [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock" ]; then
-            DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
-            export DOCKER_HOST
-            echo "DOCKER_HOST=$DOCKER_HOST" >> "$GITHUB_ENV"
-          fi
-          if ! docker info >/dev/null 2>&1; then
-            echo "::error::no Docker for the runner user on vps2: the store tests need a real Postgres"
-            exit 1
-          fi
-          # A cancelled run skips the last step and leaves its container and image: remove this job's leftovers older
-          # than a day (only ours, by name prefix).
-          cutoff=$(date -u -d '1 day ago' +%s)
-          docker ps -a --filter name=krishiv-platform-ci-pg- --format '{{.Names}}' | while read -r old; do
-            made=$(date -u -d "$(docker inspect -f '{{.Created}}' "$old")" +%s)
-            if [ "$made" -lt "$cutoff" ]; then docker rm -f "$old" >/dev/null 2>&1 || true; fi
-          done
-          # An image's age is its `krishiv-ci-made` label, not `Created`: the one `RUN` on a pinned base is a cache
-          # hit after the first build, and a cache hit keeps the first build's `Created`. Without the label: kept.
-          docker images --filter 'reference=krishiv-platform-ci-pg-*' --format '{{.Repository}}' | while read -r old; do
-            made=$(docker image inspect -f '{{index .Config.Labels "krishiv-ci-made"}}' "$old" 2>/dev/null || true)
-            case "$made" in '' | *[!0-9]*) continue ;; esac
-            if [ "$made" -lt "$cutoff" ]; then docker image rm "$old" >/dev/null 2>&1 || true; fi
-          done
-          name="krishiv-platform-ci-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          echo "PG_CONTAINER=$name" >> "$GITHUB_ENV"
-          # The base is pinned by digest (Postgres 16.16), as the engine image will be; a bump changes the digest here.
-          base="postgres:16@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8"
-          # pgTAP for the row-security suite (`crates/krishiv-platform-store/tests/pgtap.rs`, which fails without
-          # it), from the image's own signed PGDG repository; the suite asserts version 1 or later. Installed while
-          # building a run-owned image, never into the running server: the install may pull a newer postgresql-16,
-          # and a server upgraded under it no longer loads its own libraries (plpgsql.so: undefined symbol).
-          # Not pinned: PGDG's index carries only the newest build, so a pin would break the gate on their next
-          # release. The install layer is cached on the runner, so the versions are those of the first build until
-          # the cache is pruned; they are printed so a change is visible in the log (pgTAP 1.3.4-2.pgdg13+1 on
-          # 2026-11-28). The label gives each run's image its own id and the sweep above its real age.
-          image="$name-image"
-          echo "PG_IMAGE=$image" >> "$GITHUB_ENV"
-          printf 'FROM %s\nRUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-16-pgtap >/dev/null && rm -rf /var/lib/apt/lists/*\n' "$base" |
-            docker build -q --label "krishiv-ci-made=$(date -u +%s)" -t "$image" - >/dev/null
-          docker run --rm "$image" dpkg-query -W postgresql-16 postgresql-16-pgtap
-          # fsync off: the data lives for this run only, and each test's DROP DATABASE waits for a checkpoint of all
-          # the run's databases (over 50 s, 2 or 3 tests past 60 s, on the lanes' server at load 15; 2026-12-02).
-          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=ci -p 127.0.0.1::5432 "$image" -c fsync=off >/dev/null
-          for _ in $(seq 1 60); do
-            docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break
-            sleep 1
-          done
-          docker exec "$name" pg_isready -U postgres -h 127.0.0.1
-          echo "PG_PORT=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')" >> "$GITHUB_ENV"
-          port=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')
-          echo "KRISHIV_PLATFORM_TEST_DATABASE_URL=postgres://postgres:ci@127.0.0.1:${port}/postgres" >> "$GITHUB_ENV"
-      - name: MinIO for the storage isolation tests (ST-T3)
-        if: needs.changes.outputs.heavy == 'true'
-        # A missing MinIO fails the tests, never skips them (krishiv-platform-ext-tests). The run's own container on
-        # a loopback port, data on tmpfs, removed in the last step; Docker was found by the Postgres step.
-        run: |
-          cutoff=$(date -u -d '1 day ago' +%s)
-          docker ps -a --filter name=krishiv-platform-ci-minio- --format '{{.Names}}' | while read -r old; do
-            made=$(date -u -d "$(docker inspect -f '{{.Created}}' "$old")" +%s)
-            if [ "$made" -lt "$cutoff" ]; then docker rm -f "$old" >/dev/null 2>&1 || true; fi
-          done
-          name="krishiv-platform-ci-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          echo "MINIO_CONTAINER=$name" >> "$GITHUB_ENV"
-          # Pinned by digest (MinIO RELEASE.2026-11-09, Chainguard's build); a bump changes the digest here.
-          image="cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c"
-          docker run -d --rm --name "$name" --tmpfs /data -p 127.0.0.1::9000 \
-            -e MINIO_ROOT_USER=minio-root -e MINIO_ROOT_PASSWORD=minio-root-secret "$image" server /data >/dev/null
-          port=$(docker port "$name" 9000/tcp | head -n1 | sed 's/.*://')
-          for _ in $(seq 1 60); do
-            curl -fsS "http://127.0.0.1:${port}/minio/health/live" >/dev/null 2>&1 && break
-            sleep 1
-          done
-          curl -fsS "http://127.0.0.1:${port}/minio/health/live" >/dev/null
-          {
-            echo "KRISHIV_PLATFORM_TEST_S3_ENDPOINT=http://127.0.0.1:${port}"
-            echo "KRISHIV_PLATFORM_TEST_S3_ACCESS_KEY=minio-root"
-            echo "KRISHIV_PLATFORM_TEST_S3_SECRET_KEY=minio-root-secret"
-          } >> "$GITHUB_ENV"
+        uses: ./.github/actions/test-services
       - name: test template
         if: needs.changes.outputs.heavy == 'true'
         # The template every test database is copied from, made before the timed run (default profile: no
@@ -755,6 +678,8 @@ jobs:
         run: .github/scripts/private-terms-test.sh
       - name: PR base check cases
         run: .github/scripts/pr-base-test.sh
+      - name: sync-main cases
+        run: .github/scripts/sync-main-test.sh
       - name: public tree check cases
         run: .github/scripts/public-scrub-check-test.sh
       - name: third-party image scan cases
@@ -763,6 +688,8 @@ jobs:
         run: deploy/images/compute-image-test.sh
       - name: sample bundle check cases
         run: deploy/samples/check-test.sh
+      - name: mutation memory guard cases
+        run: .github/scripts/mutants-memory-guard-test.sh
       - name: scorecard result cases
         run: .github/scripts/scorecard-result-test.sh
       - name: artifact digest cases
