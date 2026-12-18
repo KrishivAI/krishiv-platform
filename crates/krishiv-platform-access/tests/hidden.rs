@@ -292,6 +292,12 @@ async fn every_kind_answers_a_hidden_object_as_an_absent_one() -> TestResult {
         );
         let stranger = w.ask(&check, w.stranger, kind, entry, &id).await;
         assert_eq!(stranger, Err(missing.clone()), "{k}: stranger");
+        // Only the mark inside the platform tells them apart, for the audit record of the refusal. A workspace that is
+        // not there has it too: the record's writer looks.
+        let marked =
+            |answer: Result<(), ApiError>| answer.err().is_some_and(|e| e.hides().is_some());
+        assert_eq!(missing.hides().is_some(), kind == Kind::Workspace, "{k}");
+        assert!(marked(hidden) && marked(stranger), "{k}");
         // The missing `USE` in the middle of the path (on the catalog) hides every object below it.
         if depth(kind) >= 2 {
             let gap = w.ask(&check, w.gap, kind, entry, &id).await;
