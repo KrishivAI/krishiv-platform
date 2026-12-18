@@ -182,7 +182,7 @@ const PAGES: {
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
     },
   },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 24 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
