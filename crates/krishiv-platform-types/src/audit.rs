@@ -161,6 +161,8 @@ const fn starting(
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("client.consent", &["decide_client_consent"]),
+    action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
