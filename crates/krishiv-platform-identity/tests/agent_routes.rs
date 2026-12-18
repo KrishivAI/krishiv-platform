@@ -361,11 +361,6 @@ impl World {
         Ok(rows)
     }
 
-    /// A person of the organization, active; its id.
-    async fn person(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
-        self.principal("person", name).await
-    }
-
     /// A principal of `kind` (`principals.kind`) named `name`; its id.
     async fn principal(&self, kind: &str, name: &str) -> Result<Uuid, Box<dyn Error>> {
         let id = Uuid::new_v4();

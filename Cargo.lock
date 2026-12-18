@@ -2024,6 +2024,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 

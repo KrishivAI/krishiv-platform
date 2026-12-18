@@ -288,7 +288,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 59;
+const OPERATIONS: usize = 66;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -461,6 +461,20 @@ const WITHOUT_FAILED: [&str; 11] = [
     "revoke_my_sessions",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
+];
+
+/// The catalog's comment change and the trash's undrops and purges, which have no call here yet: this run makes no
+/// catalog row through the API to change or drop. `platformd`'s `browse_routes` and `trash_routes` tests hold the
+/// records of their allowed and refused calls. A failed call of one (a stale `If-Match`, a name taken at an undrop)
+/// leaves no record yet: when it does, its calls come here and this list goes.
+const CATALOG: [&str; 7] = [
+    "patch_object",
+    "purge_catalog",
+    "purge_object",
+    "purge_schema",
+    "undrop_catalog",
+    "undrop_object",
+    "undrop_schema",
 ];
 
 /// The operations on people, teams and service principals, which have no call here yet. The identity crate's route
@@ -744,7 +758,7 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
         operations()
             .into_keys()
-            .filter(|o| !called.contains(o) && !DIRECTORY.contains(o))
+            .filter(|o| !called.contains(o) && !DIRECTORY.contains(o) && !CATALOG.contains(o))
             .collect()
     };
     assert_eq!(without(&run.allowed), WITHOUT_ALLOWED);
