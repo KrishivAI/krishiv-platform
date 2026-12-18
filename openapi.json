@@ -8669,7 +8669,7 @@
             }
           }
         },
-        "summary": "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships is `409 principal_in_use`.",
+        "summary": "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships, or owns objects, is `409 principal_in_use`. A deleted workspace does not count.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
