@@ -55,6 +55,8 @@ use krishiv_platform_store::roles::Role;
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, Executor, PgConnection, Row};
 
+mod webhooks;
+
 /// One install-wide table: its row-security state and the exact privileges each role has (table-level privileges
 /// as `SELECT`, column-level as `SELECT (col)`). The migration owner owns every table and is not listed.
 #[derive(Debug, Clone, Copy)]
@@ -306,7 +308,12 @@ pub struct XorgGrant {
     pub why: &'static str,
 }
 
-/// The cross-organization role's named writes on tenant tables, exactly.
+/// [`XORG_GRANTS`] and the lists kept in files of their own.
+fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
+    XORG_GRANTS.iter().chain(webhooks::GRANTS)
+}
+
+/// The cross-organization role's named writes on tenant tables, exactly (with `webhooks::GRANTS`).
 pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
         table: "workspaces",
@@ -359,41 +366,6 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "passkey_ceremonies",
         privilege: "DELETE",
         why: "housekeeping's sweep of ended ceremonies, per organization",
-    },
-    XorgGrant {
-        table: "webhook_deliveries",
-        privilege: "INSERT",
-        why: "the webhook sender's record of an attempt, under the endpoint's workspace (api.md section 8a)",
-    },
-    XorgGrant {
-        table: "webhook_endpoints",
-        privilege: "UPDATE (position)",
-        why: "the webhook sender moves past what it sent, under the endpoint's workspace (api.md section 8a)",
-    },
-    XorgGrant {
-        table: "webhook_endpoints",
-        privilege: "UPDATE (state)",
-        why: "the webhook sender stops a failing or ownerless endpoint (api.md section 8a, D 4 b)",
-    },
-    XorgGrant {
-        table: "webhook_endpoints",
-        privilege: "UPDATE (state_reason)",
-        why: "with the state (api.md section 8a)",
-    },
-    XorgGrant {
-        table: "webhook_endpoints",
-        privilege: "UPDATE (version)",
-        why: "with the state, so an admin's stale change is refused (api.md section 8a)",
-    },
-    XorgGrant {
-        table: "webhook_endpoints",
-        privilege: "UPDATE (updated_at)",
-        why: "with the state (api.md section 8a)",
-    },
-    XorgGrant {
-        table: "webhook_endpoints",
-        privilege: "UPDATE (failing_since)",
-        why: "where the sender's retry window starts and ends, under the endpoint's workspace (api.md section 8a)",
     },
     // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
     XorgGrant {
@@ -1714,8 +1686,7 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             .map(|(_, c)| (POSITION.to_owned(), format!("SELECT ({c})"))),
     );
     out.extend(
-        XORG_GRANTS
-            .iter()
+        xorg_grants()
             .filter(|g| g.table == table)
             .map(|g| (XORG.to_owned(), g.privilege.to_owned())),
     );
@@ -1800,8 +1771,7 @@ async fn helper_pinned(
             "tenancy_apply: the functions {helpers:?}, not exactly {HELPER}"
         ));
     }
-    let listed: BTreeSet<&str> = XORG_GRANTS
-        .iter()
+    let listed: BTreeSet<&str> = xorg_grants()
         .map(|g| g.table)
         .chain(XORG_COLUMN_GRANTS.iter().map(|g| g.table))
         .chain(XORG_SELECT.iter().map(|(t, _)| *t))

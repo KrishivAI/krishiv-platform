@@ -2,7 +2,7 @@
 -- Copyright 2026 Krishiv AI
 -- The webhook sender's writes as the cross-organization role (`api.md` section 8a): each
 -- runs under one endpoint's workspace settings, through the table's `tenancy` policy, so with no holder set the role
--- still writes nothing. The catalog check lists these lines in `XORG_GRANTS`.
+-- still writes nothing. The catalog check lists these lines in `catalog/webhooks.rs`.
 SET lock_timeout = '5s';
 
 -- When the receiver last began to fail: the first failed attempt since the last `2xx`, where the retry window
