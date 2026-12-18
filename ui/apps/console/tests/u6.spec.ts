@@ -67,6 +67,7 @@ const PAGES: {
     },
   },
   { path: "/w/acme/computes", ready: "Computes", controls: 24 },
+  { path: "/w/acme/usage", ready: "Usage", controls: 18, part: ".k-stats" },
   {
     path: "/w/acme/computes/new",
     ready: "New compute",

@@ -1168,10 +1168,9 @@ test.describe("J15: data in", () => {
   test.fixme("J15.4 metric views: the page follows the server's shapes", () => {});
 });
 
-test.describe("UI1-11: Home and Usage", () => {
+test.describe("UI1-11: Home (Usage is in usage.spec.ts)", () => {
   test.fixme("Home: first run offers the sample query, upload a file, connect from a laptop (GET …/home)", () => {});
   test.fixme("Home: a returning person sees their last three items and failed runs", () => {});
-  test.fixme("Usage: totals and groups by person, agent, job, compute, day from GET …/usage", () => {});
 });
 
 // U2, the second part of T13 (governance, cost and admin pages): its journeys' console steps, `fixme` until A3 (T3)

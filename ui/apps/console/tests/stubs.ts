@@ -132,6 +132,48 @@ export const deviceRequest = () => ({
   expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
 });
 
+/** `GET …/usage` by person, as an admin reads it. */
+export const USAGE = {
+  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
+  from: "2026-10-29T17:41:00Z",
+  to: "2026-11-28T17:41:00Z",
+  group_by: ["person"],
+  basis: "queries",
+  scope: "workspace",
+  compute_hours: null,
+  totals: { queries: 18_240, wall_ns: 1.0728e15, cpu_ns: 3.2184e15, bytes_scanned: 3_408_486_046_105 },
+  groups: [
+    {
+      person: "sp_nightly",
+      person_name: "nightly-stats",
+      person_kind: "service",
+      queries: 2_880,
+      wall_ns: 7.7148e14,
+      cpu_ns: 2.31e15,
+      bytes_scanned: 2_089_072_092_774,
+    },
+    {
+      person: "usr_asha",
+      person_name: "Asha Rao",
+      person_kind: "person",
+      queries: 15_000,
+      wall_ns: 3.0132e14,
+      cpu_ns: 9.08e14,
+      bytes_scanned: 1_319_413_953_331,
+    },
+    {
+      person: "usr_meera",
+      person_name: "Meera Kapoor",
+      person_kind: "person",
+      queries: 360,
+      wall_ns: 4.2e10,
+      cpu_ns: 4.0e11,
+      bytes_scanned: 734_003_200,
+    },
+  ],
+  truncated: false,
+};
+
 /** The computes pages' clock: the stubs' times are written against it (`page.clock.setFixedTime(NOW)`). */
 export const NOW = "2026-11-28T17:41:00Z";
 
@@ -1558,6 +1600,10 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       ["table/main.ops.readings", "schema/sch_sales"].includes(url.searchParams.get("object") ?? "")
       ? GRANTS
       : undefined;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
+    return url.searchParams.get("group_by") === "person"
+      ? USAGE
+      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals }] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections") return { items: [] };
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")
     return explained(request.postDataJSON());

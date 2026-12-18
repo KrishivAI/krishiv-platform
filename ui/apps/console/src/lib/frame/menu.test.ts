@@ -53,7 +53,7 @@ describe("entries without a page in this build", () => {
       WORKSPACE_PAGES,
       (e) => e.id,
     ).map((e) => e.id);
-    expect(shown).toEqual(["home", "catalog", "sql", "computes", "queries", "access", "settings"]);
+    expect(shown).toEqual(["home", "catalog", "sql", "computes", "queries", "access", "usage", "settings"]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
     expect(created).toEqual(["/sql", "/computes/new", "/catalog/__new-table", "/catalog/__connect"]);
   });
