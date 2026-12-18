@@ -81,8 +81,9 @@ pub struct UpdateAlert {
     /// than the current one: `409`.
     #[serde(default)]
     pub saved_query_version: Option<u64>,
-    /// Turns the evaluations on or off; makes no version. Only the run-as principal turns one on: anyone else who may
-    /// change the alert saves its document, and it then runs as them.
+    /// Turns the evaluations on or off. The alert's `version` moves, and no version is kept, since the document is the
+    /// same. Only the run-as principal turns one on: anyone else who may change the alert saves its document, and it
+    /// then runs as them.
     #[serde(default)]
     pub enabled: Option<bool>,
     /// A note for the version, at most 500 characters.
