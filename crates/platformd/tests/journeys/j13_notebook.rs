@@ -23,11 +23,11 @@ fn s02_a_sql_cell_shows_a_table() -> Step {
 }
 
 #[test]
-#[ignore = "NB-2"]
+#[ignore = "NB-2, JP-2"]
 fn s03_markdown_and_python_cells_run() -> Step {
     pending(
-        "NB-2",
-        "a Markdown cell renders and a Python cell runs in its kernel",
+        "NB-2, JP-2",
+        "a Python cell runs in its kernel (NB-2) and a Markdown cell renders on the page (JP-2)",
     )
 }
 
@@ -65,10 +65,10 @@ fn s07_a_parse_error_shows_on_run() -> Step {
 }
 
 #[test]
-#[ignore = "NB-2"]
+#[ignore = "JP-2"]
 fn s08_the_git_panel_commits() -> Step {
     pending(
-        "NB-2",
+        "JP-2",
         "the Git panel commits the notebook and shows the commit",
     )
 }

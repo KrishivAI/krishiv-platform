@@ -68,10 +68,10 @@ fn s07_an_upgrade_drains_and_replaces_the_compute() -> Step {
 }
 
 #[test]
-#[ignore = "RT-2"]
+#[ignore = "KB-1"]
 fn s08_a_router_pod_can_be_lost() -> Step {
     pending(
-        "RT-2",
+        "KB-1",
         "one router pod is killed; statements keep succeeding through the others",
     )
 }

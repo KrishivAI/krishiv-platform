@@ -56,11 +56,11 @@ fn s06_a_run_costs_its_statements() -> Step {
 }
 
 #[test]
-#[ignore = "CO-1"]
+#[ignore = "CO-1: tag scope follows ID-2 and may move to 0.3"]
 fn s07_a_tag_scoped_budget() -> Step {
     pending(
         "CO-1",
-        "a budget scoped by governed tag follows ID-2 (may move to 0.3)",
+        "a budget scoped by a governed tag counts the statements on the tagged objects and alerts past its limit",
     )
 }
 
