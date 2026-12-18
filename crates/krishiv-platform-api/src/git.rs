@@ -7,6 +7,7 @@
 //! is the path's record row of a live operation, inserted after a tied cut or delete under the operation's lock row
 //! held `FOR SHARE`.
 
+use std::any::Any;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -71,6 +72,24 @@ pub struct HeldVersion {
     pub version_seq: i64,
 }
 
+/// The workspace of a call that runs outside the caller's transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tenant {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+}
+
+/// A working copy whose folder is about to move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopyFolder {
+    /// The copy.
+    pub copy_id: Uuid,
+    /// An operation is queued or running, or a lost one has a put-back pending: the folder stays.
+    pub busy: bool,
+}
+
 /// The Git module's side, implemented by the server's Git module.
 pub trait GitOperations: Send + Sync + 'static {
     /// Reads the operation's lock row `FOR SHARE`: whether it is running with a live lease (by
@@ -82,13 +101,21 @@ pub trait GitOperations: Send + Sync + 'static {
     ) -> GitFuture<'a, bool>;
 
     /// Takes the lock row `FOR UPDATE` of the working copy whose folder is `folder`, before a move of that folder;
-    /// the copy's id, or `None` when the folder is no working copy.
+    /// `None` when the folder is no working copy.
     fn copy_folder<'a>(
         &'a self,
         tx: &'a mut TenantTx,
         volume_id: Uuid,
         folder: &'a str,
-    ) -> GitFuture<'a, Option<Uuid>>;
+    ) -> GitFuture<'a, Option<CopyFolder>>;
+
+    /// Records the folder's new path, in the move's transaction.
+    fn copy_folder_moved<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        copy_id: Uuid,
+        folder: &'a str,
+    ) -> GitFuture<'a, ()>;
 
     /// Whether a working copy lies under `folder` (a move of a folder that holds copies).
     fn has_copy_under<'a>(
@@ -259,14 +286,10 @@ pub enum PutBack<'a> {
     },
 }
 
-/// A put-back or `take` whose object copy and path read are done, to commit in the caller's transaction.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Prepared {
-    /// The handle it goes through (a delete cuts none).
-    pub handle_id: Option<Uuid>,
-    /// What the path read found, opaque to the caller.
-    pub read: Vec<u8>,
-}
+/// A put-back or `take` whose object copy and path read are done, to commit in the caller's transaction. Only the
+/// catalog that made it reads it.
+#[derive(Debug)]
+pub struct Prepared(pub Box<dyn Any + Send>);
 
 /// A conflict side to write into the work tree. Checked against the quota like any write of the person's.
 #[derive(Debug, Clone)]
@@ -325,13 +348,14 @@ pub trait GitFiles: Send + Sync + 'static {
     /// Step one of a put-back, outside any transaction of the caller's: the object copy and the path read.
     fn prepare_put_back<'a>(
         &'a self,
+        tenant: Tenant,
         volume_id: Uuid,
         principal_id: Uuid,
         write: &'a PutBack<'a>,
     ) -> GitFuture<'a, Prepared>;
 
     /// Step one of a `take`.
-    fn prepare_take<'a>(&'a self, take: &'a Take<'a>) -> GitFuture<'a, Prepared>;
+    fn prepare_take<'a>(&'a self, tenant: Tenant, take: &'a Take<'a>) -> GitFuture<'a, Prepared>;
 
     /// Step two of both, in the caller's transaction. A loser changes nothing.
     fn commit_prepared<'a>(&'a self, tx: &'a mut TenantTx, prepared: Prepared)
