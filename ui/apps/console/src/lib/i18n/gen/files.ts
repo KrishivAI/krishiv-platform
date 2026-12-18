@@ -48,6 +48,7 @@ export const filesMoveBody = (): string => msg("files", "filesMoveBody", "A path
 export const filesMoveFolderBody = (): string => msg("files", "filesMoveFolderBody", "Every file in the folder moves to the new path.");
 export const filesMoved = (values: { name: string | number; path: string | number }): string => msg("files", "filesMoved", "{name} is now at {path}", values);
 export const filesMovedFolder = (values: { count: number; path: string | number }): string => plural("files", "filesMovedFolder", {"one":"Moved {count} file to {path}","other":"Moved {count} files to {path}"} as { other: string }, values);
+export const filesAsItIs = (values: { size: string | number; when: string | number }): string => msg("files", "filesAsItIs", "{size}, modified {when}", values);
 export const filesDelete = (): string => msg("files", "filesDelete", "Delete");
 export const filesDeleteOf = (values: { name: string | number }): string => msg("files", "filesDeleteOf", "Delete {name}", values);
 export const filesDeleteTitle = (values: { name: string | number }): string => msg("files", "filesDeleteTitle", "Delete {name}?", values);

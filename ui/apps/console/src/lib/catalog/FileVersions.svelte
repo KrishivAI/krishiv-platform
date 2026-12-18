@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A file's versions, newest first: the first is the file as it is; any other can be put back, which adds a version
-     and takes none away. -->
+<!-- A file's versions still held, newest first: the one at the file's version is the file as it is (the volume may no
+     longer hold it); any other can be put back, which adds a version and takes none away. -->
 <script lang="ts">
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { dataBytes } from "#lib/format.ts";
@@ -29,8 +29,8 @@
     dateText: (iso: string) => string;
     /** The version put back. */
     onrestored: (version: FileVersionEntry) => void;
-    /** A refusal: the file may have changed since the list was read. */
-    onrefused: () => Promise<void>;
+    /** A refusal, with its error: the file may have changed since the list was read. */
+    onrefused: (error: unknown) => Promise<void>;
     onclose: () => void;
   } = $props();
 
@@ -49,7 +49,7 @@
       open = false;
     } catch (e) {
       error = refusal(e);
-      await onrefused();
+      await onrefused(e);
     } finally {
       busy = false;
     }
@@ -79,13 +79,13 @@
           </tr>
         </thead>
         <tbody>
-          {#each versions as v, i (v.version)}
+          {#each versions as v (v.version)}
             <tr>
               <td class="lead">{dateText(v.committed_at)}</td>
               <td data-label={m.filesVersionBy()}>{by(v)}</td>
               <td data-label={m.filesSize()}>{v.size === undefined ? "–" : dataBytes(v.size, locale())}</td>
               <td>
-                {#if i === 0}
+                {#if v.version === file.version}
                   {m.filesVersionCurrent()}
                 {:else}
                   <button

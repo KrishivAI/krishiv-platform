@@ -6,6 +6,7 @@ import {
   baseName,
   bringBack,
   deleteFile,
+  fileChanged,
   moveFile,
   moveTarget,
   NothingHeld,
@@ -48,6 +49,8 @@ describe("where a file or folder goes", () => {
     ["raw/a.csv", "/b.csv", "b.csv"],
     ["raw/a.csv", "done/", "done/a.csv"],
     ["raw/a.csv", "/", "a.csv"],
+    ["raw/a.csv", " raw/b.csv ", "raw/b.csv"],
+    ["raw/2026/", " old/ ", "old/"],
     ["raw/2026/", "old/2026", "old/2026/"],
     ["raw/2026/", "old/2026/", "old/2026/"],
   ])("%s typed to %s goes to %s", (from, typed, to) => {
@@ -57,6 +60,8 @@ describe("where a file or folder goes", () => {
     ["raw/a.csv", ""],
     ["raw/a.csv", "raw/a.csv"],
     ["raw/a.csv", "raw/"],
+    ["raw/a.csv", " raw/a.csv "],
+    ["raw/a.csv", "  "],
     ["raw/2026/", "raw/2026"],
     ["raw/2026/", "/"],
   ])("%s typed to %s goes nowhere", (from, typed) => {
@@ -117,6 +122,14 @@ describe("a deleted file comes back", () => {
 });
 
 describe("a refusal", () => {
+  it("is a changed file only for a 409 that names it, as its class or its code", () => {
+    const of = (status: number, body: object) => new ApiError(status, { message: "m", ...body } as never);
+    expect(fileChanged(of(409, { code: "conflict", class: "KRISHIV_FILE_CHANGED" }))).toBe(true);
+    expect(fileChanged(of(409, { code: "KRISHIV_FILE_CHANGED" }))).toBe(true);
+    expect(fileChanged(of(409, { code: "conflict", class: "KRISHIV_FILE_EXISTS" }))).toBe(false);
+    expect(fileChanged(of(503, { code: "unavailable" }))).toBe(false);
+    expect(fileChanged(new TypeError("no network"))).toBe(false);
+  });
   it("is the server's sentence with its hint", () => {
     const error = { code: "CONFLICT", message: "The file changed.", support_id: "s" };
     expect(refusal(new ApiError(409, { ...error, hint: "Read it again." } as never))).toBe(

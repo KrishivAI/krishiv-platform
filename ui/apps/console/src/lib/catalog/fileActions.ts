@@ -17,13 +17,14 @@ export type DeleteAnswer = components["schemas"]["DeleteAnswer"];
 export const baseName = (path: string) => path.replace(/\/$/, "").split("/").at(-1) ?? path;
 
 /**
- * Where a move goes, from what was typed: a path from the volume's root, with or without a leading `/`. A folder
+ * Where a move goes, from what was typed, without the spaces around it: a path from the volume's root, with or without a leading `/`. A folder
  * (`from` ends in `/`) goes to a path that ends in `/`; a file typed to a folder (`raw/`) keeps its name there.
  * `undefined` when there is nothing to do: no path, or the one it has.
  */
 export function moveTarget(from: string, typed: string): string | undefined {
-  if (typed.trim() === "") return undefined;
-  let to = typed.replace(/^\/+/, "");
+  const path = typed.trim();
+  if (path === "") return undefined;
+  let to = path.replace(/^\/+/, "");
   if (from.endsWith("/")) {
     if (to === "") return undefined;
     if (!to.endsWith("/")) to += "/";
@@ -115,6 +116,13 @@ export async function undoDelete(ws: string, vol: string, path: string, answer: 
   } while (token !== undefined);
   throw new NothingHeld();
 }
+
+/**
+ * Whether a change was refused because the file is no longer at the version it named. Only then may a dialog go on
+ * from the newer version; after any other error the person has not been told of one.
+ */
+export const fileChanged = (e: unknown): boolean =>
+  e instanceof ApiError && e.status === 409 && [e.errorClass, e.code].includes("KRISHIV_FILE_CHANGED");
 
 /** The server's own sentence with its hint, which say what to do about a refused file change. */
 export function refusal(e: unknown): string {

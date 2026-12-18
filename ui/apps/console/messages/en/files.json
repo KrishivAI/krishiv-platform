@@ -44,6 +44,7 @@
     "one": "Moved {count} file to {path}",
     "other": "Moved {count} files to {path}"
   },
+  "filesAsItIs": "{size}, modified {when}",
   "filesDelete": "Delete",
   "filesDeleteOf": "Delete {name}",
   "filesDeleteTitle": "Delete {name}?",
