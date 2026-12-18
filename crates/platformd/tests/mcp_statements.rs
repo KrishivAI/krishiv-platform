@@ -14,6 +14,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use krishiv_platform_api::serve::bind_unix;
 use krishiv_platform_catalog::names;
+use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::READ_ONLY_UNAVAILABLE;
 use krishiv_platform_mcp::errors::{NO_COMPUTE, TOKEN_NOT_LIVE};
@@ -21,6 +22,7 @@ use krishiv_platform_mcp::internal::{
     McpTokenRows as _, StatementAudit as _, StatementCaps, StatementComputes as _,
     StatementOutcome, StatementRecord,
 };
+use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::onboarding::{StepName, onboarding_state};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -514,6 +516,8 @@ async fn serve_refuses_a_program_socket_it_cannot_bind() -> TestResult {
         computes: None,
         storage_root: None,
         samples_dir: None,
+        egress: Egress::default(),
+        oidc_secrets: EnvOrFile::env_only(),
     };
     let refused = start(&config).await;
     assert!(
@@ -548,6 +552,8 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
         computes: None,
         storage_root: None,
         samples_dir: None,
+        egress: Egress::default(),
+        oidc_secrets: EnvOrFile::env_only(),
     };
     let started = start(&config).await?;
     assert!(started.serves_programs());
