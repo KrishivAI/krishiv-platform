@@ -2,10 +2,11 @@
 # Copyright 2026 Krishiv AI
 import json
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from krishiv_platform import ApiError, Client, OperationFailed
+from krishiv_platform import ApiError, Client, OperationFailed, models
 
 
 class _Server(ThreadingHTTPServer):
@@ -13,6 +14,7 @@ class _Server(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.answers: list[tuple[int, dict, object]] = []
         self.seen: list[tuple[str, str, dict, bytes]] = []
+        self.delay = 0.0
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -20,6 +22,7 @@ class _Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         self.server.seen.append((self.command, self.path, dict(self.headers), self.rfile.read(length)))
         status, headers, body = self.server.answers.pop(0)
+        time.sleep(self.server.delay)
         data = b"" if body is None else json.dumps(body).encode()
         self.send_response(status)
         for name, value in headers.items():
@@ -96,6 +99,20 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(OperationFailed):
             self.client.wait({"id": "o", "state": "running"})
         self.assertTrue(self.server.seen[0][1].startswith("/api/v1/org/operations/o?wait_seconds="))
+
+    def test_a_wait_outlasts_a_short_client_timeout(self) -> None:
+        self.server.delay = 1.5
+        self.server.answers = [(200, {}, {"id": "o", "state": "succeeded"})]
+        client = Client(f"http://127.0.0.1:{self.server.server_port}/", "t", timeout=1)
+        self.assertEqual(client.wait({"id": "o", "state": "running"})["state"], "succeeded")
+
+    def test_a_patch_is_sent_as_the_document_says(self) -> None:
+        self.server.answers = [(200, {}, {})]
+        self.client.request("update_workspace", path={"ws": "w"}, body={})
+        self.assertEqual(self.server.seen[0][2]["Content-Type"], "application/json")
+
+    def test_the_models_are_public(self) -> None:
+        self.assertIn("Operation", models.__all__)
 
 
 if __name__ == "__main__":

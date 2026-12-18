@@ -74,3 +74,22 @@ fn a_null_in_an_enum_is_none() -> Result<(), String> {
     assert!(text.contains("A: TypeAlias = Union[Literal[\"x\", None], None]\n"));
     Ok(())
 }
+
+#[test]
+fn a_base_is_written_before_its_child() -> Result<(), String> {
+    let text = module(json!({
+        "A": {"allOf": [{"$ref": "#/components/schemas/B"}, {"properties": {"x": {"type": "string"}}}]},
+        "B": {"type": "object", "properties": {"y": {"type": "string"}}},
+    }))?;
+    assert!(text.find("class B(TypedDict):") < text.find("class A(B):"));
+    assert!(text.contains("class A(B):"));
+    Ok(())
+}
+
+#[test]
+fn a_shape_that_would_be_typed_wrongly_is_an_error() {
+    let inside = module(json!({"A": {"type": "object", "properties": {"x": {"allOf": []}}}}));
+    assert_eq!(inside, Err("A.x: an `allOf` inside a schema".to_owned()));
+    let beside = module(json!({"A": {"properties": {}, "allOf": []}}));
+    assert_eq!(beside, Err("A: `properties` beside `allOf`".to_owned()));
+}

@@ -3,9 +3,11 @@
 //! `cargo xtask sdks [--check]`: the generated part of the Python SDK, `TypedDict` models and the table of
 //! operations, written from `openapi.json`. The client around it is written by hand (TA1.7).
 //!
-//! A schema keyword this module does not know is an error, so a new construct is never typed wrongly in
-//! silence.
+//! A schema keyword this module does not know is an error, and so is a shape it cannot type, so a new construct
+//! is never typed wrongly in silence. One shape is loose on purpose: an object with its own `properties` inside
+//! another schema is `dict[str, Any]`, because it has no name to give a class.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -87,20 +89,31 @@ fn python(document: &Value) -> Result<String, String> {
          from __future__ import annotations\n\n\
          from typing import Any, Literal, NotRequired, Required, TypeAlias, TypedDict, Union\n",
     );
-    // Classes first, then the aliases, which Python evaluates at once: their references are quoted.
+    // Classes first, a base before its child, then the aliases. Python evaluates both at once, so the references
+    // in them are quoted.
+    let mut classes = BTreeMap::new();
     let mut aliases = String::new();
     let mut names: Vec<&String> = schemas.keys().collect();
     names.sort_unstable();
     for name in names {
         let schema = object(&schemas[name], name)?;
         if let Some(parts) = object_parts(schema, name)? {
-            write_typed_dict(&mut out, name, schema, &parts)?;
+            classes.insert(name.as_str(), typed_dict(name, schema, &parts)?);
         } else {
             let ty = type_of(schema, name)?;
             let _ = write!(aliases, "\n{name}: TypeAlias = {ty}\n");
         }
     }
+    let mut written = Vec::new();
+    for name in classes.keys() {
+        write_class(&mut out, name, &classes, &mut written, &mut Vec::new())?;
+    }
     out.push_str(&aliases);
+    out.push_str("\n\n__all__ = [\n    \"OPERATIONS\",\n");
+    for name in schemas.keys().collect::<std::collections::BTreeSet<_>>() {
+        let _ = writeln!(out, "    \"{name}\",");
+    }
+    out.push_str("]\n");
     write_operations(&mut out, document)?;
     Ok(out)
 }
@@ -118,6 +131,39 @@ fn object<'a>(value: &'a Value, at: &str) -> Result<&'a Map<String, Value>, Stri
     }
 }
 
+/// A `TypedDict`'s text and the names of its bases.
+struct Class {
+    text: String,
+    bases: Vec<String>,
+}
+
+/// Writes `name` after its bases, once. `open` holds the children that asked for it.
+fn write_class<'a>(
+    out: &mut String,
+    name: &'a str,
+    classes: &'a BTreeMap<&str, Class>,
+    written: &mut Vec<&'a str>,
+    open: &mut Vec<&'a str>,
+) -> Result<(), String> {
+    if written.contains(&name) {
+        return Ok(());
+    }
+    if open.contains(&name) {
+        return Err(format!("{name}: an `allOf` that includes itself"));
+    }
+    let class = classes
+        .get(name)
+        .ok_or_else(|| format!("{name}: an `allOf` base without properties"))?;
+    open.push(name);
+    for base in &class.bases {
+        write_class(out, base, classes, written, open)?;
+    }
+    open.pop();
+    written.push(name);
+    out.push_str(&class.text);
+    Ok(())
+}
+
 /// The parts of a schema that becomes a `TypedDict`: an object with properties, or an `allOf` of such objects
 /// and references to them.
 type Parts<'a> = Vec<&'a Map<String, Value>>;
@@ -125,6 +171,9 @@ type Parts<'a> = Vec<&'a Map<String, Value>>;
 /// `None` for any other schema.
 fn object_parts<'a>(schema: &'a Map<String, Value>, at: &str) -> Result<Option<Parts<'a>>, String> {
     if schema.contains_key("properties") {
+        if schema.contains_key("allOf") {
+            return Err(format!("{at}: `properties` beside `allOf`"));
+        }
         return Ok(Some(vec![schema]));
     }
     let Some(all) = schema.get("allOf").and_then(Value::as_array) else {
@@ -136,12 +185,12 @@ fn object_parts<'a>(schema: &'a Map<String, Value>, at: &str) -> Result<Option<P
         .map(Some)
 }
 
-fn write_typed_dict(
-    out: &mut String,
+fn typed_dict(
     name: &str,
     schema: &Map<String, Value>,
     parts: &[&Map<String, Value>],
-) -> Result<(), String> {
+) -> Result<Class, String> {
+    let mut out = String::new();
     let mut bases = Vec::new();
     let mut fields = Vec::new();
     for part in parts {
@@ -184,7 +233,7 @@ fn write_typed_dict(
             let _ = writeln!(out, "        \"{field}\": {},", quoted(ty));
         }
         out.push_str("    },\n)\n");
-        return Ok(());
+        return Ok(Class { text: out, bases });
     }
     let _ = write!(out, "\n\nclass {name}({base}):\n");
     if let Some(doc) = doc {
@@ -196,13 +245,16 @@ fn write_typed_dict(
     for (field, ty) in fields {
         let _ = writeln!(out, "    {field}: {ty}");
     }
-    Ok(())
+    Ok(Class { text: out, bases })
 }
 
 fn type_of(schema: &Map<String, Value>, at: &str) -> Result<String, String> {
     if let Some(reference) = schema.get("$ref") {
         // Quoted: an alias is evaluated where it stands, before a later name exists.
         return Ok(format!("\"{}\"", reference_name(reference, at)?));
+    }
+    if schema.contains_key("allOf") {
+        return Err(format!("{at}: an `allOf` inside a schema"));
     }
     if let Some(values) = schema.get("enum").and_then(Value::as_array) {
         let literals = values

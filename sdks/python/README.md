@@ -13,5 +13,7 @@ started = client.request("create_workspace", body={"name": "analytics"})
 client.wait(started.body)
 ```
 
+The models are in `krishiv_platform.models`.
+
 `_generated.py` (models and the table of operations) is written from `openapi.json` by `cargo xtask sdks`;
 everything else is written by hand. Tests: `PYTHONPATH=src python3 -m unittest discover -s tests`.

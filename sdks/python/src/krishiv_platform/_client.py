@@ -83,10 +83,12 @@ class Client:
         body: Any = None,
         if_match: str | None = None,
         idempotency_key: str | None = None,
+        timeout: float | None = None,
     ) -> Response:
         """Calls one operation of ``OPERATIONS``.
 
         Every ``POST`` carries an ``Idempotency-Key``: pass your own to make a retry of yours safe too.
+        ``timeout`` replaces the client's socket timeout for this call.
 
         Raises:
             ApiError: the server answered with an error status.
@@ -100,14 +102,14 @@ class Client:
         data = None
         if body is not None:
             data = json.dumps(body).encode()
-            headers["Content-Type"] = "application/merge-patch+json" if method == "PATCH" else "application/json"
+            headers["Content-Type"] = "application/json"
         if method == "POST":
             headers["Idempotency-Key"] = idempotency_key or str(uuid.uuid4())
         if if_match is not None:
             headers["If-Match"] = if_match
         request = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
-            with self._opener.open(request, timeout=self._timeout) as answer:
+            with self._opener.open(request, timeout=self._timeout if timeout is None else timeout) as answer:
                 return Response(answer.status, _decode(answer.read()), answer.headers.get("ETag"))
         except urllib.error.HTTPError as failure:
             with failure:
@@ -146,7 +148,13 @@ class Client:
                 raise TimeoutError(f"operation {operation['id']} is still {operation['state']}")
             asked = time.monotonic()
             wait_seconds = min(_WAIT_SECONDS, int(left))
-            operation = self.request(operation_id, path=path, query={"wait_seconds": wait_seconds}).body
+            # The server holds the answer for up to ``wait_seconds``: the socket waits that much longer.
+            operation = self.request(
+                operation_id,
+                path=path,
+                query={"wait_seconds": wait_seconds},
+                timeout=self._timeout + wait_seconds,
+            ).body
             # A server that answers at once must not be asked in a tight loop.
             if operation["state"] not in _FINISHED and time.monotonic() - asked < 1:
                 time.sleep(min(1.0, max(0.0, deadline - time.monotonic())))
