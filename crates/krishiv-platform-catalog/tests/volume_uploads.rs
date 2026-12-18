@@ -714,6 +714,8 @@ impl Race for TakenOver<'_> {
         queue::claim(&mut tx, &[TASK.to_owned()], Uuid::new_v4(), later, lease)
             .await?
             .ok_or("the lapsed lease is free")?;
+        // The row stays locked past a renewal: the renewal waits for this transaction, which must still be polled.
+        tokio::time::sleep(Duration::from_millis(100)).await;
         tx.commit().await?;
         std::future::pending().await
     }
