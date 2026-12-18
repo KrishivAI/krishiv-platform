@@ -8,9 +8,9 @@ import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 
-export type CatalogSummary = components["schemas"]["CatalogSummary"];
-export type SchemaSummary = components["schemas"]["SchemaSummary"];
-export type CatalogObject = components["schemas"]["CatalogObject"];
+export type CatalogSummary = components["schemas"]["CatalogItem"];
+export type SchemaSummary = components["schemas"]["SchemaItem"];
+export type CatalogObject = components["schemas"]["ObjectItem"];
 export type CatalogColumn = components["schemas"]["CatalogColumn"];
 
 /** One level reads at most this many rows a page; the tree offers "Show more" after it (TA4.3 cursor). */

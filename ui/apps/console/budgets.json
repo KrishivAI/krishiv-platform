@@ -35,6 +35,10 @@
     "/(app)/w/[ws]/sql/[...file]": "editor",
     "/(app)/w/[ws]/queries": "home-or-list",
     "/(app)/w/[ws]/queries/[id]": "query-and-profile",
+    "/(app)/w/[ws]/catalog": "home-or-list",
+    "/(app)/w/[ws]/catalog/[...path]": "home-or-list",
+    "/(app)/w/[ws]/catalog/~deleted": "home-or-list",
+    "/(app)/w/[ws]/catalog/~new-table": "home-or-list",
     "/(app)/w/[ws]/onboarding": "home-or-list"
   }
 }

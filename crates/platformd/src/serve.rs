@@ -832,6 +832,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Some(dir) => Console::dir(dir)?,
         None => Console::compiled(CONSOLE_FILES)?,
     };
+    // Upload part URLs go to the object store's address, so its origin joins `connect-src`.
+    // TODO(uploads, #25): `public_endpoint` (`KRISHIV_OBJECT_STORE_PUBLIC_URL`, the same as `endpoint` unless set).
+    let store_origin = config
+        .object_store
+        .as_ref()
+        .and_then(|store| browser_origin(&store.endpoint));
+    let console = console.connect_to(store_origin.as_slice())?;
     log("console", &format!("{console:?}"));
     let public_router = console.serve(public_router);
     // Outermost, so the console's answers see the same caller address as the API's.
@@ -1306,6 +1313,22 @@ pub fn check_plain_listener(
     )))
 }
 
+/// The object store's address for the console's `connect-src`, or `None` with a log line when the policy header cannot
+/// name its host: the store works for the server, so `serve` starts, and only uploads from the browser do not.
+fn browser_origin(endpoint: &str) -> Option<&str> {
+    let known = Console::can_connect_to(endpoint);
+    if !known {
+        log(
+            "console",
+            &format!(
+                "{}: the browser cannot upload to `{endpoint}`: a host there is letters, digits, `-` and `.` only",
+                crate::object_store::URL
+            ),
+        );
+    }
+    known.then_some(endpoint)
+}
+
 /// One JSON line on standard error (the frame's error lines go there too, until observability's logger). `detail` is
 /// written as it is: an error that can hold the database's words is logged by [`log_error`]
 /// instead.
@@ -1348,6 +1371,22 @@ mod tests {
             ("http://[::1]", "[::1]"),
         ] {
             assert_eq!(rp_id(url), id, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_store_host_the_policy_cannot_name_does_not_stop_the_start() {
+        for (endpoint, origin) in [
+            ("http://minio:9000", Some("http://minio:9000")),
+            ("http://krishiv_minio:9000", None),
+            ("http://minio;script-src", None),
+        ] {
+            let found = browser_origin(endpoint);
+            assert_eq!(found, origin, "{endpoint}");
+            assert!(
+                Console::missing().connect_to(found.as_slice()).is_ok(),
+                "{endpoint}"
+            );
         }
     }
 

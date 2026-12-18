@@ -1,0 +1,129 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- Catalog explorer, `/w/{ws}/catalog` (U1.3, UI1-8): the catalogs the person may USE (X8:
+     hidden means absent), each a link to its page, and "Go to" by dotted name through the lookup (alias rules are
+     the server's), so a known table is one name away. Recently deleted is linked from here. -->
+<script lang="ts">
+  import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
+  import { page } from "$app/state";
+  import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
+  import { lookupQuery, nameParts, PAGE_PREFIX } from "#lib/catalog/objects.ts";
+  import { catalogsQuery } from "#lib/catalog/queries.ts";
+  import * as m from "#lib/i18n/gen/catalog.ts";
+  import * as f from "#lib/i18n/gen/frame.ts";
+  import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+
+  const ws = $derived(page.params.ws ?? "");
+  const client = useQueryClient();
+  const catalogs = createInfiniteQuery(() => catalogsQuery(ws));
+  const items = $derived(catalogs.data?.pages.flatMap((p) => p.items) ?? []);
+  const pathOf = (parts: string[]) => parts.map(encodeURIComponent).join("/");
+
+  let name = $state("");
+  let finding = $state(false);
+  let findError = $state<unknown>();
+  const notFound = $derived(findError instanceof ApiError && findError.status === 404);
+  async function find() {
+    const wanted = name.trim();
+    if (wanted === "" || wanted.startsWith(PAGE_PREFIX)) return;
+    finding = true;
+    findError = undefined;
+    try {
+      const hit = await client.fetchQuery({ ...lookupQuery(ws, wanted), retry: false });
+      await goto(resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: pathOf(nameParts(hit.full_name)) }));
+    } catch (e) {
+      findError = e;
+    } finally {
+      finding = false;
+    }
+  }
+</script>
+
+<svelte:head><title>{m.explorerTitle()} · {ws} · {f.productName()}</title></svelte:head>
+<div class="k-page">
+  <div class="k-page-head">
+    <h1>{m.explorerTitle()}</h1>
+    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/~deleted", { ws })}>{m.deletedTitle()}</a>
+  </div>
+  <p>{m.explorerIntro({ ws })}</p>
+
+  <form
+    class="e-find"
+    role="search"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void find();
+    }}
+  >
+    <label for="e-name">{m.findLabel()}</label>
+    <input
+      id="e-name"
+      class="k-input"
+      type="text"
+      placeholder={m.findPlaceholder()}
+      autocomplete="off"
+      spellcheck="false"
+      bind:value={name}
+    />
+    <button class="k-btn k-btn--primary" type="submit" disabled={finding || name.trim() === ""}>{m.findGo()}</button>
+  </form>
+  {#if notFound}
+    <p role="alert">{m.findNone({ name: name.trim() })}</p>
+  {:else if findError}
+    <ErrorState read error={findError} onRetry={find} />
+  {/if}
+
+  <h2>{m.explorerCatalogs()}</h2>
+  {#if catalogs.isPending}
+    <Loading />
+  {:else if catalogs.isError}
+    <ErrorState read error={catalogs.error} onRetry={() => catalogs.refetch()} />
+  {:else if items.length === 0}
+    <Empty title={m.explorerNone()} body={m.folderEmptyBody()} icon="db" />
+  {:else}
+    <ul class="e-list" aria-label={m.explorerCatalogs()}>
+      {#each items as c (c.id)}
+        <li>
+          <a href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: pathOf([c.name]) })}>{c.name}</a>
+          {#if c.comment}<span class="e-note">{c.comment}</span>{/if}
+        </li>
+      {/each}
+    </ul>
+    {#if catalogs.hasNextPage}
+      <button class="k-btn k-btn--ghost" type="button" onclick={() => catalogs.fetchNextPage()}>
+        {m.folderMore()}
+      </button>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  .e-find {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    align-items: center;
+    margin-bottom: var(--space-4);
+  }
+  .e-find input {
+    min-width: 20rem;
+  }
+  .e-list {
+    display: grid;
+    gap: var(--space-2);
+    padding: 0;
+    list-style: none;
+  }
+  .e-list li {
+    display: flex;
+    gap: var(--space-3);
+    align-items: baseline;
+  }
+  .e-note {
+    color: var(--muted);
+  }
+</style>

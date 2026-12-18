@@ -38,7 +38,7 @@ export const NEW_MENU: readonly NewEntry[] = [
   { create: "job", path: "/jobs/new" },
   { create: "pipeline", path: "/pipelines/new" },
   { create: "compute", path: "/computes/new" },
-  { create: "table", path: "/catalog/new-table" },
+  { create: "table", path: "/catalog/~new-table" },
   { create: "ingest", path: "/ingest/new" },
   { create: "catalog", path: "/catalog?new=catalog" },
   { create: "connection", path: "/catalog?new=connection" },
@@ -46,11 +46,12 @@ export const NEW_MENU: readonly NewEntry[] = [
 
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
- * an area whose page ships in a later release (catalog, files, jobs, pipelines, audit, usage in 0.1): its entry
+ * an area whose page ships in a later release (files, jobs, pipelines, audit, usage): its entry
  * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
  */
 export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "home",
+  "catalog",
   "sql",
   "computes",
   "queries",

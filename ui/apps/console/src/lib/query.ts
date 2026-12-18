@@ -161,6 +161,18 @@ export const keys = {
   schemas: (ws: string, cat: string) => ["w", ws, "schema", "list", cat] as const,
   objects: (ws: string, sch: string) => ["w", ws, "object", "list", sch] as const,
   object: (ws: string, id: string) => ["w", ws, "object", "one", id] as const,
+  // U1: a name in the address to its id (under `object`, so a rename or drop event reads it again), a catalog or
+  // schema page's own read, a table's commits (`table.committed`), and Recently deleted (`object.dropped`,
+  // `object.undropped`).
+  lookup: (ws: string, name: string) => ["w", ws, "object", "lookup", name] as const,
+  catalog: (ws: string, cat: string) => ["w", ws, "catalog", "one", cat] as const,
+  schema: (ws: string, sch: string) => ["w", ws, "schema", "one", sch] as const,
+  commits: (ws: string, id: string) => ["w", ws, "table", "commits", id] as const,
+  dropped: (ws: string, filters: object) => ["w", ws, "object", "dropped", filters] as const,
+  /** Every folder of a volume, for an upload that ends while another folder is open. */
+  filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
+  files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,
+  usage: (ws: string, filters: object) => ["w", ws, "usage", filters] as const,
   // A query record (B2): the Query page and the SQL editor's Plan tab read the same answer and keep the served
   // record itself here (each views it on its own), so either can fill the cache for the other.
   query: (ws: string, id: string, at?: { compute: string; session: string }) =>
