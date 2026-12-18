@@ -51,6 +51,7 @@
     "/(app)/w/[ws]/catalog/__connections/[connection]": "home-or-list",
     "/(app)/w/[ws]/catalog/__database/[...path]": "home-or-list",
     "/(app)/w/[ws]/usage": "home-or-list",
+    "/(app)/w/[ws]/usage/budgets": "home-or-list",
     "/(app)/w/[ws]/onboarding": "home-or-list"
   }
 }
