@@ -3411,6 +3411,9 @@
                   "session",
                   "token",
                   "credential",
+                  "agent credential",
+                  "proposal",
+                  "context item",
                   "oidc provider",
                   "grant",
                   "job",
@@ -3420,6 +3423,7 @@
                   "volume",
                   "statement",
                   "compute",
+                  "sandbox",
                   "project deployment"
                 ],
                 "type": "string"

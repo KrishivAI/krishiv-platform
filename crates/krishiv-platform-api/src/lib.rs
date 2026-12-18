@@ -8,6 +8,8 @@
 //!
 //! With the store: `Idempotency-Key` reserved then committed in the change's own transaction ([`idempotency`]),
 //! and operations for long work ([`operation`]).
+//!
+//! And what one module asks of another: a sandbox ([`sandboxes`]).
 
 pub mod access;
 pub mod console;
@@ -21,6 +23,7 @@ pub mod operation_routes;
 pub mod page;
 mod router;
 pub mod run_as;
+pub mod sandboxes;
 pub mod serve;
 pub mod usage;
 

@@ -486,28 +486,28 @@ fn a_viewer_without_use_on_the_schema_is_told_which_use_is_missing() {
     assert_eq!(
         d.chain,
         vec![
-                    Link {
-                        on: 0,
-                        verb: Verb::Use,
-                        at: 0,
-                        how: How::Role(Role::Viewer, None)
-        expires_at: None,
-        },
-                    Link {
-                        on: 1,
-                        verb: Verb::Use,
-                        at: 0,
-                        how: How::Role(Role::Viewer, None)
-        expires_at: None,
-        },
-                    Link {
-                        on: 2,
-                        verb: Verb::Use,
-                        at: 2,
-                        how: How::Missing
-        expires_at: None,
-        },
-                ]
+            Link {
+                on: 0,
+                verb: Verb::Use,
+                at: 0,
+                how: How::Role(Role::Viewer, None),
+                expires_at: None,
+            },
+            Link {
+                on: 1,
+                verb: Verb::Use,
+                at: 0,
+                how: How::Role(Role::Viewer, None),
+                expires_at: None,
+            },
+            Link {
+                on: 2,
+                verb: Verb::Use,
+                at: 2,
+                how: How::Missing,
+                expires_at: None,
+            },
+        ]
     );
     // A USE on the schema through a team opens it; the READ row on the table is the principal's.
     let rows = [
@@ -523,15 +523,15 @@ fn a_viewer_without_use_on_the_schema_is_told_which_use_is_missing() {
     assert_eq!(d.outcome, Outcome::Allowed);
     assert_eq!(d.chain[2].how, How::Team(T1));
     assert_eq!(
-            d.chain[3],
-            Link {
-                on: 3,
-                verb: Verb::Read,
-                at: 3,
-                how: How::Direct
-    expires_at: None,
-    }
-        );
+        d.chain[3],
+        Link {
+            on: 3,
+            verb: Verb::Read,
+            at: 3,
+            how: How::Direct,
+            expires_at: None,
+        }
+    );
     // WRITE was not granted: visible, so 403, not 404.
     assert_eq!(
         decide(&s, &path, &rows, Verb::Write).outcome,
@@ -571,15 +571,15 @@ fn manage_does_not_give_write_in_a_foreign_catalog() {
     let d = decide(&s, &path, &on_schema, Verb::Write);
     assert_eq!(d.outcome, Outcome::Allowed);
     assert_eq!(
-            d.chain[3],
-            Link {
-                on: 3,
-                verb: Verb::Write,
-                at: 2,
-                how: How::Team(T1)
-    expires_at: None,
-    }
-        );
+        d.chain[3],
+        Link {
+            on: 3,
+            verb: Verb::Write,
+            at: 2,
+            how: How::Team(T1),
+            expires_at: None,
+        }
+    );
     // In a catalog that is not foreign the admin's MANAGE covers WRITE.
     assert_eq!(
         decide(&s, &data_path(Kind::Catalog), &[], Verb::Write).outcome,
@@ -614,11 +614,11 @@ fn run_code_is_granted_by_name_only() {
     assert_eq!(
         d.chain,
         vec![Link {
-                    on: 0,
-                    verb: Verb::RunCode,
-                    at: 0,
-                    how: How::Direct
-        expires_at: None,
+            on: 0,
+            verb: Verb::RunCode,
+            at: 0,
+            how: How::Direct,
+            expires_at: None,
         }]
     );
 }
@@ -651,25 +651,25 @@ fn an_owner_manages_below_and_a_principal_not_active_holds_nothing() {
     assert_eq!(d.outcome, Outcome::Allowed);
     assert_eq!(d.chain[1].how, How::Role(Role::Viewer, Some(T1)));
     assert_eq!(
-            d.chain[2],
-            Link {
-                on: 2,
-                verb: Verb::Manage,
-                at: 2,
-                how: How::Owner
-    expires_at: None,
-    }
-        );
+        d.chain[2],
+        Link {
+            on: 2,
+            verb: Verb::Manage,
+            at: 2,
+            how: How::Owner,
+            expires_at: None,
+        }
+    );
     assert_eq!(
-            d.chain[3],
-            Link {
-                on: 3,
-                verb: Verb::Manage,
-                at: 2,
-                how: How::Owner
-    expires_at: None,
-    }
-        );
+        d.chain[3],
+        Link {
+            on: 3,
+            verb: Verb::Manage,
+            at: 2,
+            how: How::Owner,
+            expires_at: None,
+        }
+    );
     for state in [State::Pending, State::Deactivated, State::Absent] {
         s.state = state;
         let d = decide(&s, &path, &[], Verb::Use);

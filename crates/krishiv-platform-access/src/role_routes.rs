@@ -23,7 +23,7 @@
 //! workspace row); the raised `event_seq` is in every cached decision's stamp of that principal ([`crate::cache`]),
 //! so a replica that missed the event does not serve the `USE` an organization admin had *(mine)*.
 //!
-//! **The decision is made again under the locks** ([`RoleRoutes::decided`]): the route's gate read the caller's right in
+//! **The decision is made again under the locks** (`RoleRoutes::decided`): the route's gate read the caller's right in
 //! a transaction of its own, so a right lost since would still write one change, and these routes make admins. A
 //! workspace `PUT` decides `MANAGE` on the workspace as a grant change does (`GrantRoutes::manage_in`), an
 //! organization `PUT` reads that the caller is still an active organization admin after the `org_admin` rows are
