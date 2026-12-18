@@ -50,6 +50,7 @@
   "noRows": "[Thé fîlé háš ñö röwš ······]",
   "noRowsBody": "[Çhéçk thé förmát áñd thé öptîöñš, théñ réád ît ágáîñ. ····················]",
   "typeOf": "[Týpé öf {column} ·····]",
+  "decimalRounds": "[Å ñümbér wîth möré déçîmál pláçéš tháñ îtš çölümñ'š týpé kéépš îš röüñdéd, álšö îñ röwš pášt thé öñéš réád héré. ···········································]",
   "badTitle": {
     "one": "[{count} röw îñ {column} döéš ñöt réád áš {type} ·················]",
     "other": "[{count} röwš îñ {column} dö ñöt réád áš {type} ·················]"

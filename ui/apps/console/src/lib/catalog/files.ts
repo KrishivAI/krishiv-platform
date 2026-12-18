@@ -3,7 +3,8 @@
 // A volume's Files tab on the files API's draft shapes: one level by prefix (`delimiter=/`: the server's folders and files), and an upload as it
 // plans it: the console declares each part's size and SHA-256, `PUT`s each part to its own URL (the store's public
 // address, which the policy header's `connect-src` names) with exactly the headers given and no cookie, then
-// `:complete` with each part's `ETag`; anything that fails sends `:abort`, so nothing of the upload stays.
+// `:complete` with each part's `ETag`. The URLs end before a large file is sent over a slow line, so a refused part asks
+// the open upload for new ones and goes on; anything that fails sends `:abort`, so nothing of the upload stays.
 import { api, ApiError, body, putPart } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { keys } from "#lib/query.ts";
@@ -204,13 +205,26 @@ export async function uploadFile(
     }
   };
   const stored: CompletedPart[] = [];
+  let urls = started.parts;
+  /** `PUT`s one part to its present URL. */
+  const put = async (number: number, bytes: Blob) => {
+    const url = urls.find((p) => p.number === number);
+    if (url === undefined) throw new Error(`no URL for part ${number}`);
+    return putPart(url.url, bytes, url.headers, { fetch: options.fetchPart });
+  };
   let from = 0;
   for (const part of parts) {
-    const url = started.parts.find((p) => p.number === part.number);
+    const bytes = file.slice(from, from + part.size);
     let res: Response | undefined;
     try {
-      if (url === undefined) throw new Error(`no URL for part ${part.number}`);
-      res = await putPart(url.url, file.slice(from, from + part.size), url.headers, { fetch: options.fetchPart });
+      res = await put(part.number, bytes);
+      // 403: the part URLs' time is over (they are all signed at the start). Once a part, for new ones.
+      if (res.status === 403) {
+        urls = body(
+          await api.GET("/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}", { params: { path: { ws, vol, handle } } }),
+        ).missing;
+        res = await put(part.number, bytes);
+      }
     } catch (e) {
       await abort();
       throw new UploadFailed("part", e);

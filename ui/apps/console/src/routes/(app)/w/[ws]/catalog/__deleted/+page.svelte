@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Recently deleted, `/w/{ws}/catalog/__deleted` (journey J17):
+<!-- Recently deleted, `/w/{ws}/catalog/__deleted`:
      what was dropped and can still come back, newest first, a schema's or catalog's tree under it, days left before
      the purge, Undrop (grants come back with it) and Delete now (PURGE). Filters live in the address: `?kind=`,
      `?within=<dropped catalog or schema id>` (what went with its drop) and `?parent=<catalog or schema id>` (what
@@ -274,6 +274,13 @@
         </li>
       {/each}
     </ul>
+    {#if list.hasNextPage}
+      <p class="d-more">
+        <button type="button" class="k-btn" disabled={list.isFetchingNextPage} onclick={() => list.fetchNextPage()}>
+          {m.deletedMore()}
+        </button>
+      </p>
+    {/if}
   {/if}
 </div>
 
@@ -339,6 +346,9 @@
   .d-list p {
     flex-basis: 100%;
     margin: 0;
+  }
+  .d-more {
+    margin: var(--space-3) 0 0;
   }
   .d-within {
     display: flex;

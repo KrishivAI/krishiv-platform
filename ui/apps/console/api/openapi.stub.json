@@ -9303,6 +9303,61 @@
         }
       }
     },
+    "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}": {
+      "get": {
+        "operationId": "read_upload",
+        "summary": "An open upload: the parts the store holds, and a new URL for each of the others.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The volume's id."
+          },
+          {
+            "name": "handle",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The upload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadState"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/home": {
       "get": {
         "operationId": "get_home",
@@ -14249,6 +14304,46 @@
             "description": "GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes."
           }
         }
+      },
+      "UploadState": {
+        "description": "An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json.",
+        "properties": {
+          "expires_at": {
+            "description": "When the handle ends, RFC 3339. Reading the upload does not move it.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/UploadPartUrl"
+            },
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/UploadPart"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "The file's path in the volume.",
+            "type": "string"
+          },
+          "stored": {
+            "items": {
+              "$ref": "#/components/schemas/CompletedPart"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["handle", "file_id", "path", "expires_at", "parts", "stored", "missing"],
+        "type": "object"
       },
       "ConnectionOptions": {
         "type": "object",

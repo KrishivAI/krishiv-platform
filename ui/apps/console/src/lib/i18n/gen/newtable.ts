@@ -57,6 +57,7 @@ export const failed = (): string => msg("newtable", "failed", "The statement fai
 export const noRows = (): string => msg("newtable", "noRows", "The file has no rows");
 export const noRowsBody = (): string => msg("newtable", "noRowsBody", "Check the format and the options, then read it again.");
 export const typeOf = (values: { column: string | number }): string => msg("newtable", "typeOf", "Type of {column}", values);
+export const decimalRounds = (): string => msg("newtable", "decimalRounds", "A number with more decimal places than its column's type keeps is rounded, also in rows past the ones read here.");
 export const badTitle = (values: { count: number; column: string | number; type: string | number }): string => plural("newtable", "badTitle", {"one":"{count} row in {column} does not read as {type}","other":"{count} rows in {column} do not read as {type}"} as { other: string }, values);
 export const badExample = (values: { value: string | number; row: string | number }): string => msg("newtable", "badExample", "(for example \"{value}\" in row {row}). Choose what happens to them:", values);
 export const badEmpty = (values: { type: string | number; count: number }): string => plural("newtable", "badEmpty", {"one":"Keep the column {type}; that one becomes empty","other":"Keep the column {type}; those {count} become empty"} as { other: string }, values);

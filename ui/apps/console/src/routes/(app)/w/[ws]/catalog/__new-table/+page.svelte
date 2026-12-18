@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Table from a file, `/w/{ws}/catalog/__new-table` (features UP3-UP4; U1, journey J15.2).
+<!-- Table from a file, `/w/{ws}/catalog/__new-table`.
      Three steps. File: a volume's file, named or uploaded part by part, kept in the address
      (`?volume=&path=`) so a reload loses nothing. Columns: `SELECT * FROM read_files(...) LIMIT 1000` on the
      person's compute, the engine's types with a proposal for text columns, each correctable; a type that would turn
@@ -142,7 +142,7 @@
       const vol = await volumeId(name);
       if (vol === undefined) return;
       sending = { name: file.name, percent: 0 };
-      // The upload code is the Files tab's chunk, loaded only when a file is sent (U5 budget).
+      // The upload code is the Files tab's chunk, loaded only when a file is sent (the page's size budget).
       ({ UploadFailed, uploadFile } = await import("#lib/catalog/files.ts"));
       await uploadFile(ws, vol, file.name, file, {
         onProgress: (n) => (sending = { name: file.name, percent: Math.floor((n / Math.max(1, file.size)) * 100) }),
@@ -217,6 +217,8 @@
     if (!compute || starting) return;
     starting = true;
     runError = undefined;
+    // Without the old read's id, the effect above cannot fill the columns again from its rows.
+    readId = undefined;
     plans = [];
     const text = previewText(filePath, options);
     try {
@@ -243,6 +245,11 @@
     const c = plans[i];
     if (c) plans[i] = { ...c, choice };
   }
+  /** A choice answers the misses of one date pattern: another pattern asks again. */
+  function dropChoices() {
+    plans = plans.map((c) => (c.type === "date" ? { ...c, choice: undefined } : c));
+  }
+  const rounds = $derived(plans.some((c) => c.type !== c.read && c.choice !== "text" && c.type.startsWith("decimal")));
   const typesFor = (c: ColumnPlan) => [...new Set([c.read, c.type, ...TYPES])];
   const reading = $derived(starting || (readId !== undefined && !isTerminal(readRun.data?.state)));
 
@@ -415,7 +422,7 @@
           <div class="k-field">
             <label for="nt-dates">{m.dates()}</label>
             <span class="k-select-wrap">
-              <select id="nt-dates" class="k-select" bind:value={options.dates}>
+              <select id="nt-dates" class="k-select" bind:value={options.dates} onchange={dropChoices}>
                 {#each DATE_PATTERNS as d (d)}<option value={d}>{d}</option>{/each}
               </select>
               <Icon name="cd" small />
@@ -537,6 +544,7 @@
               </tbody>
             </table>
           </div>
+          {#if rounds}<p class="n-muted">{m.decimalRounds()}</p>{/if}
           <p class="n-muted">{m.shown({ count: Math.min(SHOWN_ROWS, rows.length), total: rows.length })}</p>
         {/if}
       {/if}

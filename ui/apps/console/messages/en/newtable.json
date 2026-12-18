@@ -50,6 +50,7 @@
   "noRows": "The file has no rows",
   "noRowsBody": "Check the format and the options, then read it again.",
   "typeOf": "Type of {column}",
+  "decimalRounds": "A number with more decimal places than its column's type keeps is rounded, also in rows past the ones read here.",
   "badTitle": {
     "one": "{count} row in {column} does not read as {type}",
     "other": "{count} rows in {column} do not read as {type}"

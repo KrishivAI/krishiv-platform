@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The catalog pages of platform 0.2: the journey steps of
-// J15 (data in) and J17 (recover and copy) that run in the console, and the spec's page tests. Draft: Recently
+// data in, and recover and copy, that run in the console, and the spec's page tests. Draft: Recently
 // deleted runs against stubs of the catalog API's draft routes (api/openapi.stub.json); every other test
 // is `fixme` and names the step it will check, so the list is the bundle's test plan.
 import AxeBuilder from "@axe-core/playwright";
@@ -203,9 +203,7 @@ test.describe("recover a dropped schema", () => {
     await expect.poll(reads).toBeGreaterThan(before);
   });
 
-  test("a table whose schema is still deleted says to undrop the schema first (409 not_ready)", async ({
-    page,
-  }) => {
+  test("a table whose schema is still deleted says to undrop the schema first (409 not_ready)", async ({ page }) => {
     await open(page, "/w/acme/catalog/__deleted", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped": { json: DROPPED },
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_tmp:undrop": refusal(409, "not_ready"),
@@ -311,8 +309,8 @@ test.describe("recover a dropped schema", () => {
   });
 
   test.fixme("the undropped schema's table page lists its grants as before the drop", () => {});
-  test.fixme("CLONE a table from the table page's statement (C2 shapes)", () => {});
-  test.fixme("branch a table and discard the branch (C2 shapes)", () => {});
+  test.fixme("CLONE a table from the table page's statement", () => {});
+  test.fixme("branch a table and discard the branch", () => {});
 });
 
 test.describe("Recently deleted filters", () => {
@@ -339,6 +337,25 @@ test.describe("Recently deleted filters", () => {
     await expect(page).toHaveURL(/\/catalog\/__deleted$/);
     await expect(page.getByRole("list", { name: "Recently deleted" }).getByRole("listitem")).toHaveCount(2);
     expect(droppedCalls(stubs).every((c) => c.within === null)).toBe(true);
+  });
+
+  test("Show more brings the older drops, the ones nearest their purge", async ({ page }) => {
+    const [first, ...rest] = DROPPED.items.filter((i) => !i.within);
+    const older = { ...(rest[0] ?? first), id: "tbl_older", name: "main.raw.older" };
+    await open(page, "/w/acme/catalog/__deleted");
+    await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/dropped?*", (route) => {
+      const next = new URL(route.request().url()).searchParams.get("page_token") === "p2";
+      return route.fulfill({
+        json: { retention_days: 7, items: [next ? older : first], ...(next ? {} : { next_page_token: "p2" }) },
+      });
+    });
+    await page.reload();
+    const rows = page.getByRole("list", { name: "Recently deleted" }).getByRole("listitem");
+    await expect(rows).toHaveCount(1);
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.last()).toContainText("main.raw.older");
+    await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
   });
 
   test("an unknown kind in the address is ignored", async ({ page }) => {
@@ -844,7 +861,7 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByRole("alert")).toHaveText("The table main.sales.order cannot be found.");
   });
   test.fixme("Details: snapshots and the time-travel period once the catalog API names their fields", () => {});
-  test.fixme("schema and catalog pages: storage and quotas (U2, A-module shapes)", () => {});
+  test.fixme("schema and catalog pages: storage and quotas", () => {});
 });
 
 test.describe("data in", () => {
@@ -1051,6 +1068,40 @@ test.describe("data in", () => {
     expect(sentTo(stubs, `${FILES_API}:complete`)).toHaveLength(1);
   });
 
+  test("a part whose URL has ended is sent again to a new one from the open upload", async ({ page }) => {
+    const puts = await store(page, [403, 200]);
+    const opened = `${FILES_API.replace(/files$/, "uploads")}/fwh_1`;
+    const stubs = await openVolume(page, {
+      ...VOLUME,
+      [`GET ${opened}`]: {
+        json: {
+          handle: "fwh_1",
+          file_id: "fil_2",
+          path: "abc.txt",
+          expires_at: "2026-12-13T08:00:00Z",
+          parts: [{ number: 1, size: 3, sha256: ABC_SHA }],
+          stored: [],
+          missing: [
+            {
+              number: 1,
+              url: `${STORE}/lake/abc.txt?X-Amz-Signature=new`,
+              headers: [["x-amz-checksum-sha256", ABC_SHA]],
+            },
+          ],
+        },
+      },
+    });
+    const again = page.waitForRequest((r) => r.method() === "PUT" && r.url().includes("X-Amz-Signature=new"));
+    await page
+      .getByLabel("Upload files")
+      .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
+    await again;
+    await expect(page.getByRole("list", { name: "Uploads" }).getByRole("status")).toHaveText("Uploaded");
+    expect(puts.map((p) => p.body)).toEqual(["abc", "abc"]);
+    expect(sentTo(stubs, `${FILES_API}:upload`)).toHaveLength(1);
+    expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
+  });
+
   test("a part whose ETag the store's CORS rules hide stops the upload and sends :abort", async ({ page }) => {
     const puts = await store(page, [200], { exposeEtag: false });
     const stubs = await openVolume(page);
@@ -1174,16 +1225,15 @@ test.describe("Home and Usage", () => {
   test.fixme("Usage: totals and groups by person, agent, job, compute, day from GET …/usage", () => {});
 });
 
-// U2, the second part of T13 (governance, cost and admin pages): its journeys' console steps, `fixme` until A3 (T3)
-// and G1 (T10) put their shapes in their drafts.
-test.describe("governed access (A1, A3)", () => {
+// The second part (governance, cost and admin pages): `fixme` until the API's shapes are there.
+test.describe("governed access", () => {
   test.fixme("tag a column PII from the table page's Columns tab", () => {});
   test.fixme("a tag-based mask and a row filter: create, then the Columns tab says 'masked for you'", () => {});
   test.fixme("a time-bound grant: the Grants tab shows its end and drops it after", () => {});
   test.fixme("hidden means absent: an object without USE is not in the tree, the search or a 404 page", () => {});
 });
 
-test.describe("cost control (G1)", () => {
+test.describe("cost control", () => {
   test.fixme("a team budget with a webhook: set it, see spend against it, the fired alert listed", () => {});
   test.fixme("cost per team and per query_tag on the Usage page", () => {});
   test.fixme("admin H2 secrets, H3 compute policies (a size refused), H4 notifications, H6 system health", () => {});
@@ -1294,6 +1344,37 @@ test.describe("Table from a file", () => {
     await page.getByLabel("First row holds the column names").uncheck();
     await expect(next).toBeDisabled();
     await expect(page.getByRole("button", { name: "Read again with these options" })).toBeVisible();
+  });
+
+  test("reading again with other options shows the new columns, not the first read's", async ({ page }) => {
+    const { runs } = await openPage(page, {
+      // The second statement's id in these stubs is st-write.
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-write/result": {
+        json: { columns: [{ name: "only", type: "string" }], rows: [["  "], ["12"], ["13"]] },
+      },
+    });
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    await expect(typeOf(page, "order_id")).toBeVisible();
+    await page.getByLabel("Separator").selectOption({ label: "Semicolon" });
+    await page.getByRole("button", { name: "Read again with these options" }).click();
+    await expect(typeOf(page, "only")).toHaveValue("bigint");
+    await expect(typeOf(page, "order_id")).toHaveCount(0);
+    await expect(page.getByRole("group", { name: /1 row in only does not read as bigint/ })).toBeVisible();
+    expect((runs[1]?.postDataJSON() as { text: string }).text).toContain("sep => ';'");
+  });
+
+  test("another date pattern asks again instead of keeping the old choice", async ({ page }) => {
+    await openPage(page);
+    await page.getByRole("button", { name: "Read the first 1,000 rows" }).click();
+    const empty = page.getByLabel(/Keep the column date; those \d+ become empty/);
+    await empty.check();
+    await page.getByLabel("Dates look like").selectOption("dd/MM/yyyy");
+    await expect(page.getByRole("group", { name: /50 rows in placed_on do not read as date/ })).toBeVisible();
+    await expect(empty).not.toBeChecked();
+    await page.getByLabel("Dates look like").selectOption("yyyy-MM-dd");
+    await expect(page.getByRole("group", { name: /2 rows in placed_on do not read as date/ })).toBeVisible();
+    await expect(empty).not.toBeChecked();
+    await expect(page.getByRole("button", { name: "Next: where it goes" })).toBeDisabled();
   });
 
   test("create the table: the statement shown is the one sent, with an Idempotency-Key; ends on its page", async ({

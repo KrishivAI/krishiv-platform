@@ -97,10 +97,11 @@ describe("type checks", () => {
     expect(fits("yesterday", "timestamp", "yyyy-MM-dd")).toBe(false);
   });
 
-  it("counts the values a type loses and names the first, by row; empties are not losses", () => {
-    const values = ["2026-01-02", null, "", "unknown", "2026-01-09", "n/a"];
+  it("counts the values a type loses and names the first, by row; NULL is not a loss, an empty text is", () => {
+    const values = ["2026-01-02", null, "2026-01-05", "unknown", "2026-01-09", "n/a"];
     expect(badValues(values, "date", "yyyy-MM-dd")).toEqual({ count: 2, example: { value: "unknown", row: 4 } });
     expect(badValues(values, "string", "yyyy-MM-dd")).toEqual({ count: 0 });
+    expect(badValues(["1", "  ", ""], "bigint", "yyyy-MM-dd")).toEqual({ count: 2, example: { value: "  ", row: 2 } });
   });
 });
 
@@ -120,11 +121,21 @@ describe("suggested types", () => {
     expect(suggestType(["1", "2", null], "string", "yyyy-MM-dd")).toBe("bigint");
     expect(suggestType(["184.50", "22.00", "1240.75"], "string", "yyyy-MM-dd")).toBe("decimal(10,2)");
     expect(suggestType(["1e5", "2.5"], "string", "yyyy-MM-dd")).toBe("double");
-    expect(suggestType(["0.1234567890123456789"], "string", "yyyy-MM-dd")).toBe("double");
     expect(suggestType(["true", "no"], "string", "yyyy-MM-dd")).toBe("boolean");
     expect(suggestType(["2026-01-02 10:00:00"], "string", "yyyy-MM-dd")).toBe("timestamp");
     expect(suggestType(["02134", "10001"], "string", "yyyy-MM-dd")).toBe("string");
     expect(suggestType([null, ""], "string", "yyyy-MM-dd")).toBe("string");
+  });
+
+  it("never proposes a number type that changes digits or drops a sign", () => {
+    const suggested = (...values: string[]) => suggestType(values, "string", "yyyy-MM-dd");
+    expect(suggested("12345678901234567890")).toBe("decimal(20,0)");
+    expect(suggested("123456789012345678901234567890123456789")).toBe("string");
+    expect(suggested("0.1234567890123456789")).toBe("string");
+    expect(suggested("1.2345678901234567e5")).toBe("string");
+    expect(suggested("+4915112345678", "+4915112345679")).toBe("string");
+    expect(suggested("-12", "7")).toBe("bigint");
+    expect(suggested("1e30")).toBe("double");
   });
 });
 
