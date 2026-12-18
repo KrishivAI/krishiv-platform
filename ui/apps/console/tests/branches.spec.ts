@@ -4,7 +4,7 @@
 // shapes (api/openapi.stub.json).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, stubApi, type Overrides } from "./stubs";
+import { lookedUp, NOW, OBJECT_ORDER, stubApi, type Overrides } from "./stubs";
 
 const B = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches";
 const days = (n: number) => new Date(Date.parse(NOW) + n * 86_400_000).toISOString();
@@ -27,9 +27,10 @@ const FIX = {
   table_name: "main.sales.order",
   warehouse: "acme@fix-42/<catalog>",
 };
-const refusal = (status: number, code: string) => ({
+/** The server's shape: `code` is one of a few words, and `class` names the refusal. */
+const refusal = (status: number, code: string, name?: string) => ({
   status,
-  json: { error: { code, message: code, support_id: `stub-${status}` } },
+  json: { error: { code, message: code, support_id: `stub-${status}`, ...(name ? { class: name } : {}) } },
 });
 const OPERATION = {
   id: "op_01jde6x3rgf8xsrbaebxn7q34x",
@@ -68,6 +69,7 @@ test("branch a table from its page, then discard the branch", async ({ page }) =
   await page.getByRole("button", { name: "Create branch" }).click();
   await expect(page.getByText("Branch fix-42 is ready.")).toBeVisible();
   const made = stubs.sent.find((s) => s.method === "POST" && s.path === B);
+  expect(made?.request.headers()["idempotency-key"]).toBeTruthy();
   expect(made?.request.postDataJSON()).toEqual({
     name: "fix-42",
     scope: "table",
@@ -81,6 +83,7 @@ test("branch a table from its page, then discard the branch", async ({ page }) =
   await page.getByRole("button", { name: "Discard fix-42…" }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("what was written on it is lost");
+  await expect(dialog).not.toContainText("branch of all tables");
   state.items = [DEV, { ...FIX, state: "discarding" }];
   await dialog.getByRole("button", { name: "Discard branch" }).click();
   await expect(page.getByText("Branch fix-42 is being discarded.")).toBeVisible();
@@ -118,8 +121,9 @@ test("a name or a life the server would refuse is not sent", async ({ page }) =>
 });
 
 for (const [why, answer, text] of [
-  ["the name is taken", refusal(409, "KRISHIV_BRANCH_EXISTS"), "A branch with this name exists."],
-  ["the workspace is full", refusal(409, "KRISHIV_TOO_MANY_BRANCHES"), "as many branches as it can hold"],
+  ["the name is taken", refusal(409, "conflict", "KRISHIV_BRANCH_EXISTS"), "A branch with this name exists."],
+  ["the workspace is full", refusal(409, "conflict", "KRISHIV_TOO_MANY_BRANCHES"), "as many branches as it can hold"],
+  ["the name is reserved", refusal(400, "invalid_request", "KRISHIV_NAME_RESERVED"), "This name is reserved."],
   ["the right is missing", refusal(403, "forbidden"), "You cannot create a branch of the whole workspace."],
 ] as const)
   test(`a create says why when ${why}`, async ({ page }) => {
@@ -129,6 +133,30 @@ for (const [why, answer, text] of [
     await expect(page.getByText(text)).toBeVisible();
     await expect(page.getByLabel("Branch name")).toHaveValue("dev");
   });
+
+test("a table's tab says that a workspace branch ends for every table, and that a branch is past its end", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/catalog/main/sales/order?tab=branches", {
+    ...lookedUp("tbl_order", "table", "main.sales.order"),
+    [`GET ${B}`]: { json: { items: [DEV, { ...FIX, expires_at: days(-1) }] } },
+  });
+  await expect(rows(page).filter({ hasText: "All tables" })).toContainText(/Ends Dec/);
+  await expect(rows(page).filter({ hasText: "fix-42" })).toContainText(/Ended .*It is removed soon\./);
+  await page.getByRole("button", { name: "Discard dev…" }).click();
+  await expect(page.getByRole("dialog")).toContainText("It ends for every one of them.");
+});
+
+test("a table that is not managed has no Branches tab", async ({ page }) => {
+  await open(page, "/w/acme/catalog/main/sales/order?tab=branches", {
+    ...lookedUp("tbl_order", "table", "main.sales.order"),
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order": {
+      json: { ...OBJECT_ORDER, details: { format: "parquet", managed: false } },
+    },
+  });
+  await expect(page.getByRole("tab", { name: "History" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Branches" })).toHaveCount(0);
+});
 
 test("a discard by someone else is refused, and the branch stays", async ({ page }) => {
   await open(page, "/w/acme/catalog/__branches", {

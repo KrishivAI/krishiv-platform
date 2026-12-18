@@ -17,7 +17,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import { detailRows, HAS_COLUMNS, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import { branchable, detailRows, HAS_COLUMNS, nameParts, SAMPLED, setComment } from "./objects.ts";
   import SampleView from "./SampleView.svelte";
   import { objectQuery } from "./queries.ts";
 
@@ -38,7 +38,9 @@
           ? HAS_COLUMNS.includes(o?.kind ?? "")
           : t === "sample"
             ? SAMPLED.includes(o?.kind ?? "")
-            : (t !== "history" && t !== "branches") || isTable,
+            : t === "branches"
+              ? isTable && branchable(o?.details)
+              : t !== "history" || isTable,
     ),
   );
   const fromUrl = page.url.searchParams.get("tab") as Tab | null;

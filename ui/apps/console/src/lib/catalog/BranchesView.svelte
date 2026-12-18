@@ -20,6 +20,7 @@
     createBranch,
     DEFAULT_LIFE_DAYS,
     discardBranch,
+    ended,
     lifeOk,
     MAX_LIFE_DAYS,
     nameProblem,
@@ -170,7 +171,7 @@
         {#if branch.state === "discarding"}
           <span class="k-badge k-badge--warn">{b.discarding()}</span>
         {:else}
-          <span>{b.ends({ when: when.format(new Date(branch.expires_at)) })}</span>
+          <span>{(ended(branch) ? b.ended : b.ends)({ when: when.format(new Date(branch.expires_at)) })}</span>
           <span>{b.warehouse()} <code>{branch.warehouse}</code></span>
           <button
             class="k-btn k-btn--sm"
@@ -201,6 +202,7 @@
     {busy}
     onconfirm={() => discard(branch)}
   >
+    {#if branch.scope === "workspace"}<p>{b.discardWorkspace()}</p>{/if}
     <p>{b.discardBody()}</p>
   </Confirm>
 {/if}

@@ -44,7 +44,8 @@ export function createBody(name: string, days: number, table?: string, now: numb
 
 export type BranchRefusal = "exists" | "too_many" | "reserved" | "forbidden" | "gone" | "other";
 
-const BY_CODE: Record<string, BranchRefusal> = {
+/** By the error's class: the code of these is `conflict` or `invalid_request`, as for any other refusal. */
+const BY_CLASS: Record<string, BranchRefusal> = {
   KRISHIV_BRANCH_EXISTS: "exists",
   KRISHIV_TOO_MANY_BRANCHES: "too_many",
   KRISHIV_NAME_RESERVED: "reserved",
@@ -55,8 +56,12 @@ export function branchRefusal(error: unknown): BranchRefusal {
   if (!(error instanceof ApiError)) return "other";
   if (error.status === 403) return "forbidden";
   if (error.status === 404) return "gone";
-  return BY_CODE[error.code] ?? "other";
+  return BY_CLASS[error.errorClass ?? ""] ?? "other";
 }
+
+/** Whether a live branch is past its end: it takes no more writes, and the server removes it at its next sweep. */
+export const ended = (branch: Pick<Branch, "expires_at">, now: number = Date.now()): boolean =>
+  Date.parse(branch.expires_at) <= now;
 
 type BranchPage = { items: Branch[]; next_page_token?: string | null };
 

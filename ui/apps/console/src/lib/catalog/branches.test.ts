@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { branchesQuery, createBody, lifeOk, nameProblem, type Branch } from "./branches.ts";
+import { ApiError } from "#lib/api/client.ts";
+import { branchesQuery, branchRefusal, createBody, ended, lifeOk, nameProblem, type Branch } from "./branches.ts";
 
 const NOW = Date.parse("2026-12-13T12:00:00Z");
 
@@ -35,6 +36,23 @@ describe("createBody", () => {
   it("keeps the longest life inside the server's limit", () => {
     expect(createBody("long", 90, undefined, NOW).expires_at).toBe("2027-03-13T11:59:00.000Z");
   });
+});
+
+it("a refusal is told by its status, then by the error's class and never by its code", () => {
+  const error = (status: number, code: string, name?: string) =>
+    new ApiError(status, { code, message: "m", support_id: "s", ...(name ? { class: name } : {}) });
+  expect(branchRefusal(error(409, "conflict", "KRISHIV_BRANCH_EXISTS"))).toBe("exists");
+  expect(branchRefusal(error(409, "conflict", "KRISHIV_TOO_MANY_BRANCHES"))).toBe("too_many");
+  expect(branchRefusal(error(400, "invalid_request", "KRISHIV_NAME_RESERVED"))).toBe("reserved");
+  expect(branchRefusal(error(409, "KRISHIV_BRANCH_EXISTS"))).toBe("other");
+  expect(branchRefusal(error(403, "forbidden"))).toBe("forbidden");
+  expect(branchRefusal(error(404, "not_found"))).toBe("gone");
+  expect(branchRefusal(new Error("offline"))).toBe("other");
+});
+
+it("a branch has ended from its end on", () => {
+  expect(ended({ expires_at: "2026-12-13T12:00:00Z" }, NOW)).toBe(true);
+  expect(ended({ expires_at: "2026-12-13T12:00:01Z" }, NOW)).toBe(false);
 });
 
 it("lifeOk takes whole days from 1 to 90", () => {
