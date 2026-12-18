@@ -260,8 +260,8 @@ pub async fn fire(
     let due = Due::new(&schedule, first, now);
 
     // The job's admission lock, so a fire and a manual run count and order their runs one after the other. Not
-    // waited for, so this transaction waits for nothing: a busy job's fire is made by a later pass. An advisory lock,
-    // because this role may not lock the job's row.
+    // waited for: a busy job's fire is made by a later pass (`replace` alone may still wait, for the run rows it
+    // stops). An advisory lock, because this role may not lock the job's row.
     let admitted: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT pg_try_advisory_xact_lock({ADMISSION})"
     )))

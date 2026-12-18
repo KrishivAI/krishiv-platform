@@ -731,6 +731,15 @@ async fn a_manual_run_is_queued_with_its_parameters_and_its_first_event()
     )
     .await?;
     assert_eq!(nul.status, StatusCode::BAD_REQUEST, "{}", nul.body);
+    let keyed = send_with(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"day": "a\u{0}b"}})),
+        &[("idempotency-key", "run-nul")],
+    )
+    .await?;
+    assert_eq!(keyed.status, StatusCode::BAD_REQUEST, "{}", keyed.body);
     let mut bad = sql_job("Nul");
     bad["definition"]["tasks"][0]["statements"] = json!(["SELECT '\u{0}'"]);
     let refused = send(&owner, "POST", &jobs, Some(bad), None).await?;
