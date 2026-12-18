@@ -169,10 +169,9 @@ pub(super) async fn run(
                 // Only a row that names no member never ran: the caller sends the statement again later, with
                 // a new key (this one answers the ended row). A row with a member may have run, so it is
                 // answered as it is and the reattach settles it.
-                let ended =
-                    statements::not_run(&api.store, &owner, row.id, NotRun::QueueFull, now)
-                        .await
-                        .map_err(store_internal)?;
+                let ended = statements::not_run(&api.store, &owner, row.id, NotRun::QueueFull, now)
+                    .await
+                    .map_err(store_internal)?;
                 if ended {
                     return Err(HttpError(full.statement_error()));
                 }

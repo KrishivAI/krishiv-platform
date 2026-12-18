@@ -813,7 +813,7 @@ async fn a_start_takes_its_bounds_and_waits_from_the_settings() -> TestResult {
     assert!(parked.is_some_and(|p| near(p, 105.0)), "{parked:?}");
 
     // The scheduled entry keeps waiting however slow the run, so both entries count for the bound.
-    let mut tx = db.store.workspace(scheduled.org_id, scheduled.workspace_id).await?;
+    let mut admin = db.connect_admin().await?;
     sqlx::query(
         "UPDATE compute_start_queue SET deadline = now() + interval '1 hour' \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
@@ -821,9 +821,8 @@ async fn a_start_takes_its_bounds_and_waits_from_the_settings() -> TestResult {
     .bind(scheduled.org_id)
     .bind(scheduled.workspace_id)
     .bind(scheduled.compute_id)
-    .execute(&mut *tx)
+    .execute(&mut admin)
     .await?;
-    tx.commit().await?;
 
     // The queue of two is full, and this organization has none of it: under its part, it takes another's place.
     let third = compute(&db, "a3", None).await?;

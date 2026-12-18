@@ -12,7 +12,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tracing_subscriber::layer::SubscriberExt as _;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_computes::admission::Admission;
@@ -35,6 +34,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, OperationId, PlatformId};
 use serde_json::{Map, Value};
 use tokio::sync::{Mutex, Notify};
+use tracing_subscriber::layer::SubscriberExt as _;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -3541,7 +3541,7 @@ async fn a_start_operation_ends_at_its_own_deadline_and_a_parked_wake_keeps_the_
     .await?;
     sqlx::query(
         "UPDATE compute_start_queue SET deadline = to_timestamp(($4::bigint + 300000000) / 1000000.0), \
-                parked_until = to_timestamp(($4::bigint + 7200000000) / 1000000.0) \
+                parked_until = to_timestamp(($4::bigint + 3600000000) / 1000000.0) \
          WHERE org_id = $2 AND workspace_id = $3 AND compute_id = $1",
     )
     .bind(second.compute_id)
@@ -4196,7 +4196,9 @@ struct StartWarnings(Arc<AtomicUsize>);
 impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for StartWarnings {
     fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
         let meta = event.metadata();
-        if *meta.level() == tracing::Level::WARN && meta.target() == "krishiv_platform_computes::start" {
+        if *meta.level() == tracing::Level::WARN
+            && meta.target() == "krishiv_platform_computes::start"
+        {
             self.0.fetch_add(1, Ordering::SeqCst);
         }
     }

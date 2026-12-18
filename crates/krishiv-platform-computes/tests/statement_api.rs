@@ -982,7 +982,8 @@ async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestRes
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_repeat_whose_member_is_recorded_is_answered_as_it_is_when_the_queue_is_full() -> TestResult {
+async fn a_repeat_whose_member_is_recorded_is_answered_as_it_is_when_the_queue_is_full()
+-> TestResult {
     let w = World::new("stmtapiqmember").await?;
     let serving_member = serving(&w).await?;
     w.engine.script().silent_submits = true;
@@ -997,7 +998,10 @@ async fn a_repeat_whose_member_is_recorded_is_answered_as_it_is_when_the_queue_i
     tokio::time::sleep(Duration::from_millis(100)).await;
     let (state, recorded, ..) = w.stored(&id).await?;
     assert_eq!(state, "pending");
-    assert!(recorded.is_some(), "the member was recorded before the submit");
+    assert!(
+        recorded.is_some(),
+        "the member was recorded before the submit"
+    );
 
     // The compute stopped since and its start finds the queue full.
     set_member_state(&w, serving_member, "stopped").await?;
@@ -1013,7 +1017,11 @@ async fn a_repeat_whose_member_is_recorded_is_answered_as_it_is_when_the_queue_i
     fill_start_queue(&w).await?;
 
     let (status, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
-    assert_eq!(status, StatusCode::OK, "the row as it is, never 429: {body}");
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the row as it is, never 429: {body}"
+    );
     assert_eq!(body["state"], "pending", "it may have run: {body}");
     let (state, _, class, _) = w.stored(&id).await?;
     assert_eq!((state.as_str(), class), ("pending", None));

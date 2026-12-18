@@ -634,7 +634,10 @@ async fn a_replaced_group_document_limits_the_sessions_already_open() -> TestRes
     let Outcome::Failed(refused) = acted else {
         return Err(format!("the manager acted for a caller: {acted:?}").into());
     };
-    assert_eq!(refused.class, "KRISHIV_AUTH_IMPERSONATION_DENIED", "{refused:?}");
+    assert_eq!(
+        refused.class, "KRISHIV_AUTH_IMPERSONATION_DENIED",
+        "{refused:?}"
+    );
 
     // Without limits two statements run at once.
     let long =
