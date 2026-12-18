@@ -327,23 +327,26 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 /// principal's rows, and nothing is read before a removal deletes the principal's rows, so it deletes the team's
 /// `grants`, `role_bindings` and `org_grants` rows in its own transaction, no `grant_write`, raises the
 /// `grant_versions` row of each object a deleted grant was on (a share dialog's `If-Match` read before goes stale)
-/// and every workspace's version through `principal_state::announce`. A service principal's delete refuses while it
-/// holds any grant or binding, and deletes only the `org_grants` whose object it is (`MANAGE` on the service
-/// principal, as a team's delete does for the team): a grant on a removed object goes with it.
+/// and every workspace's version through `principal_state::announce`. Both run `principal_state::GRANTS_DELETE`,
+/// the one statement that deletes the `grants` a principal holds and raises those versions. A service principal's
+/// delete refuses while it holds any grant or binding in a workspace that is not deleted. It deletes the
+/// `org_grants` whose object it is (`MANAGE` on the service principal, as a team's delete does for the team): a
+/// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it
+/// deletes too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
     // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version.
     (
         "grants",
         &[
             "crates/krishiv-platform-access/src/write.rs",
-            "crates/krishiv-platform-identity/src/team.rs",
+            "crates/krishiv-platform-identity/src/principal_state.rs",
         ],
     ),
     (
         "grant_versions",
         &[
             "crates/krishiv-platform-access/src/write.rs",
-            "crates/krishiv-platform-identity/src/team.rs",
+            "crates/krishiv-platform-identity/src/principal_state.rs",
         ],
     ),
     // The role-binding routes, setup's first organization admin (ID1-1: the install's one admin binding), and
@@ -355,6 +358,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-identity/src/setup.rs",
             "crates/krishiv-platform-tenancy/src/runner.rs",
             "crates/krishiv-platform-identity/src/team.rs",
+            "crates/krishiv-platform-identity/src/service_principal.rs",
         ],
     ),
     // Raised by a changed grant and by a changed workspace role binding; `read::lock_permissions` takes the row
