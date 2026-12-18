@@ -28,6 +28,7 @@ pub mod serve;
 pub mod setup;
 mod statement_access;
 pub mod status;
+pub mod webhook_sender;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 

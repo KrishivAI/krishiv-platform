@@ -1033,7 +1033,7 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
         .await?
         .ok_or("attempts were recorded")?;
     assert_eq!(progress.attempts, 2);
-    assert!(progress.first <= progress.last);
+    assert!(progress.since_first >= progress.since_last);
 
     assert!(webhooks::advance(&mut tx, endpoint, all.through).await?);
     assert!(!webhooks::advance(&mut tx, endpoint, all.through).await?);

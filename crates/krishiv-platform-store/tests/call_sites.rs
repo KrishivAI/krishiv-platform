@@ -49,6 +49,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
+    // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
+    (
+        "crates/platformd/src/webhook_sender.rs",
+        ".cross_organization()",
+    ),
     // `platformd serve`'s `/readyz` reads the install-wide schema compatibility row on each probe, a row granted
     // to the cross-organization role; it reads no tenant row and writes nothing.
     ("crates/platformd/src/serve.rs", ".cross_organization()"),

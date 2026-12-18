@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The webhook sender against a real Postgres and a local receiver (`api.md` section 8a): order and signature,
+//! the retry that is not yet due and the one that is, the end of the retries, who the owner is, and a secret that
+//! cannot be opened. The test resolver names a public address and the test dial reaches the local receiver.
+
+use std::collections::VecDeque;
+use std::error::Error;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use jiff::Timestamp;
+use krishiv_platform_outbound::client::{DialFuture, tls_config, webpki_roots};
+use krishiv_platform_outbound::{
+    Client, Dial, Egress, Limits, Resolve, ResolveFuture, Rules, webhook,
+};
+use krishiv_platform_store::clock::Clock;
+use krishiv_platform_store::outbox::relay::Relay;
+use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::webhooks::{Endpoint, Halt};
+use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::Secret;
+use platformd::webhook_sender::{OpenFuture, Report, SecretsUnavailable, Sender, SigningSecrets};
+use sqlx::Row as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const SECRET: &str = "whsec_test";
+
+#[derive(Debug)]
+struct Public;
+
+impl Resolve for Public {
+    fn resolve<'a>(&'a self, _: &'a str, port: u16) -> ResolveFuture<'a> {
+        Box::pin(async move { Ok(vec![SocketAddr::from(([93, 184, 216, 34], port))]) })
+    }
+}
+
+#[derive(Debug)]
+struct ToLocal(SocketAddr);
+
+impl Dial for ToLocal {
+    fn dial(&self, _: SocketAddr) -> DialFuture<'_> {
+        Box::pin(TcpStream::connect(self.0))
+    }
+}
+
+#[derive(Debug)]
+struct Fixed(bool);
+
+impl SigningSecrets for Fixed {
+    fn open<'a>(&'a self, _: &'a Endpoint) -> OpenFuture<'a> {
+        Box::pin(async move {
+            if self.0 {
+                Ok(vec![Secret::new(SECRET)])
+            } else {
+                Err(SecretsUnavailable)
+            }
+        })
+    }
+}
+
+/// A receiver: answers the next of `statuses` (then `200`) with a body over the client's limit, and keeps each
+/// request.
+#[derive(Clone, Default)]
+struct Receiver {
+    statuses: Arc<Mutex<VecDeque<u16>>>,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl Receiver {
+    async fn start(&self) -> Result<SocketAddr, io::Error> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let this = self.clone();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let this = this.clone();
+                tokio::spawn(async move { this.serve(tcp).await });
+            }
+        });
+        Ok(addr)
+    }
+
+    async fn serve(&self, mut tcp: TcpStream) {
+        let mut read = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        loop {
+            let Ok(n @ 1..) = tcp.read(&mut chunk).await else {
+                return;
+            };
+            read.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&read).into_owned();
+            let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                continue;
+            };
+            let length = head
+                .lines()
+                .find_map(|l| {
+                    l.to_ascii_lowercase()
+                        .strip_prefix("content-length: ")
+                        .and_then(|v| v.parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            if body.len() >= length {
+                if let Ok(mut requests) = self.requests.lock() {
+                    requests.push(text);
+                }
+                break;
+            }
+        }
+        let status = self.statuses.lock().ok().and_then(|mut s| s.pop_front());
+        let answer = format!(
+            "HTTP/1.1 {} X\r\ncontent-length: 2000000\r\nconnection: close\r\n\r\n",
+            status.unwrap_or(200)
+        );
+        // The sender drops the connection without reading the body.
+        let _ = tcp.write_all(answer.as_bytes()).await;
+    }
+
+    fn answer(&self, statuses: &[u16]) {
+        if let Ok(mut s) = self.statuses.lock() {
+            s.extend(statuses);
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.lock().map(|r| r.clone()).unwrap_or_default()
+    }
+}
+
+struct World {
+    db: TestDb,
+    relay: Relay,
+    receiver: Receiver,
+    addr: SocketAddr,
+    org: Uuid,
+    ws: Uuid,
+    endpoint: Uuid,
+}
+
+impl World {
+    /// One workspace with one endpoint whose owner has `role` there and is in `state`.
+    async fn new(role: &str, state: &str) -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let (org, ws, owner, endpoint) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'a', 'a')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'w')")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'w', 'w', 'w', 'local')",
+        )
+        .bind(org)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, state) \
+             VALUES ($1, $2, 'service', 'o', 'o', $3)",
+        )
+        .bind(org)
+        .bind(owner)
+        .bind(state)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, $4, $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(owner)
+        .bind(role)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, \
+             secret_ref, position, owner_id) \
+             VALUES ($1, $2, $3, 'e', 'e', 'http://hooks.example.com/in', '{table.committed}', 'env:X', 0, $4)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(endpoint)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let clock: Arc<dyn Clock> = Arc::new(ManualClock::at(Timestamp::now()));
+        let relay = Relay::new(db.store.clone(), clock, Uuid::new_v4());
+        let receiver = Receiver::default();
+        let addr = receiver.start().await?;
+        Ok(Self {
+            db,
+            relay,
+            receiver,
+            addr,
+            org,
+            ws,
+            endpoint,
+        })
+    }
+
+    async fn publish(&mut self, seq: i64) -> Result<Uuid, Box<dyn Error>> {
+        let event = NewEvent {
+            id: Uuid::new_v4(),
+            kind: "table.committed".into(),
+            workspace_id: Some(self.ws),
+            subject_type: "table".into(),
+            subject_id: Uuid::new_v4(),
+            seq,
+            actor: r#"{"kind": "person"}"#.into(),
+            data: r#"{"snapshot": 1}"#.into(),
+            schema: 1,
+        };
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        outbox::append(&mut tx, &event).await?;
+        tx.commit().await?;
+        self.relay.pass().await?;
+        Ok(event.id)
+    }
+
+    async fn pass(&self, secrets: bool) -> Result<Report, Box<dyn Error>> {
+        let client = Client::with_parts(
+            Rules {
+                egress: Egress::default(),
+                allow_http: true,
+            },
+            Limits::default(),
+            Arc::new(Public),
+            Arc::new(ToLocal(self.addr)),
+            tls_config(webpki_roots())?,
+        );
+        let sender = Sender::new(self.db.store.clone(), client, Arc::new(Fixed(secrets)));
+        Ok(sender.pass().await?)
+    }
+
+    /// Moves every recorded attempt `seconds` into the past.
+    async fn age(&self, seconds: i32) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        sqlx::query("UPDATE webhook_deliveries SET at = at - make_interval(secs => $1)")
+            .bind(f64::from(seconds))
+            .execute(&mut admin)
+            .await?;
+        Ok(())
+    }
+
+    /// The endpoint's state, reason, and whether it is past every stamped event.
+    async fn state(&self) -> Result<(String, Option<String>, bool), Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let row = sqlx::query(
+            "SELECT state, state_reason, position >= (SELECT coalesce(max(position), 0) FROM outbox) \
+             FROM webhook_endpoints WHERE id = $1",
+        )
+        .bind(self.endpoint)
+        .fetch_one(&mut admin)
+        .await?;
+        Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
+    }
+
+    /// Each recorded attempt's number and status, in order.
+    async fn attempts(&self) -> Result<Vec<(i32, Option<i32>)>, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let rows =
+            sqlx::query("SELECT attempt, status FROM webhook_deliveries ORDER BY at, attempt")
+                .fetch_all(&mut admin)
+                .await?;
+        rows.iter()
+            .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
+            .collect()
+    }
+}
+
+fn header<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+    request
+        .lines()
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(": "))
+}
+
+#[tokio::test]
+async fn events_go_in_order_signed_and_a_failed_one_holds_the_next_until_its_retry() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    let first = w.publish(1).await?;
+    let second = w.publish(2).await?;
+    w.receiver.answer(&[500]);
+
+    let report = w.pass(true).await?;
+    assert_eq!((report.delivered, report.failed), (0, 1));
+    // Not due for ten seconds: nothing is sent, and the second event waits behind the first.
+    assert_eq!(w.pass(true).await?, Report::default());
+    assert_eq!(w.receiver.requests().len(), 1);
+
+    w.age(11).await?;
+    assert_eq!(w.pass(true).await?.delivered, 2);
+    let requests = w.receiver.requests();
+    let ids: Vec<_> = requests
+        .iter()
+        .filter_map(|r| header(r, "krishiv-event-id"))
+        .collect();
+    let (first, second) = (first.to_string(), second.to_string());
+    assert_eq!(ids, [&first, &first, &second]);
+    assert_eq!(
+        w.attempts().await?,
+        [(1, Some(500)), (2, Some(200)), (1, Some(200))]
+    );
+    assert_eq!(w.state().await?, ("active".into(), None, true));
+
+    let sent = &requests[2];
+    let body = sent.split_once("\r\n\r\n").map(|p| p.1).unwrap_or_default();
+    let at: i64 = header(sent, "krishiv-timestamp")
+        .unwrap_or_default()
+        .parse()?;
+    let signature = webhook::signature(&[SECRET.as_bytes()], at, body.as_bytes())?;
+    assert_eq!(header(sent, "krishiv-signature"), Some(signature.as_str()));
+    let body: serde_json::Value = serde_json::from_str(body)?;
+    assert_eq!(body["id"], second.as_str());
+    assert_eq!(body["type"], "table.committed");
+    assert_eq!(body["data"]["snapshot"], 1);
+    assert!(
+        body["workspace_id"]
+            .as_str()
+            .is_some_and(|w| w.starts_with("ws_"))
+    );
+    assert!(
+        body["subject"]["id"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("tbl_"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn when_the_retries_run_out_the_endpoint_is_failing_once() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    w.receiver.answer(&[503, 503]);
+    w.pass(true).await?;
+    // A day later the last attempt is made, and it fails.
+    w.age(24 * 60 * 60).await?;
+    let report = w.pass(true).await?;
+    assert_eq!(report.failed, 1);
+    assert_eq!(report.halted, [(w.endpoint, Halt::Failing)]);
+    assert_eq!(
+        w.state().await?,
+        ("failing".into(), Some("retries_exhausted".into()), false)
+    );
+    assert_eq!(w.pass(true).await?, Report::default());
+    assert_eq!(w.receiver.requests().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_secret_that_cannot_be_opened_is_a_failed_attempt_and_nothing_is_sent() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    assert_eq!(w.pass(false).await?.failed, 1);
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(w.attempts().await?, [(1, None)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_owner_who_is_not_an_admin_is_sent_nothing() -> TestResult {
+    let mut w = World::new("viewer", "active").await?;
+    w.publish(1).await?;
+    assert_eq!(w.pass(true).await?, Report::default());
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(w.state().await?, ("active".into(), None, true));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deactivated_owner_pauses_the_endpoint() -> TestResult {
+    let mut w = World::new("admin", "deactivated").await?;
+    w.publish(1).await?;
+    let report = w.pass(true).await?;
+    assert_eq!(report.halted, [(w.endpoint, Halt::OwnerGone)]);
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(
+        w.state().await?,
+        ("paused".into(), Some("owner_gone".into()), false)
+    );
+    Ok(())
+}

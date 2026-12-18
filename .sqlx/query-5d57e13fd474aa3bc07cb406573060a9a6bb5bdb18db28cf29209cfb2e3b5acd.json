@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT max(attempt) AS attempts, (extract(epoch FROM min(at)) * 1000000)::bigint AS first_us, (extract(epoch FROM max(at)) * 1000000)::bigint AS last_us FROM webhook_deliveries WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4",
+  "query": "SELECT max(attempt) AS attempts, (extract(epoch FROM statement_timestamp() - min(at)) * 1000000)::bigint AS since_first_us, (extract(epoch FROM statement_timestamp() - max(at)) * 1000000)::bigint AS since_last_us FROM webhook_deliveries WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4",
   "describe": {
     "columns": [
       {
@@ -11,13 +11,13 @@
       },
       {
         "ordinal": 1,
-        "name": "first_us",
+        "name": "since_first_us",
         "type_info": "Int8",
         "origin": "Expression"
       },
       {
         "ordinal": 2,
-        "name": "last_us",
+        "name": "since_last_us",
         "type_info": "Int8",
         "origin": "Expression"
       }
@@ -36,5 +36,5 @@
       null
     ]
   },
-  "hash": "9021b366e95ca0ff3d87db0173003ab8c1394e6211f8f94826f287363afc055c"
+  "hash": "5d57e13fd474aa3bc07cb406573060a9a6bb5bdb18db28cf29209cfb2e3b5acd"
 }

@@ -7,6 +7,8 @@
 //! organization, workspace and asked event type is [`pending`]'s query**, not a policy. Each write sets the
 //! endpoint's workspace as the transaction's holder, so the row policy bounds it, and clears it again.
 
+use std::time::Duration;
+
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
@@ -82,10 +84,10 @@ pub struct Pending {
 pub struct Progress {
     /// The number of the last attempt.
     pub attempts: u32,
-    /// When the first was recorded: the retry window starts here.
-    pub first: Timestamp,
-    /// When the last was recorded.
-    pub last: Timestamp,
+    /// How long ago the first was recorded, by the database's clock: the retry window starts there.
+    pub since_first: Duration,
+    /// How long ago the last was recorded, by the database's clock.
+    pub since_last: Duration,
 }
 
 /// One attempt to record.
@@ -188,8 +190,8 @@ pub async fn progress(
 ) -> Result<Option<Progress>, StoreError> {
     let row = sqlx::query!(
         "SELECT max(attempt) AS attempts, \
-                (extract(epoch FROM min(at)) * 1000000)::bigint AS first_us, \
-                (extract(epoch FROM max(at)) * 1000000)::bigint AS last_us \
+                (extract(epoch FROM statement_timestamp() - min(at)) * 1000000)::bigint AS since_first_us, \
+                (extract(epoch FROM statement_timestamp() - max(at)) * 1000000)::bigint AS since_last_us \
          FROM webhook_deliveries \
          WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4",
         endpoint.org_id,
@@ -199,20 +201,18 @@ pub async fn progress(
     )
     .fetch_one(&mut **tx)
     .await?;
-    let (Some(attempts), Some(first), Some(last)) = (row.attempts, row.first_us, row.last_us)
+    let (Some(attempts), Some(first), Some(last)) =
+        (row.attempts, row.since_first_us, row.since_last_us)
     else {
         return Ok(None);
     };
-    let time = |us| {
-        Timestamp::from_microsecond(us).map_err(|e| {
-            StoreError::Refused(format!("webhooks: a delivery has no valid time: {e}"))
-        })
-    };
+    // A record stamped after this statement began counts as just made.
+    let age = |us: i64| Duration::from_micros(u64::try_from(us).unwrap_or(0));
     Ok(Some(Progress {
         attempts: u32::try_from(attempts)
             .map_err(|_| StoreError::Refused("webhooks: a negative attempt number".into()))?,
-        first: time(first)?,
-        last: time(last)?,
+        since_first: age(first),
+        since_last: age(last),
     }))
 }
 

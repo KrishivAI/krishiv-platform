@@ -108,6 +108,17 @@ enum Outcome {
     Hidden,
 }
 
+/// What a principal is to a workspace now, for work done on its behalf with no request (a webhook's owner).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Deactivated, unknown, or no longer in the workspace (or the workspace is deleted).
+    Gone,
+    /// In the workspace without an admin role: what it may see of an object needs that object's grants.
+    Member,
+    /// The workspace's admin or an organization admin of a live workspace.
+    Admin,
+}
+
 /// The minimal checker: organization admin and workspace roles, read from the store on each request.
 #[derive(Debug, Clone)]
 pub struct RoleCheck {
@@ -135,6 +146,20 @@ impl RoleCheck {
     ) -> Result<bool, StoreError> {
         let facts = self.facts(caller, Some(workspace_id), None).await?;
         Ok(is_workspace_admin(&facts))
+    }
+
+    /// The caller's [`Standing`] in `workspace_id`, read from the store on each call.
+    ///
+    /// # Errors
+    ///
+    /// A store failure.
+    pub async fn standing(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<Standing, StoreError> {
+        let facts = self.facts(caller, Some(workspace_id), None).await?;
+        Ok(standing(&facts))
     }
 
     async fn facts(
@@ -286,6 +311,18 @@ impl HoldsCheck for RoleCheck {
 /// [`RoleCheck::workspace_admin`] over what was read.
 fn is_workspace_admin(facts: &Facts) -> bool {
     facts.active && facts.live && facts.roles.contains(&WsRole::Admin)
+}
+
+fn standing(facts: &Facts) -> Standing {
+    if !facts.active || !facts.live {
+        Standing::Gone
+    } else if facts.org_admin || is_workspace_admin(facts) {
+        Standing::Admin
+    } else if facts.member || !facts.roles.is_empty() {
+        Standing::Member
+    } else {
+        Standing::Gone
+    }
 }
 
 /// The decision over what was read (the module doc's rule).
