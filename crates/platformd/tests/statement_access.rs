@@ -14,9 +14,11 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
+use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
@@ -58,6 +60,8 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         storage_root: None,
         samples_dir: None,
         admission: Admission::default(),
+        egress: Egress::default(),
+        oidc_secrets: EnvOrFile::env_only(),
     })
 }
 

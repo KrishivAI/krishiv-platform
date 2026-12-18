@@ -2897,7 +2897,8 @@
                   "table",
                   "volume",
                   "statement",
-                  "compute"
+                  "compute",
+                  "project deployment"
                 ],
                 "type": "string"
               },

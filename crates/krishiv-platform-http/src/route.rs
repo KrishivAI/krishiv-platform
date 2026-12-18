@@ -199,6 +199,8 @@ pub struct RouteEntry {
     /// The request body may be left out (no content and no `Content-Type`); the documents mark it not required.
     /// The handler gives the absent body its meaning ([`RouteEntry::optional_body`]).
     pub body_optional: bool,
+    /// The media type of a request body that is bytes and not JSON ([`RouteEntry::bytes_body`]).
+    pub bytes_body: Option<&'static str>,
 }
 
 impl RouteEntry {
@@ -234,7 +236,16 @@ impl RouteEntry {
             object: None,
             stage: Stage::Full,
             body_optional: false,
+            bytes_body: None,
         }
+    }
+
+    /// Says that the request body is bytes of `media_type`, as a file, for the documents. The handler reads them as
+    /// they are; [`RouteEntry::body_limit`] holds.
+    #[must_use]
+    pub const fn bytes_body(mut self, media_type: &'static str) -> Self {
+        self.bytes_body = Some(media_type);
+        self
     }
 
     /// Marks the request body optional: a request without one is valid, and the documents say so. The handler
