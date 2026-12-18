@@ -308,6 +308,8 @@ ids! {
     DashboardId => "dash", "dashboard";
     /// An alert on a saved query (the prefix is ours, DB-1); an alert rule of the workspace's health is another kind.
     AlertId => "alert", "alert";
+    /// A deployment of a project to a target. The prefix is ours.
+    ProjectDeploymentId => "dep", "project deployment";
 }
 
 #[cfg(test)]

@@ -3243,7 +3243,8 @@
                   "compute",
                   "saved query",
                   "dashboard",
-                  "alert"
+                  "alert",
+                  "project deployment"
                 ],
                 "type": "string"
               },
