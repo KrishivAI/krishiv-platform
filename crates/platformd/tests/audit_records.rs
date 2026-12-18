@@ -286,7 +286,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 66;
+const OPERATIONS: usize = 67;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -723,6 +723,13 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         let body = json!({"number": 1});
         run.made(restore, with(&id, body.clone())).await?;
         run.fails_with(412, restore, stale(&id, body)).await?;
+        if create == "create_dashboard" {
+            run.made("run_dashboard", with(&id, json!({}))).await?;
+            // A variable the dashboard does not have.
+            let body = json!({"variables": {"nobody": "1"}});
+            run.fails_with(400, "run_dashboard", with(&id, body))
+                .await?;
+        }
         run.fails_with(412, delete, stale(&id, Value::Null)).await?;
         run.made(delete, to(&id)).await?;
     }

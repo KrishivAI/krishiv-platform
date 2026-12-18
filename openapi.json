@@ -956,7 +956,7 @@
             "description": "How often an open dashboard re-runs its panels."
           },
           "time_range": {
-            "description": "The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range.",
+            "description": "The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range. A statement\nreads it as `:time_from` and `:time_to`.",
             "type": [
               "string",
               "null"
@@ -1031,6 +1031,29 @@
           "created_at",
           "updated_at",
           "version"
+        ],
+        "type": "object"
+      },
+      "DashboardRun": {
+        "description": "The answer of a run: what each panel reads its rows from.",
+        "properties": {
+          "panels": {
+            "description": "One for each panel with a query, in document order.",
+            "items": {
+              "$ref": "#/components/schemas/PanelRun"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "The dashboard's version that ran.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "panels"
         ],
         "type": "object"
       },
@@ -3361,6 +3384,40 @@
         ],
         "type": "object"
       },
+      "PanelRun": {
+        "description": "One panel of a run. A panel that could not start leaves the others alone.",
+        "properties": {
+          "error_class": {
+            "description": "Why it did not start, as an error class.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error_message": {
+            "description": "The same in a sentence.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "panel": {
+            "description": "The panel's `id`.",
+            "type": "string"
+          },
+          "statement_id": {
+            "description": "The statement to read the rows from (`stmt_…`); absent when it did not start.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "panel"
+        ],
+        "type": "object"
+      },
       "PanelSource": {
         "description": "Where a panel's rows come from.",
         "oneOf": [
@@ -4311,6 +4368,40 @@
         ],
         "type": "object"
       },
+      "RunDashboard": {
+        "additionalProperties": false,
+        "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
+        "properties": {
+          "panels": {
+            "description": "Only these panels, by `id`; every panel when absent.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "time_range": {
+            "description": "The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a\n`/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not\nincluded; every panel of a run has the same two instants.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Values of the dashboard's variables by name, as text; one left out takes its default. A value is bound as a\ntyped parameter and is never part of a statement's text. A list or query variable with no value is \"all\": its\nparameter is `NULL`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
       "RunRequest": {
         "additionalProperties": false,
         "description": "`POST /statements`'s body. Its `Debug` leaves the text out.",
@@ -4327,14 +4418,14 @@
             "type": "string"
           },
           "parameters": {
-            "additionalProperties": {},
-            "description": "Named parameter values; not taken yet: a request with any is refused.",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": [
-              "object",
-              "null"
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WireParameters",
+                "description": "The statement's parameters, bound by the engine as values (never spliced into the text): an object binds\n`:name` markers by name, an array binds `?` markers in order."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "schema": {
@@ -5735,6 +5826,24 @@
               "type"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "WireParameters": {
+        "description": "`RunRequest.parameters`: by name or by position, never both.",
+        "oneOf": [
+          {
+            "additionalProperties": {},
+            "description": "Each `:name` marker's value under its name (`[A-Za-z_][A-Za-z0-9_]*`).",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          {
+            "description": "The `?` markers' values, in order.",
+            "items": {},
+            "type": "array"
           }
         ]
       },
@@ -13569,6 +13678,108 @@
           }
         },
         "summary": "Saves a kept version's document as the current one. It always adds a version, so every kept version stays. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
+      "post": {
+        "operationId": "run_dashboard",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunDashboard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardRun"
+                }
+              }
+            },
+            "description": "What each panel reads its rows from.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The state and the rows are read by each statement's id.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

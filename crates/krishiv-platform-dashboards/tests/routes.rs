@@ -901,12 +901,18 @@ async fn a_run_leaves_one_record_on_its_dashboard() -> TestResult {
     let app = app(&f, f.me, &[])?;
     let boards = f.path("dashboards");
     let mut ids = Vec::new();
-    // A panel that does not start leaves the run one that was made; a compute the caller may not use does not.
-    for (name, compute, sql) in [("a", None, "REFUSED"), ("b", Some("locked"), "SELECT 1")] {
-        let source = json!({"type": "sql", "sql": sql});
+    // A panel that does not start leaves the run an allowed one. The access check records a `403`, not the handler.
+    for (name, compute, variables, status) in [
+        ("a", None, json!({}), StatusCode::OK),
+        ("b", None, json!({"nobody": "1"}), StatusCode::BAD_REQUEST),
+        ("c", Some("locked"), json!({}), StatusCode::FORBIDDEN),
+    ] {
+        let source = json!({"type": "sql", "sql": "REFUSED"});
         let made = make(&app, &boards, name, panels(compute, &[("p", source)])).await?;
         let uri = format!("{boards}/{}:run", made.id());
-        send(&app, "POST", &uri, Some(json!({})), None).await?;
+        let body = json!({"variables": variables});
+        let run = send(&app, "POST", &uri, Some(body), None).await?;
+        assert_eq!(run.status, status, "{name} {}", run.body);
         ids.push(made.id().to_owned());
     }
     let runs: Vec<_> = records(&f)

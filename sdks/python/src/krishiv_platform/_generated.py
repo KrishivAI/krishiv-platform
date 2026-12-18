@@ -244,6 +244,13 @@ class DashboardObject(TypedDict):
     version: Required[int]
 
 
+class DashboardRun(TypedDict):
+    """The answer of a run: what each panel reads its rows from."""
+
+    panels: Required[list["PanelRun"]]
+    version: Required[int]
+
+
 class DashboardVersion(TypedDict):
     author: Required["ObjectAuthor"]
     document: Required[dict[str, Any]]
@@ -745,6 +752,15 @@ class Panel(TypedDict):
     viz: Required["Viz"]
 
 
+class PanelRun(TypedDict):
+    """One panel of a run. A panel that could not start leaves the others alone."""
+
+    error_class: NotRequired[Union[str, None]]
+    error_message: NotRequired[Union[str, None]]
+    panel: Required[str]
+    statement_id: NotRequired[Union[str, None]]
+
+
 class PanelSourceNone(TypedDict):
     """No rows: a text panel."""
 
@@ -948,12 +964,20 @@ class ResultPage(TypedDict):
     rows: Required[list[list[Any]]]
 
 
+class RunDashboard(TypedDict):
+    """`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller."""
+
+    panels: NotRequired[Union[list[str], None]]
+    time_range: NotRequired[Union[str, None]]
+    variables: NotRequired[dict[str, str]]
+
+
 class RunRequest(TypedDict):
     """`POST /statements`'s body. Its `Debug` leaves the text out."""
 
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
-    parameters: NotRequired[Union[dict[str, Any], None]]
+    parameters: NotRequired[Union["WireParameters", None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
@@ -1387,6 +1411,8 @@ VariableKind: TypeAlias = Union["VariableKindText", "VariableKindList", "Variabl
 
 Viz: TypeAlias = Union["VizNumber", "VizLine", "VizBar", "VizTable", "VizText"]
 
+WireParameters: TypeAlias = Union[dict[str, Any], list[Any]]
+
 WireState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
 
 WorkspaceId: TypeAlias = str
@@ -1421,6 +1447,7 @@ __all__ = [
     "CredentialKind",
     "Dashboard",
     "DashboardObject",
+    "DashboardRun",
     "DashboardVersion",
     "Deactivate",
     "Deprecated",
@@ -1485,6 +1512,7 @@ __all__ = [
     "OwnedObject",
     "PageToken",
     "Panel",
+    "PanelRun",
     "PanelSource",
     "PanelSourceNone",
     "PanelSourceSavedQuery",
@@ -1516,6 +1544,7 @@ __all__ = [
     "ResultColumn",
     "ResultLimits",
     "ResultPage",
+    "RunDashboard",
     "RunRequest",
     "SavedQuery",
     "SavedQueryObject",
@@ -1571,6 +1600,7 @@ __all__ = [
     "VizNumber",
     "VizTable",
     "VizText",
+    "WireParameters",
     "WireState",
     "Workspace",
     "WorkspaceId",
@@ -1684,6 +1714,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
+    "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
