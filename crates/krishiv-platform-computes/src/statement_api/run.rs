@@ -62,6 +62,7 @@ pub(super) async fn run(
             catalog: request.catalog,
             schema: request.schema,
             parameters,
+            only_reads: false,
         },
     )
     .await?;
@@ -151,6 +152,8 @@ pub(super) struct NewRun {
     pub(super) schema: Option<String>,
     /// The text's parameters, checked.
     pub(super) parameters: Parameters,
+    /// Whether it may only read.
+    pub(super) only_reads: bool,
 }
 
 /// Commits the statement's row and hands its submit to a task of its own; the row, or the gate's refusal.
@@ -206,6 +209,7 @@ pub(super) async fn begin(
                     catalog: run.catalog,
                     schema: run.schema,
                     parameters: run.parameters,
+                    only_reads: run.only_reads,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -340,6 +344,7 @@ struct Task {
     catalog: Option<String>,
     schema: Option<String>,
     parameters: Parameters,
+    only_reads: bool,
 }
 
 impl Task {
@@ -409,6 +414,7 @@ impl Task {
             catalog: self.catalog,
             schema: self.schema,
             parameters: self.parameters,
+            only_reads: self.only_reads,
         };
         // Not bounded: this task outlives its request, and an answer later than [`SUBMIT_CALL`] (an analysis against a
         // slow catalog) still says how the row goes on. A row that moved on meanwhile is guarded below.

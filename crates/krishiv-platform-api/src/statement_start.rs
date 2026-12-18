@@ -39,7 +39,7 @@ pub struct StartStatements<'a> {
     pub workspace_id: Uuid,
     /// The compute's name; the workspace's default compute when absent.
     pub compute: Option<&'a str>,
-    /// The request's recorder: a refused `RUN` leaves its audit record through it.
+    /// What a refusal's audit record takes from the request.
     pub recorder: &'a Recorder,
     /// The statements.
     pub statements: Vec<StartStatement>,

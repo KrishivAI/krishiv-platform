@@ -1238,6 +1238,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The state and the rows are read by each statement's id. */
+        post: operations["run_dashboard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/dropped": {
         parameters: {
             query?: never;
@@ -2128,7 +2145,10 @@ export interface components {
             panels?: components["schemas"]["Panel"][];
             /** @description How often an open dashboard re-runs its panels. */
             refresh?: components["schemas"]["Refresh"];
-            /** @description The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range. */
+            /**
+             * @description The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range. A statement
+             *     reads it as `:time_from` and `:time_to`.
+             */
             time_range?: string | null;
             /** @description The title shown at the top. */
             title: string;
@@ -2161,6 +2181,16 @@ export interface components {
             /**
              * Format: int64
              * @description The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
+             */
+            version: number;
+        };
+        /** @description The answer of a run: what each panel reads its rows from. */
+        DashboardRun: {
+            /** @description One for each panel with a query, in document order. */
+            panels: components["schemas"]["PanelRun"][];
+            /**
+             * Format: int64
+             * @description The dashboard's version that ran.
              */
             version: number;
         };
@@ -3041,6 +3071,17 @@ export interface components {
             /** @description How the rows are drawn. */
             viz: components["schemas"]["Viz"];
         };
+        /** @description One panel of a run. A panel that could not start leaves the others alone. */
+        PanelRun: {
+            /** @description Why it did not start, as an error class. */
+            error_class?: string | null;
+            /** @description The same in a sentence. */
+            error_message?: string | null;
+            /** @description The panel's `id`. */
+            panel: string;
+            /** @description The statement to read the rows from (`stmt_…`); absent when it did not start. */
+            statement_id?: string | null;
+        };
         /** @description Where a panel's rows come from. */
         PanelSource: {
             /** @description The saved query's name. */
@@ -3394,6 +3435,25 @@ export interface components {
              */
             rows: unknown[][];
         };
+        /** @description `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller. */
+        RunDashboard: {
+            /** @description Only these panels, by `id`; every panel when absent. */
+            panels?: string[] | null;
+            /**
+             * @description The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a
+             *     `/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not
+             *     included; every panel of a run has the same two instants.
+             */
+            time_range?: string | null;
+            /**
+             * @description Values of the dashboard's variables by name, as text; one left out takes its default. A value is bound as a
+             *     typed parameter and is never part of a statement's text. A list or query variable with no value is "all": its
+             *     parameter is `NULL`.
+             */
+            variables?: {
+                [key: string]: string;
+            };
+        };
         /** @description `POST /statements`'s body. Its `Debug` leaves the text out. */
         RunRequest: {
             /**
@@ -3403,10 +3463,7 @@ export interface components {
             catalog?: string | null;
             /** @description The compute's name. */
             compute: string;
-            /** @description Named parameter values; not taken yet: a request with any is refused. */
-            parameters?: {
-                [key: string]: unknown;
-            } | null;
+            parameters?: components["schemas"]["WireParameters"] | null;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */
@@ -3968,6 +4025,10 @@ export interface components {
             /** @enum {string} */
             type: "text";
         };
+        /** @description `RunRequest.parameters`: by name or by position, never both. */
+        WireParameters: {
+            [key: string]: unknown;
+        } | unknown[];
         /** @description A statement's state on the wire. */
         WireState: ("pending" | "running" | "succeeded" | "failed" | "cancelled") | string;
         /** @description A workspace. */
@@ -8035,6 +8096,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardObject"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    run_dashboard: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description The id, not a name. */
+                dashboard: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunDashboard"];
+            };
+        };
+        responses: {
+            /** @description What each panel reads its rows from. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardRun"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
