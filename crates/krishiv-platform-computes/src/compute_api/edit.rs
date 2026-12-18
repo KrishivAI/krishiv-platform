@@ -516,6 +516,17 @@ async fn write_delete(
     .execute(&mut *tx)
     .await
     .map_err(internal)?;
+    // Nor does an agent's own default: a call of it that names no compute uses the workspace's again.
+    sqlx::query!(
+        "UPDATE agent_workspace_limits SET default_compute_id = NULL, version = version + 1, updated_at = now() \
+         WHERE org_id = $1 AND workspace_id = $2 AND default_compute_id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .execute(&mut *tx)
+    .await
+    .map_err(internal)?;
     // Due at once, past a pass in flight, with the loops woken; the router's rows say `deleted` at this commit
     // (Fable a0f785a75).
     start::wake(&mut tx, key)
