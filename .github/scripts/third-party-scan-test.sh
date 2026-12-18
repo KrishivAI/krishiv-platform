@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 # Cases for third-party-scan.sh with a stand-in trivy and crane (no network): what fails the release, what becomes a
-# known issue, the packaged key, the track's repository and the per-architecture rows. CI runs it in the policy job.
+# known issue, the packaged key, the track's repository and the per-architecture rows; and that the committed
+# third-party.toml is one the script accepts. `postgres` is only the name of a second image here: the script scans
+# what the file names. CI runs it in the policy job.
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 script="$root/.github/scripts/third-party-scan.sh"
@@ -115,6 +117,26 @@ toml "$pin_pg" postgres:16
 tags "sha256:$(printf 'a%.0s' {1..64})"
 run clean 0
 [ ! -s "$dir/out.md" ] || { echo "FAIL clean: OUT_MD not empty"; fails=$((fails + 1)); }
+
+# 6. A file that names no image is refused: a scan of nothing must not pass.
+echo '# none' > "$dir/third-party.toml"
+run no-image 1
+
+# 7. The committed list: each image it names is scanned, so the script and the list cannot drift apart.
+committed="$root/deploy/images/third-party.toml"
+rm -f "$dir"/fix/*
+cp "$committed" "$dir/third-party.toml"
+names=$(sed -n 's/^\([a-z0-9-]*\) = .*/\1/p' "$committed")
+[ -n "$names" ] || { echo "FAIL committed: no image"; fails=$((fails + 1)); }
+for n in $names; do
+  digest=$(sed -n "s/^$n = \".*@\(sha256:[0-9a-f]*\)\"\$/\1/p" "$committed")
+  track=$(sed -n "s/^${n}_track = \"\(.*\)\"\$/\1/p" "$committed")
+  echo "$digest" > "$dir/tags/${track//[\/:]/_}"
+  hex=${digest#sha256:}
+  fixture "${hex:0:4}" amd64 "$(vuln CVE-9 libx '' HIGH)"
+done
+run committed 0
+for n in $names; do has "committed $n" "| $n | HIGH | libx |"; done
 
 if [ "$fails" -ne 0 ]; then echo "third-party-scan-test: $fails failure(s)"; exit 1; fi
 echo "third-party-scan-test: ok"

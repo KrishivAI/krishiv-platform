@@ -7,6 +7,7 @@
 // the API to go quiet instead.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
+import { projectAnswer } from "./stubs-projects";
 
 export const ME = {
   id: "m-1",
@@ -1275,7 +1276,7 @@ export const job = (name: string, states: string[], extra: Record<string, unknow
   paused: false,
   owner: ASHA_P,
   run_as: ASHA_P,
-  managed_by: "",
+  managed_by: "console",
   created_at: "2026-11-01T10:00:00Z",
   updated_at: "2026-11-27T10:00:00Z",
   version: 7,
@@ -1704,6 +1705,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
         return RUN_212_TASKS;
     }
+    const project = projectAnswer(path, url.searchParams);
+    if (project) return project;
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
     const record = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/queries\/([^/:]+)$/.exec(path);
     const found = record && QUERIES.find((r) => r.query_id === decodeURIComponent(record[1] ?? ""));

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The secret matcher.md` (T4): does a tool argument look like a secret? A match is refused with
-//! `KRISHIV_MCP_SECRET_IN_ARGUMENT` before anything runs, and the argument is never logged.
+//! The secret matcher (T4): does a tool argument or a project parameter look like a secret? The MCP role refuses a
+//! match with `KRISHIV_MCP_SECRET_IN_ARGUMENT` before anything runs, a project plan as a problem of the parameter;
+//! neither logs or echoes the value.
 //!
 //! Tuned for what an agent pastes by mistake, never bare words: a connection string with credentials (a URL
 //! with a password, or keyword pairs with a password key), a provider key prefix, a JWT, a PEM private key.
@@ -67,6 +68,63 @@ const SECRET_KEYWORDS: &[&str] = &[
 /// What a refusal names when an argument's name, not its value, looks like a secret.
 pub const SECRET_NAME_PLACEHOLDER: &str = "(an argument name)";
 
+/// Parts of a parameter name that say its value is a credential (compared ignoring case).
+const SECRET_NAME_PARTS: &[&str] = &[
+    "password",
+    "passwd",
+    "pwd",
+    "secret",
+    "token",
+    "apikey",
+    "credential",
+    "credentials",
+];
+
+/// Two parts in a row that say the same (`api_key`, `access-key`, `private.key`).
+const SECRET_NAME_PAIRS: &[(&str, &str)] = &[
+    ("api", "key"),
+    ("access", "key"),
+    ("account", "key"),
+    ("private", "key"),
+    ("secret", "key"),
+    ("client", "secret"),
+];
+
+/// Whether a name, such as a parameter's, says that its value is a credential: `password`, `db_password`,
+/// `apiKey`, `client-secret`, or one of the connection string keywords. Parts are split at `_`, `-`, `.` and a
+/// lower case letter followed by an upper case one. `pass` alone, `key` alone and `max_tokens` are no match; any
+/// part that names a credential is one, `password_policy` too: a false match costs a renamed parameter.
+#[must_use]
+pub fn is_secret_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if SECRET_KEYWORDS.contains(&lower.as_str()) {
+        return true;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut part = String::new();
+    let mut previous_lower = false;
+    for c in name.chars() {
+        if matches!(c, '_' | '-' | '.') {
+            parts.push(std::mem::take(&mut part));
+            previous_lower = false;
+            continue;
+        }
+        if c.is_ascii_uppercase() && previous_lower {
+            parts.push(std::mem::take(&mut part));
+        }
+        previous_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        part.push(c.to_ascii_lowercase());
+    }
+    parts.push(part);
+    parts.retain(|p| !p.is_empty());
+    parts
+        .iter()
+        .any(|p| SECRET_NAME_PARTS.contains(&p.as_str()))
+        || parts
+            .windows(2)
+            .any(|w| SECRET_NAME_PAIRS.contains(&(w[0].as_str(), w[1].as_str())))
+}
+
 /// The first kind of secret found in `text`, if any.
 #[must_use]
 pub fn find_secret(text: &str) -> Option<SecretKind> {
@@ -120,7 +178,7 @@ fn value_secret(value: &serde_json::Value) -> Option<SecretKind> {
 }
 
 /// The bytes the scans read: each loop and each search adds the bytes it steps over or reads. The linearity test
-/// bounds it by a constant times the input (secret.rs:1025: a deterministic bound, not a wall-clock ratio); a
+/// bounds it by a constant times the input (`large_hostile_inputs_are_linear`: a deterministic bound, not a wall-clock ratio); a
 /// work bound on an argument can read it later.
 #[derive(Debug, Default)]
 struct Reads(std::cell::Cell<usize>);
@@ -662,6 +720,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn names_that_say_credential() {
+        for name in [
+            "password",
+            "PWD",
+            "db_password",
+            "dbPassword",
+            "apiKey",
+            "api_key",
+            "client-secret",
+            "github.token",
+            "AccountKey",
+            "aws_secret_access_key",
+            "sslpassword",
+        ] {
+            assert!(is_secret_name(name), "{name}");
+        }
+        for name in [
+            "env",
+            "pass",
+            "key",
+            "max_tokens",
+            "region",
+            "catalog",
+            "keyspace",
+            "API",
+        ] {
+            assert!(!is_secret_name(name), "{name}");
+        }
+    }
+
+    #[test]
     fn finds_each_kind() {
         let cases = [
             (
@@ -1035,7 +1124,7 @@ mod tests {
     /// quadratic scan took 29 s for one 1 MiB argument in a release build. The scans count the bytes they read
     /// ([`Reads`]); a linear scan stays within a constant times the input, a quadratic one reads about the input
     /// times the number of units (thousands of times the input here). A count, not a timing: a busy runner cannot
-    /// decide it (secret.rs:1025). The option-list units are the Fable review of a7dc9d2's bound inputs:
+    /// decide it. The option-list units are the Fable review of a7dc9d2's bound inputs:
     /// `options/* ` and `options -- ` cost one scan to the end of the text per word when a comment is not stepped
     /// over whole.
     #[test]
