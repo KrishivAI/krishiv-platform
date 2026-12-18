@@ -12,8 +12,9 @@
 //! `ARRAY<type>`. An integer beyond 2^53 or a decimal is best sent as a string with its type, as a JSON number
 //! may lose digits in the client.
 
-use jiff::civil::{Date, DateTime};
-use jiff::tz::TimeZone;
+use jiff::Unit;
+use jiff::civil::{Date, DateTime, Time};
+use jiff::fmt::temporal::{Pieces, PiecesOffset};
 use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters};
 use serde_json::{Map, Number, Value};
 
@@ -341,6 +342,9 @@ fn double(raw: &Value) -> Option<f64> {
     }
 }
 
+/// The longest decimal text: a sign, 38 digits and a point, with room for leading zeros.
+const MAX_DECIMAL_TEXT: usize = 64;
+
 /// A decimal's text: an optional sign, digits, at most one point; within the type's digits (no rounding: a value
 /// with more digits after the point than the scale is refused).
 fn decimal_digits(text: &str, precision: u8, scale: u8) -> Result<(), String> {
@@ -350,6 +354,12 @@ fn decimal_digits(text: &str, precision: u8, scale: u8) -> Result<(), String> {
             text.chars().take(64).collect::<String>()
         )
     };
+    if text.len() > MAX_DECIMAL_TEXT {
+        return Err(format!(
+            "`{}...` is not a decimal: at most {MAX_DECIMAL_TEXT} characters.",
+            text.chars().take(64).collect::<String>()
+        ));
+    }
     let unsigned = text.strip_prefix(['-', '+']).unwrap_or(text);
     let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
@@ -381,13 +391,29 @@ fn date(text: &str) -> Result<i32, String> {
         return Err(bad());
     }
     let day: Date = text.parse().map_err(|_| bad())?;
-    let days = day
-        .to_zoned(TimeZone::UTC)
-        .map_err(|_| bad())?
-        .timestamp()
-        .as_second()
-        .div_euclid(86_400);
-    i32::try_from(days).map_err(|_| bad())
+    i32::try_from(epoch_days(day).ok_or_else(bad)?).map_err(|_| bad())
+}
+
+/// Days from 1970-01-01 to `day`, counted on the calendar: no instant, so the whole of 0001..9999 counts, 9999-12-31
+/// included (jiff's instants end on 9999-12-30).
+fn epoch_days(day: Date) -> Option<i64> {
+    let span = Date::constant(1970, 1, 1).until((Unit::Day, day)).ok()?;
+    Some(i64::from(span.get_days()))
+}
+
+/// Microseconds from 1970-01-01T00:00 to a wall-clock time, on the calendar; finer than a microsecond is refused.
+fn civil_micros(day: Date, clock: Time) -> Result<i64, String> {
+    if clock.subsec_nanosecond() % 1_000 != 0 {
+        return Err("a timestamp has at most 6 digits after the second's point.".to_owned());
+    }
+    let of_day = ((i64::from(clock.hour()) * 60 + i64::from(clock.minute())) * 60
+        + i64::from(clock.second()))
+        * 1_000_000
+        + i64::from(clock.subsec_nanosecond()) / 1_000;
+    epoch_days(day)
+        .and_then(|days| days.checked_mul(86_400_000_000))
+        .and_then(|micros| micros.checked_add(of_day))
+        .ok_or_else(|| "the timestamp is outside 0001..9999.".to_owned())
 }
 
 /// An instant with its offset (RFC 3339) as microseconds since the epoch; finer than a microsecond is refused.
@@ -398,8 +424,21 @@ fn timestamp(text: &str) -> Result<i64, String> {
             short(text)
         )
     };
-    let at: jiff::Timestamp = text.parse().map_err(|_| bad())?;
-    micros(at)
+    // The civil time and the offset apart, not a jiff instant: those end on 9999-12-30T22:00Z.
+    let pieces = Pieces::parse(text).map_err(|_| bad())?;
+    let clock = pieces.time().ok_or_else(bad)?;
+    let offset_seconds = match pieces.offset().ok_or_else(bad)? {
+        PiecesOffset::Zulu => 0,
+        PiecesOffset::Numeric(numeric) => i64::from(numeric.offset().seconds()),
+        // A form jiff adds later is not RFC 3339.
+        _ => return Err(bad()),
+    };
+    if pieces.time_zone_annotation().is_some() {
+        return Err(bad());
+    }
+    civil_micros(pieces.date(), clock)?
+        .checked_sub(offset_seconds * 1_000_000)
+        .ok_or_else(bad)
 }
 
 /// A wall-clock time without an offset (`YYYY-MM-DDTHH:MM[:SS[.ffffff]]`) as microseconds since
@@ -420,19 +459,7 @@ fn timestamp_ntz(text: &str) -> Result<i64, String> {
     }
     date(day).map_err(|_| bad())?;
     let clock: DateTime = format!("{day}T{time}").parse().map_err(|_| bad())?;
-    micros(
-        clock
-            .to_zoned(TimeZone::UTC)
-            .map_err(|_| bad())?
-            .timestamp(),
-    )
-}
-
-fn micros(at: jiff::Timestamp) -> Result<i64, String> {
-    if at.subsec_nanosecond() % 1_000 != 0 {
-        return Err("a timestamp has at most 6 digits after the second's point.".to_owned());
-    }
-    Ok(at.as_microsecond())
+    civil_micros(clock.date(), clock.time())
 }
 
 fn short(text: &str) -> String {
@@ -538,6 +565,45 @@ mod tests {
         let t = |value: Value, kind: &str| one(json!({"value": value, "type": kind}));
         assert_eq!(t(json!("2026-12-01"), "date")?, ParamValue::Date(20_788));
         assert_eq!(t(json!("1969-12-31"), "DATE")?, ParamValue::Date(-1));
+        assert_eq!(t(json!("9999-12-31"), "DATE")?, ParamValue::Date(2_932_896));
+        assert_eq!(t(json!("0001-01-01"), "DATE")?, ParamValue::Date(-719_162));
+        assert_eq!(
+            t(json!("9999-12-31T23:59:59.999999"), "TIMESTAMP_NTZ")?,
+            ParamValue::TimestampNtz(253_402_300_799_999_999)
+        );
+        assert_eq!(
+            t(json!("1969-12-31T23:59:59.5"), "TIMESTAMP_NTZ")?,
+            ParamValue::TimestampNtz(-500_000)
+        );
+        assert_eq!(
+            t(json!("9999-12-31T00:00:00Z"), "TIMESTAMP")?,
+            ParamValue::Timestamp(253_402_214_400_000_000)
+        );
+        assert_eq!(
+            t(json!("9999-12-31T23:59:59.999999-01:00"), "TIMESTAMP")?,
+            ParamValue::Timestamp(253_402_304_399_999_999)
+        );
+        assert_eq!(
+            t(json!("1969-12-31T23:00:00-01:00"), "TIMESTAMP")?,
+            ParamValue::Timestamp(0)
+        );
+        for not_rfc3339 in [
+            "2026-12-01",
+            "2026-12-01T09:30:00",
+            "2026-12-01T09:30:00[UTC]",
+            "2026-12-01T09:30:00Z[UTC]",
+        ] {
+            assert!(t(json!(not_rfc3339), "TIMESTAMP").is_err(), "{not_rfc3339}");
+        }
+        let zeros = format!("{}1", "0".repeat(MAX_DECIMAL_TEXT));
+        assert!(t(json!(zeros), "DECIMAL(10, 2)").is_err_and(|e| e.contains("at most 64")));
+        assert!(
+            t(
+                json!(format!("{}1", "0".repeat(MAX_DECIMAL_TEXT - 1))),
+                "DECIMAL(10, 2)"
+            )
+            .is_ok()
+        );
         assert_eq!(
             t(json!("1970-01-01T01:00:00.000001+01:00"), "TIMESTAMP")?,
             ParamValue::Timestamp(1)
