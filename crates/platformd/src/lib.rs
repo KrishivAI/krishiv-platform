@@ -18,6 +18,7 @@ mod computes_mount;
 pub mod config;
 mod event_collectors;
 pub mod flag_routes;
+mod git_mount;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
@@ -107,6 +108,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_projects::routes::project_entries());
+    entries.extend(krishiv_platform_git::routes::entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
     entries.push(&access_check::ACCESS_CHECK);
     entries.extend(webhook_routes::entries());

@@ -123,6 +123,7 @@ use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::{BudgetWatch, Sizes};
 use krishiv_platform_ext::EventSink;
+use krishiv_platform_git::routes::mount_git;
 use krishiv_platform_identity::agent_sweep::{Held, SuspendedSessions, removal_work};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
@@ -199,6 +200,7 @@ use uuid::Uuid;
 use crate::compute_loop::{self, Computes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::flag_routes;
+use crate::git_mount;
 use crate::install_authority::InstallAuthority;
 use crate::job_loops::JobLoops;
 use crate::log_text::log_error;
@@ -733,6 +735,7 @@ pub fn public_entries_with(ext: &Extensions) -> Vec<&'static RouteEntry> {
     entries.extend(system_health_entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(project_entries());
+    entries.extend(krishiv_platform_git::routes::entries());
     entries
 }
 
@@ -1449,6 +1452,8 @@ fn workspace_routes(
     // The notebooks' sessions, presence and tickets; the tickets are signed with the slot's current key, which a
     // rotation replaces.
     let router = mount_notebooks(router, &notebooks_mount::notebooks(store, signer.clone()))?;
+    // The Git copies, their operations and conflicts.
+    let router = mount_git(router, &git_mount::git(store))?;
     Ok(router)
 }
 
@@ -1619,6 +1624,9 @@ impl Started {
             .chain(krishiv_platform_access::expiry::access_work(&self.store))
             .chain(krishiv_platform_catalog::proposals::expiry::proposal_work(
                 &self.store,
+            ))
+            .chain(krishiv_platform_git::housekeeping::git_work(
+                self.store.clone(),
             ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))

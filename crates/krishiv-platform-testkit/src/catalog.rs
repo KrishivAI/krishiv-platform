@@ -733,6 +733,17 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         &["org_id", "workspace_id", "session_id", "state", "since"],
     ),
     (
+        "git_operations",
+        &[
+            "org_id",
+            "workspace_id",
+            "state",
+            "started_at",
+            "ended_at",
+            "put_back_pending",
+        ],
+    ),
+    (
         "passkey_ceremonies",
         &["org_id", "principal_id", "expires_at"],
     ),

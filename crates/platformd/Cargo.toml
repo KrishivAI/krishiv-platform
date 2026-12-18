@@ -39,6 +39,7 @@ krishiv-platform-http = { workspace = true }
 krishiv-platform-identity = { workspace = true }
 krishiv-platform-jobs = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
+krishiv-platform-git = { workspace = true }
 krishiv-platform-notebooks = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-projects = { workspace = true }
