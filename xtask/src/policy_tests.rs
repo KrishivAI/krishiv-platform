@@ -118,6 +118,20 @@ fn changelog_fragment_is_needed_for_crates_and_ui() {
     assert!(changelog_fragment(&[".github/workflows/ci.yml", "xtask/src/main.rs"]).is_ok());
 }
 
+#[test]
+fn a_migration_on_the_base_branch_is_frozen() {
+    let shipped = "crates/krishiv-platform-store/migrations/20261201000000_init.sql";
+    let errors = frozen_migrations(&["docs/x.md", shipped])
+        .err()
+        .unwrap_or_default();
+    assert!(
+        matches!(&errors[..], [e] if e.starts_with(shipped)),
+        "{errors:?}"
+    );
+    assert!(frozen_migrations(&["crates/krishiv-platform-store/src/migrate.rs"]).is_ok());
+    assert!(frozen_migrations(&[]).is_ok());
+}
+
 const GOOD: &str = "\
 on:
   pull_request:

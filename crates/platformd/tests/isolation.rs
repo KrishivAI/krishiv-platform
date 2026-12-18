@@ -32,13 +32,20 @@ use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
-    ApiRouter, FrameConfig, Listener, Method, RouteEntry, RouteTable, frame_entries,
+    ApiRouter, Caller, CallerToken, FrameConfig, Listener, Method, RouteEntry, RouteTable,
+    frame_entries,
 };
+use krishiv_platform_catalog::api::browse::mount_browse;
+use krishiv_platform_catalog::api::trash_routes;
+use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
+use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::device;
 use krishiv_platform_identity::routes::{self, AuthApi};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope, oidc_provider_routes, own};
+use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
@@ -67,6 +74,9 @@ enum Class {
     /// By id under `/api/v1/w/{ws}/` or `/api/v1/org/`: the other organization's object is absent, also inside the
     /// caller's own workspace.
     ById,
+    /// A live securable of the catalog by id or by name: the other organization's is absent, also inside the caller's
+    /// own workspace ([`the_other_organizations_securables_are_absent`]).
+    Securable,
     /// An OIDC provider by id: the other organization's is absent, to a read and to a change
     /// ([`the_other_organizations_oidc_providers_are_absent`]).
     Provider,
@@ -210,7 +220,16 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
     ("/api/v1/w/{ws}/grants", Class::Workspace),
     ("/api/v1/w/{ws}/shared", Class::Workspace),
+    ("/api/v1/w/{ws}/dropped", Class::Workspace),
     ("/api/v1/w/{ws}/usage", Class::Workspace),
+    ("/api/v1/w/{ws}/catalogs", Class::Workspace),
+    ("/api/v1/w/{ws}/catalogs/{cat}", Class::Securable),
+    ("/api/v1/w/{ws}/catalogs/{cat}/schemas", Class::Securable),
+    ("/api/v1/w/{ws}/schemas/{sch}", Class::Securable),
+    ("/api/v1/w/{ws}/schemas/{sch}/objects", Class::Securable),
+    ("/api/v1/w/{ws}/objects/{id}", Class::Securable),
+    ("/api/v1/w/{ws}/lookup", Class::Securable),
+    ("/api/v1/w/{ws}/tables/{id}/commits", Class::Securable),
 ];
 
 /// The entries this suite's router serves: the modules' own mount lists, kept in step with [`app`] by hand. A
@@ -221,6 +240,7 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(own::entries());
     entries.extend(oidc_provider_routes::entries());
     entries.extend(krishiv_platform_access::entries());
+    entries.extend(krishiv_platform_catalog::api::entries());
     entries
 }
 
@@ -242,6 +262,10 @@ struct Side {
     session: Uuid,
     /// An OIDC provider named `Entra`, so the organization's provider list shows one of its own.
     provider: Uuid,
+    /// A live catalog `main`, its schema `sales` and the table `orders` in it, with one commit.
+    catalog: Uuid,
+    schema: Uuid,
+    table: Uuid,
     token: String,
     token_id: String,
     /// The user code of a pending device sign-in request of the organization.
@@ -268,6 +292,9 @@ impl Side {
             self.sp,
             self.session,
             self.provider,
+            self.catalog,
+            self.schema,
+            self.table,
         ] {
             out.push(id.hyphenated().to_string());
             out.push(id.simple().to_string());
@@ -393,6 +420,50 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, ws, admin, team],
     )
     .await?;
+    // A catalog in the trash, so `GET .../dropped` has a row of its own to show.
+    exec(
+        db,
+        org,
+        Some(ws),
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by, deleted_at, \
+                               purge_after, deleted_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'gone', 'gone', 'managed', $3, $3, now(), now() + interval '1 day', $3)",
+        &[org, ws, admin],
+    )
+    .await?;
+    let [catalog, schema, table] = std::array::from_fn(|_| Uuid::new_v4());
+    for (sql, ids) in [
+        (
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+             VALUES ($1, $2, $4, 'main', 'main', 'managed', $3, $3)",
+            vec![catalog],
+        ),
+        (
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $4, $5, 'sales', 'sales', $3, $3)",
+            vec![schema, catalog],
+        ),
+        (
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             VALUES ($1, $2, $4, $5, 'table', 'relation', 'orders', 'orders', $3, $3)",
+            vec![table, schema],
+        ),
+        (
+            "INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) \
+             VALUES ($1, $2, $4, 'iceberg', 's3://b/orders', true, $3)",
+            vec![table],
+        ),
+        (
+            "INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by) \
+             VALUES ($1, $2, $4, 1, 'm', $3)",
+            vec![table],
+        ),
+    ] {
+        let mut binds = vec![org, ws, admin];
+        binds.extend(ids);
+        exec(db, org, Some(ws), sql, &binds).await?;
+    }
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
         db,
@@ -456,12 +527,38 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         sp,
         session,
         provider,
+        catalog,
+        schema,
+        table,
         token: made.text.expose().to_owned(),
         token_id: made.id.to_string(),
         user_code: device.user_code.expose().to_owned(),
         ws_op: ops[0],
         org_op: ops[1],
     })
+}
+
+/// No table of this suite has a metadata file, so the browse routes ask for none.
+struct NoFiles;
+
+impl Commits for NoFiles {
+    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+        unreachable!("nothing is committed")
+    }
+    fn facts<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Caller,
+        _: &'a TableRow,
+    ) -> TxFuture<'a, CommitFacts> {
+        unreachable!("nothing is committed")
+    }
+    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+        unreachable!("no table has a file")
+    }
+    fn managed_root(&self, _: Uuid, _: Uuid) -> String {
+        unreachable!("no table is made")
+    }
 }
 
 fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
@@ -492,6 +589,10 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
         Arc::new(RoleCheck::new(db.store.clone())),
     );
     let router = mount_usage(router, &usage)?;
+    let router =
+        trash_routes::mount_trash(router, &platformd::trash::trash_routes(db.store.clone()))?;
+    let browse = platformd::trash::browse_routes(db.store.clone(), Arc::new(NoFiles));
+    let router = mount_browse(router, &browse)?;
     Ok(router.finish(api, FrameConfig::default())?)
 }
 
@@ -743,7 +844,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 5, "the workspace GETs served");
+    assert_eq!(tested, 7, "the workspace GETs served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
@@ -757,6 +858,76 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
         assert_eq!(status, StatusCode::NOT_FOUND, "absent object: {none}");
         assert_eq!(error_shape(&answer), error_shape(&none), "GET {theirs}");
         assert!(leaks(&answer, other).is_empty(), "GET {theirs}: {answer}");
+    }
+    Ok(())
+}
+
+/// Each `GET` of a securable answers the caller's own in its own workspace. The other organization's is absent by its id
+/// in the caller's workspace, and by id and name in its own, with the body an absent id gets; a `PATCH` too.
+#[tokio::test]
+async fn the_other_organizations_securables_are_absent() -> TestResult {
+    let w = world().await?;
+    let paths: Vec<&str> = public_gets()
+        .iter()
+        .map(|e| e.path)
+        .filter(|p| {
+            CLASSES
+                .iter()
+                .any(|(q, c)| p == q && *c == Class::Securable)
+        })
+        .collect();
+    assert_eq!(paths.len(), 7, "the securables' GETs served");
+    let uri = |path: &str, ws: &str, [catalog, schema, table]: [Uuid; 3]| {
+        let uri = path
+            .replace("{ws}", ws)
+            .replace("{cat}", &catalog.to_string())
+            .replace("{sch}", &schema.to_string())
+            .replace("{id}", &table.to_string());
+        if path.ends_with("/lookup") {
+            format!("{uri}?name=main.sales.orders")
+        } else {
+            uri
+        }
+    };
+    let ids = |s: &Side| [s.catalog, s.schema, s.table];
+    for (me, other) in w.pairs() {
+        for path in &paths {
+            let own = uri(path, &me.ws_id(), ids(me));
+            let (status, answer) = w.send(me, "GET", &own, None).await?;
+            assert_eq!(status, StatusCode::OK, "GET {own}: {answer}");
+            assert_own_only(&answer, me, other, &format!("GET {own}"));
+
+            let none = [(); 3].map(|()| Uuid::new_v4());
+            let absent = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
+            let (status, gone) = w.send(me, "GET", &uri(path, &absent, none), None).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "GET {path} absent: {gone}");
+            let mut theirs = vec![uri(path, &other.ws_id(), ids(other))];
+            // A lookup names no id: in the caller's workspace the name is the caller's own.
+            if !path.ends_with("/lookup") {
+                theirs.push(uri(path, &me.ws_id(), ids(other)));
+                theirs.push(uri(path, &me.ws_id(), none));
+            }
+            for uri in theirs {
+                let (status, answer) = w.send(me, "GET", &uri, None).await?;
+                assert_eq!(status, StatusCode::NOT_FOUND, "GET {uri}: {answer}");
+                assert_eq!(error_shape(&answer), error_shape(&gone), "GET {uri}");
+                assert!(leaks(&answer, other).is_empty(), "GET {uri}: {answer}");
+            }
+        }
+        for ws in [me.ws_id(), other.ws_id()] {
+            let uri = format!("/api/v1/w/{ws}/objects/{}", other.table);
+            let body = json!({"comment": "not yours"});
+            let (status, answer) = w.send(me, "PATCH", &uri, Some(body)).await?;
+            assert_eq!(status, StatusCode::NOT_FOUND, "PATCH {uri}: {answer}");
+        }
+    }
+    for s in [&w.a, &w.b] {
+        let uri = format!("/api/v1/w/{}/objects/{}", s.ws_id(), s.table);
+        let (_, answer) = w.send(s, "GET", &uri, None).await?;
+        assert_eq!(
+            (&answer["comment"], &answer["version"]),
+            (&Value::Null, &json!(1))
+        );
     }
     Ok(())
 }
