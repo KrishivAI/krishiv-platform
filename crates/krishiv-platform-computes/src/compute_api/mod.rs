@@ -34,6 +34,7 @@
 //! `platformd` mounts these routes once its [`ComputeAccess`] exists over the decision function (ID1-6).
 
 mod act;
+mod audit;
 mod create;
 mod edit;
 mod read;

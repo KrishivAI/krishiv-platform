@@ -16,11 +16,13 @@
 //! An ask of one kind while another kind's operation is in flight ends that one `cancelled` (its intent was
 //! replaced). The pass ends a stored operation ([`crate::reconcile`]).
 //!
+//! An ask that is taken leaves an audit record with the operation's id, also when it answers with the one in
+//! flight; the operation's end leaves its own ([`crate::operations`]).
+//!
 //! **Not here yet:** the `engine_not_allowed` cause and its `KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED` answer
-//! (the gate has no engine resolution yet); the `compute.start` / `compute.stop` / `compute.restart` audit records
-//! (AU-T5's one-record-per-change helper, as for `operation.cancel`); `KRISHIV_COMPUTE_STOPPED`'s message
-//! parameter: the platform's `ApiError` carries a class and a SQLSTATE but no message parameters yet, so the word
-//! is only in the message text.
+//! (the gate has no engine resolution yet); `KRISHIV_COMPUTE_STOPPED`'s message parameter (the refusal word): the
+//! platform's `ApiError` carries a class and a SQLSTATE but no message parameters yet, so the word is only in the
+//! message text.
 //!
 //! A `registered` compute refuses all three before any write (`KRISHIV_COMPUTE_NOT_SUPPORTED_BY_BACKEND`): it is
 //! somebody else's server.
@@ -31,16 +33,18 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
-use krishiv_platform_api::{Caller, HttpError};
+use krishiv_platform_api::{Caller, HttpError, RouteEntry};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{
     ApiError, ComputeId, ErrorCode, OperationId, PlatformId, WorkspaceId,
 };
 use uuid::Uuid;
 
+use super::audit::{attempted, record};
 use super::wire::Privilege;
 use super::{ComputeApi, Failure, caller, during, internal, invalid};
 use crate::claims::ComputeKey;
@@ -69,6 +73,14 @@ impl Act {
         }
     }
 
+    fn entry(self) -> &'static RouteEntry {
+        match self {
+            Self::Start => &super::START,
+            Self::Stop => &super::STOP,
+            Self::Restart => &super::RESTART,
+        }
+    }
+
     const fn needs(self) -> Privilege {
         match self {
             Self::Start => Privilege::Run,
@@ -84,10 +96,11 @@ macro_rules! handler {
             State(api): State<ComputeApi>,
             caught: Option<Extension<Caller>>,
             path: Result<Path<(String, String)>, PathRejection>,
+            recorder: Recorder,
             IdempotentRequest(reservation): IdempotentRequest,
             body: Bytes,
         ) -> Result<Response, HttpError> {
-            act(api, $act, caught, path, reservation, &body).await
+            act(api, $act, caught, path, (recorder, reservation), &body).await
         }
     };
 }
@@ -103,7 +116,7 @@ async fn act(
     act: Act,
     caught: Option<Extension<Caller>>,
     path: Result<Path<(String, String)>, PathRejection>,
-    reservation: Option<Reservation>,
+    (recorder, reservation): (Recorder, Option<Reservation>),
     body: &Bytes,
 ) -> Result<Response, HttpError> {
     let caller = caller(caught)?;
@@ -120,7 +133,7 @@ async fn act(
         .await
         .map_err(HttpError)?;
     if !rights.contains(&Privilege::Use) {
-        return Err(HttpError(ApiError::not_found()));
+        return Err(HttpError(ApiError::hidden()));
     }
     if !rights.contains(&act.needs()) {
         let word = match act.needs() {
@@ -132,19 +145,26 @@ async fn act(
             serde_json::json!([]),
         )));
     }
-    if backend == "registered" {
-        return Err(HttpError(not_ours(act)));
-    }
     let outside = api.access.outside(&caller).await.map_err(HttpError)?;
     let key = ComputeKey {
         org_id: caller.org_id,
         workspace_id,
         compute_id,
     };
-    tokio::spawn(async move { ask(&api, &caller, &key, act, &outside, reservation.as_ref()).await })
+    tokio::spawn(async move {
+        ask(
+            &api,
+            &caller,
+            &key,
+            (act, backend == "registered"),
+            &outside,
+            (&recorder, reservation.as_ref()),
+        )
         .await
-        .map_err(|e| internal(during("the action's handler: ", &e)))?
-        .map_err(HttpError)
+    })
+    .await
+    .map_err(|e| internal(during("the action's handler: ", &e)))?
+    .map_err(HttpError)
 }
 
 /// The compute's id by its name's key; `404` when there is none (or it is deleted).
@@ -213,26 +233,59 @@ async fn ask(
     api: &ComputeApi,
     caller: &Caller,
     key: &ComputeKey,
-    act: Act,
+    (act, registered): (Act, bool),
     outside: &start::Outside,
-    reservation: Option<&Reservation>,
+    (recorder, reservation): (&Recorder, Option<&Reservation>),
 ) -> Result<Response, ApiError> {
-    let mut tx = api
+    let tx = api
         .store
         .workspace(key.org_id, key.workspace_id)
         .await
         .map_err(server)?;
+    let id = ComputeId::from_uuid(key.compute_id).to_string();
+    let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+    let made = if registered {
+        Err(not_ours(act))
+    } else {
+        ask_in(
+            attempt.tx(),
+            caller,
+            key,
+            act,
+            outside,
+            (recorder, reservation),
+        )
+        .await
+    };
+
+    let on = attempted(Some(&id), None);
+    attempt
+        .end(recorder, act.entry(), &on, made.map_err(HttpError))
+        .await
+        .map(IntoResponse::into_response)
+        .map_err(|e| e.0)
+}
+
+/// The ask, in its transaction.
+async fn ask_in(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    key: &ComputeKey,
+    act: Act,
+    outside: &start::Outside,
+    (recorder, reservation): (&Recorder, Option<&Reservation>),
+) -> Result<StoredAnswer, ApiError> {
     let asked = match act {
-        Act::Start => start::start_in(&mut tx, key, AskedStart::Start, outside).await,
-        Act::Stop => start::ask_stop_in(&mut tx, key, outside).await,
-        Act::Restart => start::ask_restart_in(&mut tx, key, outside).await,
+        Act::Start => start::start_in(tx, key, AskedStart::Start, outside).await,
+        Act::Stop => start::ask_stop_in(tx, key, outside).await,
+        Act::Restart => start::ask_restart_in(tx, key, outside).await,
     };
     if let Err(e) = asked {
         return Err(refused(e));
     }
     let scope = Scope::Workspace(key.workspace_id);
     let kind = act.kind();
-    let operation = match in_flight(&mut tx, key).await? {
+    let operation = match in_flight(tx, key).await? {
         // The same kind answers with the one in flight; so does a `:start` while a restart is in flight: the
         // restart's new member is the start asked (its cause is kept, `start::leave_cause`).
         Some(op)
@@ -240,21 +293,17 @@ async fn ask(
                 || (matches!(act, Act::Start)
                     && OperationKind::of(&op.kind) == Some(OperationKind::Restart)) =>
         {
+            accepted(recorder, tx, key, act, op.id).await?;
             op
         }
         prior => {
             if let Some(prior) = prior {
-                operations::finish_open(
-                    &mut tx,
-                    key.workspace_id,
-                    prior.id.as_uuid(),
-                    &Outcome::Cancelled,
-                )
-                .await
-                .map_err(server)?;
+                operations::finish_open(tx, key, prior.id.as_uuid(), &Outcome::Cancelled)
+                    .await
+                    .map_err(server)?;
             }
             let made = operation::create(
-                &mut tx,
+                tx,
                 key.org_id,
                 scope,
                 kind.as_str(),
@@ -262,25 +311,46 @@ async fn ask(
                 caller.principal_id,
             )
             .await?;
-            if there(&mut tx, key, act).await? {
-                operations::clear(&mut tx, key).await.map_err(server)?;
-                operation::finish(&mut tx, scope, made.id, &Outcome::Succeeded(None)).await?
+            accepted(recorder, tx, key, act, made.id).await?;
+            if there(tx, key, act).await? {
+                operations::clear(tx, key).await.map_err(server)?;
+                operations::finish(tx, key, made.id, &Outcome::Succeeded(None)).await?
             } else {
-                hold(&mut tx, key, made.id).await?;
-                operation::start(&mut tx, scope, made.id).await?
+                hold(tx, key, made.id).await?;
+                operation::start(tx, scope, made.id).await?
             }
         }
     };
     answer(tx, reservation, key, &operation).await
 }
 
-/// The `202` with `operation`, stored for the idempotency key, and the commit.
+/// The audit record of an ask that was taken: `operation` is the one it answers with.
+async fn accepted(
+    recorder: &Recorder,
+    tx: &mut TenantTx,
+    key: &ComputeKey,
+    act: Act,
+    operation: OperationId,
+) -> Result<(), ApiError> {
+    record(
+        recorder,
+        tx,
+        act.entry(),
+        key,
+        &[],
+        &[("operation", &operation.to_string()), ("state", "accepted")],
+    )
+    .await
+    .map_err(|e| e.0)
+}
+
+/// The `202` with `operation`, stored for the idempotency key.
 async fn answer(
-    tx: TenantTx,
+    tx: &mut TenantTx,
     reservation: Option<&Reservation>,
     key: &ComputeKey,
     operation: &Operation,
-) -> Result<Response, ApiError> {
+) -> Result<StoredAnswer, ApiError> {
     let body = serde_json::to_value(operation)
         .map_err(|e| server(during("an operation's answer: ", &e)))?;
     let location = format!(
@@ -289,8 +359,8 @@ async fn answer(
         operation.id
     );
     let answer = StoredAnswer::new(StatusCode::ACCEPTED, body).location(location);
-    idempotency::commit(tx, reservation, &answer).await?;
-    Ok(answer.into_response())
+    idempotency::store_answer(tx, reservation, &answer).await?;
+    Ok(answer)
 }
 
 /// The claim row's operation when it has not ended (the row is locked by the ask).

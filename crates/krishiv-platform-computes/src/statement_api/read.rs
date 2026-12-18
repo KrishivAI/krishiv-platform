@@ -11,9 +11,12 @@ use std::time::Duration;
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
+use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId, StatementId};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -58,15 +61,29 @@ pub(super) async fn console_row(
     owner: &Owner,
     id: Uuid,
 ) -> Result<Statement, HttpError> {
-    let row = statements::get(&api.store, owner, id)
-        .await
-        .map_err(store_internal)?
-        .filter(|s| s.origin == Origin::Console)
+    let row = own_row(api, owner, id)
+        .await?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    if row.finished_at.is_some() && row.expires_at <= api.clock.now() {
+    if is_expired(api, &row) {
         return Err(expired());
     }
     Ok(row)
+}
+
+/// The caller's own console row `id`, also an expired one.
+async fn own_row(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+) -> Result<Option<Statement>, HttpError> {
+    Ok(statements::get(&api.store, owner, id)
+        .await
+        .map_err(store_internal)?
+        .filter(|s| s.origin == Origin::Console))
+}
+
+fn is_expired(api: &StatementApi, row: &Statement) -> bool {
+    row.finished_at.is_some() && row.expires_at <= api.clock.now()
 }
 
 /// The compute's name and the target of the row's member, when the member is not gone.
@@ -502,31 +519,119 @@ pub(super) async fn result(
     }))
 }
 
+async fn begin(api: &StatementApi, owner: &Owner) -> Result<TenantTx, HttpError> {
+    api.store
+        .workspace(owner.org_id, owner.workspace_id)
+        .await
+        .map_err(store_internal)
+}
+
+/// The audit record of the cancel of the statement `row`.
+async fn record_cancel(
+    recorder: &Recorder,
+    tx: &mut TenantTx,
+    row: &Statement,
+) -> Result<(), HttpError> {
+    let (id, compute) = (
+        StatementId::from_uuid(row.id).to_string(),
+        ComputeId::from_uuid(row.compute_id).to_string(),
+    );
+    recorder
+        .record(tx, &super::CANCEL, &cancelled(&id, &compute))
+        .await
+}
+
+/// The audit record of a cancel of the statement `row` that failed with `error`, and the answer: `error`.
+async fn record_failed_cancel(
+    api: &StatementApi,
+    owner: &Owner,
+    recorder: &Recorder,
+    row: &Statement,
+    error: HttpError,
+) -> HttpError {
+    let (id, compute) = (
+        StatementId::from_uuid(row.id).to_string(),
+        ComputeId::from_uuid(row.compute_id).to_string(),
+    );
+    let attempt = match begin(api, owner).await {
+        Ok(tx) => Attempt::begin(tx).await,
+        Err(e) => Err(e),
+    };
+    let Ok(attempt) = attempt else {
+        return error;
+    };
+    let on = cancelled(&id, &compute);
+    attempt.failed(recorder, &super::CANCEL, &on, error).await
+}
+
+/// What a record of a cancel names.
+const fn cancelled<'a>(id: &'a str, compute: &'a str) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Workspace,
+        object: Object {
+            kind: StatementId::KIND.name,
+            id: Some(id),
+            name: None,
+        },
+        changes: &[],
+        details: &[],
+        compute_id: Some(compute),
+    }
+}
+
 /// `POST /api/v1/w/{ws}/statements/{statement}:cancel`: an ended statement answers as it is (a repeat answers
 /// the stored outcome); a `pending` one that names no member was never submitted and ends `cancelled` at once;
-/// otherwise the engine's cancel, answered once the engine has it.
+/// otherwise the engine's cancel, answered once the engine has it. A cancel that took effect leaves its audit record
+/// in the transaction that ends the row; one that found the statement ended changed nothing and leaves none. One of an
+/// expired statement (`410`) or that the compute did not answer (`503`) leaves a `failed` record; another person's
+/// statement answers as one that is not there, and the access check records the refusal.
 pub(super) async fn cancel(
     State(api): State<StatementApi>,
     caught: Caught,
+    recorder: Recorder,
     path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<ApiJson<StatementBody>, HttpError> {
     let (owner, id) = statement_path(caught, path)?;
-    let row = console_row(&api, &owner, id).await?;
-    let (mut row, mut live) = follow(&api, &owner, row, Duration::ZERO).await?;
-    let ended = |api: &StatementApi| {
-        let api = api.clone();
-        async move {
-            statements::finish(&api.store, &owner, id, &End::Cancelled, api.clock.now())
-                .await
-                .map_err(store_internal)
-        }
+    // In the request's own task, so a dropped request cannot part the engine's cancel from its record.
+    tokio::spawn(async move { cancel_it(&api, &owner, id, &recorder).await })
+        .await
+        .map_err(|e| {
+            internal(if e.is_panic() {
+                "the cancel's task panicked"
+            } else {
+                "the cancel's task was stopped"
+            })
+        })?
+}
+
+/// The cancel of [`cancel`].
+async fn cancel_it(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    recorder: &Recorder,
+) -> Result<ApiJson<StatementBody>, HttpError> {
+    let Some(row) = own_row(api, owner, id).await? else {
+        let theirs = statements::belongs_to_another(&api.store, owner, id)
+            .await
+            .map_err(store_internal)?;
+        return Err(HttpError(if theirs {
+            ApiError::hidden()
+        } else {
+            ApiError::not_found()
+        }));
     };
+    if is_expired(api, &row) {
+        return Err(record_failed_cancel(api, owner, recorder, &row, expired()).await);
+    }
+    let (mut row, mut live) = follow(api, owner, row, Duration::ZERO).await?;
     if (row.state, row.member_id) == (StatementState::Pending, None) {
         // Never submitted: cancelled at once, but only while it still names no member. A submit task that
         // recorded one meanwhile may be submitting, so that row goes to the engine's cancel below.
-        let unsubmitted = statements::end_pending(
-            &api.store,
-            &owner,
+        let mut tx = begin(api, owner).await?;
+        let unsubmitted = statements::end_pending_in(
+            &mut tx,
+            owner,
             id,
             &End::Cancelled,
             api.clock.now(),
@@ -534,14 +639,18 @@ pub(super) async fn cancel(
         )
         .await
         .map_err(store_internal)?;
+        if unsubmitted {
+            record_cancel(recorder, &mut tx, &row).await?;
+        }
+        tx.commit().await.map_err(store_internal)?;
         if !unsubmitted {
-            row = console_row(&api, &owner, id).await?;
+            row = console_row(api, owner, id).await?;
         }
     }
     if let (StatementState::Pending | StatementState::Running, Some(member_id)) =
         (row.state, row.member_id)
     {
-        let (_, target) = place(&api, &owner, &row, Some(member_id)).await?;
+        let (_, target) = place(api, owner, &row, Some(member_id)).await?;
         match target {
             // The member is gone: a pending row's submit may have reached it (the housekeeping ends it
             // `OUTCOME_UNKNOWN`); a running one was ended `MEMBER_LOST` by `follow`.
@@ -550,8 +659,15 @@ pub(super) async fn cancel(
                 let answer = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(&target)).await;
                 match answer {
                     Ok(Ok(CancelAnswer::Cancelled | CancelAnswer::Unknown)) => {
-                        ended(&api).await?;
-                        release(&api, &target).await;
+                        // Recorded also when the row ended meanwhile: the engine had this cancel.
+                        let mut tx = begin(api, owner).await?;
+                        let now = api.clock.now();
+                        statements::finish_in(&mut tx, owner, id, &End::Cancelled, now)
+                            .await
+                            .map_err(store_internal)?;
+                        record_cancel(recorder, &mut tx, &row).await?;
+                        tx.commit().await.map_err(store_internal)?;
+                        release(api, &target).await;
                     }
                     Ok(Ok(CancelAnswer::AlreadyEnded)) => {
                         if let Ok(Ok(progress)) = tokio::time::timeout(
@@ -561,27 +677,28 @@ pub(super) async fn cancel(
                         .await
                         {
                             let result = matches!(progress, Progress::Succeeded { .. });
-                            settle(&api, &owner, id, progress, &mut live).await?;
+                            settle(api, owner, id, progress, &mut live).await?;
                             if !result {
-                                release(&api, &target).await;
+                                release(api, &target).await;
                             }
                         }
                     }
                     Ok(Err(_)) | Err(_) => {
-                        return Err(HttpError(ApiError::new(
+                        let error = HttpError(ApiError::new(
                             ErrorCode::Unavailable,
                             "The compute did not answer the cancel; try again.",
-                        )));
+                        ));
+                        return Err(record_failed_cancel(api, owner, recorder, &row, error).await);
                     }
                 }
             }
         }
     }
-    let row = console_row(&api, &owner, id).await?;
+    let row = console_row(api, owner, id).await?;
     if row.state != StatementState::Failed {
         live.message = None;
     }
-    let (compute, _) = place(&api, &owner, &row, None).await?;
+    let (compute, _) = place(api, owner, &row, None).await?;
     Ok(ApiJson(body(&row, &compute, live)))
 }
 

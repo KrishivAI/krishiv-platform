@@ -18,6 +18,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::operation::Outcome;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
@@ -211,6 +212,7 @@ impl World {
             ApiRouter::<ComputeApi>::new(table, Listener::Public)
                 .authenticate(axum::middleware::from_fn(authenticate))
                 .access(Arc::new(Open))
+                .denials(Denials::new(db.store.clone(), Arc::new(SystemClock)))
                 .idempotency(Idempotency::new(db.store.clone(), Arc::new(SystemClock))),
         )?
         .finish(api, FrameConfig::default())?;
@@ -1133,6 +1135,53 @@ async fn an_action_needs_its_right_and_a_refused_start_writes_nothing() -> TestR
 }
 
 #[tokio::test]
+async fn a_change_of_a_hidden_compute_is_recorded_and_one_of_a_missing_compute_is_not() -> TestResult
+{
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    // Every right but `USE`: the handlers hide the compute, the route's own check lets the calls in.
+    w.access.set(id, vec![Privilege::Run, Privilege::Manage]);
+    let before = w.claim(id).await?;
+    let change = serde_json::json!({ "engine_setting": "lts" });
+    for (method, act, body, action) in [
+        ("POST", ":stop", &Value::Null, "compute.stop"),
+        ("PATCH", "", &change, "compute.update"),
+        ("DELETE", "", &Value::Null, "compute.delete"),
+    ] {
+        let left = audit(&w).await?.1.len();
+        let mut answers = Vec::new();
+        for name in ["nope", "etl"] {
+            let uri = format!("{}/{name}{act}", w.base());
+            let (status, _, mut answer) = if body.is_null() {
+                w.call(method, &uri, Some(w.principal), None).await?
+            } else {
+                w.json(method, &uri, body, None).await?
+            };
+            answer["error"]["support_id"] = Value::Null;
+            answers.push((status, answer));
+            let expected = left + usize::from(name == "etl");
+            assert_eq!(audit(&w).await?.1.len(), expected, "{method} {uri}");
+        }
+        assert_eq!(answers[0], answers[1], "{action}");
+        assert_eq!(answers[0].0, StatusCode::NOT_FOUND, "{action}");
+        let (short, all) = audit(&w).await?;
+        assert_eq!(
+            short.last(),
+            Some(&serde_json::json!([action, "denied", "permission_denied"]))
+        );
+        let compute = ComputeId::from_uuid(id).to_string();
+        let record = all.last().ok_or("a record")?;
+        assert_eq!(
+            record["object"],
+            serde_json::json!(["compute", compute, "etl"])
+        );
+        assert_eq!(record["compute"], compute.as_str());
+    }
+    assert_eq!(w.claim(id).await?, before, "and nothing changed");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_registered_compute_refuses_every_action_and_writes_nothing() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("ext", "shared", 'x').await?;
@@ -1153,6 +1202,15 @@ async fn a_registered_compute_refuses_every_action_and_writes_nothing() -> TestR
         );
         assert_eq!(w.claim(id).await?, before, "{act} wrote nothing");
     }
+    let refused = |act: &str| {
+        let class = "KRISHIV_COMPUTE_NOT_SUPPORTED_BY_BACKEND";
+        serde_json::json!([format!("compute.{act}"), "failed", class])
+    };
+    assert_eq!(
+        audit(&w).await?.0,
+        ["start", "stop", "restart"].map(refused),
+        "but each leaves its audit record"
+    );
     Ok(())
 }
 
@@ -1794,7 +1852,7 @@ async fn setup_makes_default_started_owned_named_for_the_mcp_and_audited() -> Te
     )
     .bind(w.org)
     .bind(w.ws)
-    .bind(id.to_string())
+    .bind(ComputeId::from_uuid(id).to_string())
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1902,5 +1960,182 @@ async fn the_sizes_are_the_installs_list_in_order_with_availability() -> TestRes
     assert!(xs.get("cost_per_hour").is_none(), "{xs}");
     let (status, _, _) = w.get(&uri, None, None).await?;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+    Ok(())
+}
+
+/// Every audit record of the workspace, oldest first: `[action, outcome, reason_class]`, and the whole record.
+async fn audit(w: &World) -> Result<(Vec<Value>, Vec<Value>), Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('action', action, 'outcome', outcome, 'reason', reason_class, \
+                'principal', principal_id, 'object', jsonb_build_array(object_kind, object_id, object_name), \
+                'compute', compute_id, 'changes', changes, 'details', details)::text \
+         FROM audit_records WHERE org_id = $1 AND workspace_id = $2 ORDER BY at",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let all = rows
+        .iter()
+        .map(|r| serde_json::from_str(r))
+        .collect::<Result<Vec<Value>, _>>()?;
+    let short = all
+        .iter()
+        .map(|r| serde_json::json!([r["action"], r["outcome"], r["reason"]]))
+        .collect();
+    Ok((short, all))
+}
+
+#[tokio::test]
+async fn a_create_a_change_and_a_delete_each_leave_one_record() -> TestResult {
+    let w = World::new().await?;
+    let create = serde_json::json!({ "name": "etl", "size": "S" });
+    let replay = Some(("idempotency-key", "create-etl"));
+    for _ in 0..2 {
+        let (status, _, body) = w.json("POST", &w.base(), &create, replay).await?;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    // The name is taken: refused, and recorded as failed under the name asked for.
+    let (status, _, _) = w.json("POST", &w.base(), &create, None).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let uri = format!("{}/ETL", w.base());
+    let (_, _, made) = w.read(&uri).await?;
+    let id = made["id"].as_str().ok_or("an id")?.to_owned();
+    let change = serde_json::json!({ "idle_timeout": null, "engine_setting": "stable",
+                                     "limits": { "time_limit_seconds": 60 } });
+    let (status, _, body) = w.json("PATCH", &uri, &change, None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, _, _) = w.json("PATCH", &uri, &serde_json::json!({}), None).await?;
+    assert_eq!(status, StatusCode::OK);
+    let stale = Some(("if-match", "\"99\""));
+    let idle = serde_json::json!({ "idle_timeout": 60 });
+    let (status, _, _) = w.json("PATCH", &uri, &idle, stale).await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    let (status, _, _) = w.call("DELETE", &uri, Some(w.principal), stale).await?;
+    assert_eq!(status, StatusCode::PRECONDITION_FAILED);
+    let (status, _, _) = w.call("DELETE", &uri, Some(w.principal), None).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (short, mut all) = audit(&w).await?;
+    assert_eq!(
+        short,
+        [
+            serde_json::json!(["compute.create", "allowed", null]),
+            serde_json::json!(["compute.create", "failed", "KRISHIV_COMPUTE_NAME_TAKEN"]),
+            serde_json::json!(["compute.update", "allowed", null]),
+            serde_json::json!(["compute.update", "failed", "conflict"]),
+            serde_json::json!(["compute.delete", "failed", "conflict"]),
+            serde_json::json!(["compute.delete", "allowed", null]),
+        ],
+        "{all:#?}"
+    );
+    let failed: Vec<Value> = all
+        .iter()
+        .filter(|r| r["outcome"] == "failed")
+        .map(|r| r["object"].clone())
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            serde_json::json!(["compute", null, "etl"]),
+            serde_json::json!(["compute", id, null]),
+            serde_json::json!(["compute", id, null]),
+        ]
+    );
+    all.retain(|r| r["outcome"] == "allowed");
+    for r in &all {
+        assert_eq!(
+            r["object"],
+            serde_json::json!(["compute", id, "etl"]),
+            "{r}"
+        );
+        assert_eq!(r["compute"], id.as_str(), "{r}");
+        assert_eq!(
+            r["principal"],
+            PersonId::from_uuid(w.principal).to_string(),
+            "{r}"
+        );
+    }
+    // Only what changed: the engine setting was `stable` already.
+    let fields: Vec<&Value> = all[1]["changes"]
+        .as_array()
+        .ok_or("changes")?
+        .iter()
+        .map(|c| &c["field"])
+        .collect();
+    assert_eq!(fields, ["idle_timeout", "limits"], "{}", all[1]);
+    assert_eq!(all[1]["changes"][0]["before"], "600", "{}", all[1]);
+    assert_eq!(all[1]["changes"][0]["after"], Value::Null, "{}", all[1]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_action_leaves_a_record_at_its_accept_and_one_at_its_end() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    // Ended by the loop's own call, as a failure.
+    let (_, _, first) = w.post(&format!("{uri}:start")).await?;
+    let held = w.claim(id).await?.1.ok_or("held")?;
+    w.take_cause(id).await?;
+    let fence = w.pass_fence(id).await?;
+    let failed = Outcome::Failed(operations::start_failed(Some("image_missing")));
+    assert_eq!(
+        operations::end(&w.db.store, &w.key(id), fence, held, &failed).await?,
+        EndAnswer::Ended
+    );
+    // A second end ends nothing and records nothing.
+    operations::end(&w.db.store, &w.key(id), fence, held, &failed).await?;
+    // A start the stop replaces; the stop has no live member, so it ends at once.
+    let (_, _, second) = w.post(&format!("{uri}:start")).await?;
+    let (_, _, stop) = w.post(&format!("{uri}:stop")).await?;
+    assert_eq!(stop["state"], "succeeded", "{stop}");
+    // Refused: a restart of a stopped compute.
+    let (status, _, refused) = w.post(&format!("{uri}:restart")).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let (short, mut all) = audit(&w).await?;
+    assert_eq!(
+        short,
+        [
+            serde_json::json!(["compute.start", "allowed", null]),
+            serde_json::json!(["compute.start", "failed", "KRISHIV_COMPUTE_START_FAILED"]),
+            serde_json::json!(["compute.start", "allowed", null]),
+            serde_json::json!(["compute.start", "failed", "cancelled"]),
+            serde_json::json!(["compute.stop", "allowed", null]),
+            serde_json::json!(["compute.stop", "allowed", null]),
+            serde_json::json!(["compute.restart", "failed", class(&refused)]),
+        ],
+        "{all:#?}"
+    );
+    let compute = ComputeId::from_uuid(id).to_string();
+    let restart = all.pop().ok_or("the restart's record")?;
+    assert_eq!(
+        restart["object"],
+        serde_json::json!(["compute", compute, null])
+    );
+    let (first, second, stop) = (op_id(&first)?, op_id(&second)?, op_id(&stop)?);
+    let ties: Vec<(&Value, &Value)> = all
+        .iter()
+        .map(|r| (&r["details"]["operation"], &r["details"]["state"]))
+        .collect();
+    assert_eq!(
+        ties,
+        [
+            (&Value::from(first.as_str()), &Value::from("accepted")),
+            (&Value::from(first.as_str()), &Value::from("failed")),
+            (&Value::from(second.as_str()), &Value::from("accepted")),
+            (&Value::from(second.as_str()), &Value::from("cancelled")),
+            (&Value::from(stop.as_str()), &Value::from("accepted")),
+            (&Value::from(stop.as_str()), &Value::from("succeeded")),
+        ]
+    );
+    for r in &all {
+        assert_eq!(r["principal"], PersonId::from_uuid(w.principal).to_string());
+        assert_eq!(r["object"], serde_json::json!(["compute", compute, "etl"]));
+        assert_eq!(r["compute"], compute.as_str());
+    }
     Ok(())
 }
