@@ -26,7 +26,7 @@
   "stateSkipped": "Skipped",
   "stateUnknown": "Unknown",
   "emptyTitle": "No jobs yet",
-  "emptyBody": "A job runs SQL or Python tasks on a schedule or when you start it.",
+  "emptyBody": "A job runs SQL tasks on a schedule or when you start it.",
   "noMatchTitle": "No job's last run failed",
   "noMatchBody": "None of the jobs you can see has a failed last run.",
   "clearFilters": "Show all jobs",

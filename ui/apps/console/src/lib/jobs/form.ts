@@ -12,8 +12,9 @@ import type { Job } from "./model";
 export type JobDefinition = components["schemas"]["JobDefinition"];
 type TaskDefinition = components["schemas"]["TaskDefinition"];
 
-/** Most tasks of one job and most retries of one task (the server's `definition.rs`). */
+/** Most tasks and triggers of one job and most retries of one task (the server's `definition.rs`). */
 export const MAX_TASKS = 100;
+export const MAX_TRIGGERS = 10;
 export const MAX_RETRIES = 10;
 /** A retry's first wait when none is given (the server's `default_backoff`). */
 export const DEFAULT_BACKOFF = 30;
@@ -155,6 +156,9 @@ export function definitionOf(v: JobFormValues): JobDefinition {
 
 const KEY = /^[a-z][a-z0-9_]{0,63}$/;
 
+/** `auto`, `shared:<name>` or `job:<size>`, as the server's `compute_ok` reads it. */
+const COMPUTE = /^(auto|(shared|job):.+)$/s;
+
 /** The index of a task on a cycle of `after` lists (Kahn's algorithm), if any; keys are unique and known. */
 function firstInCycle(tasks: readonly TaskValues[]): number | undefined {
   const waiting = tasks.map((t) => new Set(t.after).size);
@@ -201,6 +205,8 @@ export function check(v: JobFormValues): Problems {
       else if (up === t.key.trim()) p[at] = em.problemAfterSelf();
     });
   });
+  if (v.triggers.length > MAX_TRIGGERS) p["/definition/triggers"] = em.problemTooManyTriggers({ max: MAX_TRIGGERS });
+  if (!COMPUTE.test(definitionOf(v).compute ?? "auto")) p["/definition/compute"] = em.problemCompute();
   v.triggers.forEach((t, i) => {
     if (t.expression.trim() === "") p[`/definition/triggers/${i}/expression`] = em.problemCronEmpty();
   });
@@ -237,6 +243,27 @@ export function problemsUnder(p: Problems, pointer: string): string[] {
   return Object.entries(p)
     .filter(([k]) => k === pointer || k.startsWith(`${pointer}/`))
     .map(([, v]) => v);
+}
+
+/** The problems the form has no field for, by pointer: they are shown as text above the form, so that a refusal
+ * this page does not know is still read. A field that a task's other type has is not on the form either. */
+export function unclaimed(p: Problems, v: JobFormValues): [pointer: string, problem: string][] {
+  const own = new Set(
+    ["tasks", "triggers", "compute", "timeout_seconds"].map((f) => `/definition/${f}`).concat("/name"),
+  );
+  const lists: string[] = [];
+  v.tasks.forEach((t, i) => {
+    const at = `/definition/tasks/${i}`;
+    for (const f of ["key", "kind", "retries", "retry_backoff_seconds", "timeout_seconds"]) own.add(`${at}/${f}`);
+    lists.push(`${at}/after`);
+    if (t.kind === "sql") lists.push(`${at}/statements`);
+    else own.add(`${at}/file`);
+  });
+  v.triggers.forEach((_, i) => {
+    for (const f of ["expression", "time_zone"]) own.add(`/definition/triggers/${i}/${f}`);
+  });
+  v.parameters.forEach((_, i) => own.add(`/definition/parameters/${i}`));
+  return Object.entries(p).filter(([k]) => !own.has(k) && !lists.some((l) => k === l || k.startsWith(`${l}/`)));
 }
 
 /** The `PATCH` body: only what changed (a merge patch); a definition is sent whole and makes the next version. */

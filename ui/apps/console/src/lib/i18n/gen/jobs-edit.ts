@@ -19,6 +19,8 @@ export const runAsBody = (values: { who: string | number }): string => msg("jobs
 export const problemName = (): string => msg("jobs-edit", "problemName", "A name is 1 to 128 characters, not only spaces.");
 export const problemNoTask = (): string => msg("jobs-edit", "problemNoTask", "A job has at least one task.");
 export const problemTooManyTasks = (values: { max: string | number }): string => msg("jobs-edit", "problemTooManyTasks", "A job has at most {max} tasks.", values);
+export const problemTooManyTriggers = (values: { max: string | number }): string => msg("jobs-edit", "problemTooManyTriggers", "A job has at most {max} schedules.", values);
+export const problemCompute = (): string => msg("jobs-edit", "problemCompute", "Type auto, shared:<name> or job:<size>.");
 export const problemKey = (): string => msg("jobs-edit", "problemKey", "A key starts with a lowercase letter, then lowercase letters, digits or _ (at most 64).");
 export const problemKeyTaken = (): string => msg("jobs-edit", "problemKeyTaken", "An earlier task has this key.");
 export const problemRetries = (values: { max: string | number }): string => msg("jobs-edit", "problemRetries", "A whole number from 0 to {max}.", values);
