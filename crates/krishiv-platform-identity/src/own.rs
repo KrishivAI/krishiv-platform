@@ -253,7 +253,7 @@ pub(crate) fn session_required() -> HttpError {
     )
 }
 
-fn credential_failure(error: CredentialError) -> HttpError {
+pub(crate) fn credential_failure(error: CredentialError) -> HttpError {
     match error {
         CredentialError::Store(e) => {
             store_failure(&krishiv_platform_store::StoreError::Database(e))
@@ -562,7 +562,7 @@ async fn create_token(
     Ok((StatusCode::CREATED, ApiJson(created)).into_response())
 }
 
-fn token_refusal(refused: Refused) -> HttpError {
+pub(crate) fn token_refusal(refused: Refused) -> HttpError {
     let field = |name: &str, problem: &str, message: &str| {
         HttpError(ApiError::invalid_fields(
             message,
