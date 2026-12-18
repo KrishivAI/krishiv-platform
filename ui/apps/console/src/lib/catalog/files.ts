@@ -6,7 +6,8 @@
 // `:complete` with each part's `ETag`. The URLs end before a large file is sent over a slow line, so a part refused
 // or left without an answer asks the open upload for new ones and goes on; anything that fails sends `:abort`, so
 // nothing of the upload stays.
-import { api, ApiError, body, putPart } from "#lib/api/client.ts";
+import { api, ApiError, body } from "#lib/api/client.ts";
+import { putPart } from "#lib/api/part.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { keys } from "#lib/query.ts";
 
