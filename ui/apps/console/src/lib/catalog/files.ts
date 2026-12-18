@@ -64,7 +64,10 @@ export async function downloadUrl(ws: string, vol: string, path: string): Promis
   try {
     read = body(await api.GET("/api/v1/w/{ws}/volumes/{vol}/files/{path}", { params: { path: { ws, vol, path } } }));
   } catch (e) {
-    if (e instanceof ApiError && e.code === "KRISHIV_FILE_URL_UNAVAILABLE") throw new DownloadFailed("folder_store", e);
+    // The refusal's name is in `class`; its `code` is the general `not_ready`.
+    if (e instanceof ApiError && e.errorClass === "KRISHIV_FILE_URL_UNAVAILABLE") {
+      throw new DownloadFailed("folder_store", e);
+    }
     throw new DownloadFailed("request", e);
   }
   let url: URL;
