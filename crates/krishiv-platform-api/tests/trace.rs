@@ -101,7 +101,7 @@ async fn proto_conflict() -> Response {
 fn app(budget: u32) -> Result<Router, Box<dyn std::error::Error>> {
     let table = RouteTable::new(vec![&ECHO, &DENIED]).map_err(|p| format!("{p:?}"))?;
     let config = FrameConfig {
-        kept_budget: Arc::new(KeptBudget::new(budget, Duration::from_secs(60))),
+        kept_budget: Arc::new(KeptBudget::new(budget, Duration::MAX)),
         ..FrameConfig::default()
     };
     Ok(ApiRouter::<()>::new(table, Listener::Public)
