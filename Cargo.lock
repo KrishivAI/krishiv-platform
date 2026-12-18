@@ -2317,6 +2317,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-agent"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "krishiv-platform-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-api"
 version = "0.1.0"
 dependencies = [
