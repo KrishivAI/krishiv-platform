@@ -21,7 +21,7 @@
 //! grants, role bindings and memberships of the service principal are deleted with it, and its objects keep the id.
 //!
 //! **State events.** Deactivate, reactivate and delete write `principal.state_changed` and raise every
-//! workspace's permission version in the same transaction ([`crate::principal_state`]). Deactivate and reactivate
+//! workspace's permission version in the same transaction (module `principal_state`). Deactivate and reactivate
 //! hold the row `FOR NO KEY UPDATE`, which a concurrent grant's or role binding's foreign-key check (`FOR KEY
 //! SHARE`) does not wait on, so they never cross a grant write that holds a workspace's version row. Delete holds
 //! it `FOR UPDATE` from the start, so no grant, binding or membership of the principal can land after its count;
