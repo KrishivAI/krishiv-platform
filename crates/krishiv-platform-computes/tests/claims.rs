@@ -618,3 +618,31 @@ async fn locate_finds_a_compute_in_any_organization_and_none_for_an_unknown_id()
     assert_eq!(claims::locate(&db.store, Uuid::new_v4()).await?, None);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_lease_from_a_clock_that_was_ahead_counts_as_lapsed() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = compute(&db, "c9").await?;
+    let base = later(0)?;
+    let at = |by: i64| base.checked_add(SignedDuration::from_secs(by));
+    let now = at(1)?;
+    // A lease a right clock could have written, its own clock a little ahead, is left alone.
+    let near = claimed(&db, Uuid::new_v4(), at(200)?)
+        .await?
+        .ok_or("first")?;
+    assert_eq!(claimed(&db, Uuid::new_v4(), now).await?, None);
+    // One from a clock an hour ahead is taken over, under a new epoch.
+    let far = claimed(&db, Uuid::new_v4(), at(3600)?)
+        .await?
+        .ok_or("lapsed by then")?;
+    let taken = claimed(&db, Uuid::new_v4(), now)
+        .await?
+        .ok_or("too far ahead")?;
+    assert_eq!((taken.key, taken.epoch), (key, far.epoch + 1));
+    assert!(far.epoch > near.epoch);
+    assert!(
+        claims::fence(&db.store, &far, now, LEASE).await?.is_none(),
+        "the old holder writes nothing"
+    );
+    Ok(())
+}
