@@ -93,6 +93,8 @@
   "editSub": "Saving makes version {next}. Runs already started keep version {current}.",
   "editConflict": "Someone saved this job while you were editing. Your changes are still here: check them against version {current} on the job's page, then save again.",
   "cancelEdit": "Cancel",
+  "managedNote": "A project deploys this job, so it cannot be changed here. Change it in the project's files and deploy again.",
+  "managedLink": "See the projects",
   "formOverlapSkip": "Skip this run",
   "formOverlapQueue": "Queue it",
   "formOverlapReplace": "Cancel the old run and start"
