@@ -2144,6 +2144,8 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "tokio",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -2152,7 +2154,9 @@ version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
  "krishiv-platform-ext",
+ "thiserror 2.0.21",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -2311,6 +2315,19 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "krishiv-platform-secrets"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.3",
+ "krishiv-platform-store",
+ "sqlx",
+ "thiserror 2.0.21",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

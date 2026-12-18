@@ -133,6 +133,18 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
             (XORG, "SELECT (expires_at)"),
         ],
     },
+    // The secrets' store's start check of install-level roots (the secrets' store note, section 3): `platformd`
+    // reads it at start; the root's first configuration writes a row, the old root's removal deletes it.
+    InstallWide {
+        table: "root_key_checks",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (XORG, "SELECT"),
+            (XORG, "INSERT"),
+            (XORG, "DELETE"),
+        ],
+    },
     InstallWide {
         table: "signing_keys",
         row_security: false,
@@ -630,6 +642,62 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (updated_at)",
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
     },
+    // The secrets' store's key rotation (CT-T6s; the secrets' store note, sections 5 and 7.2), per organization.
+    XorgGrant {
+        table: "org_keys",
+        privilege: "INSERT",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (retired_at)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (retiring_at)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (root_key_ref)",
+        why: "a root key rotation's new root_key_ref (the secrets' store note, section 7.1)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (seals)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (state)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (wrapped)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "org_keys",
+        privilege: "UPDATE (wraps)",
+        why: "an organization key's rotation, wrap counter and retire step (the secrets' store note, sections 5, 7.2)",
+    },
+    XorgGrant {
+        table: "secret_versions",
+        privilege: "UPDATE (dk)",
+        why: "the rewrap batch (the secrets' store note, section 7.2)",
+    },
+    XorgGrant {
+        table: "secret_versions",
+        privilege: "UPDATE (dk_nonce)",
+        why: "the rewrap batch (the secrets' store note, section 7.2)",
+    },
+    XorgGrant {
+        table: "secret_versions",
+        privilege: "UPDATE (org_key_version)",
+        why: "the rewrap batch (the secrets' store note, section 7.2)",
+    },
 ];
 
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
@@ -723,6 +791,20 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
 /// secret or its hash: no secret column, SH1-1; a table whose loop needs only some columns); every other table's
 /// is `{table}`.
 pub const XORG_SELECT: &[(&str, &[&str])] = &[
+    // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
+    // retire step (the secrets' store note, sections 3, 5, 7.2).
+    (
+        "secret_versions",
+        &[
+            "org_id",
+            "workspace_id",
+            "secret_id",
+            "version",
+            "org_key_version",
+            "dk_nonce",
+            "dk",
+        ],
+    ),
     // With its row key's identifiers: the ingest loop's replace deletes a row by its key (audit section 4).
     (
         "query_history",

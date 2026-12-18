@@ -1,6 +1,10 @@
 [files]
 extend-exclude = ["*.lock", ".sqlx/", "openapi.json"]
 
+[default]
+# RFC 4648 section 10 test vector `(b"fo", "Zm8")` (base64 of "fo") in krishiv-platform-ext's root_key tests.
+extend-ignore-re = ['\(b"fo", "Zm8"\)']
+
 [default.extend-words]
 # POSIX open flag `O_WRONLY` (rustix `OFlags::WRONLY`), not a misspelling.
 WRONLY = "WRONLY"
