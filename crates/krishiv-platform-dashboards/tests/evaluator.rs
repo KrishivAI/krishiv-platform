@@ -1,0 +1,867 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The alerts' evaluator on a real Postgres with statements and run-as answers of the test's: what starts, what is
+//! refused, what an ended statement writes, and what a change of the alert in between does.
+
+#![expect(
+    clippy::unwrap_used,
+    reason = "fakes and helpers whose failure is the test's own"
+)]
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use http::HeaderValue;
+use jiff::Timestamp;
+use krishiv_platform_api::alert_statement::{
+    AlertStatement, AlertStatementFuture, AlertStatements, Progress,
+};
+use krishiv_platform_api::run_as::{RunAs, RunAsFuture, RunAsKind, RunAsRefused};
+use krishiv_platform_api::statement_read::ReadRows;
+use krishiv_platform_dashboards::alert::{Alert, Condition, OnNoData, Operator, Reduce};
+use krishiv_platform_dashboards::alert_store::{self, AlertChange, Saved};
+use krishiv_platform_dashboards::document::DOCUMENT_VERSION;
+use krishiv_platform_dashboards::evaluator::{
+    AlertEvaluator, EvaluationSweep, KRISHIV_ALERT_RUN_AS_REFUSED,
+};
+use krishiv_platform_dashboards::saved_query::SavedQuery;
+use krishiv_platform_dashboards::store;
+use krishiv_platform_http::IfMatch;
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PlatformId, StatementId};
+use serde_json::json;
+use tokio::sync::Barrier;
+use tracing::field::{Field, Visit};
+use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+/// What must be in no row and no log line.
+const MARKER: &str = "marker-7f3a";
+
+type Hook = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// Statements that only exist here. Every one that is looked at has the same progress.
+#[derive(Default)]
+struct Statements {
+    submitted: Mutex<Vec<AlertStatement>>,
+    inserted: Mutex<Vec<Uuid>>,
+    cancelled: Mutex<Vec<Uuid>>,
+    /// `None`: the store fails.
+    progress: Mutex<Option<Progress>>,
+    /// Runs once, before the next look answers.
+    during_look: Mutex<Option<Hook>>,
+    no_compute: bool,
+}
+
+impl std::fmt::Debug for Statements {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Statements")
+    }
+}
+
+fn broken() -> StoreError {
+    StoreError::Refused(format!("the store does not answer {MARKER}"))
+}
+
+impl AlertStatements for Statements {
+    fn compute<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _workspace_id: Uuid,
+        _name: Option<&'a str>,
+    ) -> AlertStatementFuture<'a, Option<Uuid>> {
+        let compute = (!self.no_compute).then(|| Uuid::from_u128(7));
+        Box::pin(async move { Ok(compute) })
+    }
+
+    fn insert<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        statement: &'a AlertStatement,
+    ) -> AlertStatementFuture<'a, ()> {
+        self.inserted.lock().unwrap().push(statement.id.as_uuid());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn submit(&self, statement: AlertStatement) {
+        self.submitted.lock().unwrap().push(statement);
+    }
+
+    fn look(&self, _: Uuid, _: Uuid, _: StatementId) -> AlertStatementFuture<'_, Progress> {
+        Box::pin(async move {
+            let hook = self.during_look.lock().unwrap().take();
+            if let Some(hook) = hook {
+                hook.await;
+            }
+            self.progress.lock().unwrap().clone().ok_or_else(broken)
+        })
+    }
+
+    fn cancel(&self, _: Uuid, _: Uuid, id: StatementId) -> AlertStatementFuture<'_, ()> {
+        self.cancelled.lock().unwrap().push(id.as_uuid());
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// The answer to "may it still run".
+#[derive(Clone)]
+enum Answer {
+    Yes,
+    No,
+    Broken,
+    /// No, said once this many have asked.
+    Together(Arc<Barrier>),
+    /// No, and the alert is turned off before the evaluator hears it.
+    OffMeanwhile(Box<Store>, (Uuid, Uuid), Uuid),
+}
+
+struct Asked {
+    answer: Mutex<Answer>,
+    times: Mutex<u32>,
+}
+
+impl RunAs for Asked {
+    fn at_save<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _caller: Uuid,
+        _principal: Uuid,
+    ) -> RunAsFuture<'a, RunAsKind> {
+        Box::pin(async { Ok(RunAsKind::Person) })
+    }
+
+    fn at_dispatch<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _set_by: Uuid,
+        _principal: Uuid,
+        _compute: Uuid,
+    ) -> RunAsFuture<'a, ()> {
+        Box::pin(async { Err(RunAsRefused::NotAllowed("not_the_question")) })
+    }
+
+    fn still<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        _principal: Uuid,
+        _compute: Option<Uuid>,
+    ) -> RunAsFuture<'a, ()> {
+        let answer = self.answer.lock().unwrap().clone();
+        *self.times.lock().unwrap() += 1;
+        Box::pin(async move {
+            match answer {
+                Answer::Yes => return Ok(()),
+                Answer::No => {}
+                Answer::Broken => return Err(RunAsRefused::Store(broken())),
+                Answer::Together(all) => {
+                    all.wait().await;
+                }
+                Answer::OffMeanwhile(store, at, id) => {
+                    // Ends the evaluator's transaction early: its lock on the alert would hold the change up.
+                    sqlx::query("COMMIT").execute(&mut **tx).await.unwrap();
+                    change(&store, at, id, OFF).await;
+                }
+            }
+            Err(RunAsRefused::NotAllowed("no_use"))
+        })
+    }
+}
+
+/// Changes an alert at its current version, as its maker.
+async fn change(store: &Store, at: (Uuid, Uuid), id: Uuid, change: AlertChange<'_>) {
+    let mut tx = store.workspace(at.0, at.1).await.unwrap();
+    let row = alert_store::get(&mut tx, at, id).await.unwrap().unwrap();
+    let done = alert_store::update(&mut tx, at, id, &etag(row.version), change, row.run_as).await;
+    assert!(done.unwrap());
+    tx.commit().await.unwrap();
+}
+
+/// A workspace with the saved query `orders` at version 1, and an evaluator.
+struct Ws {
+    db: TestDb,
+    at: (Uuid, Uuid),
+    ana: Uuid,
+    query: Uuid,
+    statements: Arc<Statements>,
+    run_as: Arc<Asked>,
+    evaluator: AlertEvaluator,
+}
+
+impl Ws {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        Self::with(Statements::default()).await
+    }
+
+    async fn with(statements: Statements) -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let at = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = db.store.organization(at.0).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(at.0)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+            .bind(at.1.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region, state) \
+             VALUES ($1, $2, $3, $3, $3, 'local', 'active')",
+        )
+        .bind(at.0)
+        .bind(at.1)
+        .bind(at.1.to_string())
+        .execute(&mut *tx)
+        .await?;
+        let ana = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', 'ana', 'ana', 'ana@example.com', 'ana@example.com')",
+        )
+        .bind(at.0)
+        .bind(ana)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = db.store.workspace(at.0, at.1).await?;
+        let query = store::create(&mut tx, at, "orders", &query("SELECT 1 AS n"), ana, None)
+            .await?
+            .id;
+        tx.commit().await?;
+        let statements = Arc::new(statements);
+        let run_as = Arc::new(Asked {
+            answer: Mutex::new(Answer::Yes),
+            times: Mutex::new(0),
+        });
+        let evaluator = AlertEvaluator::new(db.store.clone(), run_as.clone(), statements.clone());
+        Ok(Self {
+            db,
+            at,
+            ana,
+            query,
+            statements,
+            run_as,
+            evaluator,
+        })
+    }
+
+    async fn tx(&self) -> TenantTx {
+        self.db.store.workspace(self.at.0, self.at.1).await.unwrap()
+    }
+
+    /// An enabled alert that is due now.
+    async fn due(&self, name: &str, document: &Alert) -> Uuid {
+        let mut tx = self.tx().await;
+        let saved = Saved {
+            document,
+            query_version: 1,
+            note: None,
+        };
+        let id = alert_store::create(&mut tx, self.at, name, saved, self.ana)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        self.again(id).await;
+        id
+    }
+
+    /// Makes the alert due.
+    async fn again(&self, id: Uuid) {
+        self.sql(
+            "UPDATE alert_states SET next_due_at = now() - interval '1 second' WHERE alert_id = $1",
+            id,
+        )
+        .await;
+    }
+
+    async fn sql(&self, sql: &'static str, id: Uuid) {
+        let mut tx = self.tx().await;
+        sqlx::query(sql).bind(id).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn change(&self, id: Uuid, to: AlertChange<'_>) {
+        change(&self.db.store, self.at, id, to).await;
+    }
+
+    fn answer(&self, answer: Answer) {
+        *self.run_as.answer.lock().unwrap() = answer;
+    }
+
+    fn progress(&self, progress: Progress) {
+        *self.statements.progress.lock().unwrap() = Some(progress);
+    }
+
+    fn submitted(&self) -> Vec<AlertStatement> {
+        self.statements.submitted.lock().unwrap().clone()
+    }
+
+    fn cancelled(&self) -> Vec<Uuid> {
+        self.statements.cancelled.lock().unwrap().clone()
+    }
+
+    /// One pass of the housekeeping loop.
+    async fn pass(&self) {
+        let mut tx = self.db.store.cross_organization().await.unwrap();
+        let step = self.evaluator.run(&mut tx, Timestamp::now()).await;
+        assert_eq!(step.unwrap(), Step::Done);
+        tx.commit().await.unwrap();
+    }
+
+    /// One whole evaluation that ends as `progress`.
+    async fn evaluate(&self, id: Uuid, progress: Progress) -> Standing {
+        self.again(id).await;
+        self.pass().await;
+        self.progress(progress);
+        self.pass().await;
+        self.standing(id).await
+    }
+
+    async fn standing(&self, id: Uuid) -> Standing {
+        let mut tx = self.tx().await;
+        let (state, firing, claimed, due_in) = sqlx::query_as(
+            "SELECT state, firing, statement_id IS NOT NULL, \
+                    round(extract(epoch FROM next_due_at - now()) / 60)::bigint \
+             FROM alert_states WHERE alert_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .unwrap();
+        Standing {
+            state,
+            firing,
+            claimed,
+            due_in,
+        }
+    }
+
+    /// The evaluations' state, error class and number, the oldest first.
+    async fn evaluations(&self, id: Uuid) -> Vec<(String, Option<String>, Option<f64>)> {
+        let mut tx = self.tx().await;
+        let mut rows = alert_store::evaluations(&mut tx, self.at, id, None, 100)
+            .await
+            .unwrap();
+        rows.reverse();
+        rows.into_iter()
+            .map(|row| (row.state, row.error_class, row.observed))
+            .collect()
+    }
+}
+
+/// An alert's state row.
+#[derive(Debug, PartialEq)]
+struct Standing {
+    state: String,
+    firing: bool,
+    claimed: bool,
+    /// Minutes.
+    due_in: Option<i64>,
+}
+
+impl Standing {
+    fn is(&self, state: &str, firing: bool) -> bool {
+        self.state == state && self.firing == firing && !self.claimed
+    }
+}
+
+const ON: AlertChange<'static> = AlertChange {
+    saved: None,
+    enabled: Some(true),
+};
+const OFF: AlertChange<'static> = AlertChange {
+    saved: None,
+    enabled: Some(false),
+};
+
+fn etag(version: u64) -> IfMatch {
+    let value = HeaderValue::from_str(&format!("\"{version}\"")).unwrap();
+    IfMatch::parse(Some(&value)).unwrap()
+}
+
+fn query(sql: &str) -> SavedQuery {
+    SavedQuery {
+        version: DOCUMENT_VERSION,
+        title: "Orders".to_owned(),
+        description: String::new(),
+        sql: sql.to_owned(),
+        compute: None,
+        parameters: Vec::new(),
+    }
+}
+
+/// Holds when the first `n` is under 10.
+fn alert() -> Alert {
+    Alert {
+        version: DOCUMENT_VERSION,
+        title: "Too few orders".to_owned(),
+        saved_query: "orders".to_owned(),
+        parameters: BTreeMap::new(),
+        condition: Condition::Threshold {
+            column: "n".to_owned(),
+            reduce: Reduce::First,
+            operator: Operator::Lt,
+            threshold: 10.0,
+        },
+        every_minutes: 60,
+        for_seconds: 0,
+        on_no_data: OnNoData::NoData,
+        panel: None,
+        destinations: Vec::new(),
+    }
+}
+
+fn rows(n: Option<i64>) -> Progress {
+    Progress::Rows(ReadRows {
+        columns: vec!["n".to_owned()],
+        rows: n.into_iter().map(|n| vec![json!(n)]).collect(),
+        whole: true,
+    })
+}
+
+fn failed(class: &str) -> Progress {
+    Progress::Failed {
+        class: class.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn a_due_alert_runs_its_kept_query_as_its_run_as_principal() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    // The saved query moves on; the alert runs what was saved with it.
+    let mut tx = ws.tx().await;
+    let moved = query("SELECT * FROM salaries");
+    store::save(
+        &mut tx,
+        ws.at,
+        ws.query,
+        &IfMatch::default(),
+        &moved,
+        ws.ana,
+        None,
+    )
+    .await?;
+    tx.commit().await?;
+
+    ws.pass().await;
+    let submitted = ws.submitted();
+    assert_eq!(submitted.len(), 1);
+    let statement = &submitted[0];
+    assert_eq!(statement.statement.text, "SELECT 1 AS n");
+    assert_eq!((statement.org_id, statement.workspace_id), ws.at);
+    assert_eq!(
+        (statement.principal, statement.compute),
+        (ws.ana, Uuid::from_u128(7))
+    );
+    assert_eq!(
+        *ws.statements.inserted.lock().unwrap(),
+        [statement.id.as_uuid()]
+    );
+    let now = ws.standing(id).await;
+    assert_eq!((now.claimed, now.due_in), (true, Some(60)));
+
+    // While it runs, and even when it is due again, nothing else starts.
+    ws.progress(Progress::Running);
+    ws.again(id).await;
+    ws.pass().await;
+    assert_eq!(ws.submitted().len(), 1);
+
+    ws.progress(rows(Some(3)));
+    ws.sql(
+        "UPDATE alert_states SET next_due_at = now() + interval '1 hour' WHERE alert_id = $1",
+        id,
+    )
+    .await;
+    ws.pass().await;
+    assert!(ws.standing(id).await.is("triggered", true));
+    assert_eq!(
+        ws.evaluations(id).await,
+        [("triggered".to_owned(), None, Some(3.0))]
+    );
+    assert_eq!(ws.submitted().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_passes_at_once_start_one_statement() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    tokio::join!(ws.pass(), ws.pass());
+    assert_eq!(ws.submitted().len(), 1);
+    assert!(ws.standing(id).await.claimed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn at_most_four_run_at_a_time_in_a_workspace() -> TestResult {
+    let ws = Ws::new().await?;
+    for n in 0..6 {
+        ws.due(&format!("alert_{n}"), &alert()).await;
+    }
+    ws.progress(Progress::Running);
+    ws.pass().await;
+    ws.pass().await;
+    assert_eq!(ws.submitted().len(), 4);
+    ws.progress(rows(Some(30)));
+    ws.pass().await;
+    assert_eq!(ws.submitted().len(), 6);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_run_as_starts_nothing_and_is_asked_again_a_period_later() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.answer(Answer::No);
+    ws.pass().await;
+    ws.pass().await;
+    assert_eq!(*ws.run_as.times.lock().unwrap(), 1);
+    let now = ws.standing(id).await;
+    assert!(now.is("error", false), "{now:?}");
+    assert_eq!(now.due_in, Some(60));
+    let refused = (
+        "error".to_owned(),
+        Some(KRISHIV_ALERT_RUN_AS_REFUSED.to_owned()),
+        None,
+    );
+    assert_eq!(ws.evaluations(id).await, std::slice::from_ref(&refused));
+    assert!(ws.submitted().is_empty());
+    assert!(ws.statements.inserted.lock().unwrap().is_empty());
+
+    // It is counted and recorded like any other denied run.
+    let mut tx = ws.tx().await;
+    let counted: i64 = sqlx::query_scalar(
+        "SELECT sum(count)::bigint FROM audit_denial_counts WHERE action = 'compute.run'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let recorded: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM audit_records WHERE action = 'compute.run'")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert_eq!((counted, recorded), (1, 1));
+    tx.rollback().await?;
+
+    ws.answer(Answer::Yes);
+    ws.again(id).await;
+    ws.pass().await;
+    assert_eq!(ws.submitted().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_workers_that_were_both_told_no_write_one_evaluation() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.answer(Answer::Together(Arc::new(Barrier::new(2))));
+    tokio::join!(ws.pass(), ws.pass());
+    assert_eq!(*ws.run_as.times.lock().unwrap(), 2);
+    assert_eq!(ws.evaluations(id).await.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_alert_turned_off_before_the_refusal_is_written_stays_off() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.answer(Answer::OffMeanwhile(
+        Box::new(ws.db.store.clone()),
+        ws.at,
+        id,
+    ));
+    ws.pass().await;
+    let now = ws.standing(id).await;
+    assert!(now.is("pending", false), "{now:?}");
+    assert_eq!(now.due_in, None);
+    assert!(ws.evaluations(id).await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_that_fails_at_the_question_writes_nothing() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.answer(Answer::Broken);
+    ws.pass().await;
+    assert_eq!(ws.standing(id).await.due_in, Some(0));
+    assert!(ws.evaluations(id).await.is_empty());
+    ws.answer(Answer::Yes);
+    ws.pass().await;
+    assert_eq!(ws.submitted().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_without_a_compute_is_an_error_of_its_class() -> TestResult {
+    let ws = Ws::with(Statements {
+        no_compute: true,
+        ..Statements::default()
+    })
+    .await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.pass().await;
+    let class = Some("KRISHIV_COMPUTE_NOT_FOUND".to_owned());
+    assert_eq!(
+        ws.evaluations(id).await,
+        [("error".to_owned(), class, None)]
+    );
+    assert_eq!(*ws.run_as.times.lock().unwrap(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_evaluation_that_sees_the_end_stops_the_alert_firing() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    // An error before it ever triggered does not make it fire.
+    assert!(
+        ws.evaluate(id, failed("TABLE_OR_VIEW_NOT_FOUND"))
+            .await
+            .is("error", false)
+    );
+    assert!(ws.evaluate(id, rows(Some(3))).await.is("triggered", true));
+    assert!(
+        ws.evaluate(id, failed("DIVIDE_BY_ZERO"))
+            .await
+            .is("error", true)
+    );
+    assert!(ws.evaluate(id, rows(Some(3))).await.is("triggered", true));
+    assert!(ws.evaluate(id, rows(None)).await.is("no_data", true));
+    assert!(ws.evaluate(id, rows(Some(3))).await.is("triggered", true));
+    assert!(ws.evaluate(id, rows(Some(30))).await.is("ok", false));
+    let kept = ws.evaluations(id).await;
+    assert_eq!(kept.len(), 7);
+    assert_eq!(kept[2].1.as_deref(), Some("DIVIDE_BY_ZERO"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_evaluation_past_its_time_is_cancelled() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.pass().await;
+    ws.progress(Progress::Running);
+    ws.sql(
+        "UPDATE alert_states SET started_at = now() - interval '16 minutes' WHERE alert_id = $1",
+        id,
+    )
+    .await;
+    ws.pass().await;
+    assert_eq!(ws.cancelled(), [ws.submitted()[0].id.as_uuid()]);
+    let class = Some("KRISHIV_ALERT_TIMED_OUT".to_owned());
+    assert_eq!(
+        ws.evaluations(id).await,
+        [("error".to_owned(), class, None)]
+    );
+    assert!(ws.standing(id).await.is("error", false));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_that_cannot_be_looked_at_keeps_its_claim() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.pass().await;
+    // No progress is set: the look fails.
+    ws.pass().await;
+    assert!(ws.standing(id).await.claimed);
+    assert!(ws.evaluations(id).await.is_empty());
+    Ok(())
+}
+
+/// A save with another threshold.
+fn stricter() -> Alert {
+    let mut document = alert();
+    document.condition = Condition::Threshold {
+        column: "n".to_owned(),
+        reduce: Reduce::First,
+        operator: Operator::Lt,
+        threshold: 2.0,
+    };
+    document
+}
+
+fn save(document: &Alert) -> AlertChange<'_> {
+    AlertChange {
+        saved: Some(Saved {
+            document,
+            query_version: 1,
+            note: None,
+        }),
+        enabled: None,
+    }
+}
+
+#[tokio::test]
+async fn a_change_during_an_evaluation_drops_its_result() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    let document = stricter();
+    for (n, to) in [save(&document), OFF].into_iter().enumerate() {
+        ws.again(id).await;
+        ws.pass().await;
+        let statement = ws.submitted()[n].id.as_uuid();
+        ws.sql(
+            "UPDATE alert_states SET next_due_at = now() + interval '1 hour' WHERE alert_id = $1",
+            id,
+        )
+        .await;
+        ws.change(id, to).await;
+        ws.progress(rows(Some(3)));
+        ws.pass().await;
+        assert_eq!(ws.cancelled().last(), Some(&statement));
+        assert!(ws.standing(id).await.is("pending", false));
+        assert!(ws.evaluations(id).await.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_save_while_the_result_is_read_keeps_the_alert_pending() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.pass().await;
+    ws.progress(rows(Some(3)));
+    let (store, at) = (ws.db.store.clone(), ws.at);
+    *ws.statements.during_look.lock().unwrap() = Some(Box::pin(async move {
+        change(&store, at, id, save(&stricter())).await;
+    }));
+    ws.pass().await;
+    assert!(ws.standing(id).await.is("pending", false) || ws.submitted().len() == 2);
+    assert!(ws.evaluations(id).await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_alert_that_is_off_or_deleted_is_not_due() -> TestResult {
+    let ws = Ws::new().await?;
+    let off = ws.due("off", &alert()).await;
+    let deleted = ws.due("deleted", &alert()).await;
+    ws.change(off, OFF).await;
+    let mut tx = ws.tx().await;
+    assert!(alert_store::delete(&mut tx, ws.at, deleted, &etag(1)).await?);
+    tx.commit().await?;
+    ws.pass().await;
+    assert_eq!(*ws.run_as.times.lock().unwrap(), 0);
+    assert!(ws.submitted().is_empty());
+
+    ws.change(off, ON).await;
+    ws.again(off).await;
+    ws.pass().await;
+    assert_eq!(ws.submitted().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_save_or_a_switch_off_ends_the_firing() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    let document = stricter();
+    for to in [save(&document), OFF] {
+        ws.sql(
+            "UPDATE alert_states SET state = 'triggered', firing = true WHERE alert_id = $1",
+            id,
+        )
+        .await;
+        ws.change(id, to).await;
+        assert!(ws.standing(id).await.is("pending", false));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn evaluations_past_thirty_days_are_swept() -> TestResult {
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    ws.evaluate(id, rows(Some(30))).await;
+    ws.sql(
+        "UPDATE alert_evaluations SET started_at = now() - interval '31 days', \
+                ended_at = now() - interval '31 days' WHERE alert_id = $1",
+        id,
+    )
+    .await;
+    ws.evaluate(id, rows(Some(3))).await;
+    let sweep = EvaluationSweep::new(ws.db.store.clone());
+    let mut tx = ws.db.store.cross_organization().await?;
+    assert_eq!(sweep.run(&mut tx, Timestamp::now()).await?, Step::Done);
+    tx.commit().await?;
+    let kept = ws.evaluations(id).await;
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].0, "triggered");
+    Ok(())
+}
+
+/// Every event's fields, as text.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<String>>);
+
+impl<S: tracing::Subscriber> Layer<S> for Log {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        event.record(&mut Line(&mut self.0.lock().unwrap()));
+    }
+}
+
+struct Line<'a>(&'a mut String);
+
+impl Visit for Line<'_> {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.0.push_str(&format!("{}={value:?}\n", field.name()));
+    }
+}
+
+#[tokio::test]
+async fn no_row_query_text_or_message_is_kept_or_logged() -> TestResult {
+    let log = Log::default();
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(log.clone()));
+    let ws = Ws::new().await?;
+    let id = ws.due("few_orders", &alert()).await;
+    let result = Progress::Rows(ReadRows {
+        columns: vec!["n".to_owned(), MARKER.to_owned()],
+        rows: vec![vec![json!(3), json!(MARKER)]],
+        whole: true,
+    });
+    assert!(ws.evaluate(id, result).await.is("triggered", true));
+    // A value that is no number, in the column the condition reads.
+    let text = Progress::Rows(ReadRows {
+        columns: vec!["n".to_owned()],
+        rows: vec![vec![json!(MARKER)]],
+        whole: true,
+    });
+    assert!(ws.evaluate(id, text).await.is("error", true));
+    ws.answer(Answer::No);
+    ws.again(id).await;
+    ws.pass().await;
+    // The last look fails with the marker in its message.
+    ws.answer(Answer::Yes);
+    *ws.statements.progress.lock().unwrap() = None;
+    ws.again(id).await;
+    ws.pass().await;
+    ws.pass().await;
+
+    let mut tx = ws.tx().await;
+    let kept: String = sqlx::query_scalar(
+        "SELECT string_agg(kept, ' ') FROM ( \
+             SELECT to_jsonb(s)::text AS kept FROM alert_states s \
+             UNION ALL SELECT to_jsonb(e)::text FROM alert_evaluations e \
+             UNION ALL SELECT to_jsonb(c)::text FROM audit_denial_counts c \
+             UNION ALL SELECT to_jsonb(r)::text FROM audit_records r) AS every",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    let logged = log.0.lock().unwrap().clone();
+    // Both were looked at: what ought to be there is.
+    assert!(kept.contains(KRISHIV_ALERT_RUN_AS_REFUSED), "{kept}");
+    assert!(logged.contains("the store refused an input"), "{logged}");
+    for secret in [MARKER, "SELECT 1 AS n"] {
+        assert!(!kept.contains(secret), "{kept}");
+        assert!(!logged.contains(secret), "{logged}");
+    }
+    Ok(())
+}

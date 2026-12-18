@@ -664,7 +664,7 @@ async fn back_to_pending(
     id: Uuid,
 ) -> Result<(), AlertError> {
     sqlx::query(
-        "UPDATE alert_states SET state = 'pending', holds_since = NULL, \
+        "UPDATE alert_states SET state = 'pending', holds_since = NULL, firing = false, \
                 state_since = CASE WHEN state = 'pending' THEN state_since ELSE now() END \
          WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
     )
