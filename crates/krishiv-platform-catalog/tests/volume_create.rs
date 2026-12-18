@@ -145,10 +145,20 @@ async fn a_reserved_name_another_catalog_kind_and_a_dropped_schema_are_refused()
         "{reserved:?}"
     );
     let system = CatalogRow {
+        id: Uuid::new_v4(),
         kind: "system".to_owned(),
         ..w.catalog.clone()
     };
-    let refused = create_volume(&mut tx, w.writer, &system, &w.schema, "v", true).await;
+    let of_system = SchemaRow {
+        catalog_id: system.id,
+        ..w.schema.clone()
+    };
+    let other = create_volume(&mut tx, w.writer, &w.catalog, &of_system, "v", true).await;
+    assert!(
+        matches!(other, Err(CreateVolumeError::NoSuchSchema(_))),
+        "{other:?}"
+    );
+    let refused = create_volume(&mut tx, w.writer, &system, &of_system, "v", true).await;
     assert!(
         matches!(refused, Err(CreateVolumeError::NotManaged(_))),
         "{refused:?}"
@@ -172,23 +182,47 @@ async fn the_hidden_volumes_are_made_once_and_are_not_visible() -> TestResult {
         w.db.store
             .workspace(w.writer.org_id, w.writer.workspace_id)
             .await?;
+    let system: Uuid = sqlx::query_scalar(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'system', 'system', 'system', 'system', $3, $3) RETURNING id",
+    )
+    .bind(w.writer.org_id)
+    .bind(w.writer.workspace_id)
+    .bind(w.writer.principal)
+    .fetch_one(&mut *tx)
+    .await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
          VALUES ($1, $2, gen_random_uuid(), $3, $4, $4, $5, $5) RETURNING id",
     )
     .bind(w.writer.org_id)
     .bind(w.writer.workspace_id)
-    .bind(w.catalog.id)
+    .bind(system)
     .bind(WORKSPACE_SCHEMA)
     .bind(w.writer.principal)
     .fetch_one(&mut *tx)
     .await?;
     let hidden = SchemaRow {
         id,
+        catalog_id: system,
         name: WORKSPACE_SCHEMA.to_owned(),
         name_key: WORKSPACE_SCHEMA.to_owned(),
         ..w.schema.clone()
     };
+    let listed = create_workspace_volumes(&mut tx, w.writer, &w.schema).await;
+    assert!(
+        matches!(listed, Err(CreateVolumeError::NotHiddenSchema(_))),
+        "{listed:?}"
+    );
+    let elsewhere = SchemaRow {
+        catalog_id: w.catalog.id,
+        ..hidden.clone()
+    };
+    let refused = create_workspace_volumes(&mut tx, w.writer, &elsewhere).await;
+    assert!(
+        matches!(refused, Err(CreateVolumeError::NotHiddenSchema(_))),
+        "{refused:?}"
+    );
     let made = create_workspace_volumes(&mut tx, w.writer, &hidden).await?;
     let names: Vec<&str> = made.iter().map(|v| v.name.as_str()).collect();
     let expected: Vec<&str> = WORKSPACE_VOLUMES.iter().map(|v| v.name).collect();

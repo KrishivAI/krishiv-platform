@@ -11,7 +11,7 @@
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::hidden::WORKSPACE_VOLUMES;
+use super::hidden::{WORKSPACE_SCHEMA, WORKSPACE_VOLUMES};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::store::{CatalogRow, SchemaRow, Writer, lock_live_schema};
 use crate::names::{Name, NameError, NameLevel};
@@ -38,9 +38,12 @@ pub enum CreateVolumeError {
     /// The name is refused.
     #[error(transparent)]
     BadName(#[from] NameError),
-    /// The schema was dropped meanwhile.
+    /// The schema was dropped meanwhile, or is not one of the catalog given.
     #[error("schema {0} does not exist")]
     NoSuchSchema(String),
+    /// The hidden volumes live only in the `system` catalog's hidden schema.
+    #[error("schema {0} takes no hidden volume")]
+    NotHiddenSchema(String),
     /// A live volume of the schema has the name. The transaction is aborted.
     #[error("volume {0} already exists")]
     Exists(String),
@@ -64,6 +67,9 @@ pub async fn create_volume(
 ) -> Result<CreatedVolume, CreateVolumeError> {
     if catalog.kind != "managed" {
         return Err(CreateVolumeError::NotManaged(catalog.name.clone()));
+    }
+    if schema.catalog_id != catalog.id {
+        return Err(CreateVolumeError::NoSuchSchema(schema.name.clone()));
     }
     let name = Name::new(NameLevel::Object, name)?;
     lock(conn, schema).await?;
@@ -96,13 +102,20 @@ pub async fn create_volume(
 /// not have yet, and answers the ones it made: a repeat answers none.
 ///
 /// # Errors
-/// [`CreateVolumeError::NoSuchSchema`] or [`CreateVolumeError::Store`].
+/// [`CreateVolumeError::NotHiddenSchema`], [`CreateVolumeError::NoSuchSchema`] or [`CreateVolumeError::Store`].
 pub async fn create_workspace_volumes(
     conn: &mut PgConnection,
     writer: Writer,
     schema: &SchemaRow,
 ) -> Result<Vec<CreatedVolume>, CreateVolumeError> {
     lock(conn, schema).await?;
+    let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM catalogs WHERE id = $1")
+        .bind(schema.catalog_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    if schema.name != WORKSPACE_SCHEMA || kind.as_deref() != Some("system") {
+        return Err(CreateVolumeError::NotHiddenSchema(schema.name.clone()));
+    }
     let mut made = Vec::new();
     for hidden in WORKSPACE_VOLUMES {
         let id = Uuid::now_v7();
