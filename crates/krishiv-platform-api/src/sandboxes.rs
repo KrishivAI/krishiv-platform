@@ -16,7 +16,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use krishiv_platform_sandbox_backend::{End, Endpoint, Image, Mount, Profile, SandboxSize};
 use krishiv_platform_types::{
-    ApiError, OrgId, PersonId, RunId, SandboxId, Secret, ServicePrincipalId, WorkspaceId,
+    ApiError, ComputeId, JobId, OrgId, PersonId, RunId, SandboxId, Secret, ServicePrincipalId,
+    WorkspaceId,
 };
 use krishiv_sandbox_protocol::FileName;
 use uuid::Uuid;
@@ -43,11 +44,15 @@ pub enum RequestedBy {
     Notebook(Uuid),
     /// One attempt of a run's task.
     Run {
+        /// The job.
+        job: JobId,
         /// The run.
         run: RunId,
         /// The task's key in the job.
         task: String,
-        /// The attempt, from 1.
+        /// The repair pass, 0 for the run itself. Attempts count from 1 again in each pass.
+        repair_pass: u32,
+        /// The attempt in the pass, from 1.
         attempt: u32,
     },
 }
@@ -61,6 +66,8 @@ pub struct CreateSandbox {
     pub workspace: WorkspaceId,
     /// Whose rights its code has.
     pub owner: SandboxOwner,
+    /// The compute its workspace token is good at, and no other. [`SandboxService::set_compute`] changes it.
+    pub compute: ComputeId,
     /// What it is for.
     pub requested_by: RequestedBy,
     /// Its profile, which fixes its network and its limits: a caller cannot name either.
@@ -171,6 +178,14 @@ pub trait SandboxService: Send + Sync + 'static {
     /// `not_found`.
     fn get(&self, org: OrgId, id: SandboxId) -> SandboxFuture<'_, SandboxView>;
 
+    /// The sandbox's code works with another compute from now on: the token it holds is replaced by one for
+    /// `compute`, and the owner's right to use a compute is asked for this one. The caller has checked that the owner
+    /// may use it.
+    ///
+    /// # Errors
+    /// `not_found`, and `not_ready` for one that is ending or has ended.
+    fn set_compute(&self, org: OrgId, id: SandboxId, compute: ComputeId) -> SandboxFuture<'_, ()>;
+
     /// End the sandbox. `Ok` means the end is on its way; stopping one that has ended changes nothing.
     ///
     /// # Errors
@@ -211,6 +226,10 @@ mod tests {
                 })
             })
         }
+        fn set_compute(&self, _: OrgId, _: SandboxId, _: ComputeId) -> SandboxFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+
         fn stop(&self, _: OrgId, _: SandboxId, _: StopReason) -> SandboxFuture<'_, ()> {
             Box::pin(async { Ok(()) })
         }
@@ -224,9 +243,12 @@ mod tests {
             org: OrgId::from_uuid(Uuid::nil()),
             workspace: WorkspaceId::from_uuid(Uuid::nil()),
             owner: SandboxOwner::Person(PersonId::from_uuid(Uuid::nil())),
+            compute: ComputeId::from_uuid(Uuid::nil()),
             requested_by: RequestedBy::Run {
+                job: JobId::from_uuid(Uuid::nil()),
                 run: RunId::from_uuid(Uuid::nil()),
                 task: "load".into(),
+                repair_pass: 0,
                 attempt: 1,
             },
             profile: Profile::Task,
