@@ -2,9 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! The changes to the organization's people (ID1-5) behind [`crate::people_routes`]: add a `pending` person, rename
 //! one, and the state checks of `:reinvite`, the reset of `:reset-credentials`, and `:deactivate` (with
-//! `reassign_to`) / `:reactivate`, which go through [`principal_state::announce`] as a service principal's do. Each
+//! `reassign_to`) / `:reactivate`, which go through `principal_state::announce` as a service principal's do. Each
 //! works in the caller's organization transaction, so the handler writes its audit record and the invitation
-//! ([`crate::invitation::issue`]) in the same one. The reads are [`crate::people`]'s.
+//! (`invitation::issue`) in the same one. The reads are [`crate::people`]'s.
 //!
 //! **An address** is one person's among the people who are not deactivated: the add answers
 //! [`Refused::AddressTaken`] for a taken `email_key`, and the index `principals_live_email` refuses the second of
@@ -321,7 +321,8 @@ pub async fn reset(conn: &mut PgConnection, org_id: Uuid, id: Uuid) -> Result<()
     .await
 }
 
-/// The objects `owner` owns in every workspace of the organization, each with its workspace, by workspace id, then
+/// The objects `owner` owns in every live workspace of the organization (a deleted workspace is as the trash: its
+/// objects keep their owner, and are listed and moved again once it is restored), each with its workspace, by workspace id, then
 /// kind and id ([`owned::owned`] in each workspace, the setting put back after).
 ///
 /// # Errors
@@ -337,7 +338,7 @@ pub async fn owned_objects(
         return Ok(found);
     }
     let saved = principal_state::workspace_setting(conn).await?;
-    for workspace in principal_state::workspaces(conn, org_id).await? {
+    for workspace in principal_state::workspaces_by_state(conn, org_id, false).await? {
         principal_state::set_workspace(conn, &workspace.to_string()).await?;
         for object in owned::owned(conn, kinds, org_id, workspace, owner).await? {
             found.push((workspace, object));
@@ -476,7 +477,7 @@ async fn not_member(
 
 /// Deactivates a person (`:deactivate`): their sessions,
 /// waiting sign-ins, tokens and `mcp_token_ids` rows are deleted and their live invitation voided, the state is
-/// `deactivated` and [`principal_state::announce`] tells the decision cache, all in `tx`. With `reassign_to`, every
+/// `deactivated` and `principal_state::announce` tells the decision cache, all in `tx`. With `reassign_to`, every
 /// live object of `kinds` the person owns moves to that principal first; a target who is not a member of an owning
 /// workspace refuses the whole call ([`Refused::ReassignNotMember`]) and nothing moves. A person who is deactivated
 /// already is not changed again, but a `reassign_to` still moves what they own. `actor` is who did it.

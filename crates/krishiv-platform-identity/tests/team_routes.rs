@@ -688,6 +688,8 @@ async fn members_are_added_listed_and_removed_with_events_and_version_raises() -
     );
     for again in [
         person_wire(zoe),
+        // A member's id with the other kind's prefix names no member.
+        person_wire(bot),
         person_wire(Uuid::new_v4()),
         "x".to_owned(),
     ] {

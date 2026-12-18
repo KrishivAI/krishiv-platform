@@ -787,6 +787,63 @@ async fn a_delete_is_refused_while_it_owns_an_object_and_takes_the_grants_on_it(
     Ok(())
 }
 
+/// No route reaches a deleted workspace, so what the service principal holds there goes with it and what it owns
+/// there keeps its id.
+#[tokio::test]
+async fn a_delete_is_not_held_up_by_a_deleted_workspace() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let ws = w.workspace("a").await?;
+    let made = w
+        .call(&t, "POST", BASE, None, Some(json!({"name": "bot"})))
+        .await?;
+    let sp = id_of(&made.body)?;
+    let id = made.body["id"].as_str().ok_or("an id")?.to_owned();
+    for sql in [
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+         VALUES ($1, $2, $3, 'viewer', $4)",
+        "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'workspace', $2::text, 'USE', '', $3, $4)",
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
+         VALUES ($1, $2, gen_random_uuid(), 'c', 'c', 'managed', $3, $4)",
+    ] {
+        w.exec(Some(ws), sql, &[w.org, ws, sp, w.asha]).await?;
+    }
+    w.exec(
+        None,
+        "UPDATE workspaces SET deleted_at = now(), purge_after = now() + interval '7 days' \
+         WHERE org_id = $1 AND id = $2",
+        &[w.org, ws],
+    )
+    .await?;
+    let gone = w
+        .call(&t, "DELETE", &format!("{BASE}/{id}"), Some("\"1\""), None)
+        .await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    for (sql, left) in [
+        (
+            "SELECT count(*) FROM grants WHERE org_id = $1 AND grantee_id = $2",
+            0,
+        ),
+        (
+            "SELECT count(*) FROM role_bindings WHERE org_id = $1 AND principal_id = $2",
+            0,
+        ),
+        (
+            "SELECT count(*) FROM workspace_members WHERE org_id = $1 AND principal_id = $2",
+            0,
+        ),
+        (
+            "SELECT count(*) FROM catalogs WHERE org_id = $1 AND owner_id = $2",
+            1,
+        ),
+    ] {
+        assert_eq!(w.count(Some(ws), sql, sp).await?, left, "{sql}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_data_layer_names_each_holding_and_puts_the_workspace_setting_back() -> TestResult {
     let w = World::new().await?;

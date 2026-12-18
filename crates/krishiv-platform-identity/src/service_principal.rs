@@ -17,10 +17,11 @@
 //! (`krishiv_platform_store::owned`; `409`, [`Refused::InUse`]): those are removed or moved through their own
 //! routes, which raise the permission versions and send the events a bare delete would skip, and an owner id
 //! that names no row could not be listed or reassigned again. Objects in the trash keep the id, as a
-//! deactivated person's do.
+//! deactivated person's do. **A deleted workspace** answers no route, so nothing in it refuses the delete: its
+//! grants, role bindings and memberships of the service principal are deleted with it, and its objects keep the id.
 //!
 //! **State events.** Deactivate, reactivate and delete write `principal.state_changed` and raise every
-//! workspace's permission version in the same transaction ([`crate::principal_state`]). Deactivate and reactivate
+//! workspace's permission version in the same transaction (module `principal_state`). Deactivate and reactivate
 //! hold the row `FOR NO KEY UPDATE`, which a concurrent grant's or role binding's foreign-key check (`FOR KEY
 //! SHARE`) does not wait on, so they never cross a grant write that holds a workspace's version row. Delete holds
 //! it `FOR UPDATE` from the start, so no grant, binding or membership of the principal can land after its count;
@@ -40,7 +41,9 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::org::{Named, ServicePrincipal};
-use crate::principal_state::{self, Change, set_workspace, workspace_setting, workspaces};
+use crate::principal_state::{
+    self, Change, GRANTS_DELETE, set_workspace, workspace_setting, workspaces, workspaces_by_state,
+};
 
 /// Why a change was not made; nothing was written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -334,7 +337,7 @@ pub async fn delete(
     }
     let mut owns = false;
     let saved = workspace_setting(conn).await?;
-    for workspace in workspaces(conn, org_id).await? {
+    for workspace in workspaces_by_state(conn, org_id, false).await? {
         set_workspace(conn, &workspace.to_string()).await?;
         for (table, count) in HOLDINGS_WORKSPACE {
             if !held.contains(table) && counted(conn, count, org_id, id).await? > 0 {
@@ -373,6 +376,22 @@ pub async fn delete(
         &["DELETE FROM mcp_token_ids WHERE org_id = $1 AND principal_id = $2"],
     )
     .await?;
+    // What it holds in a deleted workspace goes with it: no route reaches it there, and the rows name this one.
+    for workspace in workspaces_by_state(conn, org_id, true).await? {
+        set_workspace(conn, &workspace.to_string()).await?;
+        for statement in [
+            GRANTS_DELETE,
+            "DELETE FROM role_bindings WHERE org_id = $1 AND principal_id = $2",
+            "DELETE FROM workspace_members WHERE org_id = $1 AND principal_id = $2",
+        ] {
+            sqlx::query(statement)
+                .bind(org_id)
+                .bind(id.as_uuid())
+                .execute(&mut **conn)
+                .await?;
+        }
+    }
+    set_workspace(conn, &saved).await?;
     principal_state::announce(conn, org_id, id.as_uuid(), actor, Change::Removed).await?;
     sqlx::query("DELETE FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'service'")
         .bind(org_id)

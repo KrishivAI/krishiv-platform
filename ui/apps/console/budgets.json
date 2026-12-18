@@ -35,10 +35,12 @@
     "/(app)/w/[ws]/jobs": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]": "home-or-list",
     "/(app)/w/[ws]/jobs/new": "home-or-list",
+    "/(app)/w/[ws]/jobs/schedule": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]/compare": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]/edit": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]/runs/[run]": "home-or-list",
     "/(app)/w/[ws]/sql/[...file]": "editor",
+    "/(app)/w/[ws]/notebooks/[file]": "editor",
     "/(app)/w/[ws]/queries": "home-or-list",
     "/(app)/w/[ws]/queries/[id]": "query-and-profile",
     "/(app)/w/[ws]/onboarding": "home-or-list"

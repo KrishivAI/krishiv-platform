@@ -532,8 +532,8 @@ entry!(
     SERVICE_PRINCIPAL_DELETE, Delete, "/api/v1/org/service-principals/{service_principal}",
     Audit::Action("service_principal.delete"),
     doc("delete_service_principal",
-        "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships \
-         is `409 principal_in_use`.",
+        "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships, \
+         or owns objects, is `409 principal_in_use`. A deleted workspace does not count.",
         None,
         DELETED),
     versioned

@@ -13,6 +13,10 @@
 //! `403 session_required` (`session_only`): each hands out a code that makes credentials, and credentials are
 //! made only from a console session (what the code makes would outlive a leaked token).
 //!
+//! **`:reset-credentials` is not served yet** ([`mount_reset`]): it deletes the person's credentials, and the way back
+//! in is its code, which `POST /auth/invitations/{code}:accept` takes; until that route has a handler a reset would
+//! lock the person out.
+//!
 //! **A change** runs in one organization transaction with its audit record (`person.add`, `.update`,
 //! `.reinvite`, object `person`), so the row, the code and the record commit together. A rename to the same name,
 //! or a patch of no field, writes nothing and no record.
@@ -97,7 +101,10 @@ pub const REASSIGN_KIND: &str = "KRISHIV_REASSIGN_KIND";
 /// details' `workspaces` lists them.
 pub const REASSIGN_NOT_MEMBER: &str = "KRISHIV_REASSIGN_NOT_MEMBER";
 
-/// The entries this module mounts.
+/// The most moved objects a `person.deactivate` record names; its `moved_count` has them all.
+const MOVED_NAMED: usize = 100;
+
+/// The entries this module mounts. `:reset-credentials` ([`org::PERSON_RESET`]) is not one of them: see [`mount_reset`].
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
@@ -106,7 +113,6 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &org::PERSON,
         &org::PERSON_UPDATE,
         &org::PERSON_REINVITE,
-        &org::PERSON_RESET,
         &org::PERSON_REVOKE_ALL,
         &org::PERSON_DEACTIVATE,
         &org::PERSON_REACTIVATE,
@@ -130,11 +136,23 @@ where
         .mount(&org::PERSON, get)?
         .mount(&org::PERSON_UPDATE, update)?
         .mount(&org::PERSON_REINVITE, reinvite)?
-        .mount(&org::PERSON_RESET, reset)?
         .mount(&org::PERSON_REVOKE_ALL, revoke_all)?
         .mount(&org::PERSON_DEACTIVATE, deactivate)?
         .mount(&org::PERSON_REACTIVATE, reactivate)?
         .mount(&org::PERSON_OWNED, owned)
+}
+
+/// Mounts `:reset-credentials` on a router whose table has [`org::PERSON_RESET`]. `platformd` calls it once the
+/// route that accepts the code is served (see the module doc).
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount_reset<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    AuthApi: FromRef<S>,
+{
+    router.mount(&org::PERSON_RESET, reset)
 }
 
 /// The person of the path; `404` for one that is not a person id.
@@ -548,7 +566,8 @@ async fn revoke_all(
 /// decision denies them everything; with `reassign_to` what they own moves first ([`person::deactivate`]). The body
 /// is JSON (`{}` without a new owner). The caller themself is `400 deactivate_self`, the last active organization
 /// admin `409 last_admin`. A person deactivated already is answered as they are with no record, unless objects
-/// moved. One record (`person.deactivate`) names the new owner and every object moved.
+/// moved. One record (`person.deactivate`) names the new owner, how many objects moved and the first
+/// [`MOVED_NAMED`] of them.
 async fn deactivate(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
@@ -601,6 +620,7 @@ async fn deactivate(
             let objects = moved
                 .objects
                 .iter()
+                .take(MOVED_NAMED)
                 .map(|(workspace, object)| {
                     format!(
                         "{}/{}/{}",
@@ -613,8 +633,13 @@ async fn deactivate(
                 .join(",");
             (Some(owner), objects)
         });
+        let count = moved.map_or(0, |m| m.objects.len()).to_string();
         let details: Vec<(&str, &str)> = match owner.as_deref() {
-            Some(owner) => vec![("reassigned_to", owner), ("moved", objects.as_str())],
+            Some(owner) => vec![
+                ("reassigned_to", owner),
+                ("moved_count", count.as_str()),
+                ("moved", objects.as_str()),
+            ],
             None => Vec::new(),
         };
         record(

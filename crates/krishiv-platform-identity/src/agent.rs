@@ -691,7 +691,11 @@ async fn leave(
     .execute(&mut *conn)
     .await?
     .rows_affected();
-    principal_state::drop_grants(conn, org_id, workspace, agent).await?;
+    sqlx::query(principal_state::GRANTS_DELETE)
+        .bind(org_id)
+        .bind(agent)
+        .execute(&mut *conn)
+        .await?;
     Ok(left > 0)
 }
 

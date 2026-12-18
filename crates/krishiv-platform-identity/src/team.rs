@@ -20,14 +20,14 @@
 //!
 //! **Rights move.** An add or a remove changes what the member may do in every workspace where the team holds a
 //! grant or a role binding, so both raise the permission version of every workspace of the organization
-//! ([`principal_state::raise_versions`]) and the team's own version (its `member_count` changed). A remove also
+//! (`principal_state::raise_versions`) and the team's own version (its `member_count` changed). A remove also
 //! writes `team.member_removed` (data `team_id`, `principal_id`), on which the decision cache drops the
 //! organization's entries and the kernel service and the sandbox manager stop what the member runs.
 //!
 //! **Delete** removes the team's memberships (its `team_members` rows, a `team.member_removed` event for each
 //! member), the `org_grants` it holds and the ones on it (`MANAGE` on the team), and in each workspace its
 //! `workspace_members`, `role_bindings` and `grants` rows; then `principal.state_changed` (`removed`) and the
-//! version raise of [`principal_state::announce`], and the row. A team bound to the organization admin role is
+//! version raise of `principal_state::announce`, and the row. A team bound to the organization admin role is
 //! refused (`409` [`Refused::InUse`] naming `org_role_bindings`): that binding goes through
 //! `/org/role-bindings`, whose last-admin rule a delete here would skip. No `grant.delete` or `role_binding.set`
 //! record is written for what goes with the team: the answer counts it ([`Removed`]) for the `team.delete`
@@ -50,7 +50,8 @@ use uuid::Uuid;
 use crate::org::{Member, Named, Team};
 use crate::people::{live_workspaces, memberships};
 use crate::principal_state::{
-    self, Change, org_event, raise_versions, set_workspace, workspace_setting, workspaces,
+    self, Change, GRANTS_DELETE, org_event, raise_versions, set_workspace, workspace_setting,
+    workspaces,
 };
 
 /// The unique index of a team's name fold.
@@ -404,7 +405,12 @@ pub async fn delete(
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
-        removed.grants += principal_state::drop_grants(tx, org_id, workspace, team_id).await?;
+        let (grants,): (i64,) = sqlx::query_as(GRANTS_DELETE)
+            .bind(org_id)
+            .bind(team_id)
+            .fetch_one(&mut **tx)
+            .await?;
+        removed.grants += grants.unsigned_abs();
         for (&statement, count) in [
             "DELETE FROM role_bindings WHERE org_id = $1 AND principal_id = $2",
             "DELETE FROM workspace_members WHERE org_id = $1 AND principal_id = $2",
@@ -607,7 +613,7 @@ pub async fn remove_member(
     principal: &str,
     actor: Uuid,
 ) -> Result<Result<Member, Refused>, StoreError> {
-    let Some((member_id, _)) = principal_of(principal) else {
+    let Some((member_id, kind)) = principal_of(principal) else {
         return Ok(Err(Refused::NotMember));
     };
     if let Err(refused) = locked(tx, org_id, id, None, Lock::NoKey).await? {
@@ -615,13 +621,15 @@ pub async fn remove_member(
     }
     let removed: Option<MemberRow> = sqlx::query_as(concat!(
         "WITH m AS (DELETE FROM team_members WHERE org_id = $1 AND team_id = $2 AND principal_id = $3 \
-         RETURNING *) SELECT ",
+         AND EXISTS (SELECT 1 FROM principals k WHERE k.org_id = $1 AND k.id = $3 AND k.kind = $4) RETURNING *) SELECT ",
         member_columns!(),
         " FROM m JOIN principals p ON p.org_id = m.org_id AND p.id = m.principal_id"
     ))
     .bind(org_id)
     .bind(id.as_uuid())
     .bind(member_id)
+    // An id written with the other kind's prefix names no member, as in an add.
+    .bind(kind)
     .fetch_optional(&mut **tx)
     .await?;
     let Some(removed) = removed else {
