@@ -216,6 +216,7 @@ pub struct SandboxSpec {
     /// How long it may be idle, in whole seconds. The manager enforces it.
     pub idle_limit: Option<Duration>,
     /// When it ends whatever happens, in whole microseconds. The agent enforces it, also while `platformd` is down.
+    /// `Timestamp::now()` is finer: cut it first, or [`validate`](Self::validate) answers [`SpecProblem::Precision`].
     pub hard_limit_at: Timestamp,
     /// The operating-system user it runs as (`sandboxes.local_uid`, from `sandbox.local_users`). Only
     /// `local-process` takes one. A row keeps one user for its whole life, so it is in the hash.

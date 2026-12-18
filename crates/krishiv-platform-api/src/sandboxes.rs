@@ -61,6 +61,10 @@ pub enum RequestedBy {
 /// channel, because the first one lets the code start; text that JSON has to escape still fits it at this size.
 pub const MAX_SECRET_FILES: usize = 128 * 1024;
 
+/// How many secret files one request may have. Each has JSON of its own around it, which [`MAX_SECRET_FILES`] does not
+/// count; with both limits the files always fit one frame.
+pub const MAX_SECRET_FILE_COUNT: usize = 64;
+
 /// A request for a sandbox.
 #[derive(Debug, Clone)]
 pub struct CreateSandbox {
@@ -90,7 +94,7 @@ pub struct CreateSandbox {
     pub mounts: Vec<Mount>,
     /// Secrets, as files of the identity directory. They go to the sandbox over its control channel only: no
     /// backend, row or log sees them. A name of [`FileName::PLATFORM`] is refused, and so is more than
-    /// [`MAX_SECRET_FILES`].
+    /// [`MAX_SECRET_FILES`] or [`MAX_SECRET_FILE_COUNT`].
     pub secret_files: BTreeMap<FileName, Secret>,
     /// A task's timeout. The profile's hard limit caps it.
     pub deadline: Option<Duration>,
@@ -184,6 +188,11 @@ pub trait SandboxService: Send + Sync + 'static {
     /// **A repeat is safe.** The caller chooses the id and stores it before it calls. When the answer is lost it
     /// calls again with the same request, or asks with [`get`](Self::get): an id that exists answers the sandbox as
     /// it is now and starts nothing. So one attempt of a task never runs in two sandboxes.
+    ///
+    /// **A lost start fails.** The secrets are only in the process that took the request. When it ends before they
+    /// are delivered, nothing can finish the start, and a repeat with the same id does not: the sandbox ends as
+    /// [`SandboxState::Failed`], then [`SandboxState::Destroyed`], with a [`SandboxView::problem`]. It never stays in
+    /// [`SandboxState::Requested`]. The caller tries again with a new id.
     ///
     /// # Errors
     /// `invalid_request` for a request that cannot be right, or an id that exists for another owner, workspace or
@@ -313,11 +322,17 @@ mod tests {
                 content: Sensitive::new(byte.repeat(len)),
             })
         };
-        let files = vec![
-            file("secret", "\u{1}", MAX_SECRET_FILES)?,
+        // The longest names, counted as the contents are; the first file has all the content.
+        let name = |n: usize| format!("{n:0>width$}", width = FileName::MAX_LEN);
+        let content = MAX_SECRET_FILES - MAX_SECRET_FILE_COUNT * FileName::MAX_LEN;
+        let mut files = vec![
             file("token", "t", 8 * 1024)?,
             file("trust.pem", "c", 64 * 1024)?,
+            file(&name(0), "\u{1}", content)?,
         ];
+        for n in 1..MAX_SECRET_FILE_COUNT {
+            files.push(file(&name(n), "", 0)?);
+        }
         encode(&ControlRequest::PutIdentity(PutIdentity {
             files,
             remove: Vec::new(),
