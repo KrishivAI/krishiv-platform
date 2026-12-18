@@ -157,7 +157,8 @@ pub static PATCH_JOB: RouteEntry = RouteEntry::new(
     summary: "Renames a job or gives it a new definition (WRITE); a definition makes the next version. \
               A definition is taken only from the principal the job runs as: anyone else also sends `run_as` with \
               their own id, and later runs execute as them. \
-              `If-Match` takes the `version` (stale: `412`).",
+              `If-Match` takes the `version` (stale: `412`). A `definition` replaces the whole definition and is not \
+              merged into the old one.",
     request: Some(schema::<PatchJob>),
     answers: &[Answer::json(200, "The job.", schema::<Job>)],
 });
@@ -175,7 +176,8 @@ pub static DELETE_JOB: RouteEntry = RouteEntry::new(
     operation_id: "delete_job",
     summary: "Deletes a job with its versions and triggers (MANAGE); its runs stay as history. `If-Match` takes \
               the `version`. While a run is active it is refused with `409`, unless `cancel_runs=true`, which \
-              cancels the active runs.",
+              cancels the active runs. `204` confirms the delete: a task that is running \
+              stops afterwards.",
     request: None,
     answers: &[Answer::empty(204, "Deleted.")],
 });
@@ -465,6 +467,12 @@ fn next_fire(trigger: &TriggerDefinition, now: jiff::Timestamp) -> Result<Option
 
 /// Refuses parameters over [`MAX_PARAMETERS_BYTES`].
 pub(crate) fn parameters_fit(parameters: &BTreeMap<String, String>) -> Result<(), ApiError> {
+    if parameters
+        .iter()
+        .any(|(name, value)| name.contains('\0') || value.contains('\0'))
+    {
+        return Err(bad_field("parameters", "must not hold a NUL character"));
+    }
     let bytes =
         serde_json::to_vec(parameters).map_err(|_| internal("run parameters do not serialize"))?;
     if bytes.len() > MAX_PARAMETERS_BYTES {
@@ -475,6 +483,16 @@ pub(crate) fn parameters_fit(parameters: &BTreeMap<String, String>) -> Result<()
         .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None));
     }
     Ok(())
+}
+
+/// Whether a key or a string of `value` holds U+0000, which `jsonb` refuses.
+fn holds_nul(value: &Value) -> bool {
+    match value {
+        Value::String(s) => s.contains('\0'),
+        Value::Array(items) => items.iter().any(holds_nul),
+        Value::Object(map) => map.iter().any(|(k, v)| k.contains('\0') || holds_nul(v)),
+        _ => false,
+    }
 }
 
 /// The definition as stored JSON with its hash, or why it cannot be saved.
@@ -509,8 +527,11 @@ fn checked_definition(definition: &JobDefinition) -> Result<(Value, Vec<u8>), Ap
     }
     // Every run starts from the defaults, a scheduled one too.
     parameters_fit(&definition.parameters)?;
-    let value = serde_json::from_slice(&bytes)
+    let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| internal("a job definition does not parse back"))?;
+    if holds_nul(&value) {
+        return Err(bad_field("definition", "must not hold a NUL character"));
+    }
     Ok((value, Sha256::digest(&bytes).to_vec()))
 }
 
@@ -576,19 +597,45 @@ impl Jobs {
         job: &str,
         lock: bool,
     ) -> Result<Option<Row>, ApiError> {
-        let suffix = if lock { " FOR UPDATE OF j" } else { "" };
-        let found = if let Ok(id) = job.parse::<JobId>() {
-            let text = format!("{ROW_SELECT} WHERE j.id = $1{suffix}");
-            sqlx::query(sqlx::AssertSqlSafe(text))
-                .bind(id.as_uuid())
-                .fetch_optional(&mut **tx)
-                .await
-        } else {
-            let text = format!("{ROW_SELECT} WHERE j.name_key = $1{suffix}");
-            sqlx::query(sqlx::AssertSqlSafe(text))
-                .bind(job.to_lowercase())
-                .fetch_optional(&mut **tx)
-                .await
+        let mut id = job.parse::<JobId>().ok().map(|id| id.as_uuid());
+        // Locked first, read second: a statement that waited for the lock does not see the version the other
+        // change made, and its join would find no job.
+        if lock {
+            let found: Option<Uuid> = match id {
+                Some(id) => {
+                    sqlx::query_scalar("SELECT id FROM jobs WHERE id = $1 FOR UPDATE")
+                        .bind(id)
+                        .fetch_optional(&mut **tx)
+                        .await
+                }
+                None => {
+                    sqlx::query_scalar("SELECT id FROM jobs WHERE name_key = $1 FOR UPDATE")
+                        .bind(job.to_lowercase())
+                        .fetch_optional(&mut **tx)
+                        .await
+                }
+            }
+            .map_err(sql_error)?;
+            let Some(found) = found else {
+                return Ok(None);
+            };
+            id = Some(found);
+        }
+        let found = match id {
+            Some(id) => {
+                let text = format!("{ROW_SELECT} WHERE j.id = $1");
+                sqlx::query(sqlx::AssertSqlSafe(text))
+                    .bind(id)
+                    .fetch_optional(&mut **tx)
+                    .await
+            }
+            None => {
+                let text = format!("{ROW_SELECT} WHERE j.name_key = $1");
+                sqlx::query(sqlx::AssertSqlSafe(text))
+                    .bind(job.to_lowercase())
+                    .fetch_optional(&mut **tx)
+                    .await
+            }
         }
         .map_err(sql_error)?;
         found.as_ref().map(row_of).transpose().map_err(sql_error)
@@ -745,6 +792,14 @@ impl Jobs {
             .workspace(caller.org_id, ws)
             .await
             .map_err(store_error)?;
+        // One create at a time in a workspace, so two do not both take the last place.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('jobs.create:' || $1::text, 0))",
+        )
+        .bind(ws)
+        .execute(&mut *tx)
+        .await
+        .map_err(sql_error)?;
         let count: i64 = sqlx::query_scalar("SELECT count(*) FROM jobs")
             .fetch_one(&mut *tx)
             .await

@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 mod common;
 
-use common::{TestResult, Workspace, exec, texts, workspace};
+use common::{TestResult, Workspace, db_now, exec, texts, workspace};
 
 const COMPUTE: Uuid = Uuid::from_u128(0xC0);
 
@@ -163,6 +163,7 @@ async fn a_claim_writes_the_lease_the_compute_and_the_timeline_once() -> TestRes
     )?;
     assert!(early.claimed.is_empty(), "{early:?}");
 
+    let before = db_now(&db, w).await?;
     let pass = clean(copy(&db, 1, 100).pass(noon()?, 10).await)?;
     assert_eq!(pass.claimed.len(), 2, "{pass:?}");
     let sessions: HashSet<_> = pass.claimed.iter().map(|c| c.engine_session_id).collect();
@@ -177,9 +178,12 @@ async fn a_claim_writes_the_lease_the_compute_and_the_timeline_once() -> TestRes
         texts(
             &db,
             w,
-            "SELECT concat_ws(' ', task_key, state, lease_owner, compute_id, \
-                    lease_expires_at - clock_timestamp() BETWEEN interval '20 s' AND interval '30 s') \
+            &format!(
+                "SELECT concat_ws(' ', task_key, state, lease_owner, compute_id, \
+                    lease_expires_at BETWEEN '{before}'::timestamptz + interval '30 s' \
+                                         AND clock_timestamp() + interval '30 s') \
              FROM task_attempts ORDER BY task_key"
+            )
         )
         .await?,
         ["load", "other"].map(|t| format!("{t} running {} {COMPUTE} t", Uuid::from_u128(1)))
@@ -501,5 +505,26 @@ async fn what_a_deleted_job_left_waiting_ends_and_is_not_tried_again() -> TestRe
         Some("failed 1 true"),
         "{started}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn every_holders_live_work_is_claimed_before_a_backfill() -> TestResult {
+    let db = TestDb::new().await?;
+    let a = workspace(&db, None, "a").await?;
+    let b = workspace(&db, None, "b").await?;
+    let (of_a, of_b) = (
+        job(&db, a, "shared:etl").await?,
+        job(&db, b, "shared:etl").await?,
+    );
+    let first = run(&db, a, of_a, 0, None, &["load"]).await?;
+    let other = run(&db, b, of_b, 1, None, &["load"]).await?;
+    let backfill = run(&db, a, of_a, 2, None, &["load"]).await?;
+    let mark = format!("UPDATE runs SET priority = 'backfill' WHERE id = '{backfill}'");
+    exec(&db, a, &mark).await?;
+
+    let pass = clean(copy(&db, 1, 100).pass(noon()?, 2).await)?;
+    let claimed: Vec<Uuid> = pass.claimed.iter().map(|c| c.attempt.run_id).collect();
+    assert_eq!(claimed, [first, other]);
     Ok(())
 }

@@ -663,7 +663,13 @@ async fn a_manual_run_is_queued_with_its_parameters_and_its_first_event()
         &headers,
     )
     .await?;
-    assert_ne!(other.status, StatusCode::ACCEPTED, "{}", other.body);
+    assert_eq!(
+        other.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{}",
+        other.body
+    );
+    assert_eq!(other.body["error"]["code"], "idempotency_mismatch");
     // The same key answers the run it made, not a second one.
     let again = send_with(
         &owner,
@@ -676,6 +682,60 @@ async fn a_manual_run_is_queued_with_its_parameters_and_its_first_event()
     assert_eq!(again.status, StatusCode::ACCEPTED, "{}", again.body);
     assert_eq!(again.body["id"], run.as_str());
     assert_eq!(again.body["parameters"], json!({"day": "2026-12-01"}));
+    // Once the stored answer is gone the run still answers, though the job no longer takes `day`.
+    let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query("DELETE FROM idempotency_keys")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let mut without = sql_job("Nightly")["definition"].clone();
+    without["parameters"] = json!({});
+    let changed = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/{job_id}"),
+        Some(json!({"definition": without})),
+        None,
+    )
+    .await?;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    let later = send_with(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"day": "2026-12-01"}})),
+        &headers,
+    )
+    .await?;
+    assert_eq!(later.status, StatusCode::ACCEPTED, "{}", later.body);
+    assert_eq!(later.body["id"], run.as_str());
+    let restored = sql_job("Nightly")["definition"].clone();
+    let mut restored_with_day = restored;
+    restored_with_day["parameters"] = json!({"day": "today"});
+    let back = send(
+        &owner,
+        "PATCH",
+        &format!("{jobs}/{job_id}"),
+        Some(json!({"definition": restored_with_day})),
+        None,
+    )
+    .await?;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+    // A NUL is refused before it reaches the database.
+    let nul = send(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"day": "a\u{0}b"}})),
+        None,
+    )
+    .await?;
+    assert_eq!(nul.status, StatusCode::BAD_REQUEST, "{}", nul.body);
+    let mut bad = sql_job("Nul");
+    bad["definition"]["tasks"][0]["statements"] = json!(["SELECT '\u{0}'"]);
+    let refused = send(&owner, "POST", &jobs, Some(bad), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+
     // No key, no body: a second run with the defaults.
     let plain = send(&owner, "POST", &format!("{jobs}/{job_id}:run"), None, None).await?;
     assert_eq!(plain.status, StatusCode::ACCEPTED, "{}", plain.body);
@@ -775,7 +835,7 @@ async fn a_manual_run_is_queued_with_its_parameters_and_its_first_event()
         "DELETE",
         &format!("{jobs}/{job_id}?cancel_runs=true"),
         None,
-        Some("\"1\""),
+        Some("\"3\""),
     )
     .await?;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
@@ -990,19 +1050,22 @@ async fn pause_and_resume_turn_the_triggers_off_and_on() -> Result<(), Box<dyn E
     let f = fixture().await?;
     let owner = app(&f, &f.owner, &[])?;
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let since = jiff::Timestamp::now().to_string();
     created(&owner, &jobs, sql_job("Nightly")).await?;
     let enabled = |f: &Fixture| {
         let (org, ws, store) = (f.org, f.workspace, f.db.store.clone());
+        let since = since.clone();
         async move {
             let mut tx = store.workspace(org, ws).await?;
-            // On means a next fire at 02:00 Berlin within a day; off means none.
+            // On means a next fire at 02:00 Berlin within a day of `since`; off means none.
             let on: bool = sqlx::query_scalar(
                 "SELECT bool_and(enabled) FROM job_triggers \
-                 HAVING bool_and(CASE WHEN enabled THEN next_fire_at > now() \
+                 HAVING bool_and(CASE WHEN enabled THEN next_fire_at > $1::timestamptz \
                                            AND next_fire_at <= now() + interval '25 hours' \
                                            AND extract(hour FROM next_fire_at AT TIME ZONE 'Europe/Berlin') IN (2, 3) \
                                       ELSE next_fire_at IS NULL END)",
             )
+            .bind(since)
             .fetch_one(&mut *tx)
             .await?;
             tx.rollback().await?;
@@ -1123,7 +1186,10 @@ async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Bo
 
 /// The URL of the fires from `from` to `to` days from now.
 fn fires_uri(f: &Fixture, from: i64, to: i64, more: &str) -> String {
-    let day = |n: i64| jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24 * n);
+    // A fixed day ahead of any clock: the counts do not depend on when the request is served.
+    let day = |n: i64| {
+        jiff::Timestamp::constant(1_930_089_600, 0) + jiff::SignedDuration::from_hours(24 * n)
+    };
     format!(
         "/api/v1/w/{}/jobs/fires?from={}&to={}{more}",
         f.ws,
@@ -1148,7 +1214,7 @@ async fn fires_are_listed_in_order_for_the_jobs_the_caller_reads() -> Result<(),
     let noon = created(&owner, &jobs, cron("noon", "0 12 * * *")).await?;
     created(&other, &jobs, cron("theirs", "0 * * * *")).await?;
 
-    let uri = fires_uri(&f, -2, 2, "");
+    let uri = fires_uri(&f, 0, 2, "");
     let all = walk(&owner, &uri, "fire_time").await?;
     assert_eq!(all.len(), 48 + 2);
     let page = send(&owner, "GET", &uri, None, None).await?;
@@ -1172,8 +1238,15 @@ async fn fires_are_listed_in_order_for_the_jobs_the_caller_reads() -> Result<(),
             .as_str()
             .is_some_and(|t| t.ends_with("+05:30"))
     );
-    // The past `from` was moved to now.
-    let used: jiff::Timestamp = page.body["from_used"]
+    // A past `from` is moved to now.
+    let recent = format!(
+        "/api/v1/w/{}/jobs/fires?from={}&to={}",
+        f.ws,
+        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
+        jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48)
+    );
+    let moved = send(&owner, "GET", &recent, None, None).await?;
+    let used: jiff::Timestamp = moved.body["from_used"]
         .as_str()
         .ok_or("from_used")?
         .parse()?;

@@ -13,7 +13,7 @@ mod common;
 #[path = "common/run.rs"]
 mod run;
 
-use common::{TestResult, exec, texts};
+use common::{TestResult, db_now, exec, texts};
 use run::{ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
 
 #[tokio::test]
@@ -77,14 +77,18 @@ async fn a_retry_waits_for_its_backoff_and_the_close_of_the_earlier_session() ->
     let (db, w) = run(json!([a, after("b", &["a"])])).await?;
     let first = claim_one(&db).await?;
     let failed = End::Failed(failure("DIVIDE_BY_ZERO"));
+    let before = db_now(&db, w).await?;
     executor(&db).end(&first, &failed).await?;
     assert_eq!(
         texts(&db, w, ATTEMPTS).await?,
         ["a 1 failed DIVIDE_BY_ZERO", "a 2 pending"]
     );
-    let wait = "SELECT (not_before - now() BETWEEN interval '20 s' AND interval '30 s')::text \
-                FROM task_attempts WHERE attempt = 2";
-    assert_eq!(texts(&db, w, wait).await?, ["true"]);
+    let wait = format!(
+        "SELECT (not_before BETWEEN '{before}'::timestamptz + interval '27 s' \
+                                AND clock_timestamp() + interval '30 s')::text \
+         FROM task_attempts WHERE attempt = 2"
+    );
+    assert_eq!(texts(&db, w, &wait).await?, ["true"]);
 
     assert!(claim(&db).await?.is_empty(), "the session is open");
     executor(&db).session_closed(&first).await?;
@@ -142,10 +146,12 @@ async fn a_lease_taken_over_stops_every_write_of_the_old_holder() -> TestResult 
         "UPDATE task_attempts SET lease_expires_at = clock_timestamp() + interval '1 s'",
     )
     .await?;
+    let before = db_now(&db, w).await?;
     assert_eq!(executor(&db).renew(&old).await?, Lease::Held);
-    let renewed =
-        "SELECT (lease_expires_at > clock_timestamp() + interval '20 s')::text FROM task_attempts";
-    assert_eq!(texts(&db, w, renewed).await?, ["true"]);
+    let renewed = format!(
+        "SELECT (lease_expires_at >= '{before}'::timestamptz + interval '30 s')::text FROM task_attempts"
+    );
+    assert_eq!(texts(&db, w, &renewed).await?, ["true"]);
     // As the Reaper does it; the same copy may take its own lapsed attempt over.
     exec(
         &db,

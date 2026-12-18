@@ -30,7 +30,7 @@ use uuid::Uuid;
 
 use crate::cron::{CronError, Dst, Fire, Schedule};
 use crate::definition::TriggerDefinition;
-use crate::jobs::{Jobs, WORKSPACE_USE, bad_field, signed_in, sql_error, workspace_of};
+use crate::jobs::{Jobs, WORKSPACE_USE, bad_field, internal, signed_in, sql_error, workspace_of};
 use crate::model::OverlapPolicy;
 
 /// The range of `GET /jobs/fires` is empty, or longer than [`MAX_RANGE`].
@@ -188,7 +188,13 @@ impl Range {
         now: Timestamp,
         first_from: Option<Timestamp>,
     ) -> Result<Self, ApiError> {
-        let from_used = first_from.unwrap_or_else(|| from.max(now));
+        // A page token holds whole microseconds: the range does too, so a later page checks the same one.
+        let whole = |t: Timestamp| {
+            Timestamp::from_microsecond(t.as_microsecond())
+                .map_err(|_| internal("a time is out of range"))
+        };
+        let from_used = whole(first_from.unwrap_or_else(|| from.max(now)))?;
+        let to = whole(to)?;
         let invalid = |problem: &str| {
             bad_field("to", problem).with_class(KRISHIV_JOB_FIRES_RANGE_INVALID, None)
         };
@@ -537,6 +543,25 @@ mod tests {
                 Ok(serde_json::to_value(body)?)
             }
         }
+    }
+
+    #[test]
+    fn a_range_is_in_whole_microseconds_so_a_later_page_accepts_it() {
+        let time = |t: &str| t.parse::<Timestamp>().ok();
+        let range = |first_from| {
+            Range::new(
+                time("2027-01-01T00:00:00.000000500Z")?,
+                time("2027-02-01T00:00:00.000000500Z")?,
+                time("2026-12-01T00:00:00Z")?,
+                first_from,
+            )
+            .ok()
+        };
+        let first = range(None);
+        let token =
+            first.and_then(|r| Timestamp::from_microsecond(r.from_used.as_microsecond()).ok());
+        assert!(token.is_some());
+        assert_eq!(range(token), first);
     }
 
     #[test]

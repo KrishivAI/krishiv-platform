@@ -28,15 +28,15 @@ pub struct CreateJob {
     pub run_as: Option<String>,
 }
 
-/// `PATCH /jobs/{job}`: a JSON merge patch; a new `definition` makes a new version.
+/// `PATCH /jobs/{job}`: the fields sent are changed; a `definition` replaces the whole definition (it is not merged
+/// into the old one) and makes a new version.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PatchJob {
     /// A new name, unique in the workspace (case-folded).
     #[serde(default)]
     pub name: Option<String>,
-    /// The definition of the next version, whole (a merge patch replaces an array whole, so the tasks are always
-    /// sent whole).
+    /// The definition of the next version, whole.
     #[serde(default)]
     #[schema(value_type = Option<Object>)]
     pub definition: Option<JobDefinition>,

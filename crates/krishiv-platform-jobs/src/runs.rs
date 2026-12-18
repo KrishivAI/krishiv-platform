@@ -46,7 +46,7 @@ use crate::jobs::{
     object_body, parameters_fit, principal, signed_in, sql_error, stored_definition, with_etag,
     workspace_of,
 };
-use crate::model::{RunState, TriggerKind};
+use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
 use crate::outcome;
 use crate::scheduler::{ACTIVE, Actor, Holder, event, insert_root_attempts};
 
@@ -72,7 +72,9 @@ pub static RUN_JOB: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "run_job",
     summary: "Queues a run of the job's current version now (RUN); `parameters` override the definition's \
-              defaults by name. Answers `202` with the run.",
+              defaults by name. Answers `202` with the run. A repeat with the same `Idempotency-Key` answers the run \
+              it made: it is refused if it names a parameter value that run does not have, and values it leaves \
+              out are not compared.",
     request: Some(schema::<RunJob>),
     answers: &[Answer::json(202, "The queued run.", schema::<Run>)],
 });
@@ -268,8 +270,10 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
             .transpose()
             .map_err(|_| internal("a stored number is out of range"))?,
         state: run_state_text(&state).to_owned(),
-        wait_reason: wait,
-        trigger_kind: r.try_get("trigger_kind").map_err(get)?,
+        wait_reason: wait.map(|w| known(&w, |t| WaitReason::parse(t).map(WaitReason::as_str))),
+        trigger_kind: known(&r.try_get::<String, _>("trigger_kind").map_err(get)?, |t| {
+            TriggerKind::parse(t).map(TriggerKind::as_str)
+        }),
         fire_time: optional_time(r.try_get("fire_us").map_err(get)?)?,
         parameters: serde_json::from_str(&parameters)
             .map_err(|_| internal("a stored run's parameters do not parse"))?,
@@ -281,6 +285,11 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,
     };
     Ok((run, queued))
+}
+
+/// A stored value as the API answers it: one this release does not know reads as `unknown`.
+fn known(text: &str, parse: impl Fn(&str) -> Option<&'static str>) -> String {
+    parse(text).unwrap_or("unknown").to_owned()
 }
 
 /// The holder of the workspace's rows.
@@ -328,6 +337,36 @@ fn parameters_of(
     Ok(merged)
 }
 
+/// The run `key` already made for the job: answered only to the same caller, asking for values it has.
+async fn replayed(
+    tx: &mut TenantTx,
+    job: Uuid,
+    key: &str,
+    caller: Uuid,
+    asked: &serde_json::Value,
+) -> Result<Option<Uuid>, ApiError> {
+    let found: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT id, coalesce(actor_principal = $3, false) AND parameters @> $4 \
+         FROM runs WHERE job_id = $1 AND idempotency_key = $2",
+    )
+    .bind(job)
+    .bind(key)
+    .bind(caller)
+    .bind(asked)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    match found {
+        Some((id, true)) => Ok(Some(id)),
+        Some((_, false)) => Err(ApiError::new(
+            ErrorCode::IdempotencyMismatch,
+            "This Idempotency-Key started another run of the job.",
+        )
+        .with_hint("Send a new key.")),
+        None => Ok(None),
+    }
+}
+
 /// A page's room and whether there is more, from a fetch of `size + 1`.
 fn room(size: u32) -> usize {
     usize::try_from(size).unwrap_or(usize::MAX)
@@ -365,24 +404,32 @@ impl Jobs {
                 "Running this job needs RUN on it.",
             ));
         }
-        let definition = stored_definition(&row.definition)?;
         let asked = serde_json::to_value(&body.parameters)
             .map_err(|_| internal("run parameters do not serialize"))?;
-        let parameters = parameters_of(&definition.parameters, body.parameters)?;
-        sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT pg_advisory_xact_lock({ADMISSION})"
-        )))
-        .bind(row.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(sql_error)?;
-        let id = Uuid::now_v7();
-        let inserted: Option<Uuid> = sqlx::query_scalar(
+        // A key that made a run answers it before the body is checked against today's definition, which may
+        // no longer take the same values. The job's row is locked, so no other call makes one meanwhile.
+        let made = match &key {
+            Some(key) => replayed(&mut tx, row.id, key, caller.principal_id, &asked).await?,
+            None => None,
+        };
+        let run_id = if let Some(id) = made {
+            id
+        } else {
+            let definition = stored_definition(&row.definition)?;
+            let parameters = parameters_of(&definition.parameters, body.parameters)?;
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT pg_advisory_xact_lock({ADMISSION})"
+            )))
+            .bind(row.id)
+            .execute(&mut *tx)
+            .await
+            .map_err(sql_error)?;
+            let id = Uuid::now_v7();
+            let id: Uuid = sqlx::query_scalar(
             "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
                                actor_principal, run_as_principal, parameters, idempotency_key, queued_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, clock_timestamp()) \
-             ON CONFLICT (org_id, workspace_id, job_id, idempotency_key) WHERE idempotency_key IS NOT NULL \
-             DO NOTHING RETURNING id",
+             RETURNING id",
         )
         .bind(caller.org_id)
         .bind(ws)
@@ -396,66 +443,43 @@ impl Jobs {
         .bind(row.run_as)
         .bind(serde_json::to_value(&parameters).map_err(|_| internal("run parameters do not serialize"))?)
         .bind(&key)
-        .fetch_optional(&mut *tx)
+        .fetch_one(&mut *tx)
         .await
         .map_err(sql_error)?;
-        let run_id = match inserted {
-            Some(id) => {
-                // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
-                let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                    "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
-                )))
-                .bind(row.id)
-                .fetch_one(&mut *tx)
+            // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
+            let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
+            )))
+            .bind(row.id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(sql_error)?;
+            if active > MAX_ACTIVE_RUNS {
+                return Err(ApiError::new(
+                    ErrorCode::QuotaExceeded,
+                    "A job has at most 50 active runs.",
+                )
+                .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
+                .with_hint("Wait for a run to end, or cancel one."));
+            }
+            let detail = json!({
+                "state": RunState::Queued.as_str(),
+                "trigger_kind": TriggerKind::Manual.as_str(),
+            });
+            event(
+                &mut tx,
+                &holder(&caller, ws),
+                actor(&caller),
+                id,
+                "run.state",
+                detail,
+            )
+            .await
+            .map_err(store_error)?;
+            insert_root_attempts(&mut tx, caller.org_id, ws, id, row.version_id, &definition)
                 .await
                 .map_err(sql_error)?;
-                if active > MAX_ACTIVE_RUNS {
-                    return Err(ApiError::new(
-                        ErrorCode::QuotaExceeded,
-                        "A job has at most 50 active runs.",
-                    )
-                    .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
-                    .with_hint("Wait for a run to end, or cancel one."));
-                }
-                let detail = json!({
-                    "state": RunState::Queued.as_str(),
-                    "trigger_kind": TriggerKind::Manual.as_str(),
-                });
-                event(
-                    &mut tx,
-                    &holder(&caller, ws),
-                    actor(&caller),
-                    id,
-                    "run.state",
-                    detail,
-                )
-                .await
-                .map_err(store_error)?;
-                insert_root_attempts(&mut tx, caller.org_id, ws, id, row.version_id, &definition)
-                    .await
-                    .map_err(sql_error)?;
-                id
-            }
-            // The key made a run before: answer that one.
-            // Only to the same caller, asking for the same values.
-            None => sqlx::query_scalar(
-                "SELECT id FROM runs WHERE job_id = $1 AND idempotency_key = $2 AND actor_principal = $3 \
-                                       AND parameters @> $4",
-            )
-            .bind(row.id)
-            .bind(&key)
-            .bind(caller.principal_id)
-            .bind(&asked)
-            .fetch_optional(&mut *tx)
-            .await
-            .map_err(sql_error)?
-            .ok_or_else(|| {
-                ApiError::new(
-                    ErrorCode::IdempotencyMismatch,
-                    "This Idempotency-Key started another run of the job.",
-                )
-                .with_hint("Send a new key.")
-            })?,
+            id
         };
         let run = Self::find_run(&mut tx, run_id)
             .await?
@@ -792,7 +816,9 @@ impl Jobs {
             items.push(Attempt {
                 id: format!("{repair_pass}.{attempt}.{task_key}"),
                 task_key,
-                task_kind: r.try_get("task_kind").map_err(get)?,
+                task_kind: known(&r.try_get::<String, _>("task_kind").map_err(get)?, |t| {
+                    TaskKind::parse(t).map(TaskKind::as_str)
+                }),
                 repair_pass: u32::try_from(repair_pass)
                     .map_err(|_| internal("a stored number is out of range"))?,
                 attempt: u32::try_from(attempt)
