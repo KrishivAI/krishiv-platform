@@ -40,6 +40,7 @@ export const kindVolumes = (): string => msg("catalog", "kindVolumes", "Volumes"
 export const kindModels = (): string => msg("catalog", "kindModels", "Registered models");
 export const deletedWithin = (values: { name: string | number }): string => msg("catalog", "deletedWithin", "Only what was dropped inside {name}.", values);
 export const deletedWithinSome = (): string => msg("catalog", "deletedWithinSome", "Only what was dropped inside one catalog or schema.");
+export const deletedMore = (): string => msg("catalog", "deletedMore", "Show more");
 export const deletedShowAll = (): string => msg("catalog", "deletedShowAll", "Show everything");
 export const deletedNoMatchTitle = (): string => msg("catalog", "deletedNoMatchTitle", "Nothing deleted matches");
 export const deletedNoMatchBody = (values: { days: string | number }): string => msg("catalog", "deletedNoMatchBody", "Nothing like this was dropped in the last {days} days, or it was purged.", values);

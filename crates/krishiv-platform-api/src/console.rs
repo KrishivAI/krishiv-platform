@@ -496,8 +496,8 @@ fn script_hashes(hashes_json: &[u8]) -> Result<Vec<String>, ConsoleError> {
 /// The console's policy header (TA5.2, TA5.12; the same as `scripts/serve.js`) with the build's script hashes and
 /// the configured `connect-src` origins (checked by [`Console::connect_to`]).
 ///
-/// Not yet here, as no page needs it today: `report-to` for violations (needs TA5.2's reporting endpoint; queue
-/// row W3-f in `queue-opus-platform.md`).
+/// Not yet here, as no page needs it today: `report-to` for violations (it needs a reporting
+/// endpoint).
 fn policy(script_src: &[String], connect: &[String]) -> Result<HeaderValue, ConsoleError> {
     let connect_src = std::iter::once("'self'")
         .chain(connect.iter().map(String::as_str))

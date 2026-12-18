@@ -172,7 +172,6 @@ export const keys = {
   /** Every folder of a volume, for an upload that ends while another folder is open. */
   filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
   files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,
-  usage: (ws: string, filters: object) => ["w", ws, "usage", filters] as const,
   // A query record (B2): the Query page and the SQL editor's Plan tab read the same answer and keep the served
   // record itself here (each views it on its own), so either can fill the cache for the other.
   query: (ws: string, id: string, at?: { compute: string; session: string }) =>

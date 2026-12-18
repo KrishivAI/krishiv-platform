@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Sample tab's text and how it shows a value (T13 U1.2). No DOM, no calls, none of the SQL editor's messages.
+// The Sample tab's text and how it shows a value. No DOM, no calls, none of the SQL editor's messages.
 import { qualified } from "./names.ts";
 
 /** Rows a sample reads: the first 100, as the catalog spec's object page says. */

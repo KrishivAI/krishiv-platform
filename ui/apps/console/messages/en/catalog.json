@@ -39,6 +39,7 @@
   "kindModels": "Registered models",
   "deletedWithin": "Only what was dropped inside {name}.",
   "deletedWithinSome": "Only what was dropped inside one catalog or schema.",
+  "deletedMore": "Show more",
   "deletedShowAll": "Show everything",
   "deletedNoMatchTitle": "Nothing deleted matches",
   "deletedNoMatchBody": "Nothing like this was dropped in the last {days} days, or it was purged.",

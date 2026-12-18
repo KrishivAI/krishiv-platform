@@ -239,6 +239,13 @@
         </li>
       {/each}
     </ul>
+    {#if list.hasNextPage}
+      <p class="d-more">
+        <button type="button" class="k-btn" disabled={list.isFetchingNextPage} onclick={() => list.fetchNextPage()}>
+          {m.deletedMore()}
+        </button>
+      </p>
+    {/if}
   {/if}
 </div>
 
@@ -300,6 +307,9 @@
   .d-list p {
     flex-basis: 100%;
     margin: 0;
+  }
+  .d-more {
+    margin: var(--space-3) 0 0;
   }
   .d-within {
     display: flex;

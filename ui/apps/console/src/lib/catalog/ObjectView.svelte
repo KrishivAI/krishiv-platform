@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An object's page under the lookup (U1.2): read by id, its comment changed on
+<!-- An object's page under the lookup: read by id, its comment changed on
      the version shown (If-Match; a 412 is "Changed since you opened it"), and the tabs Files (volumes; FilesView, its own chunk), Columns, Details and History.
-     Sample (SampleView) runs on the person's compute; Grants is named and lands later in T13. The tab is kept in the address (`?tab=`). -->
+     Sample (SampleView) runs on the person's compute; Grants is named and comes later. The tab is kept in the address (`?tab=`). -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
