@@ -17,7 +17,8 @@ use super::engine::EngineFailure;
 /// How long a message is remembered.
 const LIFE: Duration = Duration::from_secs(10 * 60);
 
-/// The most bytes of messages remembered; past it the oldest go first.
+/// The most bytes of messages remembered; past it the oldest go first. A message larger than this alone is not
+/// remembered, and the others stay.
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// What an entry counts besides its texts, so short messages are bounded too.
@@ -55,6 +56,9 @@ impl Refusals {
     fn insert(&self, statement: Uuid, failure: &EngineFailure, now: Instant, max_bytes: usize) {
         let mut entries = self.entries(now);
         entries.retain(|e| e.statement != statement);
+        if ENTRY_BYTES + failure.class.len() + failure.message.len() > max_bytes {
+            return;
+        }
         entries.push_back(Entry {
             statement,
             class: failure.class.clone(),
@@ -134,19 +138,18 @@ mod tests {
         for n in [1, 2, 2, 3] {
             refusals.insert(Uuid::from_u128(n), &failure(&text), now, 2 * one);
         }
-        let held: Vec<u128> = refusals
-            .entries(now)
-            .iter()
-            .map(|e| e.statement.as_u128())
-            .collect();
-        assert_eq!(held, [2, 3]);
-        // One alone over the bound is not held.
+        let held = || -> Vec<u128> {
+            let entries = refusals.entries(now);
+            entries.iter().map(|e| e.statement.as_u128()).collect()
+        };
+        assert_eq!(held(), [2, 3]);
+        // One alone over the bound is not held, and the others stay.
         refusals.insert(
             Uuid::from_u128(4),
             &failure(&"m".repeat(3 * one)),
             now,
             2 * one,
         );
-        assert!(refusals.entries(now).is_empty());
+        assert_eq!(held(), [2, 3]);
     }
 }

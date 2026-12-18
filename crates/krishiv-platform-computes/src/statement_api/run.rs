@@ -3,15 +3,15 @@
 //! `POST /statements` and the task that submits: the row first, then the gate, then the submit to the
 //! serving member, or a wait on the start that gives up `NOT_RUN` before the resubmit window closes.
 
-use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, HttpError};
 use krishiv_platform_engine_client::Parameters;
-use krishiv_platform_types::{ApiError, ErrorCode, SupportId};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -35,7 +35,7 @@ use crate::statements::{
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<RunRequest>,
@@ -49,7 +49,6 @@ pub(super) async fn run(
     }
     let parameters = params::parse(request.parameters.as_ref()).map_err(invalid)?;
     let key = idempotency_key(&headers)?;
-    let support = support.map(|Extension(id)| id.to_string());
 
     let name_key = api.access.name_key(&request.compute);
     let Some((compute_id, compute_name)) =
@@ -61,12 +60,18 @@ pub(super) async fn run(
     };
     match api
         .access
-        .run(&caller, support.as_deref(), workspace_id, compute_id)
+        .run(&caller, &recorder, workspace_id, compute_id)
         .await
         .map_err(HttpError)?
     {
         RunDecision::Allowed => {}
-        RunDecision::Hidden => return Err(HttpError(ApiError::not_found())),
+        RunDecision::Hidden => {
+            return Err(HttpError(ApiError::hidden_object(HiddenObject {
+                kind: ComputeId::KIND.name,
+                id: ComputeId::from_uuid(compute_id).to_string(),
+                privilege: "RUN",
+            })));
+        }
         RunDecision::Denied { chain } => {
             return Err(HttpError(ApiError::permission_denied(
                 "You may not run statements on this compute.",

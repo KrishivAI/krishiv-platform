@@ -6,6 +6,9 @@ rules:
     # The `$/` form for local actions is not yet confirmed on the vps2 runner's version; `./` until it is.
     ignore:
       - ci.yml
+      - coverage.yml # the same local actions as ci.yml, on the same runner
+      - fuzz-weekly.yml
+      - mutants.yml
       - nightly.yml # reusable-workflow calls, as release.yml's
       - security.yml
       - security-scans.yml

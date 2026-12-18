@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Krishiv AI
+//! What is said to `krishiv-sandboxd`, the agent inside every sandbox, on its two channels. An Apache-2.0 island
+//! crate (`licensing.toml`): the agent ships inside images customers extend, and links no platform crate.
+//!
+//! - The **control channel** belongs to the sandbox manager: the identity directory, the deadline, the status and
+//!   the stop ([`ControlRequest`], [`ControlReply`]). It carries tokens, times and states, never a sandbox's content.
+//! - The **data channel** belongs to the data-plane role that uses the sandbox: a command with its input and output,
+//!   and files ([`DataRequest`], [`DataReply`]). One connection carries one operation.
+//!
+//! The two sets of frames share no kind byte, so a content operation sent on the control channel (or the reverse)
+//! does not decode: it is [`FrameError::WrongChannel`], whatever the credential was.
+//!
+//! This crate does no I/O: [`encode`] makes the bytes, [`decode`] reads the first frame of a buffer. Who is on the
+//! other side (certificates, the credential of [`Open`]) is checked by the callers.
+
+mod frame;
+mod message;
+
+pub use frame::{ChannelFrame, FrameError, HEADER_LEN, decode, encode};
+pub use message::{
+    Bytes, ControlReply, ControlRequest, Credential, DataReply, DataRequest, End, Entry, EntryKind,
+    Exec, FileName, FileNameError, GetFile, IdentityFile, ListFiles, Open, OpenData, Opened,
+    PutFile, PutIdentity, Refusal, RefusalCode, Sensitive, SetDeadline, Status, Stop, UserState,
+};
+
+/// The protocol's version, sent in the first frame of every connection ([`Open`], [`OpenData`]) and answered in
+/// [`Opened`]. An added field or frame kind keeps it: an unknown field is ignored, and an unknown kind is
+/// [`FrameError::UnknownKind`]. A change of meaning raises it.
+pub const VERSION: u16 = 1;

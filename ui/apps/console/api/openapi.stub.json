@@ -8222,6 +8222,638 @@
         }
       }
     },
+    "/api/v1/w/{ws}/notebook-sessions": {
+      "post": {
+        "operationId": "create_notebook_session",
+        "summary": "The caller's session for one notebook: the compute its SQL and Python cells run on and the Connect session they share. Idempotent per person and file: a second call answers the same session. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNotebookSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{s}": {
+      "get": {
+        "operationId": "get_notebook_session",
+        "summary": "The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "switch_notebook_compute",
+        "summary": "Moves the session to another compute: a new Connect session, so temporary views and settings are gone. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchNotebookCompute"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The session on its new compute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_notebook_session",
+        "summary": "Ends the session and stops its kernels. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ended."
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{s}:rotate-connect-session": {
+      "post": {
+        "operationId": "rotate_connect_session",
+        "summary": "After the engine ended the Connect session for being idle: a compare-and-set from `old`, so callers at the same time end with one new id. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateConnectSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The current Connect session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectSessionId"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{s}/kernels/{k}:stop": {
+      "post": {
+        "operationId": "stop_kernel",
+        "summary": "Stops one kernel of the session now; its outputs and the file stay. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kernel's id.",
+            "in": "path",
+            "name": "k",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The kernel as it stops.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Kernel"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-tickets": {
+      "post": {
+        "operationId": "create_notebook_ticket",
+        "summary": "A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotebookTicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookTicket"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Handing over: ask again after `retry_after_ms`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookHandover"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-presence/{file}": {
+      "get": {
+        "operationId": "get_notebook_presence",
+        "summary": "Who is editing the notebook and since when; no content. 404 without read access to the file. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook's file id.",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The presence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookPresence"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "release_notebook_presence",
+        "summary": "Gives up the caller's own editing row. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook's file id.",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Given up."
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions": {
+      "get": {
+        "operationId": "list_file_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `true`, the files deleted at the path, in place of the live file's versions.",
+            "in": "query",
+            "name": "deleted",
+            "required": false,
+            "schema": {
+              "enum": ["true", "false"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "The most versions, or deleted files, of one page.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_page_token` of the page before.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionList"
+                }
+              }
+            },
+            "description": "A page of versions, or of deleted files with `deleted=true`, newest first."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on."
+          }
+        },
+        "summary": "The versions of a file whose bytes are still held, or the files deleted at its path. Not yet on main: the catalog's shape from its pending branch."
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
+      "post": {
+        "operationId": "restore_file",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileEntry"
+                }
+              }
+            },
+            "description": "The file."
+          },
+          "409": {
+            "description": "The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on."
+          }
+        },
+        "summary": "Makes an earlier version of a file its current one, or brings back a deleted file. Not yet on main: the catalog's shape from its pending branch."
+      }
+    },
     "/api/v1/w/{ws}/onboarding": {
       "get": {
         "operationId": "wsOnboarding",
@@ -8424,10 +9056,2336 @@
           }
         }
       }
+    },
+    "/api/v1/w/{ws}/jobs": {
+      "get": {
+        "operationId": "list_jobs",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Jobs a person or service principal owns (`usr_…`, `sp_…`). Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Jobs whose last run ended failed or timed out. Served by the jobs routes (`ListQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "failing",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of jobs.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; `failing=true` keeps the jobs whose latest ended run failed or timed out.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_job",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "The job.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates a job and its version 1; the creator owns it and its runs execute as the creator.",
+        "x-krishiv-needs": {
+          "resource_kind": "job",
+          "verb": "create"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/fires": {
+      "get": {
+        "operationId": "list_job_fires",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fire_time, oldest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The range start (RFC 3339). Served by the jobs routes (`FiresQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The range end (RFC 3339). Served by the jobs routes (`FiresQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Fires of one job (`job_…`). Served by the jobs routes (`FiresQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "job",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FiresPage"
+                }
+              }
+            },
+            "description": "One page of fires.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The coming fires of the cron triggers of the jobs the caller may read, from `from` up to but not at `to` (RFC 3339, at most 31 days), oldest first, then by trigger. A `from` in the past counts as now; `from_used` says which was used. `job` keeps one job's. A paused job's fires are listed with `paused`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/events": {
+      "get": {
+        "operationId": "list_run_events",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order seq, oldest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/RunEvent"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of events.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A run's timeline, oldest first: one row per move of the run or of a task attempt.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/fires/preview": {
+      "get": {
+        "operationId": "preview_job_fires",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Five fields, or six with the seconds first. Served by the jobs routes (`PreviewQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "expression",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An IANA zone. Served by the jobs routes (`PreviewQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "time_zone",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many fires, 1 to 10 (default 5). Served by the jobs routes (`PreviewQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "count",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FiresPreview"
+                }
+              }
+            },
+            "description": "The next fires.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The next fires from now of a cron `expression` in a `time_zone`, without saving it: `count` of them (1 to 10, 5 by default). A problem is `400` with the field `expression` or `time_zone`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/{job}": {
+      "delete": {
+        "operationId": "delete_job",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a job with its versions and triggers (MANAGE); its runs stay as history. `If-Match` takes the `version`. While a run is active it is refused with `409`, unless `cancel_runs=true`, which cancels the active runs.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "get": {
+        "operationId": "get_job",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "The job.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One job by id or name, with its current version's definition. `ETag` is the `version`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "patch": {
+        "operationId": "update_job",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "The job.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Renames a job or gives it a new definition (WRITE); a definition makes the next version. A definition is taken only from the principal the job runs as: anyone else also sends `run_as` with their own id, and later runs execute as them. `If-Match` takes the `version` (stale: `412`).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/{job}/versions": {
+      "get": {
+        "operationId": "list_job_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order number, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/JobVersion"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of versions.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A job's versions, newest first.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/{job}:run": {
+      "post": {
+        "operationId": "run_job",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunJob"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "The queued run.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Queues a run of the job's current version now (RUN); `parameters` override the definition's defaults by name. Answers `202` with the run.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/{job}:pause": {
+      "post": {
+        "operationId": "pause_job",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "The job.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Turns the job's triggers off (MANAGE); a manual run still runs. Pausing a paused job changes nothing.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/jobs/{job}:resume": {
+      "post": {
+        "operationId": "resume_job",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            },
+            "description": "The job.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Turns the job's triggers back on (MANAGE). Resuming a job that is not paused changes nothing.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs": {
+      "get": {
+        "operationId": "list_runs",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order queued_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Runs of one job (`job_…`). Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "job",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Runs in one state. Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Runs of one trigger kind. Served by the jobs routes (`RunsQuery`), not listed in openapi.json yet.",
+            "in": "query",
+            "name": "trigger",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Run"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of runs.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The runs the caller may read, newest first; filters `job` (a `job_…` id), `state`, `trigger`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}": {
+      "get": {
+        "operationId": "get_run",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "The run.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One run.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/comparison": {
+      "get": {
+        "operationId": "compare_runs",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run to compare it with: `run_…`.",
+            "in": "query",
+            "name": "with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunComparison"
+                }
+              }
+            },
+            "description": "The comparison.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Two runs side by side (READ on both): the parameters and the parts of the definition that differ, and for each task how long its last attempt took and what its queries read and wrote.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}/tasks": {
+      "get": {
+        "operationId": "list_run_tasks",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order repair_pass, task_key, attempt, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Attempt"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of attempts.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A run's task attempts by repair pass, task and attempt.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/runs/{run}:cancel": {
+      "post": {
+        "operationId": "cancel_run",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            },
+            "description": "The run.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancels a run (RUN on its job). Tasks that have not started end now; the run is `cancelled` when none runs, else `cancelling` until they have stopped. A run that is over is answered unchanged.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/projects": {
+      "get": {
+        "operationId": "list_project_targets",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`. Items come in the order project, target.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectTargetItem"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of targets.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The projects and targets the caller may use, one item for each target; for an admin all of them. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}": {
+      "get": {
+        "operationId": "get_project_target",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectTarget"
+                }
+              }
+            },
+            "description": "The target.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One target with its current deployment; for an admin also who has a row of it. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments": {
+      "get": {
+        "operationId": "list_project_deployments",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`. Items come in the order created_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectDeployment"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page of deployments.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The deployments of a target without their resources, newest first. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}": {
+      "get": {
+        "operationId": "get_project_deployment",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The deployment's id.",
+            "in": "path",
+            "name": "deployment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeploymentDetail"
+                }
+              }
+            },
+            "description": "The deployment.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One deployment of a target, with how far each of its resources is. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
+    },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle": {
+      "get": {
+        "operationId": "get_project_deployment_bundle",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The project's name.",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The target's name.",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The deployment's id.",
+            "in": "path",
+            "name": "deployment",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a per-person target, whose row (`usr_…`, `sp_…`): the caller's own without it. Only an admin may name another person.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-tar": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The tar.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The files of a deployment, as the tar that was uploaded. `410` once they were removed to make room. Not listed in openapi.json yet: from `krishiv-platform-projects`."
+      }
     }
   },
   "components": {
     "schemas": {
+      "CreateNotebookSession": {
+        "type": "object",
+        "required": ["file_id"],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "The notebook's catalog file id: a rename or move keeps it."
+          },
+          "compute": {
+            "type": "string",
+            "description": "A compute the caller may use; absent, the last one used for this file, else the workspace's default."
+          }
+        }
+      },
+      "SwitchNotebookCompute": {
+        "type": "object",
+        "required": ["compute"],
+        "additionalProperties": false,
+        "properties": {
+          "compute": {
+            "type": "string"
+          }
+        }
+      },
+      "RotateConnectSession": {
+        "type": "object",
+        "required": ["old"],
+        "additionalProperties": false,
+        "properties": {
+          "old": {
+            "type": "string",
+            "description": "The Connect session id the engine ended."
+          }
+        }
+      },
+      "ConnectSessionId": {
+        "type": "object",
+        "required": ["connect_session_id"],
+        "properties": {
+          "connect_session_id": {
+            "type": "string"
+          }
+        }
+      },
+      "NotebookSession": {
+        "type": "object",
+        "required": ["id", "file_id", "compute", "connect_session_id", "kernels", "created_at"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "compute": {
+            "type": "string",
+            "description": "The compute's name."
+          },
+          "connect_session_id": {
+            "type": "string",
+            "description": "SQL cells send it with each statement; Python cells share it."
+          },
+          "kernels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Kernel"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Kernel": {
+        "type": "object",
+        "required": ["id", "language", "state", "kernel_no", "since"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string",
+            "enum": ["python"],
+            "x-krishiv-open": true
+          },
+          "state": {
+            "type": "string",
+            "enum": ["starting", "ready", "restarting", "stopped"],
+            "x-krishiv-open": true
+          },
+          "stage": {
+            "type": "string",
+            "enum": ["queued", "sandbox", "environment", "kernel", "session"],
+            "x-krishiv-open": true,
+            "description": "While `starting`: the stage it is in."
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["user", "idle", "lifetime", "admin", "crash"],
+            "x-krishiv-open": true,
+            "description": "While `stopped`: why."
+          },
+          "outputs_lost": {
+            "type": "boolean",
+            "description": "While `stopped`: some output never reached the store."
+          },
+          "stops_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Set from 10 minutes before an idle stop, and from an hour before the lifetime ends: the earlier of the two. While a cell runs only the lifetime applies. True at the read; a later cell moves it."
+          },
+          "stop_reason": {
+            "type": "string",
+            "enum": ["idle", "lifetime"],
+            "x-krishiv-open": true,
+            "description": "With `stops_at`: which stop it is."
+          },
+          "kernel_no": {
+            "type": "integer",
+            "description": "A label for the session's kernels, never an order: the page tells a restarted kernel from the one it knew."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NotebookTicketRequest": {
+        "type": "object",
+        "required": ["right"],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "type": "string"
+          },
+          "git_copy_id": {
+            "type": "string",
+            "description": "Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`)."
+          },
+          "right": {
+            "type": "string",
+            "enum": ["read", "edit", "run"]
+          },
+          "kernel_id": {
+            "type": "string",
+            "description": "With `run`: the kernel the socket is for (the caller's own)."
+          },
+          "take_over": {
+            "type": "boolean",
+            "description": "With `edit`: take editing over from the person holding it."
+          }
+        }
+      },
+      "NotebookTicket": {
+        "type": "object",
+        "required": ["ticket", "right", "expires_at"],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel socket; never with the cookie."
+          },
+          "right": {
+            "type": "string",
+            "enum": ["read", "edit", "run"]
+          },
+          "generation": {
+            "type": "integer",
+            "description": "With `edit`: the editing row's generation, to read only. A save after a take over is refused with `KRISHIV_NOTEBOOK_BEING_EDITED`; a stale `If-Match` with `KRISHIV_NOTEBOOK_CHANGED`."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NotebookHandover": {
+        "type": "object",
+        "required": ["state", "retry_after_ms", "holder"],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["handing_over"]
+          },
+          "retry_after_ms": {
+            "type": "integer",
+            "description": "Ask again after this many milliseconds (500 today)."
+          },
+          "holder": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "NotebookPresence": {
+        "type": "object",
+        "required": ["file_id"],
+        "properties": {
+          "file_id": {
+            "type": "string"
+          },
+          "holder": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "description": "Absent when nobody is editing."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Version": {
         "type": "object",
         "required": ["platform", "api"],
@@ -9432,6 +12390,165 @@
       "PageToken": {
         "description": "An opaque page token, as the server wrote it.",
         "type": "string"
+      },
+      "DeletedFile": {
+        "description": "A deleted file of the path: what an undelete (`:restore` with `file_id`) names.",
+        "properties": {
+          "deleted_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "more_versions": {
+            "description": "Whether it has more versions than these.",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The deleted row's token, the undelete's `if_version`.",
+            "type": "string"
+          },
+          "versions": {
+            "description": "Its newest versions whose bytes are still held, newest first, at most 100; none when it cannot come back.",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["file_id", "version", "deleted_at", "versions", "more_versions"],
+        "type": "object"
+      },
+      "FileEntry": {
+        "description": "A file as a list or a completed upload shows it.",
+        "properties": {
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "modified_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "modified_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "The principal that wrote the current version, with its name; absent for bytes written outside the platform."
+          },
+          "path": {
+            "description": "The path in the volume.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The current version's token (`If-Match` / `if_version` of the next write).",
+            "type": "string"
+          }
+        },
+        "required": ["path", "file_id", "size", "version", "modified_at"],
+        "type": "object"
+      },
+      "FileId": {
+        "description": "A file id.",
+        "examples": ["fil_01jde6x3rgf8xsrbaebxn7q34x"],
+        "pattern": "^fil_[0-9a-hjkmnp-tv-z]{26}$",
+        "type": "string"
+      },
+      "FileVersionEntry": {
+        "description": "A version of a file whose bytes are still held.",
+        "properties": {
+          "committed_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VersionKind",
+            "description": "What made it."
+          },
+          "size": {
+            "description": "Bytes; absent when they were not recorded.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The version's name, which `:restore` takes: `s<number>`, or `x<store version id>` for an outside write found\nonly in the store's history.",
+            "type": "string"
+          },
+          "written_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "The principal that wrote it, with its name; absent for bytes written outside the platform."
+          }
+        },
+        "required": ["version", "kind", "committed_at"],
+        "type": "object"
+      },
+      "FileVersionList": {
+        "description": "The answer to `GET /volumes/{vol}/files/{path}/versions`: the versions of the file at the path or, with\n`deleted=true`, the files deleted there. `page_size` counts the one it lists.",
+        "properties": {
+          "deleted": {
+            "description": "With `deleted=true`: the files deleted at the path, the newest delete first.",
+            "items": {
+              "$ref": "#/components/schemas/DeletedFile"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The next page's token; absent on the last page."
+          },
+          "versions": {
+            "description": "The live file's versions, newest first; empty with `deleted=true`.",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["versions"],
+        "type": "object"
+      },
+      "RestoreRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with\n`file_id`, brings back a file deleted at the path.",
+        "properties": {
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The deleted file to bring back."
+          },
+          "if_version": {
+            "description": "The file's `version` as the caller read it; with `file_id`, the deleted file's.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version's name, as `list_file_versions` gives it.",
+            "type": "string"
+          }
+        },
+        "required": ["version", "if_version"],
+        "type": "object"
+      },
+      "VersionKind": {
+        "anyOf": [
+          {
+            "enum": ["save", "outside"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a version came to be.",
+        "x-krishiv-open": true
       },
       "PasskeyChallenge": {
         "description": "A WebAuthn ceremony's first half: the options for the browser's authenticator call.",
@@ -10828,6 +13945,10 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 30
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A notebook session's Connect session id (`NotebookSession.connect_session_id`): the statement runs in that engine session, beside the notebook's Python cells. Not yet served: the console's proposal."
           }
         }
       },
@@ -11683,6 +14804,1101 @@
           "dismissed": {
             "type": "boolean",
             "description": "The caller hid the page (:dismiss)."
+          }
+        }
+      },
+      "TaskDefinition": {
+        "type": "object",
+        "description": "One task of a job definition.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Unique in the job."
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["sql", "python"],
+            "x-krishiv-open": true
+          },
+          "statements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A SQL task's statements, in order."
+          },
+          "file": {
+            "type": ["string", "null"],
+            "description": "A Python task's file."
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Keys of the tasks this one runs after."
+          },
+          "run_if": {
+            "type": "string",
+            "x-krishiv-open": true,
+            "description": "How the tasks of `after` must have ended for this one to run; `all_succeeded` by default."
+          },
+          "retries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "retry_backoff_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "timeout_seconds": {
+            "type": ["integer", "null"],
+            "minimum": 1
+          }
+        },
+        "required": ["key", "kind"]
+      },
+      "TriggerDefinition": {
+        "type": "object",
+        "description": "A cron schedule in a time zone.",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["cron"],
+            "x-krishiv-open": true
+          },
+          "expression": {
+            "type": "string",
+            "description": "Five fields, minute first."
+          },
+          "time_zone": {
+            "type": "string",
+            "description": "An IANA zone name."
+          },
+          "overlap": {
+            "type": "string",
+            "enum": ["skip", "queue", "replace"],
+            "x-krishiv-open": true
+          }
+        },
+        "required": ["kind", "expression", "time_zone"]
+      },
+      "JobDefinition": {
+        "type": "object",
+        "description": "What a job version runs.",
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskDefinition"
+            }
+          },
+          "triggers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TriggerDefinition"
+            }
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "timeout_seconds": {
+            "type": ["integer", "null"],
+            "minimum": 1
+          },
+          "compute": {
+            "type": "string",
+            "description": "`auto`, `shared:<name>` or `job:<size>`."
+          }
+        },
+        "required": ["tasks"]
+      },
+      "PatchJob": {
+        "additionalProperties": false,
+        "description": "`PATCH /jobs/{job}`: a JSON merge patch; a new `definition` makes a new version.",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/JobDefinition",
+            "description": "The definition of the next version, whole (a merge patch replaces an array whole, so the tasks are always\nsent whole)."
+          },
+          "name": {
+            "description": "A new name, unique in the workspace (case-folded).",
+            "type": ["string", "null"]
+          },
+          "run_as": {
+            "description": "The principal later runs execute as: only the caller (`usr_…` or `sp_…`), else `403`\n`KRISHIV_JOB_RUN_AS_NOT_ALLOWED`. A `definition` for a job that runs as someone else needs it. It makes no\nversion, and runs already made keep their principal.",
+            "type": ["string", "null"]
+          }
+        },
+        "type": "object"
+      },
+      "CreateJob": {
+        "additionalProperties": false,
+        "description": "`POST /jobs`.",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/JobDefinition",
+            "description": "The definition of version 1."
+          },
+          "name": {
+            "description": "Unique in the workspace (case-folded).",
+            "type": "string"
+          },
+          "run_as": {
+            "description": "The principal runs execute as (`usr_…` or `sp_…`); the creator when absent. *(Mine, this release:)* only\nthe creator; another is `403` `KRISHIV_JOB_RUN_AS_NOT_ALLOWED` until `USE` on a service principal is\nchecked (A2).",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["name", "definition"],
+        "type": "object"
+      },
+      "RunJob": {
+        "additionalProperties": false,
+        "description": "`POST /jobs/{job}:run`.",
+        "properties": {
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Overrides of the definition's parameters, by name; an unknown name is refused.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "RunBrief": {
+        "type": "object",
+        "description": "A run in a job's strip of recent runs. Not yet in the jobs routes: the console's proposal.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "queued_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": ["id", "state", "queued_at"]
+      },
+      "Job": {
+        "description": "A job as the API answers it.",
+        "properties": {
+          "created_at": {
+            "description": "When it was created (RFC 3339).",
+            "type": "string"
+          },
+          "current_version": {
+            "description": "The current version's number.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "definition": {
+            "$ref": "#/components/schemas/JobDefinition",
+            "description": "The current version's definition."
+          },
+          "id": {
+            "description": "`job_…`.",
+            "type": "string"
+          },
+          "managed_by": {
+            "description": "`console`, or the project that manages it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/JobPrincipal",
+            "description": "Who owns it: its creator."
+          },
+          "paused": {
+            "description": "Whether its triggers are off.",
+            "type": "boolean"
+          },
+          "run_as": {
+            "$ref": "#/components/schemas/JobPrincipal",
+            "description": "The principal its runs execute as."
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The row's version (TA4.5), also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "recent_runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunBrief"
+            },
+            "description": "The last 10 runs, newest first, for the jobs list strip. Not yet in the jobs routes: the console's proposal."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "current_version",
+          "definition",
+          "paused",
+          "owner",
+          "run_as",
+          "managed_by",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "JobPrincipal": {
+        "description": "A principal as a job names it.",
+        "properties": {
+          "id": {
+            "description": "`usr_…`, or `sp_…` for a service principal.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`person`, `service` or `agent`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "The principal's display name. Not yet in the jobs routes: the console's proposal."
+          }
+        },
+        "required": ["kind", "id"],
+        "type": "object"
+      },
+      "RunEvent": {
+        "description": "One move in `GET /runs/{run}/events`, the run's timeline (section 2).",
+        "properties": {
+          "at": {
+            "description": "When it happened.",
+            "type": "string"
+          },
+          "detail": {
+            "description": "Its detail: ids and states.",
+            "type": "object"
+          },
+          "id": {
+            "description": "`seq` as text: the list's last order field (TA4.3).",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What happened (`run.state`, `task_attempt.state`).",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Its number in the run, from 1.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["id", "seq", "at", "kind", "detail"],
+        "type": "object"
+      },
+      "FireTime": {
+        "description": "When a schedule fires once.",
+        "properties": {
+          "asked_local_time": {
+            "description": "The local time that did not exist, without an offset; only with `gap_moved`.",
+            "type": "string"
+          },
+          "dst": {
+            "description": "`none`; `gap_moved` when the asked local time did not exist and the fire moved to the first valid instant;\n`overlap_first` when it existed twice and the fire is the first.",
+            "type": "string"
+          },
+          "fire_time": {
+            "description": "The instant (RFC 3339, UTC); the run's `fire_time`.",
+            "type": "string"
+          },
+          "local_time": {
+            "description": "The same instant as the trigger's zone reads it, with its offset then.",
+            "type": "string"
+          }
+        },
+        "required": ["fire_time", "local_time", "dst"],
+        "type": "object"
+      },
+      "JobFire": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FireTime",
+            "description": "When."
+          },
+          {
+            "properties": {
+              "job_id": {
+                "description": "`job_…`.",
+                "type": "string"
+              },
+              "job_name": {
+                "description": "The job's name.",
+                "type": "string"
+              },
+              "overlap_policy": {
+                "description": "What the fire does while a run of the job is active: `skip`, `queue` or `replace`.",
+                "type": "string"
+              },
+              "paused": {
+                "description": "The job is paused: it fires then only if it is resumed before.",
+                "type": "boolean"
+              },
+              "time_zone": {
+                "description": "The trigger's IANA zone.",
+                "type": "string"
+              },
+              "trigger_id": {
+                "description": "`trg_…`.",
+                "type": "string"
+              }
+            },
+            "required": ["job_id", "job_name", "trigger_id", "time_zone", "paused", "overlap_policy"],
+            "type": "object"
+          }
+        ],
+        "description": "One coming fire of a job's trigger."
+      },
+      "FiresPage": {
+        "description": "One page of `GET /jobs/fires`.",
+        "properties": {
+          "from_used": {
+            "description": "Where the listed range starts: the asked `from`, or the time of the first page's request when that was later.",
+            "type": "string"
+          },
+          "items": {
+            "description": "The fires.",
+            "items": {
+              "$ref": "#/components/schemas/JobFire"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The token for the next page; absent on the last."
+          }
+        },
+        "required": ["items", "from_used"],
+        "type": "object"
+      },
+      "FiresPreview": {
+        "description": "The answer of `GET /jobs/fires/preview`.",
+        "properties": {
+          "items": {
+            "description": "The next fires, soonest first.",
+            "items": {
+              "$ref": "#/components/schemas/FireTime"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "JobList": {
+        "type": "object",
+        "description": "One page of a list answer.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["items"]
+      },
+      "JobVersion": {
+        "description": "One version in `GET /jobs/{job}/versions`, newest first.",
+        "properties": {
+          "created_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/JobPrincipal",
+            "description": "Who made it (`usr_…` or `sp_…`)."
+          },
+          "definition": {
+            "$ref": "#/components/schemas/JobDefinition",
+            "description": "Its definition."
+          },
+          "id": {
+            "description": "The version's number as text: a version is named by its number within its job (`/versions/{n}`), so the\nnumber is its id.",
+            "type": "string"
+          },
+          "number": {
+            "description": "The version's number, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "description": "`api` (the only source of this release; `project` and `cli` follow).",
+            "type": "string"
+          }
+        },
+        "required": ["id", "number", "definition", "source", "created_by", "created_at"],
+        "type": "object"
+      },
+      "JobVersionList": {
+        "type": "object",
+        "description": "One page of a list answer.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobVersion"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["items"]
+      },
+      "Run": {
+        "description": "A run as the API answers it. States, reasons and kinds cross as text: a value of a newer release reads as\n`unknown` (TA4a.1).",
+        "properties": {
+          "actor": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobPrincipal",
+                "description": "Who asked for it (a manual run); `None` for a trigger's."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ended_at": {
+            "description": "When it ended.",
+            "type": ["string", "null"]
+          },
+          "fire_time": {
+            "description": "The logical fire time of a cron run.",
+            "type": ["string", "null"]
+          },
+          "id": {
+            "description": "`run_…`.",
+            "type": "string"
+          },
+          "job_id": {
+            "description": "`job_…`; the job may since be deleted.",
+            "type": "string"
+          },
+          "job_name": {
+            "description": "The job's name when the run was made.",
+            "type": "string"
+          },
+          "job_version": {
+            "description": "The job version's number; `None` once the job (and so its versions) is deleted.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The parameters it runs with: the definition's defaults with the run's overrides.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "queued_at": {
+            "description": "When it was queued.",
+            "type": "string"
+          },
+          "repair_pass": {
+            "description": "The current repair pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_at": {
+            "description": "When Dispatch claimed it.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "The state ([`crate::model::RunState`]).",
+            "type": "string"
+          },
+          "trigger_kind": {
+            "description": "What started it ([`crate::model::TriggerKind`]).",
+            "type": "string"
+          },
+          "wait_reason": {
+            "description": "Why it waits, when it does ([`crate::model::WaitReason`]).",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["id", "job_id", "job_name", "state", "trigger_kind", "parameters", "repair_pass", "queued_at"],
+        "type": "object"
+      },
+      "RunList": {
+        "type": "object",
+        "description": "One page of a list answer.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["items"]
+      },
+      "Attempt": {
+        "description": "One attempt in `GET /runs/{run}/tasks`.",
+        "properties": {
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "ended_at": {
+            "description": "When it ended.",
+            "type": ["string", "null"]
+          },
+          "error_class": {
+            "description": "The error class of a failed attempt.",
+            "type": ["string", "null"]
+          },
+          "id": {
+            "description": "`<repair_pass>.<attempt>.<task_key>`: the list's last order field (TA4.3).",
+            "type": "string"
+          },
+          "query_ids": {
+            "description": "The engine's query ids of a SQL task, in order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "repair_pass": {
+            "description": "The repair pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "started_at": {
+            "description": "When it started.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "The state, as text (see [`Run::state`]).",
+            "type": "string"
+          },
+          "task_key": {
+            "description": "The task.",
+            "type": "string"
+          },
+          "task_kind": {
+            "description": "Its kind ([`crate::model::TaskKind`]).",
+            "type": "string"
+          }
+        },
+        "required": ["id", "task_key", "task_kind", "repair_pass", "attempt", "state", "query_ids"],
+        "type": "object"
+      },
+      "AttemptList": {
+        "type": "object",
+        "description": "The attempts of a run.",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Attempt"
+            }
+          }
+        },
+        "required": ["items"]
+      },
+      "ProjectPrincipal": {
+        "description": "A person or service principal of a project.",
+        "properties": {
+          "id": {
+            "description": "`usr_…` or `sp_…`.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "active": {
+            "description": "Whether it may still sign in. The runs of a deployment whose people are not may fail.",
+            "type": "boolean"
+          }
+        },
+        "required": ["id", "name", "active"],
+        "type": "object"
+      },
+      "ProjectTargetItem": {
+        "description": "A target of a project, as the list shows it.",
+        "properties": {
+          "project": {
+            "description": "The project's name.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The target's name.",
+            "type": "string"
+          },
+          "per_person": {
+            "description": "Whether each person has a row of their own (`isolate: per-user`).",
+            "type": "boolean"
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPrincipal",
+                "description": "The owner: of a per-person target the caller, or null if they have no row yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_deployment": {
+            "description": "The id of the current deployment: of the caller's own row on a per-person target. It may still be applying, or have ended partly applied or cancelled. Null before the first.",
+            "type": ["string", "null"]
+          },
+          "people": {
+            "description": "For an admin, on a per-person target: how many people have a row.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "inactive_people": {
+            "description": "For an admin, on a per-person target: how many of them are no longer active.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          }
+        },
+        "required": ["project", "target", "per_person", "owner", "current_deployment", "people", "inactive_people"],
+        "type": "object"
+      },
+      "ProjectTarget": {
+        "description": "A target of a project.",
+        "properties": {
+          "project": {
+            "description": "The project's name.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The target's name.",
+            "type": "string"
+          },
+          "per_person": {
+            "description": "Whether each person has a row of their own (`isolate: per-user`).",
+            "type": "boolean"
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPrincipal",
+                "description": "The owner of the row."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDeployment",
+                "description": "The deployment in force. Null before the first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "people": {
+            "description": "For an admin, on a per-person target: who has a row, by name, at most 1000.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectTargetPerson"
+            },
+            "type": ["array", "null"]
+          },
+          "people_truncated": {
+            "description": "Whether there are more people than `people` holds.",
+            "type": "boolean"
+          }
+        },
+        "required": ["project", "target", "per_person", "owner", "current", "people", "people_truncated"],
+        "type": "object"
+      },
+      "ProjectTargetPerson": {
+        "description": "A person with a row of a per-person target.",
+        "properties": {
+          "person": {
+            "$ref": "#/components/schemas/ProjectPrincipal",
+            "description": "Who."
+          },
+          "current_deployment": {
+            "description": "The id of their current deployment, which may still be applying or have ended partly applied or cancelled.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["person", "current_deployment"],
+        "type": "object"
+      },
+      "ProjectDeployment": {
+        "description": "A deployment of a target.",
+        "properties": {
+          "id": {
+            "description": "The deployment's id.",
+            "type": "string"
+          },
+          "version": {
+            "description": "`sha256:` and the hash of the bundle.",
+            "type": "string"
+          },
+          "previous": {
+            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "`applying`, `done`, `partial`, `cancelled` or `superseded`.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "How its own apply ended: `done`, `partial`, `cancelled`, or `applying` while it goes on.",
+            "type": "string"
+          },
+          "stored": {
+            "description": "Whether its files and resources are still stored, so that a rollback can go back to it.",
+            "type": "boolean"
+          },
+          "by": {
+            "description": "The name of who deployed it.",
+            "type": "string"
+          },
+          "by_id": {
+            "description": "The id of who deployed it.",
+            "type": "string"
+          },
+          "run_as": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPrincipal",
+                "description": "Who its jobs run as; null: who deployed it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_to": {
+            "description": "For a rollback, the deployment it went back to.",
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "description": "When it was made (RFC 3339).",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When its apply ended.",
+            "type": ["string", "null"]
+          },
+          "cancel_asked": {
+            "description": "Whether its cancel was asked for.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "previous",
+          "state",
+          "outcome",
+          "stored",
+          "by",
+          "by_id",
+          "run_as",
+          "rollback_to",
+          "created_at",
+          "ended_at",
+          "cancel_asked"
+        ],
+        "type": "object"
+      },
+      "ProjectDeploymentDetail": {
+        "description": "A deployment with its resources.",
+        "properties": {
+          "id": {
+            "description": "The deployment's id.",
+            "type": "string"
+          },
+          "version": {
+            "description": "`sha256:` and the hash of the bundle.",
+            "type": "string"
+          },
+          "previous": {
+            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "`applying`, `done`, `partial`, `cancelled` or `superseded`.",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "How its own apply ended: `done`, `partial`, `cancelled`, or `applying` while it goes on.",
+            "type": "string"
+          },
+          "stored": {
+            "description": "Whether its files and resources are still stored, so that a rollback can go back to it.",
+            "type": "boolean"
+          },
+          "by": {
+            "description": "The name of who deployed it.",
+            "type": "string"
+          },
+          "by_id": {
+            "description": "The id of who deployed it.",
+            "type": "string"
+          },
+          "run_as": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectPrincipal",
+                "description": "Who its jobs run as; null: who deployed it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollback_to": {
+            "description": "For a rollback, the deployment it went back to.",
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "description": "When it was made (RFC 3339).",
+            "type": "string"
+          },
+          "ended_at": {
+            "description": "When its apply ended.",
+            "type": ["string", "null"]
+          },
+          "cancel_asked": {
+            "description": "Whether its cancel was asked for.",
+            "type": "boolean"
+          },
+          "resources": {
+            "description": "Its resources, in the order they are applied.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDeploymentResource"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "previous",
+          "state",
+          "outcome",
+          "stored",
+          "by",
+          "by_id",
+          "run_as",
+          "rollback_to",
+          "created_at",
+          "ended_at",
+          "cancel_asked",
+          "resources"
+        ],
+        "type": "object"
+      },
+      "ProjectDeploymentResource": {
+        "description": "How far one resource of a deployment is.",
+        "properties": {
+          "address": {
+            "description": "`kind/name`.",
+            "type": "string"
+          },
+          "action": {
+            "description": "`create`, `update` or `delete`.",
+            "type": "string"
+          },
+          "object_id": {
+            "description": "The object it made or changed: `job_…` for a job, `tbl_…` for a table.",
+            "type": ["string", "null"]
+          },
+          "state": {
+            "description": "`pending`, `done`, `failed` or `not_run`.",
+            "type": "string"
+          },
+          "error": {
+            "description": "What went wrong.",
+            "type": ["string", "null"]
+          },
+          "error_class": {
+            "description": "The error's class.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["address", "action", "object_id", "state", "error", "error_class"],
+        "type": "object"
+      },
+      "RunComparison": {
+        "description": "`GET /runs/{run}/comparison?with={run}`: two runs side by side.",
+        "type": "object",
+        "required": ["a", "b", "parameters", "tasks"],
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/Run",
+            "description": "The run of the path."
+          },
+          "b": {
+            "$ref": "#/components/schemas/Run",
+            "description": "The run of `with`."
+          },
+          "parameters": {
+            "description": "The parameters whose values differ.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            }
+          },
+          "definition": {
+            "description": "What differs between the definitions of the two runs' versions, such as `compute`, `parameters.day` or `tasks.load.statements`; a task that only one of them has is `tasks.load`, whole. `None` when the job of one of the runs was deleted, and its versions with it.",
+            "type": ["array", "null"],
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            }
+          },
+          "tasks": {
+            "description": "The tasks that either run has an attempt of, by key.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskComparison"
+            }
+          }
+        }
+      },
+      "Difference": {
+        "description": "One field that differs.",
+        "type": "object",
+        "required": ["field"],
+        "properties": {
+          "field": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "a": {
+            "description": "Its value in `a`; `None` when it is not set there."
+          },
+          "b": {
+            "description": "Its value in `b`; `None` when it is not set there."
+          }
+        }
+      },
+      "TaskComparison": {
+        "description": "One task in both runs.",
+        "type": "object",
+        "required": ["task_key"],
+        "properties": {
+          "task_key": {
+            "description": "The task.",
+            "type": "string"
+          },
+          "a": {
+            "description": "Its last attempt in `a`; `None` when it has none there.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ComparedAttempt"
+              }
+            ]
+          },
+          "b": {
+            "description": "Its last attempt in `b`; `None` when it has none there.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ComparedAttempt"
+              }
+            ]
+          }
+        }
+      },
+      "ComparedAttempt": {
+        "description": "A task's last attempt in a run, as a comparison shows it. The three sums are over the attempt's queries in the query history; each is `None` when it is not known whole.",
+        "type": "object",
+        "required": ["task_kind", "state", "repair_pass", "attempt", "replayed"],
+        "properties": {
+          "task_kind": {
+            "description": "The task's kind, such as `sql`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "The state, as in `GET /runs/{run}/tasks`.",
+            "type": "string"
+          },
+          "repair_pass": {
+            "description": "The repair pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "replayed": {
+            "description": "Its result was taken from the run that this run replays: nothing ran here, so it has no duration and no sums.",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "description": "How long it ran, in milliseconds; `None` when it never started or is not over.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "bytes_scanned": {
+            "description": "The bytes its queries scanned.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "rows_read": {
+            "description": "The rows its queries read.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "rows_written": {
+            "description": "The rows its queries wrote.",
+            "format": "int64",
+            "type": ["integer", "null"]
           }
         }
       }
