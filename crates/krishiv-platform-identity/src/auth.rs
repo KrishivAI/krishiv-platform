@@ -8,7 +8,7 @@
 //! password answer the same failed sign-in (section 2 item 5).
 
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
-use krishiv_platform_api::{Audit, Method, RouteEntry};
+use krishiv_platform_api::{Audit, Method, QueryParam, RouteEntry};
 use serde::{Deserialize, Serialize};
 
 use crate::common::PUBLIC;
@@ -531,6 +531,21 @@ pub static CLIENTS: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// An MCP client's request as the query of `/auth/authorize` and of the consent page's read. Each is optional here:
+/// one that is missing is answered as RFC 6749 says, not by the frame.
+pub(crate) const CLIENT_QUERY: &[QueryParam] = &[
+    QueryParam::optional("response_type", "`code`."),
+    QueryParam::optional("client_id", "The client's id."),
+    QueryParam::optional(
+        "redirect_uri",
+        "One of the client's registered addresses, with any port.",
+    ),
+    QueryParam::optional("code_challenge", "The PKCE challenge."),
+    QueryParam::optional("code_challenge_method", "`S256`."),
+    QueryParam::optional("resource", "The MCP address of one workspace."),
+    QueryParam::optional("state", "Sent back as it is, up to 2048 bytes."),
+];
+
 /// `GET /api/v1/auth/authorize`.
 pub static AUTHORIZE: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -548,7 +563,8 @@ pub static AUTHORIZE: RouteEntry = RouteEntry::new(
         "To the console's consent page, or to the client's redirect address with `error`. An unknown client or \
          redirect address is a `400` and is never sent on.",
     )],
-});
+})
+.query(CLIENT_QUERY);
 
 /// `POST /api/v1/auth/device`.
 pub static DEVICE: RouteEntry = RouteEntry::new(

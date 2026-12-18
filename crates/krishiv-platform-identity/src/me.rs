@@ -7,7 +7,7 @@ use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
-use crate::auth::PasskeyChallenge;
+use crate::auth::{CLIENT_QUERY, PasskeyChallenge};
 use crate::common::{CreatedToken, NewToken, SELF, Token};
 
 /// The console's theme (`principals.theme`).
@@ -640,7 +640,8 @@ pub static CLIENT_CONSENT: RouteEntry = RouteEntry::new(
         "The request.",
         schema::<ClientConsent>,
     )],
-});
+})
+.query(CLIENT_QUERY);
 
 /// `POST /api/v1/me/client-consent`.
 pub static CLIENT_DECIDE: RouteEntry = RouteEntry::new(

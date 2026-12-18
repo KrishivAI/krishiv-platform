@@ -115,3 +115,9 @@ the `__Host-krishiv_oidc` cookie, and the callback sends the person back to the 
 `krishiv login` signs in with a browser on a desktop, and with a device code on a server. A device code is
 approved from a signed-in console session at `/api/v1/me/device-requests/{user_code}`. See
 [Tokens and drivers](tokens.md).
+
+## MCP clients
+
+An MCP client can register itself and ask for your consent to one workspace. The sign-in is not complete in this
+release: the client gets no token yet. See
+[Signing in from an MCP client](tokens.md#signing-in-from-an-mcp-client).
