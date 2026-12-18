@@ -1531,9 +1531,11 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires":
         return firesFor(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats":
         return DAILY;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs":
-        return JOB_RUNS;
+        // `job=` takes an id alone, as the server does: a name is answered with a 400 (here: nothing to serve).
+        return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
         return FIRES_PREVIEW;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":

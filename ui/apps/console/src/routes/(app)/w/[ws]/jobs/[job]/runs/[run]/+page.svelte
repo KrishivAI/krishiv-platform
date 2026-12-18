@@ -9,6 +9,7 @@
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
   import "#lib/jobs/jobs.css";
+  import { untrack } from "svelte";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -50,7 +51,13 @@
     ...runTasksQuery(ws, runId),
     refetchInterval: () => (busy(run.data) ? LIVE_POLL_MS : false),
   }));
-  const attempts = $derived(orderedAttempts(tasks.data?.items ?? []));
+  // The run and its attempts are read apart: once the run is read as ended, the attempts are read once more, since
+  // the last read may be from before that.
+  const ended = $derived(r !== undefined && !busy(r) ? `${r.id} ${r.repair_pass}` : undefined);
+  $effect(() => {
+    if (ended) untrack(() => void tasks.refetch());
+  });
+  const attempts = $derived(orderedAttempts(tasks.data ?? []));
   const failure = $derived(firstFailure(attempts));
   const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
   const passes = $derived([...new Set(attempts.map((a) => a.repair_pass))]);
@@ -79,13 +86,15 @@
     },
     onSettled: () => {
       void client.invalidateQueries({ queryKey: keys.runTasks(ws, runId) });
-      void client.invalidateQueries({ queryKey: keys.jobRuns(ws, jobName) });
+      void client.invalidateQueries({ queryKey: keys.jobRuns(ws, r?.job_id ?? jobName) });
       void client.invalidateQueries({ queryKey: keys.jobs(ws) });
     },
   }));
 </script>
 
-<svelte:head><title>{m.runPageTitle({ run: runId })} · {jobName} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head>
+  <title>{m.runPageTitle({ run: runId })} · {r?.job_name ?? jobName} · {ws} · {frame.productName()}</title>
+</svelte:head>
 <div class="k-page">
   <nav class="qy-crumb" aria-label={frame.productName()}>
     <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.crumb()}</a>

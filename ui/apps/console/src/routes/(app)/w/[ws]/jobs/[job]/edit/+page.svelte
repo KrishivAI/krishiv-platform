@@ -73,7 +73,7 @@
         }
         if (error instanceof ApiError && error.status === 412) {
           const fresh = await jobQuery(ws, before.id).queryFn();
-          client.setQueryData(keys.job(ws, fresh.name), fresh);
+          client.setQueryData(keys.job(ws, fresh.id), fresh);
           // The next Save sends this person's form against the version now current.
           base = fresh;
           conflict = fresh.current_version;
@@ -82,14 +82,16 @@
       }
     },
     onSuccess: async (j: Job) => {
-      client.setQueryData(keys.job(ws, j.name), j);
+      client.setQueryData(keys.job(ws, j.id), j);
       await client.invalidateQueries({ queryKey: keys.jobs(ws) });
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.name }));
+      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: j.id }));
     },
   }));
 
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
-  const title = $derived(em.editTitle({ name }));
+  // The address holds the id: the name shows once the job is read.
+  const shown = $derived(base?.name ?? name);
+  const title = $derived(em.editTitle({ name: shown }));
 </script>
 
 <svelte:head><title>{title} · {ws} · {frame.productName()}</title></svelte:head>
@@ -97,7 +99,7 @@
   <nav class="qy-crumb" aria-label={frame.productName()}>
     <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.crumb()}</a>
     <span aria-hidden="true">/</span>
-    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{name}</a>
+    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{shown}</a>
     <span aria-hidden="true">/</span>
     <span>{em.editJob()}</span>
   </nav>

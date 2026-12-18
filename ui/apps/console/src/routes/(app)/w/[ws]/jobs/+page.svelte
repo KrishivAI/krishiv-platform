@@ -122,7 +122,7 @@
             {@const last = lastRun(job)}
             <tr>
               <td class="lead" data-label={m.colName()}>
-                <a class="jb-name" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.name })}>{job.name}</a>
+                <a class="jb-name" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id })}>{job.name}</a>
                 {#if job.paused}<span class="k-badge">{m.paused()}</span>{/if}
               </td>
               <td data-label={m.colRecent()}>

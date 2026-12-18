@@ -19,7 +19,7 @@
     OVERLAPS,
     problemsUnder,
     removeTask,
-    renameKey,
+    settleKeys,
     serverProblems,
     TASK_KINDS,
     type JobFormValues,
@@ -120,8 +120,6 @@
     removeTask(values, i);
     void tick().then(() => document.getElementById(`${id}-add-task`)?.focus());
   }
-  // A key keeps the tasks that run after it: their lists follow a rename when the field is left.
-  let keyBefore = "";
   function toggleAfter(i: number, key: string, on: boolean) {
     const t = values.tasks[i];
     if (!t) return;
@@ -183,8 +181,7 @@
                   id="{id}-t{i}-key"
                   class="k-input mono"
                   bind:value={task.key}
-                  onfocus={() => (keyBefore = task.key.trim())}
-                  onchange={() => renameKey(values, keyBefore, task.key.trim())}
+                  onchange={() => settleKeys(values)}
                   autocomplete="off"
                   spellcheck="false"
                   maxlength="64"

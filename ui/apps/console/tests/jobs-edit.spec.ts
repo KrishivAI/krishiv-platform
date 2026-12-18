@@ -22,7 +22,7 @@ const CREATED = job("nightly_stats", []);
 test("a two-task job with a daily schedule, its next five runs in its time zone", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/nightly_stats": { json: CREATED },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
   });
   await page.getByRole("link", { name: "New job" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("New job");
@@ -54,7 +54,7 @@ test("a two-task job with a daily schedule, its next five runs in its time zone"
   expect(new URL(preview?.request.url() ?? "http://x").searchParams.get("time_zone")).toBe("Asia/Kolkata");
 
   await page.getByRole("button", { name: "Create job" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/nightly_stats$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_nightly_stats$/);
   const post = stubs.sent.find((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs");
   expect(post?.request.postDataJSON()).toEqual({
     name: "nightly_stats",
@@ -147,7 +147,7 @@ test("Edit sends only the changed definition with If-Match, and a rename alone",
 
   await page.getByLabel("Retries").first().fill("2");
   await page.getByRole("button", { name: "Save a new version" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/daily_device_stats$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   const patch = stubs.sent.find((s) => s.method === "PATCH");
   expect(patch?.request.headers()["if-match"]).toBe('"7"');
   const sent = patch?.request.postDataJSON() as { name?: string; definition: { tasks: { retries: number }[] } };
@@ -161,11 +161,13 @@ test("a rename makes no version; a task's new key follows into the after lists",
     "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
       json: { ...DAILY, name: "device_stats" },
     },
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/device_stats": { json: { ...DAILY, name: "device_stats" } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: { ...DAILY, name: "device_stats" },
+    },
   });
   await page.getByLabel("Name", { exact: true }).fill("device_stats");
   await page.getByRole("button", { name: "Save a new version" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/device_stats$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   expect(stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON()).toEqual({ name: "device_stats" });
 
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
@@ -202,7 +204,7 @@ test("someone saved in between: what was typed stays, and the next save goes on 
     json: { ...DAILY, current_version: 5, version: 9 },
   };
   await page.getByRole("button", { name: "Save a new version" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/daily_device_stats$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   const patches = stubs.sent.filter((s) => s.method === "PATCH");
   expect(patches.map((s) => s.request.headers()["if-match"])).toEqual(['"7"', '"8"']);
 });
@@ -237,7 +239,7 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
     json: { ...DAILY, current_version: 4 },
   };
   await dialog.getByRole("button", { name: "Save and run as me" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/jobs\/daily_device_stats$/);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   const patches = stubs.sent.filter((s) => s.method === "PATCH").map((s) => s.request.postDataJSON() as object);
   expect(patches).toHaveLength(2);
   expect(patches[0]).not.toHaveProperty("run_as");

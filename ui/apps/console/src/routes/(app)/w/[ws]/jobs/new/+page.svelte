@@ -29,9 +29,9 @@
           body: { name: v.name.trim(), definition: definitionOf(v) },
         }),
       ),
-    onSuccess: async (job: { name: string }) => {
+    onSuccess: async (job: { id: string }) => {
       await client.invalidateQueries({ queryKey: keys.jobs(ws) });
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.name }));
+      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
     },
   }));
 </script>

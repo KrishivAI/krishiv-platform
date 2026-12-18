@@ -28,7 +28,7 @@
   "emptyTitle": "[Ñö jöbš ýét ···]",
   "emptyBody": "[Å jöb rüñš ŠQL ör Pýthöñ táškš öñ á šçhédülé ör whéñ ýöü štárt ît. ·························]",
   "noMatchTitle": "[Ñö jöb'š lášt rüñ fáîléd ········]",
-  "noMatchBody": "[Åmöñg thé jöbš löádéd šö fár, ñöñé háš á fáîléd lášt rüñ. ·····················]",
+  "noMatchBody": "[Ñöñé öf thé jöbš ýöü çáñ šéé háš á fáîléd lášt rüñ. ···················]",
   "clearFilters": "[Šhöw áll jöbš ····]",
   "showMore": "[Šhöw möré ··]",
   "shownLine": "[{shown} jöbš šhöwñ ······]",
@@ -128,5 +128,7 @@
   "waitApproval": "[áñ ápprövál ···]",
   "waitComputeUnreachable": "[thé çömpüté, whîçh döéš ñöt áñšwér ············]",
   "newJob": "[Ñéw jöb ·]",
-  "editJob": "[Édît ·]"
+  "editJob": "[Édît ·]",
+  "runParamsForm": "[Párámétérš öf thîš rüñ ·······]",
+  "startRun": "[Štárt thé rüñ ····]"
 }

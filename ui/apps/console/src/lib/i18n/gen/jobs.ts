@@ -35,7 +35,7 @@ export const stateUnknown = (): string => msg("jobs", "stateUnknown", "Unknown")
 export const emptyTitle = (): string => msg("jobs", "emptyTitle", "No jobs yet");
 export const emptyBody = (): string => msg("jobs", "emptyBody", "A job runs SQL or Python tasks on a schedule or when you start it.");
 export const noMatchTitle = (): string => msg("jobs", "noMatchTitle", "No job's last run failed");
-export const noMatchBody = (): string => msg("jobs", "noMatchBody", "Among the jobs loaded so far, none has a failed last run.");
+export const noMatchBody = (): string => msg("jobs", "noMatchBody", "None of the jobs you can see has a failed last run.");
 export const clearFilters = (): string => msg("jobs", "clearFilters", "Show all jobs");
 export const showMore = (): string => msg("jobs", "showMore", "Show more");
 export const shownLine = (values: { shown: string | number }): string => msg("jobs", "shownLine", "{shown} jobs shown", values);
@@ -136,3 +136,5 @@ export const waitApproval = (): string => msg("jobs", "waitApproval", "an approv
 export const waitComputeUnreachable = (): string => msg("jobs", "waitComputeUnreachable", "the compute, which does not answer");
 export const newJob = (): string => msg("jobs", "newJob", "New job");
 export const editJob = (): string => msg("jobs", "editJob", "Edit");
+export const runParamsForm = (): string => msg("jobs", "runParamsForm", "Parameters of this run");
+export const startRun = (): string => msg("jobs", "startRun", "Start the run");
