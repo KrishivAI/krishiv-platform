@@ -14,7 +14,7 @@ fn s01_the_health_page_lists_components() -> Step {
 }
 
 #[test]
-#[ignore = "OP-1"]
+#[ignore = "OP-1: needs an engine call that does not exist yet, not promised for 0.2"]
 fn s02_a_tenant_log_level_changes() -> Step {
     pending(
         "OP-1",
@@ -27,12 +27,12 @@ fn s02_a_tenant_log_level_changes() -> Step {
 fn s03_an_alert_fires_on_failure() -> Step {
     pending(
         "OP-1",
-        "a customer alert is created and fires on a failed component",
+        "a customer alert is created and fires when a compute stops",
     )
 }
 
 #[test]
-#[ignore = "OP-1"]
+#[ignore = "OP-1: needs an engine call that does not exist yet, not promised for 0.2"]
 fn s04_the_bundle_holds_no_secret() -> Step {
     pending(
         "OP-1",
@@ -42,10 +42,10 @@ fn s04_the_bundle_holds_no_secret() -> Step {
 
 #[test]
 #[ignore = "OP-1"]
-fn s05_a_failed_start_is_diagnosed() -> Step {
+fn s05_a_failed_query_is_diagnosed() -> Step {
     pending(
         "OP-1",
-        "a rules-first diagnosis names the cause of a failed compute start",
+        "a rules-first diagnosis of a failed query names its cause, whose problem it is and the next action",
     )
 }
 

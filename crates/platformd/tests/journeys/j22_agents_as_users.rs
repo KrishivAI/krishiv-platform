@@ -5,10 +5,10 @@
 use super::common::{Step, pending};
 
 #[test]
-#[ignore = "ID-1"]
+#[ignore = "AG-1 (with ID-1)"]
 fn s01_an_agent_gets_a_token_and_lists_tools() -> Step {
     pending(
-        "ID-1",
+        "AG-1",
         "an agent identity gets a token; the MCP endpoint accepts it and lists its tools",
     )
 }
@@ -69,7 +69,7 @@ fn s07_revoking_the_token_stops_the_agent() -> Step {
 fn s08_a_statement_is_attributed_to_the_agent() -> Step {
     pending(
         "RT-1",
-        "a statement the agent starts through the router is attributed to it in the query history",
+        "a statement the agent sends with its token to the statements API is attributed to it in the query history",
     )
 }
 

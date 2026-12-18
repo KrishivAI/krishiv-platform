@@ -32,18 +32,18 @@ fn s04_a_person_at_org_gets_not_found() -> Step {
 }
 
 #[test]
-#[ignore = "ID-1"]
+#[ignore = "A1b"]
 fn s05_an_admin_invites_a_person() -> Step {
     pending(
-        "ID-1",
+        "A1b",
         "an admin invites a person from the admin area; the invitation is listed",
     )
 }
 
 #[test]
-#[ignore = "ID-1"]
+#[ignore = "A1b"]
 fn s06_an_admin_adds_a_team() -> Step {
-    pending("ID-1", "an admin adds a team and puts the person in it")
+    pending("A1b", "an admin adds a team and puts the person in it")
 }
 
 #[test]
@@ -74,10 +74,10 @@ fn s09_the_cli_matches_the_overview() -> Step {
 }
 
 #[test]
-#[ignore = "A2"]
+#[ignore = "OP-1"]
 fn s10_admin_actions_are_audited() -> Step {
     pending(
-        "A2",
+        "OP-1",
         "every admin action is in the audit log with its actor",
     )
 }
