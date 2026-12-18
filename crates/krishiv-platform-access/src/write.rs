@@ -384,7 +384,8 @@ async fn lock_securable(
         | Kind::Deployment
         | Kind::Alert
         | Kind::App
-        | Kind::Project => return Ok(Securable::NoTrash),
+        | Kind::Project
+        | Kind::Branch => return Ok(Securable::NoTrash),
     };
     let Ok(id) = Uuid::parse_str(object_id) else {
         return Ok(Securable::NoTrash);

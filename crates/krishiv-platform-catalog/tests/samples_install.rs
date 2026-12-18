@@ -17,14 +17,14 @@ use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, I
 use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, RouteEntry, RouteTable};
 
-use krishiv_platform_api::{Caller, CallerToken};
+use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::hooks::{TableFacts, Writer};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::gate::{Gate, Object, Verb, View, ViewFuture};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
@@ -122,13 +122,13 @@ impl TableFiles for Memory {
 }
 
 impl Commits for Memory {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         Arc::new(self.clone())
     }
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async move {
@@ -138,7 +138,7 @@ impl Commits for Memory {
             })
         })
     }
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(self.clone())
     }
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {

@@ -14,24 +14,33 @@ use axum::http::{Method, Request, StatusCode};
 use axum::{Extension, Router};
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::{Caller, CallerToken, CapScope, TokenCap};
+use krishiv_platform_catalog::branches::bases::BranchBases;
+use krishiv_platform_catalog::branches::cleanup::BranchCleanup;
+use krishiv_platform_catalog::branches::ref_name as branch_ref;
+use krishiv_platform_catalog::branches::store as branch_store;
+use krishiv_platform_catalog::branches::strays::{Finding, Found, StrayRefs};
 use krishiv_platform_catalog::iceberg::address::Prefix;
-use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
+use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, FreezeReason};
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::hooks::{QuotaRoom, TableFacts, Writer};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, CommitLimits, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::gate::{Gate, Kind, Object, Verb, View, ViewFuture};
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, Notice, router};
 use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow};
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{PlatformId as _, TokenId};
+use krishiv_platform_types::{BranchId, PlatformId as _, TokenId};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+#[path = "iceberg_routes/branch_warehouse.rs"]
+mod branch_warehouse;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -181,7 +190,11 @@ impl TableFiles for Memory {
 }
 
 impl Commits for Memory {
-    fn recheck(&self, _: &Caller, token: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, by: &Committer) -> Arc<dyn Recheck> {
+        let token = match *by {
+            Committer::Caller { token, .. } => token,
+            Committer::Work(_) => None,
+        };
         Arc::new(Self {
             token,
             ..self.clone()
@@ -191,7 +204,7 @@ impl Commits for Memory {
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async move {
@@ -202,7 +215,7 @@ impl Commits for Memory {
         })
     }
 
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(self.clone())
     }
 
@@ -294,6 +307,7 @@ impl Ws {
         Prefix {
             workspace_id: self.ws,
             catalog_id: self.catalog,
+            branch_id: None,
         }
         .encode()
     }
@@ -2747,5 +2761,562 @@ async fn reads_that_outlast_their_bound_leave_nothing() -> TestResult {
     t.limits.checks = Arc::new(tokio::sync::Semaphore::new(0));
     let (status, _, _) = t.set().await?;
     assert_eq!(status, StatusCode::CONFLICT);
+    t.unchanged(&[]).await
+}
+
+impl Table {
+    /// Gives the stored metadata snapshot 1, the head of `branch`'s ref, and snapshot 2, `main`'s.
+    fn written_branch(&self, branch: Uuid) -> TestResult {
+        let mut files = self.memory.files.lock().map_err(|e| e.to_string())?;
+        let file = files.get_mut(&self.base).ok_or("no base")?;
+        let mut metadata: Value = serde_json::from_slice(file)?;
+        let snapshot = |id: i64| {
+            json!({"snapshot-id": id, "sequence-number": id, "timestamp-ms": 1000 + id, "schema-id": 0,
+                   "manifest-list": format!("{}/metadata/l{id}.avro", self.location),
+                   "summary": {"operation": "append"}})
+        };
+        metadata["snapshots"] = json!([snapshot(1), snapshot(2)]);
+        metadata["last-sequence-number"] = json!(2);
+        metadata["current-snapshot-id"] = json!(2);
+        metadata["refs"] = json!({
+            "main": {"snapshot-id": 2, "type": "branch"},
+            branch_ref(branch): {"snapshot-id": 1, "type": "branch"},
+        });
+        *file = serde_json::to_vec(&metadata)?;
+        Ok(())
+    }
+
+    /// A `discarding` (or live) workspace branch that holds every table, with an open operation of its discard.
+    async fn branch(&self, name: &str, live: bool) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut tx = self.w.db.store.workspace(self.w.org, self.w.ws).await?;
+        sqlx::query(
+            "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, created_by, expires_at, state, \
+             discarded_at) VALUES ($1, $2, $3, $4, $4, 'workspace', $5, now() + interval '1 day', \
+             CASE WHEN $6 THEN 'live' ELSE 'discarding' END, CASE WHEN NOT $6 THEN now() END)",
+        )
+        .bind(self.w.org)
+        .bind(self.w.ws)
+        .bind(id)
+        .bind(name)
+        .bind(self.w.caller.principal_id)
+        .bind(live)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO branch_tables (org_id, workspace_id, branch_id, table_id, base_metadata_location) \
+             SELECT org_id, workspace_id, $1, object_id, metadata_location FROM tables",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        if !live {
+            sqlx::query(
+                "INSERT INTO operations (org_id, workspace_id, id, kind, target_type, target_id, created_by) \
+                 VALUES ($1, $2, gen_random_uuid(), 'branch.discard', 'branch', $3, $4)",
+            )
+            .bind(self.w.org)
+            .bind(self.w.ws)
+            .bind(id)
+            .bind(self.w.caller.principal_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// The state of the platform's work, on this table's files.
+    fn work_state(&self) -> IcebergState {
+        let mut state = self.w.state(Fixed::default());
+        state.commits = Arc::new(self.memory.clone());
+        state
+    }
+
+    fn cleanup(&self) -> BranchCleanup {
+        BranchCleanup::new(self.work_state())
+    }
+
+    /// Runs the housekeeping until it is done; how many steps it took.
+    async fn clean(&self, cleanup: &dyn Work) -> Result<usize, Box<dyn Error>> {
+        for steps in 1..=10 {
+            let mut tx = self.w.db.store.cross_organization().await?;
+            let step = cleanup.run(&mut tx, Timestamp::now()).await?;
+            tx.commit().await?;
+            if step == Step::Done {
+                return Ok(steps);
+            }
+        }
+        Err("the housekeeping does not end".into())
+    }
+
+    /// `(branches, branch_tables)` rows, and each discard's operation as `state progress`.
+    async fn branches(&self) -> Result<(i64, i64, Vec<String>), Box<dyn Error>> {
+        let mut tx = self.w.db.store.workspace(self.w.org, self.w.ws).await?;
+        let (branches, tables) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM branches), (SELECT count(*) FROM branch_tables)",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let operations = sqlx::query_scalar(
+            "SELECT state || coalesce(' ' || (progress->>'tables_in_trash'), '') FROM operations ORDER BY id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        Ok((branches, tables, operations))
+    }
+
+    async fn exec(&self, sql: &'static str) -> TestResult {
+        let mut tx = self.w.db.store.workspace(self.w.org, self.w.ws).await?;
+        sqlx::query(sql).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The metadata the table points at.
+    async fn stored(&self) -> Result<Value, Box<dyn Error>> {
+        let (pointer, ..) = self.rows().await?;
+        let files = self.memory.files.lock().map_err(|e| e.to_string())?;
+        Ok(serde_json::from_slice(
+            files.get(&pointer).ok_or("no file")?,
+        )?)
+    }
+
+    /// A caller's commit that removes snapshot 1, the discarded branch's head.
+    async fn expire_head(&self) -> Result<(StatusCode, Value, Vec<String>), Box<dyn Error>> {
+        let gate = Fixed {
+            verbs: all_verbs(),
+            ..Fixed::default()
+        };
+        let body = json!({"requirements": [],
+                          "updates": [{"action": "remove-snapshots", "snapshot-ids": [1]}]});
+        self.commit(gate, body).await
+    }
+}
+
+const DONE: &str = "succeeded";
+
+#[tokio::test]
+async fn the_housekeeping_removes_the_ref_of_a_branch_and_then_its_rows() -> TestResult {
+    let mut t = Table::new().await?;
+    t.memory.facts.quotas = vec![QuotaRoom {
+        scope: "schema",
+        used: 100,
+        limit: 100,
+    }];
+    let branch = t.branch("dev", false).await?;
+    t.written_branch(branch)?;
+    let cleanup = t.cleanup();
+    assert_eq!(cleanup.name(), "catalog.branch_cleanup");
+    assert_eq!(cleanup.period(), SignedDuration::from_mins(1));
+    assert_eq!(t.clean(&cleanup).await?, 1);
+
+    let stored = t.stored().await?;
+    assert_eq!(
+        stored["refs"],
+        json!({"main": {"snapshot-id": 2, "type": "branch"}})
+    );
+    assert_eq!(stored["current-snapshot-id"], json!(2));
+    assert_eq!(stored["snapshots"].as_array().map(Vec::len), Some(2));
+    assert_eq!(t.branches().await?, (0, 0, vec![DONE.to_owned()]));
+
+    // Who committed: the work, never a principal; the branch in the log row, the record and the event; no byte counted.
+    let id = BranchId::from_uuid(branch).to_string();
+    let mut tx = t.w.db.store.workspace(t.w.org, t.w.ws).await?;
+    let log: (Option<Uuid>, Option<String>, Option<Uuid>) =
+        sqlx::query_as("SELECT committed_by, committed_by_work, branch_id FROM commit_log")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert_eq!(
+        log,
+        (
+            None,
+            Some("catalog.branch_cleanup".to_owned()),
+            Some(branch)
+        )
+    );
+    let (actor, data): (String, String) =
+        sqlx::query_as("SELECT actor::text, data::text FROM outbox WHERE type = 'table.committed'")
+            .fetch_one(&mut *tx)
+            .await?;
+    assert_eq!(
+        serde_json::from_str::<Value>(&actor)?,
+        json!({"system": "catalog.branch_cleanup"})
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&data)?["branch_id"],
+        json!(id)
+    );
+    let record: (Option<String>, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT principal_id, details->>'actor', details->>'branch_id' FROM audit_records \
+         WHERE action = 'table.commit'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(
+        record,
+        (None, Some("catalog.branch_cleanup".to_owned()), Some(id))
+    );
+    // Its file counts in the schema's total, with one delta row, though no quota had room for it.
+    let (added, deltas): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT schema_bytes::bigint FROM schemas), \
+                (SELECT count(*) FROM schema_byte_deltas WHERE source = 'commit')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    drop(tx);
+    let (pointer, ..) = t.rows().await?;
+    let size = t
+        .memory
+        .files
+        .lock()
+        .map_err(|e| e.to_string())?
+        .get(&pointer)
+        .map(Vec::len)
+        .ok_or("no file")?;
+    assert_eq!((added, deltas), (i64::try_from(size)?, 1));
+
+    // Nothing is left to do, and the snapshot is free (for a caller, whom the quota holds again).
+    t.memory.facts.quotas.clear();
+    assert_eq!(t.clean(&cleanup).await?, 1);
+    assert_eq!(t.rows().await?.2, 1);
+    assert_eq!(t.expire_head().await?.0, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_branch_that_wrote_nothing_ends_without_a_commit_and_a_live_one_stays() -> TestResult {
+    let t = Table::new().await?;
+    t.branch("dev", false).await?;
+    let live = t.branch("later", true).await?;
+    t.written_branch(live)?;
+    assert_eq!(t.clean(&t.cleanup()).await?, 1);
+    assert_eq!(t.branches().await?, (1, 1, vec![DONE.to_owned()]));
+    t.unchanged(&[]).await
+}
+
+#[tokio::test]
+async fn a_table_in_the_trash_keeps_its_branch_until_it_is_back() -> TestResult {
+    for (drop, undrop) in [
+        (
+            "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '1 day'",
+            "UPDATE objects SET deleted_at = NULL, purge_after = NULL",
+        ),
+        (
+            "UPDATE schemas SET deleted_at = now(), purge_after = now() + interval '1 day'",
+            "UPDATE schemas SET deleted_at = NULL, purge_after = NULL",
+        ),
+    ] {
+        let t = Table::new().await?;
+        let branch = t.branch("dev", false).await?;
+        t.written_branch(branch)?;
+        t.exec(drop).await?;
+        let cleanup = t.cleanup();
+        assert_eq!(t.clean(&cleanup).await?, 1, "{drop}");
+        // The operation does not wait for the trash; the rows do.
+        assert_eq!(
+            t.branches().await?,
+            (1, 1, vec![format!("{DONE} 1")]),
+            "{drop}"
+        );
+        assert_eq!(t.clean(&cleanup).await?, 1);
+        t.unchanged(&[]).await?;
+
+        // Back with its ref: until the housekeeping came, the ref still holds its snapshot.
+        t.exec(undrop).await?;
+        let (status, body, _) = t.expire_head().await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["error"]["krishiv_error_class"],
+            json!("KRISHIV_SNAPSHOT_PINNED_BY_BRANCH"),
+            "{body}"
+        );
+        assert_eq!(t.clean(&cleanup).await?, 1);
+        assert_eq!(t.branches().await?, (0, 0, vec![format!("{DONE} 1")]));
+        assert_eq!(t.expire_head().await?.0, StatusCode::OK);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_frozen_workspace_holds_the_housekeeping_as_it_holds_a_caller() -> TestResult {
+    let mut t = Table::new().await?;
+    let branch = t.branch("dev", false).await?;
+    t.written_branch(branch)?;
+    t.memory.flags.workspace_frozen = Some(FreezeReason::Offboarding);
+    assert_eq!(t.clean(&t.cleanup()).await?, 1);
+    assert_eq!(t.branches().await?, (1, 1, vec!["pending".to_owned()]));
+    t.unchanged(&[]).await?;
+    assert_eq!(t.written()?, 0);
+
+    t.memory.flags.workspace_frozen = None;
+    assert_eq!(t.clean(&t.cleanup()).await?, 1);
+    assert_eq!(t.branches().await?, (0, 0, vec![DONE.to_owned()]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_table_that_fails_keeps_none_of_the_others_and_a_short_step_goes_on_after_the_last()
+-> TestResult {
+    let t = Table::new().await?;
+    // Two tables with no metadata file: their reads fail.
+    t.w.table("n", "gone").await?;
+    t.w.table("n", "lost").await?;
+    t.branch("dev", false).await?;
+    let cleanup = t.cleanup().with_bounds(Duration::ZERO, 1);
+    let mut failures = 0;
+    for _ in 0..4 {
+        let mut tx = t.w.db.store.cross_organization().await?;
+        failures += usize::from(cleanup.run(&mut tx, Timestamp::now()).await.is_err());
+    }
+    // One table a step: three steps reach all three tables, whatever their order; the fourth finds the end.
+    assert_eq!(failures, 2);
+    assert_eq!(t.branches().await?, (1, 2, vec!["pending".to_owned()]));
+
+    // With the default bounds one run takes them all and tells the first failure.
+    let mut tx = t.w.db.store.cross_organization().await?;
+    let told = t.cleanup().run(&mut tx, Timestamp::now()).await;
+    assert!(told.is_err(), "{told:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_operation_of_a_branch_that_a_purge_took_ends() -> TestResult {
+    let t = Table::new().await?;
+    t.branch("dev", false).await?;
+    t.exec("DELETE FROM branches").await?;
+    assert_eq!(t.branches().await?, (0, 0, vec!["pending".to_owned()]));
+    assert_eq!(t.clean(&t.cleanup()).await?, 1);
+    assert_eq!(t.branches().await?, (0, 0, vec![DONE.to_owned()]));
+    Ok(())
+}
+
+/// Each base as `branch name, resolved, snapshot`, by name.
+async fn bases(t: &Table) -> Result<Vec<(String, bool, Option<i64>)>, Box<dyn Error>> {
+    let mut tx = t.w.db.store.workspace(t.w.org, t.w.ws).await?;
+    Ok(sqlx::query_as(
+        "SELECT b.name, t.base_resolved, t.base_snapshot_id FROM branch_tables t \
+         JOIN branches b ON b.id = t.branch_id ORDER BY b.name, t.base_resolved",
+    )
+    .fetch_all(&mut *tx)
+    .await?)
+}
+
+#[tokio::test]
+async fn the_housekeeping_reads_a_base_that_nobody_loads() -> TestResult {
+    let t = Table::new().await?;
+    let branch = t.branch("dev", true).await?;
+    t.written_branch(branch)?;
+    t.branch("gone", false).await?;
+    let work = BranchBases::new(t.work_state());
+    assert_eq!(work.name(), "catalog.branch_bases");
+    assert_eq!(work.period(), SignedDuration::from_mins(1));
+
+    // A table in the trash is left until it is back.
+    t.exec("UPDATE objects SET deleted_at = now(), purge_after = now() + interval '1 day'")
+        .await?;
+    assert_eq!(t.clean(&work).await?, 1);
+    let unread = |name: &str| (name.to_owned(), false, None);
+    assert_eq!(bases(&t).await?, [unread("dev"), unread("gone")]);
+    t.exec("UPDATE objects SET deleted_at = NULL, purge_after = NULL")
+        .await?;
+
+    // `main`'s snapshot in the base file; a discarded branch pins nothing, so its base is not read.
+    assert_eq!(t.clean(&work).await?, 1);
+    let read = [("dev".to_owned(), true, Some(2)), unread("gone")];
+    assert_eq!(bases(&t).await?, read);
+    t.unchanged(&[]).await?;
+
+    // The first answer stays.
+    t.memory.files.lock().map_err(|e| e.to_string())?.clear();
+    assert_eq!(t.clean(&work).await?, 1);
+    assert_eq!(bases(&t).await?, read);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_base_is_read_from_its_own_file_not_the_tables_current_one() -> TestResult {
+    let t = Table::new().await?;
+    let branch = t.branch("dev", true).await?;
+    t.written_branch(branch)?;
+    {
+        let mut files = t.memory.files.lock().map_err(|e| e.to_string())?;
+        let file = files.get(&t.base).ok_or("no base")?.clone();
+        let mut now: Value = serde_json::from_slice(&file)?;
+        now["current-snapshot-id"] = json!(1);
+        files.insert(format!("{}.later", t.base), serde_json::to_vec(&now)?);
+    }
+    t.exec("UPDATE tables SET metadata_location = metadata_location || '.later'")
+        .await?;
+    assert_eq!(t.clean(&BranchBases::new(t.work_state())).await?, 1);
+    assert_eq!(bases(&t).await?, [("dev".to_owned(), true, Some(2))]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_base_that_cannot_be_read_keeps_none_of_the_others() -> TestResult {
+    let t = Table::new().await?;
+    t.w.table("n", "gone").await?;
+    t.w.table("n", "lost").await?;
+    t.branch("dev", true).await?;
+    let work = BranchBases::new(t.work_state()).with_bounds(Duration::ZERO, 1);
+    let mut failures = 0;
+    for _ in 0..4 {
+        let mut tx = t.w.db.store.cross_organization().await?;
+        failures += usize::from(work.run(&mut tx, Timestamp::now()).await.is_err());
+    }
+    // One table a step, whatever the order: the two with no file fail, the third is read, the fourth step ends.
+    assert_eq!(failures, 2);
+    let read = bases(&t).await?.into_iter().filter(|b| b.1).count();
+    assert_eq!(read, 1);
+
+    // With the default bounds one run takes them all and tells the first failure.
+    let mut tx = t.w.db.store.cross_organization().await?;
+    let told = BranchBases::new(t.work_state())
+        .run(&mut tx, Timestamp::now())
+        .await;
+    assert!(
+        told.as_ref()
+            .is_err_and(|e| e.to_string().contains("branch bases: branch")),
+        "{told:?}"
+    );
+    Ok(())
+}
+
+/// The check of stray refs, and what it told.
+fn stray_refs(t: &Table) -> (StrayRefs, Arc<Mutex<Vec<Finding>>>) {
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let into = Arc::clone(&told);
+    let work = StrayRefs::new(t.work_state(), move |found| {
+        if let Ok(mut told) = into.lock() {
+            told.push(found.clone());
+        }
+    });
+    (work, told)
+}
+
+fn take(told: &Mutex<Vec<Finding>>) -> Result<Vec<Finding>, Box<dyn Error>> {
+    Ok(std::mem::take(
+        &mut *told.lock().map_err(|e| e.to_string())?,
+    ))
+}
+
+#[tokio::test]
+async fn a_ref_whose_branch_is_gone_is_told_every_day() -> TestResult {
+    let t = Table::new().await?;
+    let gone = t.branch("dev", false).await?;
+    t.written_branch(gone)?;
+    let (check, told) = stray_refs(&t);
+    assert_eq!(check.name(), "catalog.branch_ref_check");
+    assert_eq!(check.period(), SignedDuration::from_hours(24));
+    assert!(format!("{check:?}").contains("StrayRefs"));
+
+    // The ref of a branch that still waits for the housekeeping is none; after it there is no ref at all.
+    assert_eq!(t.clean(&check).await?, 1);
+    assert_eq!(t.clean(&t.cleanup()).await?, 1);
+    assert_eq!(t.clean(&check).await?, 1);
+    assert_eq!(take(&told)?, []);
+
+    // Put back, as a defect would leave it, beside the ref of a live branch.
+    let live = t.branch("later", true).await?;
+    let (pointer, ..) = t.rows().await?;
+    let edit = |refs: Value| -> TestResult {
+        let mut files = t.memory.files.lock().map_err(|e| e.to_string())?;
+        let file = files.get_mut(&pointer).ok_or("no file")?;
+        let mut metadata: Value = serde_json::from_slice(file)?;
+        metadata["refs"] = refs;
+        *file = serde_json::to_vec(&metadata)?;
+        Ok(())
+    };
+    let at = |id: i64| json!({"snapshot-id": id, "type": "branch"});
+    edit(json!({"main": at(2), branch_ref(gone): at(1), branch_ref(live): at(1), "mine": at(1)}))?;
+    for _ in 0..2 {
+        assert_eq!(t.clean(&check).await?, 1);
+        let found = take(&told)?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].what, Found::Strays(vec![gone.to_string()]));
+        assert_eq!((found[0].org_id, found[0].workspace_id), (t.w.org, t.w.ws));
+        let line = found[0].to_string();
+        assert!(line.contains(&found[0].table_id.to_string()), "{line}");
+        assert!(line.contains(&format!("[\"{gone}\"]")), "{line}");
+    }
+
+    // A commit since the read: what was read proves nothing.
+    let table = {
+        let mut tx = t.w.db.store.workspace(t.w.org, t.w.ws).await?;
+        let table: Uuid = sqlx::query_scalar("SELECT object_id FROM tables")
+            .fetch_one(&mut *tx)
+            .await?;
+        let ids = [gone.to_string()];
+        let now = branch_store::not_holding(&mut tx, table, &pointer, &ids).await?;
+        assert_eq!(now, ids);
+        let older = branch_store::not_holding(&mut tx, table, "older", &ids).await?;
+        assert!(older.is_empty());
+        table
+    };
+
+    // A file that cannot be read is told, and is no failure: the day's check does not start again.
+    t.memory.files.lock().map_err(|e| e.to_string())?.clear();
+    assert_eq!(t.clean(&check).await?, 1);
+    let found = take(&told)?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].table_id, table);
+    assert!(matches!(found[0].what, Found::Unread(_)), "{found:?}");
+    assert!(found[0].to_string().contains("could not be read"));
+
+    // In the trash nothing is read.
+    t.exec("UPDATE objects SET deleted_at = now(), purge_after = now() + interval '1 day'")
+        .await?;
+    assert_eq!(t.clean(&check).await?, 1);
+    assert_eq!(take(&told)?, []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_short_step_of_the_ref_check_goes_on_after_the_last_table() -> TestResult {
+    let t = Table::new().await?;
+    t.w.table("n", "second").await?;
+    t.w.table("n", "third").await?;
+    // As if a branch that is gone had written all three.
+    t.exec(
+        "INSERT INTO commit_log (org_id, workspace_id, table_id, seq, metadata_location, committed_by, branch_id) \
+         SELECT org_id, workspace_id, object_id, 1000, 'x', gen_random_uuid(), gen_random_uuid() FROM tables",
+    )
+    .await?;
+    let (check, told) = stray_refs(&t);
+    let check = check.with_bounds(Duration::ZERO, 1);
+    // One table a step, and a last step that finds the end.
+    assert_eq!(t.clean(&check).await?, 4);
+    // Only the first table has a file; it has no ref.
+    let found = take(&told)?;
+    assert_eq!(found.len(), 2);
+    assert!(found[0].table_id < found[1].table_id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_callers_commit_names_no_ref_of_a_branch() -> TestResult {
+    let t = Table::new().await?;
+    let branch = t.branch("dev", true).await?;
+    t.written_branch(branch)?;
+    let name = branch_ref(branch);
+    for update in [
+        json!({"action": "remove-snapshot-ref", "ref-name": name}),
+        json!({"action": "set-snapshot-ref", "ref-name": name, "type": "branch", "snapshot-id": 2}),
+    ] {
+        let gate = Fixed {
+            verbs: all_verbs(),
+            ..Fixed::default()
+        };
+        let (status, body, _) = t
+            .commit(gate, json!({"requirements": [], "updates": [update]}))
+            .await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(
+            body["error"]["krishiv_error_class"],
+            json!("KRISHIV_BRANCH_REF_RESERVED")
+        );
+        assert_eq!(body["error"]["details"]["ref"], json!(name));
+    }
     t.unchanged(&[]).await
 }

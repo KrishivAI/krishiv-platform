@@ -13,8 +13,6 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::ErrorCode;
 use uuid::Uuid;
 
-use super::wire::SecurableKind;
-
 /// One refusal.
 pub(super) struct Refusal<'a> {
     pub(super) org: Uuid,
@@ -25,8 +23,9 @@ pub(super) struct Refusal<'a> {
     pub(super) privilege: &'static str,
     /// The caller's wire id and kind.
     pub(super) party: &'a (String, PrincipalKind),
-    pub(super) kind: SecurableKind,
-    pub(super) id: Uuid,
+    /// What it was refused on: its kind as the record writes it, and its id.
+    pub(super) kind: &'static str,
+    pub(super) id: &'a str,
     pub(super) recorder: &'a Recorder,
 }
 
@@ -35,7 +34,6 @@ impl Refusal<'_> {
     pub(super) async fn record(&self, store: &Store, now: Timestamp) -> Result<(), StoreError> {
         let mut tx = store.workspace(self.org, self.workspace).await?;
         let reason = ErrorCode::PermissionDenied.as_str();
-        let id = self.id.to_string();
         let mut record = AuditRecord::new(
             Uuid::new_v4(),
             RecordTable::Workspace,
@@ -51,8 +49,8 @@ impl Refusal<'_> {
             kind: self.party.1,
         });
         record.object = Some(Object {
-            kind: self.kind.word(),
-            id: Some(&id),
+            kind: self.kind,
+            id: Some(self.id),
             name: None,
         });
         record.privilege = Some(self.privilege);
@@ -60,7 +58,7 @@ impl Refusal<'_> {
         let denial = Denial::Data {
             principal_id: &self.party.0,
             action: record.action,
-            object_id: &id,
+            object_id: self.id,
             reason_class: reason,
         };
         let minute =

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The route entries of the catalog's platform API (0.2 bundle C1, draft): their paths, verbs,
-//! audit actions and documents. [`super::trash_routes`] mounts the trash's, [`super::browse`] the others.
+//! audit actions and documents. [`super::trash_routes`] mounts the trash's, [`super::branch_routes`] the branches'
+//! (bundle C2), [`super::browse`] the others.
 //!
 //! **Access.** The frame checks only workspace membership (`use` on the workspace); the handlers decide on the
 //! securable, as the Iceberg routes do through the gate: a list answers what `visible()` lets the caller see (hidden
@@ -18,11 +19,12 @@
 //!   non-admin purges only rows without files, and owns every row it deletes.
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::operation::Operation;
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 
 use super::wire::{
-    CatalogItem, CommitItem, DroppedList, LookupAnswer, ObjectItem, ObjectPatch, PurgeAnswer,
-    SchemaItem, UndropAnswer, UndropRequest,
+    BranchCreate, BranchItem, CatalogItem, CommitItem, DroppedList, LookupAnswer, ObjectItem,
+    ObjectPatch, PurgeAnswer, SchemaItem, UndropAnswer, UndropRequest,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -481,5 +483,110 @@ pub static CATALOG_PURGE: RouteEntry = RouteEntry::new(
         PURGE_403,
         PURGE_404,
         PURGE_409,
+    ],
+});
+
+const BRANCHES_QUERY: &[QueryParam] = &[QueryParam::optional(
+    "table",
+    "Only the branches that hold this table, by its id or dotted name: its own and the workspace branches made while it \
+     was there.",
+)];
+const NO_BRANCH: Answer = Answer::empty(404, "No such branch, or the caller cannot see its table.");
+
+/// `POST /api/v1/w/{ws}/branches`.
+pub static BRANCH_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/branches",
+    WS_USE,
+    Audit::Action("branch.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_branch",
+    summary: "Creates a zero-copy branch, metadata only. A workspace branch needs `CREATE BRANCH` on the workspace, a \
+              table branch `READ` on its table.",
+    request: Some(schema::<BranchCreate>),
+    answers: &[
+        Answer::json(201, "The branch.", schema::<BranchItem>),
+        Answer::empty(
+            400,
+            "A name that is not one (`KRISHIV_NAME_RESERVED`: a reserved one), a `table` that does not go with the \
+             scope or is not a managed Iceberg table, or an `expires_at` that is not in the next 90 days.",
+        ),
+        Answer::empty(
+            403,
+            "The caller has no `CREATE BRANCH` on the workspace, or sees the table but has no `READ` on it.",
+        ),
+        Answer::empty(404, "No such table, or the caller cannot see it."),
+        Answer::empty(
+            409,
+            "`KRISHIV_BRANCH_EXISTS`: a live branch has the name. `KRISHIV_TOO_MANY_BRANCHES`: the workspace has 50 \
+             live branches.",
+        ),
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/branches?table=`.
+pub static BRANCHES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/branches",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["id"])
+.query(BRANCHES_QUERY)
+.doc(Doc {
+    operation_id: "list_branches",
+    summary: "The live and the discarding branches, oldest first; a table branch only when the caller sees its table.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of branches.", page_of::<BranchItem>),
+        Answer::empty(404, "`table`: no such table, or the caller cannot see it."),
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/branches/{branch}`.
+pub static BRANCH: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/branches/{branch}",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_branch",
+    summary: "One branch, by id or by the name of a live one.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The branch.", schema::<BranchItem>),
+        NO_BRANCH,
+    ],
+});
+
+/// `DELETE /api/v1/w/{ws}/branches/{branch}`.
+pub static BRANCH_DISCARD: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/branches/{branch}",
+    WS_USE,
+    Audit::Action("branch.discard"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "discard_branch",
+    summary: "Discards a branch, by id or by the name of a live one. Its creator or a workspace admin.",
+    request: None,
+    answers: &[
+        Answer::json(
+            202,
+            "Refused for reads and writes at once; the operation ends when its refs are removed. Sent again by id: \
+             the same operation while it is open.",
+            schema::<Operation>,
+        ),
+        Answer::empty(
+            403,
+            "The caller sees the branch but neither created it nor is a workspace admin.",
+        ),
+        NO_BRANCH,
     ],
 });

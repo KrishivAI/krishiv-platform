@@ -4,10 +4,12 @@
 //! pointers and writes what a commit leaves behind (`commit_log`, the audit record and the outbox events
 //! (`crate::iceberg::trace`), the schema's byte total).
 //!
-//! **Locks, in this order:** the workspace (`FOR SHARE`), the schemas in id order (`FOR NO KEY UPDATE`: step 8 adds
+//! **Locks, in this order:** the workspace (`FOR SHARE`), for a caller's commit through a branch its `branches` row
+//! (`FOR SHARE`, so a discard waits for the commit or refuses it), the schemas in id order (`FOR NO KEY UPDATE`: step 8 adds
 //! to their byte totals, and two commits that both held `FOR SHARE` would deadlock on that write), the caller's
 //! rows ([`Recheck`]), the live tables' `objects` rows in id order (`FOR SHARE`), then the staged tables' rows and
-//! the swaps in id order.
+//! the swaps in id order. A branch create takes the `tables` rows `FOR SHARE` in the same order
+//! (`crate::branches::store`); a swap that removes snapshots reads the table's branches after it has the row.
 //!
 //! A commit refused here leaves the metadata file of step 6a behind, so the refusal is recorded in
 //! `refused_commits` in a transaction of its own. A failure of the database is not: before `COMMIT` the insert
@@ -18,18 +20,19 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
-use krishiv_platform_api::CallerToken;
+use krishiv_platform_api::{Caller, CallerToken};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_types::{BranchId, PlatformId};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::branches::store::pins;
 use crate::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal, admit};
-use crate::iceberg::commit::hooks::HookRefusal;
+use crate::iceberg::commit::hooks::{HookRefusal, RemovedSnapshots};
 use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::error::IcebergError;
-use crate::iceberg::store::Writer;
-use crate::iceberg::trace::{self, Act, By, Subject};
+use crate::iceberg::trace::{self, Act, Subject};
 
 /// Step 7 begins within this of the metadata write's start.
 pub const BEGIN_WITHIN: Duration = Duration::from_secs(30);
@@ -57,6 +60,62 @@ pub trait Recheck: Send + Sync {
     fn tracking_lease<'a>(&'a self, conn: &'a mut PgConnection, epoch: i64) -> TxFuture<'a, bool>;
 }
 
+/// Who commits. A request's commit is [`Committer::Caller`]'s; only the platform's own work, which no route starts,
+/// is a [`Committer::Work`] (`branches::cleanup`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Committer {
+    /// A principal.
+    Caller {
+        /// Its id.
+        principal: Uuid,
+        /// The bearer token the request was sent with; `None` for a session.
+        token: Option<CallerToken>,
+    },
+    /// The platform's own work of this name (the name rule of `queue_tasks`). No principal commits: the log names the
+    /// work, the freezes hold it as they hold a caller. Its metadata file counts in the schema's
+    /// byte total, but no quota refuses it.
+    Work(&'static str),
+}
+
+impl Committer {
+    /// The caller of a request, sent with `token`.
+    #[must_use]
+    pub fn caller(caller: &Caller, token: Option<CallerToken>) -> Self {
+        Self::Caller {
+            principal: caller.principal_id,
+            token,
+        }
+    }
+
+    /// The principal; `None` for a work.
+    #[must_use]
+    pub fn principal(&self) -> Option<Uuid> {
+        match self {
+            Self::Caller { principal, .. } => Some(*principal),
+            Self::Work(_) => None,
+        }
+    }
+
+    /// The work's name; `None` for a caller.
+    #[must_use]
+    pub fn work(&self) -> Option<&'static str> {
+        match self {
+            Self::Caller { .. } => None,
+            Self::Work(name) => Some(name),
+        }
+    }
+
+    /// The `actor` of an outbox event.
+    pub(crate) fn actor(&self) -> serde_json::Value {
+        match self {
+            Self::Caller { principal, .. } => {
+                serde_json::json!({ "principal_id": principal.to_string() })
+            }
+            Self::Work(name) => serde_json::json!({ "system": name }),
+        }
+    }
+}
+
 /// One table's swap.
 #[derive(Debug, Clone)]
 pub struct TableSwap {
@@ -82,6 +141,8 @@ pub struct TableSwap {
     pub last: bool,
     /// Hook (f)'s tracking epoch.
     pub tracking_epoch: Option<i64>,
+    /// What hook (g) is run again on.
+    pub removed: RemovedSnapshots,
 }
 
 /// A commit of one table, or of several in one transaction.
@@ -91,12 +152,11 @@ pub struct Commit {
     pub org_id: Uuid,
     /// The workspace.
     pub workspace_id: Uuid,
-    /// The caller.
-    pub principal: Uuid,
-    /// The bearer token the request was sent with; `None` for a session.
-    pub token: Option<CallerToken>,
-    /// The caller as the outbox event's `actor`, as JSON text.
-    pub actor: String,
+    /// Who commits.
+    pub by: Committer,
+    /// The branch the commit is made through, or whose ref it removes: whoever starts work on a change of `main`
+    /// skips it. `None` for a commit on the table itself.
+    pub branch_id: Option<Uuid>,
     /// The compute member that sent it.
     pub compute_member: Option<String>,
     /// The request's support id.
@@ -174,7 +234,8 @@ fn is_timeout(e: &sqlx::Error) -> bool {
 /// # Errors
 /// [`Refused`]: [`IcebergError::CommitFailed`] when another commit won, the table moved or the stage expired;
 /// [`IcebergError::Admission`] for a flag set since step 2; [`IcebergError::NoSuchTable`] when the workspace, the
-/// schema or the table went; [`IcebergError::Hook`] for a lost tracking lease; [`IcebergError::CommitDeadline`];
+/// schema or the table went; [`IcebergError::Hook`] for a lost tracking lease or a snapshot a branch made since step 6
+/// stands on; [`IcebergError::CommitDeadline`];
 /// [`IcebergError::BadRequest`] for a table named twice; the store failed.
 pub async fn swap(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Result<(), Refused> {
     match attempt(store, recheck, commit).await {
@@ -265,6 +326,23 @@ async fn lock(
     if workspace.is_none() {
         return Err(gone(first));
     }
+    // A caller's commit through a branch lands before the branch's discard, whose housekeeping then finds the ref, or not
+    // at all. The housekeeping's own commit is for a branch that is already being discarded.
+    if let Some(branch) = commit.branch_id
+        && commit.by.work().is_none()
+    {
+        let live: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM branches \
+             WHERE id = $1 AND state = 'live' AND expires_at > clock_timestamp() FOR SHARE",
+        )
+        .bind(branch)
+        .fetch_optional(&mut **tx)
+        .await?;
+        if live.is_none() {
+            let branch = BranchId::from_uuid(branch).to_string();
+            return Err(IcebergError::NoSuchWarehouse(branch).into());
+        }
+    }
     let schemas: Vec<Uuid> = tables
         .iter()
         .map(|t| t.schema_id)
@@ -351,6 +429,12 @@ async fn swap_one(tx: &mut TenantTx, table: &TableSwap) -> Result<Swapped, Stop>
     .fetch_optional(&mut **tx)
     .await?;
     if let Some(seq) = seq {
+        // Hook (g) again: the row is held now, so a branch cut since step 6 is committed and seen, and a later one
+        // waits for this commit and cuts its file (`branches::store`).
+        if !table.removed.is_empty() {
+            let branches = pins(tx, table.table_id).await?;
+            table.removed.check(&branches).map_err(IcebergError::from)?;
+        }
         return Ok(Swapped { seq, created });
     }
     let reconciling: Option<bool> =
@@ -368,8 +452,8 @@ async fn swap_one(tx: &mut TenantTx, table: &TableSwap) -> Result<Swapped, Stop>
 async fn log(tx: &mut TenantTx, commit: &Commit, table: &TableSwap, seq: i64) -> Result<(), Stop> {
     sqlx::query(
         "INSERT INTO commit_log (org_id, workspace_id, table_id, seq, write_id, final, metadata_location, \
-         snapshot_id, committed_by, compute_member, support_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+         snapshot_id, committed_by, compute_member, support_id, committed_by_work, branch_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
     )
     .bind(commit.org_id)
     .bind(commit.workspace_id)
@@ -379,17 +463,22 @@ async fn log(tx: &mut TenantTx, commit: &Commit, table: &TableSwap, seq: i64) ->
     .bind(table.last)
     .bind(&table.metadata_location)
     .bind(table.snapshot_id)
-    .bind(commit.principal)
+    .bind(commit.by.principal())
     .bind(&commit.compute_member)
     .bind(&commit.support_id)
+    .bind(commit.by.work())
+    .bind(commit.branch_id)
     .execute(&mut **tx)
     .await?;
     let id = Uuid::new_v4();
-    let data = serde_json::json!({
+    let mut data = serde_json::json!({
         "table_id": table.table_id.to_string(),
         "schema_id": table.schema_id.to_string(),
         "snapshot_id": table.snapshot_id.map(|s| s.to_string()),
     });
+    if let Some(branch) = commit.branch_id {
+        data["branch_id"] = BranchId::from_uuid(branch).to_string().into();
+    }
     outbox::append(
         tx,
         &NewEvent {
@@ -399,7 +488,7 @@ async fn log(tx: &mut TenantTx, commit: &Commit, table: &TableSwap, seq: i64) ->
             subject_type: "table".to_owned(),
             subject_id: table.table_id,
             seq,
-            actor: commit.actor.clone(),
+            actor: commit.by.actor().to_string(),
             data: data.to_string(),
             schema: 1,
         },
@@ -416,25 +505,28 @@ async fn audit(
     table: &TableSwap,
     swapped: &Swapped,
 ) -> Result<(), Stop> {
-    let by = By {
-        writer: Writer {
-            org_id: commit.org_id,
-            workspace_id: commit.workspace_id,
-            principal: commit.principal,
-        },
-        token: commit.token,
-        support_id: &commit.support_id,
-    };
     let subject = Subject::table_named(table.table_id, &table.full_name);
     let mut facts = vec![("metadata_version", swapped.seq.into())];
     if let Some(snapshot) = table.snapshot_id {
         facts.push(("snapshot_id", snapshot.to_string().into()));
     }
+    if let Some(branch) = commit.branch_id {
+        facts.push(("branch_id", BranchId::from_uuid(branch).to_string().into()));
+    }
     let (act, version) = match swapped.created {
         Some(version) => (Act::CreateTable, version),
         None => (Act::CommitTable, swapped.seq),
     };
-    trace::done(tx, by, act, &subject, version, &facts).await?;
+    trace::done_by(
+        tx,
+        commit.workspace_id,
+        (&commit.by, &commit.support_id),
+        act,
+        &subject,
+        version,
+        &facts,
+    )
+    .await?;
     Ok(())
 }
 

@@ -163,7 +163,8 @@ pub struct SchemaItem {
 /// `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
 /// `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
 /// `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
-/// `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string.
+/// `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id
+/// in `details` is a string.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct ObjectItem {
     /// The object's id.
@@ -267,8 +268,11 @@ pub struct CommitItem {
     pub snapshot_id: Option<String>,
     /// When.
     pub committed_at: String,
-    /// Who (principal id; the platform's service principal for maintenance).
-    pub committed_by: String,
+    /// Who (principal id); `null` for a commit of the platform's own work.
+    pub committed_by: Option<String>,
+    /// The platform's work that committed (`catalog.branch_cleanup`); `null` for a principal's commit. Exactly one of
+    /// the two is set.
+    pub committed_by_work: Option<String>,
     /// The snapshot's Iceberg operation (`append`, `overwrite`, `delete`, `replace`), from its summary; `null`
     /// without a snapshot, and for one the table no longer keeps or whose metadata file cannot be read.
     pub operation: Option<String>,
@@ -372,6 +376,69 @@ pub struct PurgeAnswer {
     pub purged_rows: i64,
     /// The stored bytes of the tables among them.
     pub purged_bytes: i64,
+}
+
+/// What a branch covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchScopeWord {
+    /// Every managed Iceberg table live at the create.
+    Workspace,
+    /// One table.
+    Table,
+}
+
+/// A branch's life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum BranchStateWord {
+    /// In use until its `expires_at`.
+    Live,
+    /// Refused for reads and writes; its refs and files are being removed.
+    Discarding,
+}
+
+/// `POST /branches` body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BranchCreate {
+    /// 1 to 63 ASCII letters, digits, `-` and `_`, starting with a letter.
+    pub name: String,
+    /// What it covers.
+    pub scope: BranchScopeWord,
+    /// The table's id or dotted name, for the scope `table` only.
+    #[serde(default)]
+    pub table: Option<String>,
+    /// When it is discarded by itself: 14 days from now when absent, at most 90.
+    #[serde(default)]
+    #[schema(format = DateTime)]
+    pub expires_at: Option<String>,
+}
+
+/// `GET /branches` item: a copy-on-write view of the workspace's managed Iceberg tables, or of one table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct BranchItem {
+    /// The branch's id (`br_...`).
+    pub id: String,
+    /// Its name, unique among the live branches of the workspace in any case.
+    pub name: String,
+    /// What it covers.
+    pub scope: BranchScopeWord,
+    /// The one table, `null` for a workspace branch.
+    pub table_id: Option<String>,
+    /// That table's dotted name now, quoted as the module doc says; `null` for a workspace branch.
+    pub table_name: Option<String>,
+    /// Its life. A branch past its `expires_at` is `live` until it is discarded, within minutes.
+    pub state: BranchStateWord,
+    /// The principal that created it.
+    pub created_by: String,
+    /// When it was created.
+    pub created_at: String,
+    /// When it is discarded by itself.
+    pub expires_at: String,
+    /// The warehouse an Iceberg client connects to, `<workspace>@<branch>/<catalog>`: the table's catalog, or for a
+    /// workspace branch `workspace`, the workspace's default one. Another catalog's name in its place reads that.
+    pub warehouse: String,
 }
 
 #[cfg(test)]

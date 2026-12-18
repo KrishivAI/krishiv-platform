@@ -28,7 +28,8 @@
 //!
 //! **The body** ([`GrantChange`]): `verbs` are the wire words (`USE`, `READ`, `WRITE`, `RUN`, `RUN CODE`,
 //! `CREATE`, `MANAGE`); `kind` is required with `CREATE` and refused without it; each verb must be one the object's
-//! kind takes ([`grantable`]); `grantee` is a person, team or service principal id of the organization.
+//! kind takes ([`grantable`]), and a new `CREATE` one of a kind created there ([`created_in`]);
+//! `grantee` is a person, team or service principal id of the organization.
 
 use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
@@ -479,11 +480,11 @@ impl GrantRoutes {
         body: GrantChange,
         entry: &'static RouteEntry,
     ) -> Result<Response, ApiError> {
+        let add = std::ptr::eq(entry, &grants::GRANT_ADD);
         let workspace = workspace_of(ws)?;
         let (kind, _) = parse_object(&body.object)?;
-        let verbs = verbs_of(kind, &body)?;
+        let verbs = verbs_of(kind, &body, add)?;
         let grantee = grantee_of(&body.grantee, "grantee")?;
-        let add = std::ptr::eq(entry, &grants::GRANT_ADD);
         let (found, dropped) = if add {
             let found = self.resolve(caller.org_id, workspace, &body.object).await?;
             (found, None)
@@ -895,8 +896,39 @@ pub const fn grantable(kind: Kind, verb: Verb) -> bool {
     }
 }
 
-/// The body's verbs as the decision names them (module doc).
-fn verbs_of(kind: Kind, body: &GrantChange) -> Result<Vec<Verb>, ApiError> {
+/// Whether `CREATE <created>` on an object of `kind` gives a right: each kind is created in the one container it lies
+/// in (access model section 4a), and the right does not flow to the containers below.
+#[must_use]
+pub const fn created_in(created: Kind, kind: Kind) -> bool {
+    match created {
+        Kind::Schema => matches!(kind, Kind::Catalog),
+        Kind::Table
+        | Kind::View
+        | Kind::MetricView
+        | Kind::MaterializedView
+        | Kind::StreamingTable
+        | Kind::Volume
+        | Kind::Function
+        | Kind::Secret => matches!(kind, Kind::Schema),
+        Kind::Catalog
+        | Kind::Connection
+        | Kind::StorageCredential
+        | Kind::Compute
+        | Kind::Job
+        | Kind::Pipeline
+        | Kind::Deployment
+        | Kind::Alert
+        | Kind::App
+        | Kind::Project
+        | Kind::Branch => matches!(kind, Kind::Workspace),
+        // Rights on a connection and on a storage credential, which take no `CREATE` yet; a workspace is in nothing.
+        Kind::ForeignCatalog | Kind::ExternalLocation | Kind::Workspace => false,
+    }
+}
+
+/// The body's verbs as the decision names them (module doc). A new grant of `CREATE` must be one that gives a right
+/// ([`created_in`]); a removal takes every kind a container took before that rule, so no old row is kept for ever.
+fn verbs_of(kind: Kind, body: &GrantChange, add: bool) -> Result<Vec<Verb>, ApiError> {
     let bad = |field: &str, what: &str| {
         Err(ApiError::invalid_fields(
             "The verbs are not ones this object takes.",
@@ -929,6 +961,12 @@ fn verbs_of(kind: Kind, body: &GrantChange) -> Result<Vec<Verb>, ApiError> {
         };
         if !grantable(kind, verb) {
             return bad(&field, "not a verb this object's kind takes");
+        }
+        if let Verb::Create(created) = verb
+            && add
+            && !created_in(created, kind)
+        {
+            return bad("kind", "not created in an object of this kind");
         }
         verbs.push(verb);
     }

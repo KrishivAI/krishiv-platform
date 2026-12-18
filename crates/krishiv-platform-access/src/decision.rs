@@ -98,11 +98,13 @@ pub enum Kind {
     App,
     /// A project (what `krishiv deploy` deploys): its targets have owners, so it takes no verb but `MANAGE`.
     Project,
+    /// A zero-copy branch: the kind of `CREATE BRANCH` on the workspace. A branch holds no grants of its own.
+    Branch,
 }
 
 impl Kind {
     /// Every kind, in declaration order.
-    pub const ALL: [Kind; 22] = [
+    pub const ALL: [Kind; 23] = [
         Kind::Workspace,
         Kind::Catalog,
         Kind::ForeignCatalog,
@@ -125,6 +127,7 @@ impl Kind {
         Kind::Alert,
         Kind::App,
         Kind::Project,
+        Kind::Branch,
     ];
 
     /// The kind's wire word (`grants.object_type`).
@@ -153,6 +156,7 @@ impl Kind {
             Kind::Alert => "alert",
             Kind::App => "app",
             Kind::Project => "project",
+            Kind::Branch => "branch",
         }
     }
 
