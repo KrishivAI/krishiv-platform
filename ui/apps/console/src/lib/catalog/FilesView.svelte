@@ -11,7 +11,8 @@
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
-  import * as m from "#lib/i18n/gen/catalog.ts";
+  import { tabFiles } from "#lib/i18n/gen/catalog.ts";
+  import * as m from "#lib/i18n/gen/files.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -222,7 +223,7 @@
     <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">
-      <table class="k-grid k-grid--cards" aria-label={m.tabFiles()}>
+      <table class="k-grid k-grid--cards" aria-label={tabFiles()}>
         <thead>
           <tr>
             <th scope="col">{m.filesName()}</th><th scope="col">{m.filesSize()}</th><th scope="col">

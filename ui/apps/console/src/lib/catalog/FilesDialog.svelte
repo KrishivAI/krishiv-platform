@@ -5,7 +5,7 @@
      `onclose` once it has closed. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import * as m from "#lib/i18n/gen/catalog.ts";
+  import * as m from "#lib/i18n/gen/files.ts";
 
   let {
     open = $bindable(true),
