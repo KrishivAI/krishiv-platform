@@ -61,10 +61,12 @@ pub trait Cluster {
     fn service(&self, name: &str) -> impl Future<Output = Result<Option<Service>, ApiError>>;
     /// Creates the Pod and returns it as created.
     fn create_pod(&self, pod: &Pod) -> impl Future<Output = Result<Pod, ApiError>>;
-    /// Deletes the Pod with this grace period; a 404 is success.
+    /// Deletes the Pod with this grace period, only if it still has this uid. A 404 and a uid that differs (a 409)
+    /// are success.
     fn delete_pod(
         &self,
         name: &str,
+        uid: Option<&str>,
         grace_seconds: u32,
     ) -> impl Future<Output = Result<(), ApiError>>;
 }

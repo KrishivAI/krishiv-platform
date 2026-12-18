@@ -113,8 +113,10 @@ pub async fn run<C: Cluster>(
             looked.insert(uid);
             Ok(Next::Soon)
         }
-        Action::DeletePod { grace_seconds } => {
-            cluster.delete_pod(&name, grace_seconds).await?;
+        Action::DeletePod { uid, grace_seconds } => {
+            cluster
+                .delete_pod(&name, uid.as_deref(), grace_seconds)
+                .await?;
             Ok(Next::Later)
         }
         Action::None | Action::MarkPodCreated { .. } => Ok(Next::Later),
@@ -246,8 +248,10 @@ async fn finish<C: Cluster>(
             written = fresh;
             continue;
         }
-        if let Action::DeletePod { grace_seconds } = action {
-            cluster.delete_pod(name, grace_seconds).await?;
+        if let Action::DeletePod { uid, grace_seconds } = action {
+            cluster
+                .delete_pod(name, uid.as_deref(), grace_seconds)
+                .await?;
         }
         break;
     }
@@ -386,7 +390,7 @@ mod tests {
             }
         }
 
-        async fn delete_pod(&self, _: &str, _: u32) -> Result<(), ApiError> {
+        async fn delete_pod(&self, _: &str, _: Option<&str>, _: u32) -> Result<(), ApiError> {
             self.saw("delete pod");
             Ok(())
         }
@@ -490,7 +494,8 @@ mod tests {
         let mut looked = HashSet::new();
         pass_of(&fake, &mut looked).await?;
         assert_eq!(fake.ended().1.as_deref(), Some(reason::POD_CREATE_LOST));
-        assert_eq!(fake.calls()[5..], ["get pod", "write status", "delete pod"]);
+        // No Pod of the name exists, so none is deleted; a later pass deletes one that arrives.
+        assert_eq!(fake.calls()[5..], ["get pod", "write status"]);
         pass_of(&fake, &mut looked).await?;
         assert_eq!(
             fake.calls().iter().filter(|c| **c == "create pod").count(),

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use k8s_openapi::api::core::v1::{ConfigMap, Pod, Service};
 use krishiv_platform_compute_kubernetes::crd::{KrishivCompute, KrishivComputeStatus};
-use kube::api::{ApiResource, DeleteParams, DynamicObject, PostParams};
+use kube::api::{ApiResource, DeleteParams, DynamicObject, PostParams, Preconditions};
 use kube::api::{ListParams, ObjectList};
 use kube::{Api, Client, Config};
 
@@ -146,9 +146,22 @@ impl Cluster for KubeCluster {
         call(self.pods.create(&PostParams::default(), pod)).await
     }
 
-    async fn delete_pod(&self, name: &str, grace_seconds: u32) -> Result<(), ApiError> {
-        let params = DeleteParams::default().grace_period(grace_seconds);
-        found(call(self.pods.delete(name, &params)).await).map(drop)
+    async fn delete_pod(
+        &self,
+        name: &str,
+        uid: Option<&str>,
+        grace_seconds: u32,
+    ) -> Result<(), ApiError> {
+        let mut params = DeleteParams::default().grace_period(grace_seconds);
+        params.preconditions = uid.map(|uid| Preconditions {
+            uid: Some(uid.to_owned()),
+            resource_version: None,
+        });
+        match found(call(self.pods.delete(name, &params)).await) {
+            // Another Pod has the name now: the one that was read is gone.
+            Err(e) if e.code() == Some(409) => Ok(()),
+            answer => answer.map(drop),
+        }
     }
 }
 
@@ -194,6 +207,14 @@ mod tests {
         let answer = cluster.create_pod(&pod).await;
         assert_eq!(answer.err().and_then(|e| e.code()), Some(503));
         assert_eq!(posts.load(Ordering::SeqCst), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_delete_whose_uid_differs_counts_as_done() -> Result<(), Box<dyn std::error::Error>> {
+        let (config, _) = server("409 Conflict")?;
+        let cluster = KubeCluster::new(client(config)?, "krishiv-computes");
+        cluster.delete_pod("m-abc", Some("uid-1"), 30).await?;
         Ok(())
     }
 }
