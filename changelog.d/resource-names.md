@@ -7,7 +7,7 @@
 - Added: a renamed workspace's old name is held for it for 90 days. No other workspace of the organization can take
   it; the workspace itself can take it back.
 - Added: `platformd serve` does not start when the stored name keys were made by another version of the name folding.
-- Upgrade: migration `20261218120000_identity_service_principal_name` adds a unique index on service principal names
+- Upgrade: migration `20261218135000_identity_service_principal_name` adds a unique index on service principal names
   and fails while two service principals of one organization have the same name, in any letter case: rename or delete
   one of them before upgrading. Other stored names keep working; a script that makes teams, service principals or
   tokens with spaces or other characters in their names must change them.
