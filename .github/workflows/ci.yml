@@ -677,6 +677,8 @@ jobs:
         run: deploy/images/compute-image-test.sh
       - name: sample bundle check cases
         run: deploy/samples/check-test.sh
+      - name: mutation memory guard cases
+        run: .github/scripts/mutants-memory-guard-test.sh
       - name: scorecard result cases
         run: .github/scripts/scorecard-result-test.sh
       - name: artifact digest cases

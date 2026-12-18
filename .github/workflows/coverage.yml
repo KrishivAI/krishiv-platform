@@ -29,15 +29,12 @@ jobs:
   coverage:
     if: github.repository == 'KrishivAI/krishiv-platform' && github.ref == 'refs/heads/main'
     runs-on: ["self-hosted", "vps2"]
+    # This job builds and runs third-party code on our runner, so it holds neither an OIDC token nor write access:
+    # the `report` job does the upload and the issue.
     permissions:
       contents: read
-      id-token: write # Codecov OIDC upload (no secret)
-      issues: write # the failure issue of a scheduled run
     timeout-minutes: 120
     env:
-      # An instrumented build of its own, off the PR gate's target folder, and removed with the job's temp folder.
-      # `.github/actions/setup` sets CARGO_TARGET_DIR per runner; cargo-llvm-cov builds under this one instead.
-      CARGO_LLVM_COV_TARGET_DIR: ${{ runner.temp }}/llvm-cov-target
       # Coverage reads the instrumentation's own sections, not DWARF or symbols (as the engine's coverage run does).
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -47,6 +44,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # An instrumented build of its own, off the PR gate's target folder, and removed with the job's temp folder.
+      # `.github/actions/setup` sets CARGO_TARGET_DIR per runner; cargo-llvm-cov builds under this one instead.
+      # Set here: a job's `env` has no `runner` context.
+      - name: instrumented target folder
+        run: echo "CARGO_LLVM_COV_TARGET_DIR=$RUNNER_TEMP/llvm-cov-target" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup
       - name: cargo-llvm-cov and its llvm tools
         run: |
@@ -57,7 +59,7 @@ jobs:
           cargo nextest --version
       - uses: ./.github/actions/test-services
       - name: test template
-        # As in ci.yml: made before the timed run, uninstrumented tests of the testkit only.
+        # As in ci.yml: made before the timed run, by one test of the testkit.
         run: >-
           cargo llvm-cov nextest --no-report --workspace --all-features --locked --no-tests=fail
           -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
@@ -98,15 +100,6 @@ jobs:
             target/coverage/summary.json
             target/coverage/lcov.info
           retention-days: 30
-      # Informational: a missing Codecov app on the repository fails no run (the Codecov app has to be added to the repository).
-      - name: Upload to Codecov (informational)
-        if: ${{ !cancelled() && hashFiles('target/coverage/lcov.info') != '' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          files: target/coverage/lcov.info
-          flags: rust,nightly
-          use_oidc: true
-          fail_ci_if_error: false
       - name: remove the Postgres container and its image
         if: always()
         run: |
@@ -115,16 +108,46 @@ jobs:
       - name: remove the MinIO container
         if: always()
         run: if [ -n "${MINIO_CONTAINER:-}" ]; then docker rm -f "$MINIO_CONTAINER" >/dev/null 2>&1 || true; fi
-      # A scheduled run that failed: one open issue, a comment per further failure.
+
+  # Codecov and the failure issue, on a hosted runner: it downloads the lcov file and runs no code of the workspace.
+  report:
+    needs: coverage
+    if: always() && needs.coverage.result != 'skipped'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Codecov OIDC upload (no secret)
+      issues: write # the failure issue of a scheduled run
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: needs.coverage.result == 'success'
+        with:
+          name: coverage-report
+          path: target/coverage
+      # Informational: a missing Codecov app on the repository fails no run (the Codecov app has to be added to the repository).
+      - name: Upload to Codecov (informational)
+        if: needs.coverage.result == 'success'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: target/coverage/lcov.info
+          flags: rust,nightly
+          use_oidc: true
+          fail_ci_if_error: false
+      # A scheduled run that did not succeed (a run past its time limit ends cancelled): one open issue, a comment per
+      # further failure.
       - name: Open or update the failure issue
-        if: failure() && github.event_name == 'schedule'
+        if: always() && needs.coverage.result != 'success' && github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="coverage run failed on main"
-          body="The scheduled coverage run of main failed at $(git rev-parse HEAD): $RUN_URL"
+          body="The scheduled coverage run of main failed at $GITHUB_SHA: $RUN_URL"
           n=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ -n "$n" ]; then

@@ -2,7 +2,9 @@
 # Copyright 2026 Krishiv AI
 # Weekly cargo-fuzz over the parsers that read untrusted input in sign-in and the catalog (`fuzz/fuzz_targets/`),
 # never on a pull request. Access control has no parser of its own beyond the request JSON; the mutation run covers
-# it. A crash fails its job, keeps the input as an artifact and opens one issue per target.
+# it. A crash fails its job and opens one issue per target. This repository is public and these are sign-in and catalog
+# parsers, so a crashing input is never made public (SECURITY.md): the fuzzer's output stays on the runner, no
+# artifact is uploaded, and a maintainer reproduces it locally with `cargo fuzz run <target>`.
 name: fuzz-weekly
 
 on:
@@ -46,24 +48,37 @@ jobs:
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal
           cargo install cargo-fuzz --version 0.13.2 --locked
-      - name: fuzz for an hour
-        run: cargo "+$NIGHTLY" fuzz run "$TARGET" -- -max_total_time=3600 -max_len=65536 -rss_limit_mb=4096
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+      # The corpus grows from week to week. libFuzzer writes a crashing input to `fuzz/artifacts`, not to the corpus.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: fuzz-${{ matrix.target }}
-          path: fuzz/artifacts
-          if-no-files-found: ignore
-          retention-days: 30
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: build the fuzz target
+        run: cargo "+$NIGHTLY" fuzz build "$TARGET"
+      # Only libFuzzer's error and summary lines are printed: the rest can quote the input.
+      - name: fuzz for an hour
+        run: |
+          log="$RUNNER_TEMP/fuzz.log"
+          status=0
+          cargo "+$NIGHTLY" fuzz run "$TARGET" -- -max_total_time=3600 -max_len=65536 -rss_limit_mb=4096 \
+            > "$log" 2>&1 || status=$?
+          grep -E '^(==[0-9]+== ?ERROR|SUMMARY):' "$log" || true
+          exit "$status"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
       - name: open or update the issue
-        if: failure() && github.event_name == 'schedule'
+        if: (failure() || cancelled()) && github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="fuzzing failed: $TARGET"
-          body="The weekly fuzz run of $TARGET failed at $(git rev-parse HEAD): $RUN_URL (a crashing input is in the run's artifact)."
+          body="The weekly fuzz run of $TARGET failed at $(git rev-parse HEAD): $RUN_URL (reproduce locally: cargo fuzz run $TARGET)."
           n=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ -n "$n" ]; then
