@@ -300,7 +300,8 @@ mod tests {
             r#"{"statement": "x"}"#,
             "[]",
             "null",
-            "{",
+            // An unclosed opening brace, escaped so the source's braces stay balanced for the store's call-site scan.
+            "\u{7b}",
             r#"{"space": null}"#,
         ] {
             assert_eq!(read_body(bad.as_bytes()), Err(BodyRefused), "{bad:?}");
