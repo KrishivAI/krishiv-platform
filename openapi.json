@@ -3359,7 +3359,8 @@
                   "statement",
                   "compute",
                   "sandbox",
-                  "project deployment"
+                  "project deployment",
+                  "project plan"
                 ],
                 "type": "string"
               },
