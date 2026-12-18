@@ -1711,6 +1711,39 @@ async fn mcp_compute(w: &World) -> Result<Option<Uuid>, Box<dyn Error>> {
     Ok(id.flatten())
 }
 
+/// An agent whose own default compute is `compute`.
+async fn agent_with_default(w: &World, compute: Uuid) -> Result<Uuid, Box<dyn Error>> {
+    let agent = Uuid::new_v4();
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'agent', 'report', 'report')",
+    )
+    .bind(w.org)
+    .bind(agent)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO agents (org_id, id, name_key, owner_id, purpose, created_by) \
+         VALUES ($1, $2, 'report', $2, 'x', $2)",
+    )
+    .bind(w.org)
+    .bind(agent)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, default_compute_id, set_by) \
+         VALUES ($1, $2, $3, $4, $3)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(agent)
+    .bind(compute)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(agent)
+}
+
 #[tokio::test]
 async fn setup_makes_default_started_owned_named_for_the_mcp_and_audited() -> TestResult {
     let w = World::new().await?;
@@ -1771,10 +1804,23 @@ async fn setup_makes_default_started_owned_named_for_the_mcp_and_audited() -> Te
     assert_eq!(details["actor"], "system");
     assert_eq!(details["reason"], "setup");
 
-    // An ordinary compute after that: its delete clears the MCP compute.
+    // An ordinary compute after that: its delete clears the MCP compute, and the default of an agent that names it.
+    let agent = agent_with_default(&w, id).await?;
     let (status, _, _) = w.call("DELETE", &uri, Some(w.principal), None).await?;
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(mcp_compute(&w).await?, None);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let held: (Option<Uuid>, i64) = sqlx::query_as(
+        "SELECT default_compute_id, version FROM agent_workspace_limits \
+         WHERE org_id = $1 AND workspace_id = $2 AND agent_id = $3",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(agent)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(held, (None, 2));
     Ok(())
 }
 

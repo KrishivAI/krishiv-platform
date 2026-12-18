@@ -239,12 +239,14 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         };
         let mut tx = db.store.organization(org).await?;
         (&mut *tx).execute(ids(IDENTITY_ORG_ROWS)).await?;
+        (&mut *tx).execute(ids(AGENT_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_ORG_ROWS)).await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(org, ws).await?;
         (&mut *tx).execute(ids(IDENTITY_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
@@ -384,6 +386,28 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
 
+/// One row of every organization table of the agents module: an agent owned by `{p}`.
+const AGENT_ORG_ROWS: &str = "\
+    WITH p AS (INSERT INTO principals (org_id, id, kind, name, name_key) \
+               VALUES ({org}, gen_random_uuid(), 'agent', 'report', 'report') RETURNING id), \
+         a AS (INSERT INTO agents (org_id, id, name_key, owner_id, purpose, created_by) \
+               SELECT {org}, id, 'report', {p}, 'x', {p} FROM p RETURNING id), \
+         c AS (INSERT INTO agent_credentials (org_id, id, agent_id, client_id, secret_hash, created_by, expires_at) \
+               SELECT {org}, gen_random_uuid(), id, 'c', sha256('s'), {p}, now() + interval '1 day' FROM a) \
+    INSERT INTO agent_suspensions (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at) \
+    SELECT {org}, gen_random_uuid(), id, 'request', 'owner', {p}, now() FROM a";
+
+/// One row of every workspace table of the agents module, for the organization's agent.
+const AGENT_WORKSPACE_ROWS: &str = "\
+    INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by) \
+    SELECT {org}, {ws}, id, {p} FROM agents WHERE org_id = {org}; \
+    INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target, \
+                           object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'api', {p}, 'report', 'mcp', 'x', 'pause_job', 'job', 'x', 'MANAGE', \
+            '{}', sha256('{}'), 2, now() + interval '1 day'); \
+    INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, source, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'term', 'w', 'w', '{}', 'glossary', {p})";
+
 /// One row of every table of the project deployments, deployed by `{p}`: a shared target with a plan, and a
 /// deployment of one resource.
 const PROJECT_WORKSPACE_ROWS: &str = "\
@@ -471,6 +495,16 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("org_operations", "org_id", "kind = 'renamed'"),
     ("operations", "org_id", "kind = 'renamed'"),
     ("principals", "org_id", "name = 'renamed'"),
+    ("agents", "org_id", "software = 'renamed'"),
+    ("agent_credentials", "org_id", "last_used_at = now()"),
+    ("agent_suspensions", "org_id", "reason = 'renamed'"),
+    (
+        "agent_workspace_limits",
+        "org_id",
+        "allow_trigger_run = true",
+    ),
+    ("proposals", "org_id", "error_class = 'renamed'"),
+    ("context_items", "org_id", "state = 'published'"),
     ("team_members", "org_id", "added_at = now()"),
     ("workspace_members", "org_id", "added_at = now()"),
     ("member_preferences", "org_id", "set_at = now()"),
