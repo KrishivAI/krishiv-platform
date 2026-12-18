@@ -34,6 +34,7 @@
 //! `platformd` mounts these routes once its [`ComputeAccess`] exists over the decision function (ID1-6).
 
 mod act;
+mod audit;
 mod create;
 mod edit;
 mod read;
@@ -74,7 +75,7 @@ pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
     AutoBounds, Compute, ComputeLimits, ComputeList, ComputeMode, ComputePatch, ComputePrincipal,
     Effective, Endpoints, EndpointsNote, Enforcement, FloorReplace, LastFailure, LimitEnforcement,
-    PinnedField, Privilege, TlsRoot,
+    PinnedField, Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
 
 /// What the compute routes ask outside the compute manager: the decision function (identity's, a module crate

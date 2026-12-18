@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use super::wire::{
     Compute, ComputeList, Effective, Endpoints, EndpointsNote, LastFailure, LimitEnforcement,
-    Privilege, TlsRoot,
+    Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
 use super::{ComputeApi, caller, internal, invalid};
 use crate::auto::Auto;
@@ -213,6 +213,7 @@ fn member_endpoints(
             flight_sql,
             port: None,
             tls_root,
+            statements: None,
         },
         note,
     ))
@@ -260,6 +261,7 @@ fn wire(
         privileges,
         endpoints: None,
         endpoints_note: None,
+        statements: StatementsCapability::unavailable(StatementsUnavailable::NoMember),
         wake: None,
         engine_setting: row.engine_setting,
         engine_version: None,
@@ -299,7 +301,9 @@ fn wire(
             flight_sql,
             port: None,
             tls_root: Some(TlsRoot::Admin),
+            statements: None,
         });
+        compute.statements = StatementsCapability::unavailable(StatementsUnavailable::Registered);
         return Ok(compute);
     }
     let parse = |e: StoreError| internal(e);
@@ -356,7 +360,13 @@ fn wire(
                 member_endpoints(m.client_endpoints.as_deref(), &compute.backend)?;
             compute.endpoints = Some(endpoints);
             compute.endpoints_note = note;
+            // No member reports a statement surface yet; the capability is read from its answer when one does.
+            compute.statements =
+                StatementsCapability::unavailable(StatementsUnavailable::EngineHasNoStatements);
         }
+    }
+    if compute.kind == "job" {
+        compute.statements = StatementsCapability::unavailable(StatementsUnavailable::JobCompute);
     }
     Ok(compute)
 }

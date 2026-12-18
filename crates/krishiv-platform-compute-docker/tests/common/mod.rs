@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use krishiv_platform_compute_backend::{
-    BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken, TrustMaterial,
+    BackendError, BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken,
+    TrustMaterial,
 };
 use krishiv_platform_compute_conformance::{Inspect, Pause};
 use krishiv_platform_compute_docker::DockerBackend;
@@ -85,6 +86,10 @@ pub(crate) struct Sleep(pub Duration);
 impl Pause for Sleep {
     async fn pause(&self) {
         tokio::time::sleep(self.0).await;
+    }
+
+    fn start_refused(&self, step: &'static str, error: &BackendError) {
+        eprintln!("{step}: refused, tried again: {error}");
     }
 }
 

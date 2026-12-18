@@ -25,6 +25,7 @@
   "sampleInstalling": "Loading the sample data",
   "sampleInstalled": "Sample data loaded in samples.tpch",
   "sampleFailed": "Loading the sample data failed.",
+  "sampleUnknown": "Could not read how the loading goes. It may still be running.",
   "samplePresent": "The sample data is already loaded in samples.tpch.",
   "sampleQuery": "Run the sample query in the SQL editor:",
   "sampleRetry": "Load again",

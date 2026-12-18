@@ -42,6 +42,7 @@ pub mod start;
 pub mod start_queue;
 pub mod statement_api;
 mod statement_history;
+pub mod statement_token;
 pub mod statements;
 pub mod stored_limits;
 pub mod wake_route;
