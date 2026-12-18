@@ -200,7 +200,7 @@
       {#await import("./FilesView.svelte")}
         <Loading />
       {:then { default: FilesView }}
-        <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} />
+        <FilesView {ws} vol={o.id} name={o.name} />
       {/await}
     {:else if tab === "columns"}
       {#if (o.columns ?? []).length === 0}

@@ -30,12 +30,7 @@
     uploadFile,
   } from "./files.ts";
 
-  let { ws, vol, name, fullName }: { ws: string; vol: string; name: string; fullName: string } = $props();
-
-  /** Files "Table from a file" reads (CSV, TSV, JSON, Parquet), and the link that opens it on one. */
-  const TABLE_FILE = /\.(csv|tsv|tab|json|jsonl|ndjson|parquet|pq)$/i;
-  const tableHref = (path: string) =>
-    `/w/${encodeURIComponent(ws)}/catalog/__new-table?${new URLSearchParams({ volume: fullName, path })}`;
+  let { ws, vol, name }: { ws: string; vol: string; name: string } = $props();
 
   const client = useQueryClient();
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
@@ -255,12 +250,6 @@
                 >
                   {m.filesDownloadShort()}
                 </button>
-                {#if TABLE_FILE.test(f.path)}
-                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a console page with its query -->
-                  <a href={tableHref(f.path)} aria-label={m.filesMakeTableOf({ file: f.path.slice(prefix.length) })}>
-                    {m.filesMakeTable()}
-                  </a>
-                {/if}
               </td>
             </tr>
           {/each}

@@ -60,8 +60,12 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "settings",
 ]);
 
-/** The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). */
-export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "job", "compute", "table", "connection"]);
+/**
+ * The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). "table" (Table from a file) has its
+ * page but not its entry: the engine cannot read a volume's file yet, so the page would only lead to an error. Add it
+ * here, with the link on a volume's file rows, when the server loads a file into a table through a route of its own.
+ */
+export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "job", "compute", "connection"]);
 
 /** The entries a capability report allows, in menu order; an id this console does not know is skipped. */
 export function allowed<T>(entries: readonly T[], ids: readonly string[] | undefined, id: (e: T) => string): T[] {
