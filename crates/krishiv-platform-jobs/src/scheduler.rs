@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the scheduler's loops share: the attempt key, lease timings, the retry
 //! backoff, what a lost attempt costs, a new run's root attempts, a transaction's holder, and the timeline event.
 //!

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What an executor writes for the attempt it holds: the lease renewal, the outcome transaction and the close of the attempt's engine session.
 //!
 //! Every write is a tenant transaction of the attempt's holder, fenced by the copy and the claim's `lease_epoch`. A

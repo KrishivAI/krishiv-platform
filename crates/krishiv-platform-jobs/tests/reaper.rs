@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Reaper on a real Postgres: the
 //! take-over of lapsed leases, the end of work that is gone, and the hold of its retry.
 

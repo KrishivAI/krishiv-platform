@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one cron evaluator: the Trigger loop and the
 //! fires list both ask it, so no client evaluates cron and the two never disagree.
 //!

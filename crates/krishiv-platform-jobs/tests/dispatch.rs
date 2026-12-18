@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Dispatch's pass on a real Postgres: the
 //! claim and its lease, two copies, the overlap hold, the workspace cap, the bounds, placement and cancels.
 

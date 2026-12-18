@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The routes of this bundle and their bodies.
 //!
 //! The route entries of the job routes are in [`crate::jobs`], with their handlers; the run routes (`:run`,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! When schedules fire: `GET /jobs/fires` lists the coming fires of the saved
 //! cron triggers, `GET /jobs/fires/preview` the next fires of an expression that is not saved yet (the job editor).
 //! Both ask the Trigger loop's evaluator ([`crate::cron`]), so no client evaluates cron.

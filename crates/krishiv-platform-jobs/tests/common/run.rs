@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! One run of a job with given tasks, and its attempts claimed by copy 1 (the executor's and the Reaper's tests).
 
 use std::error::Error;

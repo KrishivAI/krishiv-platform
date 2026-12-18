@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Reaper's writes: the take-over of attempts whose lease lapsed, the end of
 //! one whose work is gone, and the hold of its retry until the old work is confirmed gone.
 //!

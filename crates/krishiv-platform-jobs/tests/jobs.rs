@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The job routes over HTTP on a real Postgres: journey step 1 (create a SQL job on cron: the job, version 1 and its trigger
 //! rows), read by id and by name, the list's order, cursor and `owner` filter, a change that makes version 2 and
 //! replaces the trigger, `If-Match`, the hard delete, and the refusals (a bad definition with its pointer, a cycle,

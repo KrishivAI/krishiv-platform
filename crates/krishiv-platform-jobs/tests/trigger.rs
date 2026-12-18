@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The Trigger loop's pass on a real Postgres: journey step 2 (a cron fires once per instant across two copies) and step 8
 //! (overlap `skip`), the policies `queue` and `replace`, missed fires, and a broken trigger beside a good one.
 

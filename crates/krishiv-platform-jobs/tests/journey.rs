@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The scheduled-job journey, one test per step. Each is ignored until its step lands in this bundle; the
 //! integration ones then run against the test Postgres (`KRISHIV_PLATFORM_TEST_DATABASE_URL`) and a real engine.
 //!

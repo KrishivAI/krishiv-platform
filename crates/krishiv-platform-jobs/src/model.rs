@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The states of a run and of a task attempt, and the moves between them.
 //!
 //! The text form of each value is what the `jobs_core` tables store. The tables have no CHECK on these columns

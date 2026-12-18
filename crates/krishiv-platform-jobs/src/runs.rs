@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The run routes: a manual run (`POST
 //! /jobs/{job}:run`), pause and resume (`:pause`, `:resume`: the job's triggers off and on), a run's cancel (`POST
 //! /runs/{run}:cancel`), and the run reads

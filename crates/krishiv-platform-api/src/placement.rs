@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Where a job's run executes: the trait through which the scheduler asks for a
 //! compute. The computes module answers it; `platformd` gives the one to the other, so neither crate depends on the
 //! other (TA3.6).

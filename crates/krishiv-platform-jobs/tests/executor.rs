@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The executor's writes on a real Postgres:
 //! renewal, the fence, and the outcome transaction with its retries, downstream tasks, cancels and the run's end.
 

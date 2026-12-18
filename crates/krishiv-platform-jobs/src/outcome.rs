@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
-//! The outcome of an attempt and its run-level half. The caller holds the run's lock ([`lock_run`]) and the attempt's, so two attempts that end at once are
+// Copyright 2026 Krishiv AI
+//! The outcome of an attempt and its run-level half. The caller holds the run's lock (`lock_run`) and the attempt's, so two attempts that end at once are
 //! written one after the other and the second sees the first.
 //!
 //! **After the outcome,** in the same transaction:
 //! 1. the attempt's retry, when one is owed ([`after_attempt`]); a retry waits for its backoff and, in Dispatch, for
 //!    the close of the earlier attempt's engine session;
-//! 2. an attempt for every task of the pass whose `after` tasks are all final ([`due`]): `pending`, or at once
+//! 2. an attempt for every task of the pass whose `after` tasks are all final (`due`): `pending`, or at once
 //!    `upstream_failed` or `excluded`;
 //! 3. the run's end, when no attempt is left.
 //!

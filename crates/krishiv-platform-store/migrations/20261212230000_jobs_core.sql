@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- Jobs core.
 --
 -- A job is a named definition with immutable versions; a run executes one version; a task attempt is one try of one
