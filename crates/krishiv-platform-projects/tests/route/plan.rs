@@ -381,6 +381,33 @@ async fn a_plan_compares_what_is_managed_what_is_there_and_what_is_declared() ->
         "resources.schema/w.theirs"
     );
     assert_eq!(counts(&w).await?[3], 0);
+    assert_eq!(
+        answer["error"]["details"][0]["problem"],
+        "the name is not available; a project cannot take over an object yet"
+    );
+    // One answer lists every problem: a spec its kind refuses, a secret parameter and a name another object holds.
+    let mixed = json!({"bundle": version(b"tar"), "params": {"db_url": "postgres://u:hunter2@h/db"}, "resources": [
+        {"address": "schema/w.new", "spec": {"owner": "x"}},
+        {"address": "schema/w.theirs", "spec": {}},
+    ]});
+    let (status, answer) = plan(&w, &app, "prod", &mixed).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let fields: Vec<_> = answer["error"]["details"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| p["field"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "params.db_url",
+            "resources.schema/w.new.spec.owner",
+            "resources.schema/w.theirs"
+        ]
+    );
+    assert!(!answer.to_string().contains("hunter2"), "{answer}");
+    assert_eq!(counts(&w).await?[3], 0);
     let declared = json!([
         {"address": "schema/w.same", "spec": {"comment": "a"}},
         {"address": "schema/w.edited", "spec": {"comment": "b"}},

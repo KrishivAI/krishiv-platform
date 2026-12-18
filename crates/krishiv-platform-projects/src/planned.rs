@@ -338,7 +338,8 @@ struct HeldRow {
 /// What `target` manages, each object read by its kind.
 ///
 /// # Errors
-/// `400` for a managed object of a kind this platform does not serve: its plan cannot be worked out.
+/// `503` (`unavailable`) for a managed object of a kind this platform does not serve: its plan cannot be worked out,
+/// and the plan is not at fault.
 pub async fn held(tx: &mut TenantTx, kinds: &Kinds, target: Uuid) -> Result<Vec<Held>, ApiError> {
     let rows: Vec<HeldRow> = sqlx::query_as(
         "SELECT object_kind, object_id, address, hold, applied FROM managed_objects WHERE target_id = $1 \
@@ -525,8 +526,8 @@ pub async fn store(
     };
     let removed = make_room(&mut storage, &want, limits).map_err(NotStored::Full)?;
     stored::write(tx, &removed).await.map_err(store_error)?;
-    // Each deployment that lost its files needs an audit record in this transaction. No route makes a deployment
-    // yet; the one that does brings the records.
+    // piece 3: each deployment that lost its files needs an audit record in this transaction. No route makes a
+    // deployment yet; the deploy route (piece 3) replaces this check, a no-op in a release build, with the records.
     debug_assert!(
         removed.lost.is_empty(),
         "a plan took a deployment's files and wrote no record"

@@ -377,8 +377,9 @@ impl Projects {
                 NotStored::Full(full) => self.full(full),
                 NotStored::Store(e) => store_error(e),
             })?;
-        // Each deployment that lost its files needs an audit record in this transaction. No route makes a deployment
-        // yet; the one that does brings the records.
+        // piece 3: each deployment that lost its files needs an audit record in this transaction. No route makes a
+        // deployment yet; the deploy route (piece 3) replaces this check, a no-op in a release build, with the
+        // records.
         debug_assert!(
             removed.lost.is_empty(),
             "an upload took a deployment's files and wrote no record"
@@ -519,17 +520,6 @@ impl Projects {
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(|e| store_error(e.into()))?;
-        let wanted = plan::read(request, caller.principal_id, suffix.as_deref(), &self.kinds)
-            .map_err(|problems| {
-                ApiError::invalid_fields("The plan has problems; nothing was stored.", problems)
-            })?;
-        if !planned::uploaded(&mut tx, &at.project, caller.principal_id, &wanted.bundle).await? {
-            return Err(
-                ApiError::gone("You have no upload of this bundle to this project.")
-                    .with_class(BUNDLE_GONE, None)
-                    .with_hint("Upload it again, then ask for the plan again."),
-            );
-        }
         let maker = Maker {
             sees,
             org: caller.org_id,
@@ -537,25 +527,24 @@ impl Projects {
             project: &at.project,
             target: &at.target,
         };
+        let wanted = match plan::read(request, caller.principal_id, suffix.as_deref(), &self.kinds)
+        {
+            Ok(wanted) => wanted,
+            Err(refused) => return Err(self.all_problems(&mut tx, maker, refused).await),
+        };
+        if !planned::uploaded(&mut tx, &at.project, caller.principal_id, &wanted.bundle).await? {
+            return Err(
+                ApiError::gone("You have no upload of this bundle to this project.")
+                    .with_class(BUNDLE_GONE, None)
+                    .with_hint("Upload it again, then ask for the plan again."),
+            );
+        }
         let target = planned::target(&mut tx, maker, wanted.per_person).await?;
         let held = planned::held(&mut tx, &self.kinds, target.id).await?;
         let occupied = planned::occupied(&mut tx, &self.kinds, &wanted.declared, &held).await?;
         let compared = compare(&wanted.declared, &held, &occupied, false);
         if !compared.occupied.is_empty() {
-            let problems = compared
-                .occupied
-                .iter()
-                .map(|address| FieldProblem {
-                    field: format!("resources.{address}"),
-                    problem: "the name is taken by an object that this target does not manage; a project \
-                              cannot take over an object yet"
-                        .to_owned(),
-                })
-                .collect();
-            return Err(ApiError::invalid_fields(
-                "The plan has problems; nothing was stored.",
-                problems,
-            ));
+            return Err(problems_answer(occupied_problems(&compared.occupied)));
         }
         self.may_change(caller, &at.ws, &compared).await?;
         let base = planned::base(&mut tx, target.current).await?;
@@ -577,7 +566,8 @@ impl Projects {
             resolved: &wanted.resolved,
             run_as: wanted.run_as,
             changes: plan::stored_changes(&compared),
-            drift: serde_json::to_value(&compared.drift).unwrap_or_default(),
+            drift: serde_json::to_value(&compared.drift)
+                .map_err(|_| store_error(plan::odd("a drift list that is not JSON")))?,
         };
         let expires_at = planned::store(&mut tx, (caller.org_id, workspace), new, self.limits)
             .await
@@ -601,6 +591,32 @@ impl Projects {
             unchanged,
             expires_at,
         })
+    }
+
+    /// The `400` of a request with problems, with the names among its checked resources that another object holds
+    /// added, so that one answer lists every problem. Finding those needs the target; a refusal of that (`404`,
+    /// `403`, `409`) gives the problems found so far, as before, and a store failure is answered as one.
+    async fn all_problems(
+        &self,
+        tx: &mut TenantTx,
+        maker: Maker<'_>,
+        refused: plan::Refused,
+    ) -> ApiError {
+        let mut problems = refused.problems;
+        if !refused.declared.is_empty() {
+            let more = async {
+                let target = planned::target(tx, maker, refused.per_person).await?;
+                let held = planned::held(tx, &self.kinds, target.id).await?;
+                let occupied = planned::occupied(tx, &self.kinds, &refused.declared, &held).await?;
+                Ok::<_, ApiError>(compare(&refused.declared, &held, &occupied, false).occupied)
+            };
+            match more.await {
+                Ok(occupied) => problems.extend(occupied_problems(&occupied)),
+                Err(e) if e.status() >= 500 => return e,
+                Err(_) => {}
+            }
+        }
+        problems_answer(problems)
     }
 
     /// Refuses with `403` a plan with a change the caller has not every right for, and names each such change.
@@ -663,6 +679,24 @@ impl Projects {
             .with_facts(facts)
             .with_hint(hint)
     }
+}
+
+/// The `400` of a plan with problems.
+fn problems_answer(problems: Vec<FieldProblem>) -> ApiError {
+    ApiError::invalid_fields("The plan has problems; nothing was stored.", problems)
+}
+
+/// The problems of declared names that another object holds. Whether the caller may see that object or not, the
+/// answer says only that the name is not available.
+fn occupied_problems(occupied: &[String]) -> Vec<FieldProblem> {
+    occupied
+        .iter()
+        .map(|address| FieldProblem {
+            field: format!("resources.{address}"),
+            problem: "the name is not available; a project cannot take over an object yet"
+                .to_owned(),
+        })
+        .collect()
 }
 
 /// The path of a target.

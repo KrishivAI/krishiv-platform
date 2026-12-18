@@ -21,6 +21,7 @@ mod page;
 mod principal;
 mod revocation;
 mod secret;
+pub mod secret_match;
 mod support;
 
 pub use audit::{AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, audit_action};

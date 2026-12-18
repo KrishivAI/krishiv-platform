@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use krishiv_platform_api::project_kind::{KindAction, ProjectKind};
 use krishiv_platform_store::StoreError;
+use krishiv_platform_types::secret_match::{find_secret, is_secret_name};
 use krishiv_platform_types::{FieldProblem, PersonId, PlatformId, ServicePrincipalId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -114,7 +115,8 @@ pub struct ProjectPlan {
     /// What a rollback leaves although its version does not declare it, by address.
     pub kept: Vec<String>,
     /// Whether a deployment would change and record nothing: the same version, resources and identity, no drift, the
-    /// same deployer, and the last deployment `done`.
+    /// plan's maker the person who made the last deployment, and that deployment `done`. The deploy decides again
+    /// with its own deployer.
     pub unchanged: bool,
     /// Until when it can be deployed.
     pub expires_at: String,
@@ -173,19 +175,37 @@ pub struct Wanted {
     pub resolved: Vec<u8>,
 }
 
+/// A request with problems: every problem, and what the comparison needs to find more of them in the same answer.
+#[derive(Debug)]
+pub struct Refused {
+    /// Every problem `read` found, each with its field.
+    pub problems: Vec<FieldProblem>,
+    /// The resources that passed their kind's check, by address: the route still looks for the names of these that
+    /// another object holds, so that one `400` lists those problems too.
+    pub declared: Vec<Declared>,
+    /// Whether the target has a row for each person, as far as the request says.
+    pub per_person: bool,
+}
+
+impl From<Refused> for Vec<FieldProblem> {
+    fn from(refused: Refused) -> Self {
+        refused.problems
+    }
+}
+
 /// The kinds this platform serves, by the first part of an address.
 pub type Kinds = BTreeMap<&'static str, Arc<dyn ProjectKind>>;
 
 /// Checks `request` from `caller`, whose suffix on a per-person target is `suffix`.
 ///
 /// # Errors
-/// Every problem, each with its field.
+/// Every problem, each with its field, and the resources that passed their checks.
 pub fn read(
     request: PlanRequest,
     caller: Uuid,
     suffix: Option<&str>,
     kinds: &Kinds,
-) -> Result<Wanted, Vec<FieldProblem>> {
+) -> Result<Wanted, Refused> {
     let mut problems = Vec::new();
     let mut problem = |field: &str, text: &str| {
         problems.push(FieldProblem {
@@ -210,7 +230,11 @@ pub fn read(
                 "comes alone: `bundle`, `params`, `resources` and `isolate` are those of a plan of a project",
             );
         }
-        return Err(problems);
+        return Err(Refused {
+            problems,
+            declared: Vec::new(),
+            per_person: false,
+        });
     }
     let bundle = match request.bundle.as_deref().map(crate::routes::version_of) {
         Some(Some(hash)) => Some(hash),
@@ -240,6 +264,14 @@ pub fn read(
     };
     let params = request.params.unwrap_or_default();
     for (name, value) in &params {
+        // Neither the value nor a name that is itself a secret is echoed.
+        if find_secret(name).is_some() {
+            problem(
+                "params",
+                "a parameter's name looks like a secret; a project keeps no secrets",
+            );
+            continue;
+        }
         if !is_param_name(name) {
             problem(
                 &format!("params.{name}"),
@@ -248,6 +280,12 @@ pub fn read(
         }
         if value.len() > PARAM_BYTES {
             problem(&format!("params.{name}"), "has at most 4096 bytes");
+        }
+        if is_secret_name(name) || find_secret(value).is_some() {
+            problem(
+                &format!("params.{name}"),
+                "looks like a secret; a project keeps no secrets: read it from a secret store when the job runs",
+            );
         }
     }
     let run_as = match request.run_as.as_deref().map(|text| identity(text, caller)) {
@@ -310,22 +348,24 @@ pub fn read(
             ),
         }
     }
-    let Some(bundle) = bundle.filter(|_| problems.is_empty()) else {
-        return Err(problems);
-    };
     declared.sort_by(|a, b| a.address.cmp(&b.address));
-    let mut sorted: Vec<&ResourceBody> = resources.iter().collect();
-    sorted.sort_by(|a, b| a.address.cmp(&b.address));
-    let resolved = serde_json::to_vec(&serde_json::json!({
-        "params": params,
-        "resources": sorted,
-    }))
-    .unwrap_or_default();
+    let Some(bundle) = bundle.filter(|_| problems.is_empty()) else {
+        return Err(Refused {
+            problems,
+            declared,
+            per_person,
+        });
+    };
+    let resolved = resolved_set(&params, &resources);
     if resolved.len() > PLAN_BYTES {
-        return Err(vec![FieldProblem {
-            field: "resources".to_owned(),
-            problem: "with the parameters, they have at most 2 MiB".to_owned(),
-        }]);
+        return Err(Refused {
+            problems: vec![FieldProblem {
+                field: "resources".to_owned(),
+                problem: "with the parameters, they have at most 2 MiB".to_owned(),
+            }],
+            declared,
+            per_person,
+        });
     }
     Ok(Wanted {
         bundle,
@@ -335,6 +375,30 @@ pub fn read(
         per_person,
         resolved,
     })
+}
+
+/// The resolved set as it is stored: `{"params": {..}, "resources": [{"address", "spec"}, ..]}`, the resources in the
+/// order of their addresses. Built as a value, so it cannot fail.
+fn resolved_set(params: &BTreeMap<String, String>, resources: &[ResourceBody]) -> Vec<u8> {
+    let params: serde_json::Map<String, Value> = params
+        .iter()
+        .map(|(name, value)| (name.clone(), Value::from(value.as_str())))
+        .collect();
+    let mut sorted: Vec<&ResourceBody> = resources.iter().collect();
+    sorted.sort_by(|a, b| a.address.cmp(&b.address));
+    let resources: Vec<Value> = sorted
+        .into_iter()
+        .map(|r| {
+            let mut one = serde_json::Map::new();
+            one.insert("address".to_owned(), Value::from(r.address.as_str()));
+            one.insert("spec".to_owned(), r.spec.clone());
+            Value::Object(one)
+        })
+        .collect();
+    let mut set = serde_json::Map::new();
+    set.insert("params".to_owned(), Value::Object(params));
+    set.insert("resources".to_owned(), Value::Array(resources));
+    Value::Object(set).to_string().into_bytes()
 }
 
 /// The kind and the name of `address`.
@@ -519,8 +583,8 @@ mod tests {
     }
 
     /// The problems of a request that should not pass; none if it passed.
-    fn refused(answer: Result<Wanted, Vec<FieldProblem>>) -> Vec<FieldProblem> {
-        answer.err().unwrap_or_default()
+    fn refused(answer: Result<Wanted, Refused>) -> Vec<FieldProblem> {
+        answer.err().map(|r| r.problems).unwrap_or_default()
     }
 
     fn fields(problems: &[FieldProblem]) -> Vec<&str> {
@@ -588,6 +652,39 @@ mod tests {
             "{:?}",
             problems[4]
         );
+    }
+
+    #[test]
+    fn a_parameter_that_looks_like_a_secret_is_refused_and_not_echoed() {
+        let jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.\
+                   dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+        let key = "sk-ant-api03-abcdefghij0123456789abcdefghij";
+        let doc = json!({"bundle": V, "params": {
+            "db_url": "postgres://app:hunter2@db:5432/x",
+            "anthropic": key,
+            "session": jwt,
+            "password": "x",
+            "env": "prod",
+        }});
+        let problems = refused(read(request(doc), Uuid::nil(), None, &kinds()));
+        assert_eq!(
+            fields(&problems),
+            [
+                "params.anthropic",
+                "params.db_url",
+                "params.password",
+                "params.session"
+            ]
+        );
+        let text = format!("{problems:?}");
+        for secret in ["hunter2", key, jwt] {
+            assert!(!text.contains(secret), "{text}");
+        }
+        // A name that is itself a secret is not named.
+        let doc = json!({"bundle": V, "params": {key: "v"}});
+        let problems = refused(read(request(doc), Uuid::nil(), None, &kinds()));
+        assert!(fields(&problems).contains(&"params"), "{problems:?}");
+        assert!(!format!("{problems:?}").contains(key));
     }
 
     #[test]
