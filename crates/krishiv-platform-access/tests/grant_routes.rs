@@ -26,6 +26,7 @@ use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants
 use krishiv_platform_access::role_routes::{LAST_ADMIN, RoleRoutes, mount_roles};
 use krishiv_platform_access::roles;
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
 use krishiv_platform_store::Store;
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -98,6 +99,9 @@ impl ObjectPath for ComputeObject {
 /// One organization and workspace. `admin` (person, role admin), `viewer` (person, member, in `team`, which is
 /// bound `viewer`), `sp` (service principal, member), `agent` (agent, member), `stranger` (person, nothing),
 /// `outsider` (service principal, not a member).
+/// The client every request of these tests names.
+const USER_AGENT: &str = "grant-routes-test/1";
+
 struct World {
     db: TestDb,
     org: Uuid,
@@ -234,6 +238,7 @@ impl World {
         let check = DecisionCheck::new(self.db.store.clone(), Arc::new(Cache::default()));
         let router = ApiRouter::new(table, Listener::Public)
             .access(Arc::new(check))
+            .denials(Denials::new(self.db.store.clone(), denial_clock()))
             .authenticate(Extension(Caller {
                 org_id: self.org,
                 principal_id: who,
@@ -281,7 +286,10 @@ impl World {
         uri: &str,
         body: Option<Value>,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
-        let mut request = Request::builder().method(method).uri(uri);
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("user-agent", USER_AGENT);
         let body = match body {
             Some(b) => {
                 request = request.header("content-type", "application/json");
@@ -444,6 +452,15 @@ async fn an_admin_adds_and_removes_a_grant_with_records_and_answers() -> TestRes
         w.rows("workspace", &ws).await?,
         vec![("RUN CODE".to_owned(), w.sp)]
     );
+    // The records name the object as the API does, the same in all three outcomes.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let named: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT object_id FROM audit_records WHERE object_kind = 'workspace'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(named, vec![w.ws_id()]);
     let records: Vec<(String, String)> = w
         .records()
         .await?
@@ -483,11 +500,13 @@ async fn a_member_without_manage_is_refused_and_recorded_a_stranger_gets_404() -
         vec![
             ("grant.create".to_owned(), "denied".to_owned()),
             ("grant.delete".to_owned(), "denied".to_owned()),
+            // The stranger's: the workspace is there, and hidden from it.
+            ("grant.create".to_owned(), "denied".to_owned()),
         ]
     );
     // The reason is the one the flood counter keys on (Fable adbc678c6 nit 1).
     let reasons: Vec<Option<String>> = w.records().await?.into_iter().map(|r| r.2).collect();
-    assert_eq!(reasons, vec![Some("permission_denied".to_owned()); 2]);
+    assert_eq!(reasons, vec![Some("permission_denied".to_owned()); 3]);
     Ok(())
 }
 
@@ -519,6 +538,123 @@ async fn an_agent_is_never_granted_manage_and_the_refusal_is_recorded() -> TestR
         )
         .await?;
     assert_eq!(status, StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_grant_change_to_no_principal_leaves_one_failed_record_and_no_row() -> TestResult {
+    let w = world().await?;
+    let nobody = Uuid::new_v4();
+    let body = |grantee: &str| json!({ "object": w.ws_object(), "grantee": grantee, "verbs": ["RUN CODE", "USE", "USE"] });
+    let before = w.rows("workspace", &w.ws.to_string()).await?;
+    let (status, answer) = w.post(w.admin, body(&sp(nobody))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    // A team's uuid under a person's prefix names no principal either.
+    let (status, answer) = w.delete(w.admin, body(&person(w.team))).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    assert_eq!(w.rows("workspace", &w.ws.to_string()).await?, before);
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows: Vec<(String, String, String, String, String, Value)> = sqlx::query_as(
+        "SELECT action, outcome, reason_class, principal_id, object_id, details FROM audit_records ORDER BY at, id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let failed = |action: &str, grantee: Uuid| {
+        (
+            action.to_owned(),
+            "failed".to_owned(),
+            "invalid_request".to_owned(),
+            person(w.admin),
+            w.ws_id(),
+            json!({ "grantee_id": grantee.to_string(), "verbs": "RUN CODE,USE" }),
+        )
+    };
+    assert_eq!(
+        rows,
+        vec![
+            failed("grant.create", nobody),
+            failed("grant.delete", w.team)
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn access_records_name_the_client_like_every_other_record() -> TestResult {
+    let w = world().await?;
+    w.make_org_admin(w.admin).await?;
+    let (status, answer) = w
+        .post(
+            w.admin,
+            json!({ "object": w.ws_object(), "grantee": sp(w.sp), "verbs": ["USE"] }),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = w
+        .post(
+            w.admin,
+            json!({ "object": w.ws_object(), "grantee": sp(w.agent), "verbs": ["MANAGE"] }),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    let (status, answer) = w
+        .put_roles(w.admin, &w.ws_binding(&sp(w.agent)), json!(["viewer"]))
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = w
+        .explain(
+            w.admin,
+            json!({ "object": w.ws_object(), "principal": sp(w.sp), "verb": "USE" }),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    for (grantee, wanted) in [
+        (w.viewer, StatusCode::OK),
+        (w.agent, StatusCode::BAD_REQUEST),
+    ] {
+        let grantee = if grantee == w.agent {
+            sp(grantee)
+        } else {
+            person(grantee)
+        };
+        let (status, answer) = w
+            .org_grant(
+                w.admin,
+                "POST",
+                json!({ "object": w.team_object(), "grantee": grantee, "verbs": ["MANAGE"] }),
+            )
+            .await?;
+        assert_eq!(status, wanted, "{answer}");
+    }
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let workspace: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT action, user_agent FROM audit_records ORDER BY at, id")
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    let organization: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT action, user_agent FROM org_audit_records ORDER BY at, id")
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    let named = |action: &str| (action.to_owned(), Some(USER_AGENT.to_owned()));
+    assert_eq!(
+        workspace,
+        vec![
+            named("grant.create"),
+            named("grant.create"),
+            named("role_binding.set"),
+            named("access.explain"),
+        ]
+    );
+    assert_eq!(
+        organization,
+        vec![named("org_grant.create"), named("org_grant.create")]
+    );
     Ok(())
 }
 
@@ -849,6 +985,8 @@ async fn explaining_another_needs_manage_and_is_recorded() -> TestResult {
             ("grant.create".to_owned(), "allowed".to_owned()),
             ("access.explain".to_owned(), "allowed".to_owned()),
             ("access.explain".to_owned(), "denied".to_owned()),
+            // The stranger's: the workspace is there, and hidden from it.
+            ("access.explain".to_owned(), "denied".to_owned()),
         ]
     );
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
@@ -1158,6 +1296,18 @@ impl World {
         Ok(rows)
     }
 
+    /// `(reason_class, object_id, details)` of every failed organization record, oldest first.
+    async fn org_failures(&self) -> Result<Vec<(String, Option<String>, Value)>, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let rows = sqlx::query_as(
+            "SELECT reason_class, object_id, details FROM org_audit_records WHERE outcome = 'failed' ORDER BY at, id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
     /// `(action, outcome)` of every organization record, oldest first.
     async fn org_records(&self) -> Result<Vec<(String, String)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
@@ -1315,6 +1465,18 @@ async fn workspace_role_refusals_and_an_agent_is_never_an_admin() -> TestResult 
     assert_eq!(
         w.records().await?,
         vec![
+            // The route's check, for one who is no admin.
+            (
+                "role_binding.set".to_owned(),
+                "denied".to_owned(),
+                Some("permission_denied".to_owned()),
+            ),
+            // The person who is not a member; the 404 and the role of another scope leave none.
+            (
+                "role_binding.set".to_owned(),
+                "failed".to_owned(),
+                Some("invalid_request".to_owned())
+            ),
             (
                 "role_binding.set".to_owned(),
                 "denied".to_owned(),
@@ -1383,8 +1545,29 @@ async fn organization_admins_are_set_and_the_last_active_one_stays() -> TestResu
     assert_eq!(
         w.org_records().await?,
         vec![
+            // The route's check, for one who is no admin.
+            ("org_role_binding.set".to_owned(), "denied".to_owned()),
             ("org_role_binding.set".to_owned(), "allowed".to_owned()),
+            // The team.
+            ("org_role_binding.set".to_owned(), "failed".to_owned()),
             ("org_role_binding.set".to_owned(), "allowed".to_owned()),
+            // The last admin.
+            ("org_role_binding.set".to_owned(), "failed".to_owned()),
+        ]
+    );
+    assert_eq!(
+        w.org_failures().await?,
+        vec![
+            (
+                "invalid_request".to_owned(),
+                Some(team.clone()),
+                json!({ "principal_id": team, "roles": "org_admin" }),
+            ),
+            (
+                LAST_ADMIN.to_owned(),
+                Some(person(w.viewer)),
+                json!({ "principal_id": person(w.viewer), "roles": "" }),
+            ),
         ]
     );
     assert_eq!(
@@ -1746,13 +1929,39 @@ async fn org_grants_refuse_non_admins_agents_other_verbs_and_unknown_objects() -
 
     assert_eq!(
         w.org_grant_records().await?,
-        vec![(
-            "org_grant.create".to_owned(),
-            "denied".to_owned(),
-            Some(AGENT_GRANT_NOT_ALLOWED.to_owned()),
-            Some("team".to_owned()),
-            Some("MANAGE".to_owned()),
-        )]
+        vec![
+            // The route's check, for one who is no admin.
+            (
+                "org_grant.create".to_owned(),
+                "denied".to_owned(),
+                Some("permission_denied".to_owned()),
+                Some("organization".to_owned()),
+                Some("MANAGE".to_owned()),
+            ),
+            // The route's check, for one who is no admin.
+            (
+                "org_grant.delete".to_owned(),
+                "denied".to_owned(),
+                Some("permission_denied".to_owned()),
+                Some("organization".to_owned()),
+                Some("MANAGE".to_owned()),
+            ),
+            (
+                "org_grant.create".to_owned(),
+                "denied".to_owned(),
+                Some(AGENT_GRANT_NOT_ALLOWED.to_owned()),
+                Some("team".to_owned()),
+                Some("MANAGE".to_owned()),
+            ),
+            // The grantee that is no principal.
+            (
+                "org_grant.create".to_owned(),
+                "failed".to_owned(),
+                Some("invalid_request".to_owned()),
+                Some("team".to_owned()),
+                None,
+            ),
+        ]
     );
     let mut tx = w.db.store.organization(w.org).await?;
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM org_grants")
@@ -1800,11 +2009,21 @@ async fn list_change_and_explain_decide_an_absent_object_as_a_hidden_one() -> Te
     let hidden = w.compute_object();
 
     let absent_answers = body_object_answers(&w, w.sp, &absent).await?;
+    assert!(w.records().await?.is_empty(), "nothing was refused");
     let hidden_answers = body_object_answers(&w, w.sp, &hidden).await?;
     for ((status, answer), route) in absent_answers.iter().zip(["list", "change", "explain"]) {
         assert_eq!(*status, StatusCode::NOT_FOUND, "{route}: {answer}");
     }
     assert_eq!(absent_answers, hidden_answers);
+    // The change is the only one of the three that is recorded, under the object that the body names.
+    let mut admin = w.db.connect_admin().await?;
+    let refused: Vec<(String, String, String, String)> = sqlx::query_as(
+        "SELECT action, outcome, object_kind || '/' || object_id, privilege FROM audit_records",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    let change = ["grant.create", "denied", &hidden, "MANAGE"].map(str::to_owned);
+    assert_eq!(refused, vec![change.into()]);
 
     for id in [made_up, w.compute] {
         exec(

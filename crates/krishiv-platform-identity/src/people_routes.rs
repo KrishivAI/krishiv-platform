@@ -1,0 +1,725 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The handlers of the organization's people (`/org/people`; ID1-5): `GET`/`POST /api/v1/org/people` ([`org::PEOPLE`], [`org::PERSON_ADD`]),
+//! `GET`/`PATCH /api/v1/org/people/{person}` ([`org::PERSON`], [`org::PERSON_UPDATE`]) and
+//! `POST .../{person}:reinvite` ([`org::PERSON_REINVITE`]), `:reset-credentials`, `sessions:revoke-all`,
+//! `:deactivate` / `:reactivate` ([`org::PERSON_DEACTIVATE`], [`org::PERSON_REACTIVATE`]) and
+//! `GET .../{person}/owned` ([`org::PERSON_OWNED`]), over [`crate::people`]'s reads, [`crate::person`]'s
+//! changes and [`crate::invitation`]'s codes. What a person owns is read and moved through the kinds the modules
+//! register ([`AuthApi::with_owned_kinds`], `krishiv_platform_store::owned`).
+//!
+//! **Who.** An organization admin; the router's access check decides before a handler runs. A change by a token
+//! needs scope `write`, as on the `/me/` routes. An add, a reinvite and a reset answer a token
+//! `403 session_required` (`session_only`): each hands out a code that makes credentials, and credentials are
+//! made only from a console session (what the code makes would outlive a leaked token).
+//!
+//! **`:reset-credentials` is not served yet** ([`mount_reset`]): it deletes the person's credentials, and the way back
+//! in is its code, which `POST /auth/invitations/{code}:accept` takes; until that route has a handler a reset would
+//! lock the person out.
+//!
+//! **A change** runs in one organization transaction with its audit record (`person.add`, `.update`,
+//! `.reinvite`, object `person`), so the row, the code and the record commit together. A rename to the same name,
+//! or a patch of no field, writes nothing and no record.
+//!
+//! **The answers.** A person with its `ETag` (the version; `If-Match` on `PATCH`, `412` on another). An add is
+//! `201` with `Location` and the person with the invitation's code ([`AddedPerson`]); a reinvite `200` with the new
+//! code ([`OneUseCode`]). **Neither honours `Idempotency-Key`:** its answer holds a code shown once, which a stored
+//! answer would keep in clear text (as a token's create); a retried add is `409` [`PERSON_EMAIL_TAKEN`] and the admin
+//! reinvites. An address another person who is not deactivated has is `409` [`PERSON_EMAIL_TAKEN`]; a reinvite of
+//! a person who is not `pending` `409` [`PERSON_NOT_PENDING`]; an unknown or malformed `{person}` `404`.
+
+use std::net::SocketAddr;
+
+use axum::Extension;
+use axum::extract::connect_info::ConnectInfo;
+use axum::extract::rejection::PathRejection;
+use axum::extract::{FromRef, FromRequest, Path, RawQuery, Request, State};
+use axum::http::header::{IF_MATCH, LOCATION};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::{
+    ApiJson, ApiQuery, ApiRouter, ETag, HttpError, IfMatch, MountError, RouteEntry,
+};
+use krishiv_platform_store::records::audit::Object;
+use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FieldProblem, IdKind, Page, PersonId, PlatformId as _, ServicePrincipalId,
+    WorkspaceId,
+};
+use uuid::Uuid;
+
+use crate::auth::InvitationPurpose;
+use crate::authn::Signed;
+use crate::invitation;
+use crate::oidc_sign_in::bodiless;
+use crate::org::{
+    self, AddedPerson, Deactivate, NewPerson, OneUseCode, OwnedObject, Person, PersonPatch,
+};
+use crate::own::{
+    Context, ListQuery, Paging, may_change, next_token, open, paging, session_required, signed,
+};
+use crate::people::{self, After};
+use crate::person::{self, Refused};
+use crate::routes::{AuthApi, commit, internal, store_failure};
+
+/// The class of `409` when a person who is not deactivated has the address.
+pub const PERSON_EMAIL_TAKEN: &str = "KRISHIV_PERSON_EMAIL_TAKEN";
+
+/// The class of `409` when a reinvite names a person who is not `pending`.
+pub const PERSON_NOT_PENDING: &str = "KRISHIV_PERSON_NOT_PENDING";
+
+/// The class of `409` when a reset names a person who is not `active`.
+pub const PERSON_NOT_ACTIVE: &str = "KRISHIV_PERSON_NOT_ACTIVE";
+
+/// The class of `400` when an admin's reset names the caller themself (`reset_self`).
+pub const RESET_SELF: &str = "KRISHIV_RESET_SELF";
+
+/// The class of `409` when a reset is asked under `oidc_only` (`reset_oidc_only`).
+pub const RESET_OIDC_ONLY: &str = "KRISHIV_RESET_OIDC_ONLY";
+
+/// The class of `400` when an admin's deactivation names the caller themself (`deactivate_self`).
+pub const DEACTIVATE_SELF: &str = "KRISHIV_DEACTIVATE_SELF";
+
+/// The class of `409` when the person is the organization's last active admin (`last_admin`; the class of
+/// `krishiv-platform-access`'s role change too).
+pub const LAST_ADMIN: &str = "KRISHIV_LAST_ADMIN";
+
+/// The class of `400` when `reassign_to` names the person being deactivated (`reassign_self`).
+pub const REASSIGN_SELF: &str = "KRISHIV_REASSIGN_SELF";
+
+/// The class of `400` when `reassign_to` names no principal of the organization (`reassign_unknown`).
+pub const REASSIGN_UNKNOWN: &str = "KRISHIV_REASSIGN_UNKNOWN";
+
+/// The class of `400` when `reassign_to` names a `pending` or deactivated principal (`reassign_inactive`).
+pub const REASSIGN_INACTIVE: &str = "KRISHIV_REASSIGN_INACTIVE";
+
+/// The class of `400` when `reassign_to` names a team or an agent (`reassign_kind`).
+pub const REASSIGN_KIND: &str = "KRISHIV_REASSIGN_KIND";
+
+/// The class of `409` when the new owner is not a member of an owning workspace (`reassign_not_member`); the
+/// details' `workspaces` lists them.
+pub const REASSIGN_NOT_MEMBER: &str = "KRISHIV_REASSIGN_NOT_MEMBER";
+
+/// The most moved objects a `person.deactivate` record names; its `moved_count` has them all.
+const MOVED_NAMED: usize = 100;
+
+/// The entries this module mounts. `:reset-credentials` ([`org::PERSON_RESET`]) is not one of them: see [`mount_reset`].
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    vec![
+        &org::PEOPLE,
+        &org::PERSON_ADD,
+        &org::PERSON,
+        &org::PERSON_UPDATE,
+        &org::PERSON_REINVITE,
+        &org::PERSON_REVOKE_ALL,
+        &org::PERSON_DEACTIVATE,
+        &org::PERSON_REACTIVATE,
+        &org::PERSON_OWNED,
+    ]
+}
+
+/// Mounts [`entries`]; the router needs an access check that decides the organization admin role, and the
+/// authentication layer ([`crate::authn`]).
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    AuthApi: FromRef<S>,
+{
+    router
+        .mount(&org::PEOPLE, list)?
+        .mount(&org::PERSON_ADD, add)?
+        .mount(&org::PERSON, get)?
+        .mount(&org::PERSON_UPDATE, update)?
+        .mount(&org::PERSON_REINVITE, reinvite)?
+        .mount(&org::PERSON_REVOKE_ALL, revoke_all)?
+        .mount(&org::PERSON_DEACTIVATE, deactivate)?
+        .mount(&org::PERSON_REACTIVATE, reactivate)?
+        .mount(&org::PERSON_OWNED, owned)
+}
+
+/// Mounts `:reset-credentials` on a router whose table has [`org::PERSON_RESET`]. `platformd` calls it once the
+/// route that accepts the code is served (see the module doc).
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount_reset<S>(router: ApiRouter<S>) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+    AuthApi: FromRef<S>,
+{
+    router.mount(&org::PERSON_RESET, reset)
+}
+
+/// The person of the path; `404` for one that is not a person id.
+fn person_id(path: Result<Path<String>, PathRejection>) -> Result<Uuid, HttpError> {
+    path.ok()
+        .and_then(|Path(text)| text.parse::<PersonId>().ok())
+        .map(|id| id.as_uuid())
+        .ok_or_else(|| HttpError(ApiError::not_found()))
+}
+
+/// The `ETag` of `person`; a negative version is a broken row, answered `500` rather than hidden.
+fn tag(person: &Person) -> Result<ETag, HttpError> {
+    u64::try_from(person.version).map(ETag).map_err(|_| {
+        internal(
+            Cause::new("person ")
+                .plain(&person.id.to_string())
+                .words(" has version ")
+                .plain(&person.version.to_string()),
+        )
+    })
+}
+
+/// A person with its `ETag`, under `status`.
+fn answer(status: StatusCode, person: Person) -> Result<Response, HttpError> {
+    let tag = tag(&person)?;
+    Ok((status, tag, ApiJson(person)).into_response())
+}
+
+/// A refusal as its answer.
+fn refusal(refused: Refused) -> HttpError {
+    HttpError(match refused {
+        Refused::NotFound => ApiError::not_found(),
+        Refused::StaleVersion => ApiError::stale_version(),
+        Refused::AddressTaken => ApiError::new(
+            ErrorCode::Conflict,
+            "Someone in your organization already uses this email address.",
+        )
+        .with_class(PERSON_EMAIL_TAKEN, None)
+        .with_hint("If they have not signed in yet, send them a new invitation from the People page."),
+        Refused::NotPending => ApiError::new(
+            ErrorCode::Conflict,
+            "Only people who have not signed in yet can get a new invitation.",
+        )
+        .with_class(PERSON_NOT_PENDING, None),
+        Refused::NotActive => ApiError::new(
+            ErrorCode::Conflict,
+            "Only active people can have their sign-in reset.",
+        )
+        .with_class(PERSON_NOT_ACTIVE, None)
+        .with_hint(
+            "Send someone who has not signed in yet a new invitation from the People page; reactivate a \
+             deactivated person first.",
+        ),
+        Refused::LastAdmin => ApiError::new(
+            ErrorCode::Conflict,
+            "The organization keeps at least one active admin.",
+        )
+        .with_class(LAST_ADMIN, None)
+        .with_hint("Make another person an organization admin first."),
+        Refused::ReassignSelf => reassign_refused(
+            REASSIGN_SELF,
+            "The new owner is the person being deactivated.",
+        ),
+        Refused::ReassignUnknown => reassign_refused(
+            REASSIGN_UNKNOWN,
+            "The new owner is not in your organization.",
+        ),
+        Refused::ReassignInactive => reassign_refused(
+            REASSIGN_INACTIVE,
+            "The new owner has not signed in yet or is deactivated. Pick an active person or service principal.",
+        ),
+        Refused::ReassignKind => reassign_refused(
+            REASSIGN_KIND,
+            "A team cannot own things. Pick a person or a service principal.",
+        ),
+        Refused::ReassignNotMember(workspaces) => {
+            let mut facts = serde_json::Map::new();
+            facts.insert(
+                "workspaces".to_owned(),
+                serde_json::Value::Array(
+                    workspaces
+                        .into_iter()
+                        .map(|w| serde_json::Value::String(WorkspaceId::from_uuid(w).to_string()))
+                        .collect(),
+                ),
+            );
+            ApiError::new(
+                ErrorCode::Conflict,
+                "The new owner is not a member of every workspace where the person owns objects; nothing moved.",
+            )
+            .with_class(REASSIGN_NOT_MEMBER, None)
+            .with_facts(facts)
+            .with_hint("Add the new owner to those workspaces first, or pick another.")
+        }
+        Refused::Invalid { field, problem } => ApiError::invalid_fields(
+            invalid_sentence(field),
+            vec![FieldProblem {
+                field: field.to_owned(),
+                problem,
+            }],
+        ),
+    })
+}
+
+/// The sentence of a refused person field: its rule.
+fn invalid_sentence(field: &str) -> String {
+    match field {
+        "email" => format!(
+            "The email address must be at most {} bytes, with text on both sides of one @ and no spaces.",
+            crate::setup::MAX_EMAIL_BYTES
+        ),
+        _ => format!(
+            "The name must be 1 to {} characters, with no control characters.",
+            crate::setup::MAX_NAME_CHARS
+        ),
+    }
+}
+
+/// A `400` on `reassign_to`, with its class.
+fn reassign_refused(class: &'static str, message: &str) -> ApiError {
+    ApiError::invalid_fields(
+        message.to_owned(),
+        vec![FieldProblem {
+            field: "reassign_to".to_owned(),
+            problem: message.to_owned(),
+        }],
+    )
+    .with_class(class, None)
+}
+
+/// A database failure of a change.
+fn db(error: sqlx::Error) -> HttpError {
+    store_failure(&StoreError::from(error))
+}
+
+/// The record of a change to the person `id` named `name`.
+async fn record(
+    context: &Context,
+    tx: &mut TenantTx,
+    entry: &'static RouteEntry,
+    id: Uuid,
+    name: &str,
+    details: &[(&str, &str)],
+) -> Result<(), HttpError> {
+    let id = PersonId::from_uuid(id).to_string();
+    context
+        .record(
+            tx,
+            entry,
+            Object {
+                kind: "person",
+                id: Some(&id),
+                name: Some(name),
+            },
+            details,
+        )
+        .await
+}
+
+/// `GET /api/v1/org/people`: one page by name, then id.
+async fn list(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    RawQuery(raw): RawQuery,
+    ApiQuery(query): ApiQuery<ListQuery>,
+) -> Result<ApiJson<Page<Person>>, HttpError> {
+    let signed = signed(signed_in)?;
+    let Paging {
+        size,
+        after,
+        filters,
+    } = paging(&query, raw.as_deref())?;
+    let after = after.map(|(name_key, id)| After { name_key, id });
+    let page = people::list(api.store(), signed.org_id, after.as_ref(), size)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    Ok(ApiJson(Page {
+        items: page.people,
+        next_page_token: next_token(page.next.map(|a| (a.name_key, a.id)), &filters),
+    }))
+}
+
+/// `GET /api/v1/org/people/{person}`.
+async fn get(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Response, HttpError> {
+    let signed = signed(signed_in)?;
+    let id = person_id(path)?;
+    let found = people::get(api.store(), signed.org_id, id)
+        .await
+        .map_err(|e| store_failure(&e))?
+        .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    answer(StatusCode::OK, found)
+}
+
+/// The person `id` as the list shows them, read after the change committed.
+async fn reread(api: &AuthApi, org_id: Uuid, id: Uuid) -> Result<Person, HttpError> {
+    people::get(api.store(), org_id, id)
+        .await
+        .map_err(|e| store_failure(&e))?
+        .ok_or_else(|| HttpError(ApiError::not_found()))
+}
+
+/// `POST /api/v1/org/people`: a `pending` person and their invitation, shown once.
+async fn add(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    ApiJson(body): ApiJson<NewPerson>,
+) -> Result<Response, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    session_only(&context.signed)?;
+    let org_id = context.signed.org_id;
+    let code = invitation::generate(org_id)?;
+    let mut tx = open(&api, org_id).await?;
+    let added = person::add(&mut tx, org_id, &body)
+        .await
+        .map_err(db)?
+        .map_err(refusal)?;
+    let id = added.id.as_uuid();
+    let invitation = invitation::issue(
+        &mut tx,
+        org_id,
+        id,
+        context.signed.principal_id,
+        InvitationPurpose::Invite,
+        code,
+        &api.origin(),
+    )
+    .await
+    .map_err(db)?;
+    record(&context, &mut tx, &org::PERSON_ADD, id, &added.name, &[]).await?;
+    commit(tx).await?;
+    let tag = tag(&added)?;
+    let location = HeaderValue::from_str(&format!("/api/v1/org/people/{}", added.id))
+        .map_err(|_| internal("the person's address is not a header value"))?;
+    Ok((
+        StatusCode::CREATED,
+        [(LOCATION, location)],
+        tag,
+        ApiJson(AddedPerson {
+            person: added,
+            invitation,
+        }),
+    )
+        .into_response())
+}
+
+/// A change that hands out a code which makes credentials: a console session with the right to change, never a
+/// token (`403 session_required`).
+fn session_only(signed: &Signed) -> Result<(), HttpError> {
+    if signed.session().is_none() {
+        return Err(session_required());
+    }
+    may_change(signed)
+}
+
+/// `PATCH /api/v1/org/people/{person}`: a rename.
+async fn update(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+    ApiJson(patch): ApiJson<PersonPatch>,
+) -> Result<Response, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    // A read token is refused before its `If-Match` is read.
+    may_change(&context.signed)?;
+    let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
+    let id = person_id(path)?;
+    let org_id = context.signed.org_id;
+    let mut tx = open(&api, org_id).await?;
+    let renamed = person::rename(&mut tx, org_id, id, &if_match, &patch)
+        .await
+        .map_err(db)?
+        .map_err(refusal)?;
+    if let Some(name) = renamed {
+        record(&context, &mut tx, &org::PERSON_UPDATE, id, &name, &[]).await?;
+    }
+    commit(tx).await?;
+    answer(StatusCode::OK, reread(&api, org_id, id).await?)
+}
+
+/// `POST /api/v1/org/people/{person}:reinvite`: a new code for a `pending` person; the earlier one is void.
+async fn reinvite(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<ApiJson<OneUseCode>, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    session_only(&context.signed)?;
+    let id = person_id(path)?;
+    let org_id = context.signed.org_id;
+    let code = invitation::generate(org_id)?;
+    let mut tx = open(&api, org_id).await?;
+    let name = person::pending(&mut tx, org_id, id)
+        .await
+        .map_err(db)?
+        .map_err(refusal)?;
+    let made = invitation::issue(
+        &mut tx,
+        org_id,
+        id,
+        context.signed.principal_id,
+        InvitationPurpose::Invite,
+        code,
+        &api.origin(),
+    )
+    .await
+    .map_err(db)?;
+    record(&context, &mut tx, &org::PERSON_REINVITE, id, &name, &[]).await?;
+    commit(tx).await?;
+    Ok(ApiJson(made))
+}
+
+/// `POST /api/v1/org/people/{person}:reset-credentials`: deletes the person's credentials, sessions, tokens and MCP
+/// token ids and makes a reset code, shown once; a second reset voids the first code. The caller themself is
+/// `400 reset_self`, `oidc_only` is `409 reset_oidc_only`.
+async fn reset(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<ApiJson<OneUseCode>, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    session_only(&context.signed)?;
+    let id = person_id(path)?;
+    let org_id = context.signed.org_id;
+    if id == context.signed.principal_id {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::InvalidRequest,
+                "You cannot reset your own sign-in here.",
+            )
+            .with_class(RESET_SELF, None)
+            .with_hint("Change your own credentials on your security page."),
+        ));
+    }
+    let code = invitation::generate(org_id)?;
+    let mut tx = open(&api, org_id).await?;
+    if crate::sign_in::methods(&mut tx, org_id).await.map_err(db)? == "oidc_only" {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::Conflict,
+                "The organization signs in with OIDC only, so its provider holds the credentials.",
+            )
+            .with_class(RESET_OIDC_ONLY, None)
+            .with_hint("Sign them out everywhere, or deactivate them."),
+        ));
+    }
+    let name = person::active(&mut tx, org_id, id)
+        .await
+        .map_err(db)?
+        .map_err(refusal)?;
+    person::reset(&mut tx, org_id, id).await.map_err(db)?;
+    let made = invitation::issue(
+        &mut tx,
+        org_id,
+        id,
+        context.signed.principal_id,
+        InvitationPurpose::Reset,
+        code,
+        &api.origin(),
+    )
+    .await
+    .map_err(db)?;
+    record(&context, &mut tx, &org::PERSON_RESET, id, &name, &[]).await?;
+    commit(tx).await?;
+    Ok(ApiJson(made))
+}
+
+/// `POST /api/v1/org/people/{person}/sessions:revoke-all`: ends every session, CLI token and waiting sign-in of the
+/// person (personal tokens stay, as the person's own sign out everywhere); `204` also when there was none.
+async fn revoke_all(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<StatusCode, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    may_change(&context.signed)?;
+    let id = person_id(path)?;
+    let org_id = context.signed.org_id;
+    let mut tx = open(&api, org_id).await?;
+    let name = person::any(&mut tx, org_id, id)
+        .await
+        .map_err(db)?
+        .map_err(refusal)?;
+    crate::session::end_all(&mut tx, org_id, id)
+        .await
+        .map_err(crate::own::credential_failure)?;
+    record(&context, &mut tx, &org::PERSON_REVOKE_ALL, id, &name, &[]).await?;
+    commit(tx).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /api/v1/org/people/{person}:deactivate`: the person's sessions, tokens and MCP token ids go and the
+/// decision denies them everything; with `reassign_to` what they own moves first ([`person::deactivate`]). The body
+/// is JSON (`{}` without a new owner). The caller themself is `400 deactivate_self`, the last active organization
+/// admin `409 last_admin`. A person deactivated already is answered as they are with no record, unless objects
+/// moved. One record (`person.deactivate`) names the new owner, how many objects moved and the first
+/// [`MOVED_NAMED`] of them.
+async fn deactivate(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+    request: Request,
+) -> Result<Response, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    may_change(&context.signed)?;
+    let body = if bodiless(&headers) {
+        Deactivate::default()
+    } else {
+        let ApiJson(body) = ApiJson::<Deactivate>::from_request(request, &()).await?;
+        body
+    };
+    let id = person_id(path)?;
+    let org_id = context.signed.org_id;
+    if id == context.signed.principal_id {
+        return Err(HttpError(
+            ApiError::new(ErrorCode::InvalidRequest, "You cannot deactivate yourself.")
+                .with_class(DEACTIVATE_SELF, None)
+                .with_hint("Another organization admin can deactivate you."),
+        ));
+    }
+    let mut tx = open(&api, org_id).await?;
+    let done = person::deactivate(
+        &mut tx,
+        api.owned_kinds(),
+        org_id,
+        id,
+        context.signed.principal_id,
+        body.reassign_to.as_deref(),
+    )
+    .await
+    .map_err(|e| store_failure(&e))?
+    .map_err(refusal)?;
+    let moved = done
+        .moved
+        .as_ref()
+        .filter(|moved| !moved.objects.is_empty());
+    if done.changed || moved.is_some() {
+        let (owner, objects) = moved.map_or((None, String::new()), |moved| {
+            let owner = if moved.service {
+                ServicePrincipalId::from_uuid(moved.owner).to_string()
+            } else {
+                PersonId::from_uuid(moved.owner).to_string()
+            };
+            let objects = moved
+                .objects
+                .iter()
+                .take(MOVED_NAMED)
+                .map(|(workspace, object)| {
+                    format!(
+                        "{}/{}/{}",
+                        WorkspaceId::from_uuid(*workspace),
+                        object.kind,
+                        object_id(&object.kind, object.id)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            (Some(owner), objects)
+        });
+        let count = moved.map_or(0, |m| m.objects.len()).to_string();
+        let details: Vec<(&str, &str)> = match owner.as_deref() {
+            Some(owner) => vec![
+                ("reassigned_to", owner),
+                ("moved_count", count.as_str()),
+                ("moved", objects.as_str()),
+            ],
+            None => Vec::new(),
+        };
+        record(
+            &context,
+            &mut tx,
+            &org::PERSON_DEACTIVATE,
+            id,
+            &done.name,
+            &details,
+        )
+        .await?;
+    }
+    commit(tx).await?;
+    answer(StatusCode::OK, reread(&api, org_id, id).await?)
+}
+
+/// The id of an owned object as the API writes it: with its kind's prefix when the kind has one
+/// ([`IdKind::named`]), else the plain id.
+fn object_id(kind: &str, id: Uuid) -> String {
+    IdKind::named(kind).map_or_else(|| id.to_string(), |k| k.format(id))
+}
+
+/// `POST /api/v1/org/people/{person}:reactivate`: a deactivated person is `active` again ([`person::reactivate`]);
+/// their old sessions and tokens stay deleted. Any other state is answered as it is, with no record. An address
+/// another person took meanwhile is `409` [`PERSON_EMAIL_TAKEN`].
+async fn reactivate(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    recorder: Recorder,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<Response, HttpError> {
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
+    may_change(&context.signed)?;
+    let id = person_id(path)?;
+    let org_id = context.signed.org_id;
+    let mut tx = open(&api, org_id).await?;
+    let (name, changed) = person::reactivate(&mut tx, org_id, id, context.signed.principal_id)
+        .await
+        .map_err(|e| store_failure(&e))?
+        .map_err(refusal)?;
+    if changed {
+        record(&context, &mut tx, &org::PERSON_REACTIVATE, id, &name, &[]).await?;
+    }
+    commit(tx).await?;
+    answer(StatusCode::OK, reread(&api, org_id, id).await?)
+}
+
+/// `GET /api/v1/org/people/{person}/owned`: every live object of the registered kinds the person owns
+/// ([`AuthApi::with_owned_kinds`]), by workspace, kind and id, in one page (the list is the reassignment's, so it
+/// is not cut). An unknown person is `404`.
+async fn owned(
+    State(api): State<AuthApi>,
+    signed_in: Option<Extension<Signed>>,
+    path: Result<Path<String>, PathRejection>,
+) -> Result<ApiJson<Page<OwnedObject>>, HttpError> {
+    let signed = signed(signed_in)?;
+    let id = person_id(path)?;
+    let org_id = signed.org_id;
+    let mut tx = open(&api, org_id).await?;
+    person::named(&mut tx, org_id, id)
+        .await
+        .map_err(db)?
+        .map_err(refusal)?;
+    let objects = person::owned_objects(&mut tx, api.owned_kinds(), org_id, id)
+        .await
+        .map_err(db)?;
+    tx.rollback().await.map_err(|e| store_failure(&e))?;
+    Ok(ApiJson(Page {
+        items: objects
+            .into_iter()
+            .map(|(workspace, object)| OwnedObject {
+                workspace: WorkspaceId::from_uuid(workspace),
+                id: object_id(&object.kind, object.id),
+                kind: object.kind,
+                name: object.name,
+            })
+            .collect(),
+        next_page_token: None,
+    }))
+}

@@ -94,16 +94,21 @@ test("a server without the route: Home stays Home and offers the sample data, th
   await expect(page.getByText("This server does not offer the guided setup.")).toBeVisible();
 });
 
-/** A server without the onboarding route, whose sample install answers `post` and its operation `states` in turn. */
-async function sampleOnly(page: Page, post: { status: number; json: unknown }, states: object[] = []) {
+/**
+ * A server without the onboarding route, whose sample install answers `post` and its operation `states` in turn; a
+ * `null` state is a read that is refused.
+ */
+async function sampleOnly(page: Page, post: { status: number; json: unknown }, states: (object | null)[] = []) {
   const stubs = await stubApi(page, {
     [READ]: { status: 404, json: { error: { code: "not_found", message: "not found" } } },
     [`POST /api/v1/w/${WORKSPACE.id}/samples:install`]: post,
   });
   let reads = 0;
-  await page.route(`**/api/v1/w/${WORKSPACE.id}/operations/op_1`, (route) =>
-    route.fulfill({ json: states[Math.min(reads++, states.length - 1)] }),
-  );
+  await page.route(`**/api/v1/w/${WORKSPACE.id}/operations/op_1`, (route) => {
+    const state = states[Math.min(reads++, states.length - 1)];
+    const json = state ?? { error: { code: "not_found", message: "not found" } };
+    return route.fulfill({ status: state ? 200 : 404, json });
+  });
   await page.goto("/w/acme/onboarding");
   await page.getByRole("button", { name: "Load sample data" }).click();
   return stubs;
@@ -147,6 +152,15 @@ test("without the route: a failed install says why and can be started again", as
   await sampleOnly(page, { status: 202, json: op("running") }, [op("failed", error)]);
   await expect(page.getByRole("alert")).toContainText("holds a table of yours");
   await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
+});
+
+test("without the route: an install whose operation cannot be read is not called failed", async ({ page }) => {
+  await sampleOnly(page, { status: 202, json: op("running") }, [null, op("succeeded")]);
+  await expect(page.getByRole("alert")).toContainText("Could not read how the loading goes");
+  await expect(page.getByRole("main")).not.toContainText("Loading the sample data failed");
+  // The running install answers with the same operation, which is read again.
+  await page.getByRole("button", { name: "Load again" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Sample data loaded" })).toBeVisible();
 });
 
 test("the MCP commands carry this install's address and no secret", async ({ page, baseURL }) => {
