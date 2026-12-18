@@ -91,20 +91,22 @@ impl Held<'_> {
         &mut self,
         work: impl Future<Output = T>,
     ) -> Result<Option<T>, StoreError> {
-        tokio::pin!(work);
-        loop {
-            tokio::select! {
-                done = &mut work => return Ok(Some(done)),
-                _ = self.renew.tick() => {
-                    let mut tx = self.of.store.cross_organization().await?;
-                    let now = self.of.clock.now();
-                    let held = queue::fence(&mut tx, &self.claim, now, self.of.lease).await?;
-                    tx.commit().await?;
-                    if held != Fenced::Held {
-                        return Ok(None);
-                    }
+        let lost = async {
+            loop {
+                self.renew.tick().await;
+                let mut tx = self.of.store.cross_organization().await?;
+                let now = self.of.clock.now();
+                let held = queue::fence(&mut tx, &self.claim, now, self.of.lease).await?;
+                tx.commit().await?;
+                if held != Fenced::Held {
+                    return Ok::<_, StoreError>(());
                 }
             }
+        };
+        // Both are polled: a renewal that waits (for a connection, or for a lock the work holds) does not stop the work.
+        tokio::select! {
+            done = work => Ok(Some(done)),
+            lost = lost => lost.map(|()| None),
         }
     }
 
