@@ -222,14 +222,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
-    action(
-        "project_deployment.lose_files",
-        &[
-            "create_project_deployment",
-            "plan_project_deployment",
-            "put_project_bundle",
-        ],
-    ),
+    // Written beside the record of an upload, a plan or a deploy that took the files, so no operation makes it.
+    action("project_deployment.lose_files", &[]),
     action("query.cancel", &["cancel_statement"]),
     action("records.partition_drop", &[]),
     action("retention.apply", &[]),
