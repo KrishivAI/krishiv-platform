@@ -40,6 +40,9 @@ export function makeQueryClient(
     defaultOptions: {
       queries: {
         staleTime: 30_000,
+        // Every change is told. By default only a change of the fields read so far is, so a read that fails before the
+        // page first looks at `isPending` or `error` (it waits for another read) would show as loading for good.
+        notifyOnChangeProps: "all",
         // A 4xx will not change on a retry; anything else gets two more tries.
         retry: (failures, error) => !(error instanceof ApiError && error.status < 500) && failures < 2,
       },
@@ -185,5 +188,7 @@ export const keys = {
   jobRuns: (ws: string, job: string) => ["w", ws, "run", "list", job] as const,
   // One run and its task attempts (`GET …/runs/{run}`, `…/tasks`).
   run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
+  // Two runs side by side (`GET …/runs/{a}/comparison?with={b}`): a change of either one changes it.
+  runComparison: (ws: string, a: string, b: string) => ["w", ws, "run", "comparison", a, b] as const,
   runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
 };

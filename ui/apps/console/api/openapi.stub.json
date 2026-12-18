@@ -9766,6 +9766,85 @@
         }
       }
     },
+    "/api/v1/w/{ws}/runs/{run}/comparison": {
+      "get": {
+        "operationId": "compare_runs",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run to compare it with: `run_…`.",
+            "in": "query",
+            "name": "with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunComparison"
+                }
+              }
+            },
+            "description": "The comparison.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Two runs side by side (READ on both): the parameters and the parts of the definition that differ, and for each task how long its last attempt took and what its queries read and wrote.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/runs/{run}/tasks": {
       "get": {
         "operationId": "list_run_tasks",
@@ -13850,6 +13929,143 @@
           }
         },
         "required": ["items"]
+      },
+      "RunComparison": {
+        "description": "`GET /runs/{run}/comparison?with={run}`: two runs side by side.",
+        "type": "object",
+        "required": ["a", "b", "parameters", "tasks"],
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/Run",
+            "description": "The run of the path."
+          },
+          "b": {
+            "$ref": "#/components/schemas/Run",
+            "description": "The run of `with`."
+          },
+          "parameters": {
+            "description": "The parameters whose values differ.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            }
+          },
+          "definition": {
+            "description": "What differs between the definitions of the two runs' versions, such as `compute`, `parameters.day` or `tasks.load.statements`; a task that only one of them has is `tasks.load`, whole. `None` when the job of one of the runs was deleted, and its versions with it.",
+            "type": ["array", "null"],
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            }
+          },
+          "tasks": {
+            "description": "The tasks that either run has an attempt of, by key.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskComparison"
+            }
+          }
+        }
+      },
+      "Difference": {
+        "description": "One field that differs.",
+        "type": "object",
+        "required": ["field"],
+        "properties": {
+          "field": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "a": {
+            "description": "Its value in `a`; `None` when it is not set there."
+          },
+          "b": {
+            "description": "Its value in `b`; `None` when it is not set there."
+          }
+        }
+      },
+      "TaskComparison": {
+        "description": "One task in both runs.",
+        "type": "object",
+        "required": ["task_key"],
+        "properties": {
+          "task_key": {
+            "description": "The task.",
+            "type": "string"
+          },
+          "a": {
+            "description": "Its last attempt in `a`; `None` when it has none there.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ComparedAttempt"
+              }
+            ]
+          },
+          "b": {
+            "description": "Its last attempt in `b`; `None` when it has none there.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ComparedAttempt"
+              }
+            ]
+          }
+        }
+      },
+      "ComparedAttempt": {
+        "description": "A task's last attempt in a run, as a comparison shows it. The three sums are over the attempt's queries in the query history; each is `None` when it is not known whole.",
+        "type": "object",
+        "required": ["task_kind", "state", "repair_pass", "attempt", "replayed"],
+        "properties": {
+          "task_kind": {
+            "description": "The task's kind, such as `sql`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "The state, as in `GET /runs/{run}/tasks`.",
+            "type": "string"
+          },
+          "repair_pass": {
+            "description": "The repair pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "replayed": {
+            "description": "Its result was taken from the run that this run replays: nothing ran here, so it has no duration and no sums.",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "description": "How long it ran, in milliseconds; `None` when it never started or is not over.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "bytes_scanned": {
+            "description": "The bytes its queries scanned.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "rows_read": {
+            "description": "The rows its queries read.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "rows_written": {
+            "description": "The rows its queries wrote.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          }
+        }
       }
     }
   }

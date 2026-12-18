@@ -1166,6 +1166,45 @@ export const FIRES_PREVIEW = {
   }),
 };
 
+/** `GET …/runs/run_211/comparison?with=run_212`: version 3 changed a statement of extract, so it failed. */
+const compared = (state: string, extra: Record<string, unknown> = {}) => ({
+  task_kind: "sql",
+  state,
+  repair_pass: 0,
+  attempt: 1,
+  replayed: false,
+  duration_ms: 44_000,
+  bytes_scanned: 1_288_490_189,
+  rows_read: 48_210,
+  rows_written: 1_912,
+  ...extra,
+});
+export const COMPARISON = {
+  a: fullRun(211, "succeeded", { trigger_kind: "manual", job_version: 2, parameters: { day: "2026-11-26" } }),
+  b: fullRun(212, "failed", { parameters: { day: "2026-11-27" } }),
+  parameters: [{ field: "day", a: "2026-11-26", b: "2026-11-27" }],
+  definition: [
+    {
+      field: "tasks.extract.statements",
+      a: ["SELECT region,\n  try_divide(sum(temp_c), count(*)) AS avg_temp\nFROM main.ops.readings_daily"],
+      b: ["SELECT region,\n  sum(temp_c) / count(*) AS avg_temp\nFROM main.ops.readings_daily"],
+    },
+  ],
+  tasks: [
+    {
+      task_key: "aggregate",
+      a: compared("succeeded", { task_kind: "python", bytes_scanned: null, rows_read: null, rows_written: null }),
+      b: null,
+    },
+    {
+      task_key: "extract",
+      a: compared("succeeded"),
+      b: compared("failed", { attempt: 2, duration_ms: 41_000, rows_written: null }),
+    },
+    { task_key: "prepare", a: compared("succeeded"), b: compared("succeeded", { duration_ms: 43_000 }) },
+  ],
+};
+
 /** `GET …/runs/run_212`: the failed run of `JOB_RUNS`. */
 export const RUN_212 = fullRun(212, "failed");
 
@@ -1441,6 +1480,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
         return FIRES_PREVIEW;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_211/comparison":
+        return url.searchParams.get("with") === "run_212" ? COMPARISON : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
         return RUN_212;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
