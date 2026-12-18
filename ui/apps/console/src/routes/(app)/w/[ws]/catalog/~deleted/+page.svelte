@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Recently deleted, `/w/{ws}/catalog/~deleted` (journey J17):
+<!-- Recently deleted, `/w/{ws}/catalog/~deleted`:
      what was dropped and can still come back, newest first, a schema's or catalog's tree under it, days left before
      the purge, Undrop (grants come back with it) and Delete now (PURGE). Filters live in the address: `?kind=` and
      `?within=<catalog or schema id>` (a dropped folder's tree, or a live folder's "Recently deleted here"). A reused name asks for a new one

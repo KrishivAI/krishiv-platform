@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Table from a file, `/w/{ws}/catalog/~new-table` (U1, UI1-9 part 1; journey J15). Three steps:
+<!-- Table from a file, `/w/{ws}/catalog/~new-table`. Three steps:
      the file (upload to a volume by part URLs), the preview (`read_files(...) LIMIT 1000` on the
-     person's compute) and the target (the statement shown, then sent). Skeleton of the U1 draft. -->
+     person's compute) and the target (the statement shown, then sent). -->
 <script lang="ts">
   import { page } from "$app/state";
   import * as m from "#lib/i18n/gen/catalog.ts";
