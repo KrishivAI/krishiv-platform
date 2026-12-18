@@ -93,6 +93,8 @@
   "editSub": "[Šávîñg mákéš véršîöñ {next}. Rüñš álréádý štártéd kéép véršîöñ {current}. ····························]",
   "editConflict": "[Šöméöñé šávéd thîš jöb whîlé ýöü wéré édîtîñg. Yöür çháñgéš áré štîll héré: çhéçk thém ágáîñšt véršîöñ {current} öñ thé jöb'š págé, théñ šávé ágáîñ. ··························································]",
   "cancelEdit": "[Çáñçél ·]",
+  "managedNote": "[Å pröjéçt déplöýš thîš jöb, šö ît çáññöt bé çháñgéd héré. Çháñgé ît îñ thé pröjéçt'š fîléš áñd déplöý ágáîñ. ··········································]",
+  "managedLink": "[Šéé thé pröjéçtš ·····]",
   "formOverlapSkip": "[Škîp thîš rüñ ····]",
   "formOverlapQueue": "[Qüéüé ît ··]",
   "formOverlapReplace": "[Çáñçél thé öld rüñ áñd štárt ··········]"

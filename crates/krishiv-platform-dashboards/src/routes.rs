@@ -23,8 +23,9 @@
 //! **A restore is a save of an old document.** It passes the same checks, takes `If-Match`, and always makes a
 //! version of its own.
 //!
-//! **Not here yet:** the audit records (`dashboard.create` and the others): they come with the writer every module
-//! uses.
+//! **Records.** A create, a change, a delete and a restore each leave one audit record in the transaction of the change,
+//! and one that fails leaves its own. The check of every route writes the records of the refusals, so a `404` for an
+//! object that is there but hidden is marked ([`ApiError::hidden`]); its answer is that of an object that is not there.
 
 use std::fmt::Display;
 use std::sync::Arc;
@@ -35,6 +36,7 @@ use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
@@ -42,6 +44,7 @@ use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, QueryParam, RouteEntry, VersionField, store_error, time_text,
 };
+use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
@@ -510,7 +513,16 @@ fn bad_field(field: &str, problem: &str) -> ApiError {
 }
 
 fn not_found<D: Resource>(id: &str) -> ApiError {
-    ApiError::not_found()
+    absent::<D>(ApiError::not_found(), id)
+}
+
+/// [`not_found`] for an object that is there and that the caller may not read: the same answer, marked for the record.
+fn hidden<D: Resource>(id: &str) -> ApiError {
+    absent::<D>(ApiError::hidden(), id)
+}
+
+fn absent<D: Resource>(error: ApiError, id: &str) -> ApiError {
+    error
         .with_class(D::NOT_FOUND, None)
         .with_cause(Cause::new("object ").length_of(id))
 }
@@ -649,8 +661,55 @@ fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
 /// An object the caller may read, as decided before the handler's transaction.
 struct Readable {
     id: Uuid,
+    name: String,
     /// The caller made it.
     own: bool,
+}
+
+/// A call that changes an object: who makes it, in which workspace, and what records it.
+struct Act<'a> {
+    caller: &'a Caller,
+    ws: Uuid,
+    recorder: &'a Recorder,
+    entry: &'static RouteEntry,
+}
+
+impl Act<'_> {
+    /// Records the change of `object` in its transaction.
+    async fn allowed(&self, tx: &mut TenantTx, object: &Changed<'_>) -> Result<(), ApiError> {
+        self.recorder
+            .record(tx, self.entry, object)
+            .await
+            .map_err(|e| e.0)
+    }
+
+    /// Ends `attempt` with what the change on `object` made: commits it, or takes it back and records the failure.
+    async fn end<T>(
+        &self,
+        attempt: Attempt,
+        object: &Changed<'_>,
+        made: Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        attempt
+            .end(self.recorder, self.entry, object, made.map_err(HttpError))
+            .await
+            .map_err(|e| e.0)
+    }
+}
+
+/// The object a record names. A create that failed made none, so it has a name only.
+fn recorded<'a, D: Resource>(id: Option<&'a str>, name: &'a str) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Workspace,
+        object: Object {
+            kind: D::KIND.word(),
+            id,
+            name: Some(name),
+        },
+        changes: &[],
+        details: &[],
+        compute_id: None,
+    }
 }
 
 /// An object the caller may read, with its document.
@@ -684,6 +743,13 @@ impl Dashboards {
             .map_err(store_error)
     }
 
+    /// A transaction to make a change in. A failure takes back the change and keeps its record.
+    async fn attempt(&self, act: &Act<'_>) -> Result<Attempt, ApiError> {
+        Attempt::begin(self.begin(act.caller, act.ws).await?)
+            .await
+            .map_err(|e| e.0)
+    }
+
     /// The object `{id}`, if the caller may read it. It opens and ends a transaction, and then asks [`HoldsCheck`]: not
     /// for a caller that holds one.
     async fn readable<D: Resource>(
@@ -695,16 +761,16 @@ impl Dashboards {
         let missing = || not_found::<D>(text);
         let id = text.parse::<D::Id>().map_err(|_| missing())?.as_uuid();
         let mut tx = self.begin(caller, ws).await?;
-        let head = store::head(&mut tx, D::KIND, (caller.org_id, ws), id)
+        let (name, head) = store::head(&mut tx, D::KIND, (caller.org_id, ws), id)
             .await
             .map_err(refused)?
             .ok_or_else(missing)?;
         tx.rollback().await.map_err(store_error)?;
         let own = head.created_by == caller.principal_id;
         if !own && !self.holds(caller, "read", D::KIND, ws).await? {
-            return Err(missing());
+            return Err(hidden::<D>(text));
         }
-        Ok(Readable { id, own })
+        Ok(Readable { id, name, own })
     }
 
     /// The object `{id}`, if the caller may read it and holds `verb` on it; asks as [`Self::readable`] does.
@@ -737,7 +803,7 @@ impl Dashboards {
         text: &str,
     ) -> Result<Found<D>, ApiError> {
         let missing = || not_found::<D>(text);
-        let head = store::head(tx, D::KIND, at, object.id)
+        let (_, head) = store::head(tx, D::KIND, at, object.id)
             .await
             .map_err(refused)?
             .ok_or_else(missing)?;
@@ -830,38 +896,39 @@ impl Dashboards {
 
     async fn create<D: Resource>(
         &self,
-        caller: &Caller,
-        ws: Uuid,
+        act: &Act<'_>,
         body: &[u8],
         reservation: Option<&Reservation>,
     ) -> Result<Response, ApiError> {
+        let (caller, ws) = (act.caller, act.ws);
         let (name, document, note): (String, D, Option<String>) =
             object_body::<D::Create>(body)?.into();
         let reads_all =
             !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
-        let mut tx = self.begin(caller, ws).await?;
-        Self::references(&mut tx, caller, ws, reads_all, &document, None).await?;
         let at = (caller.org_id, ws);
-        let stored = store::create(
-            &mut tx,
-            at,
-            &name,
-            &document,
-            caller.principal_id,
-            note.as_deref(),
-        )
-        .await
-        .map_err(refused)?;
-        let location = format!(
-            "/api/v1/w/{}/{}/{}",
-            WorkspaceId::from_uuid(ws),
-            D::COLLECTION,
-            D::Id::from_uuid(stored.id)
-        );
-        let answer = Self::answer(&mut tx, at, stored, StatusCode::CREATED)
-            .await?
-            .location(location);
-        idempotency::commit(tx, reservation, &answer).await?;
+        let mut attempt = self.attempt(act).await?;
+        let tx = attempt.tx();
+        let made = async {
+            Self::references(tx, caller, ws, reads_all, &document, None).await?;
+            let author = caller.principal_id;
+            let stored = store::create(tx, at, &name, &document, author, note.as_deref())
+                .await
+                .map_err(refused)?;
+            let id = D::Id::from_uuid(stored.id).to_string();
+            act.allowed(tx, &recorded::<D>(Some(&id), &name)).await?;
+            let location = format!(
+                "/api/v1/w/{}/{}/{id}",
+                WorkspaceId::from_uuid(ws),
+                D::COLLECTION,
+            );
+            let answer = Self::answer(tx, at, stored, StatusCode::CREATED)
+                .await?
+                .location(location);
+            idempotency::store_answer(tx, reservation, &answer).await?;
+            Ok(answer)
+        }
+        .await;
+        let answer = act.end(attempt, &recorded::<D>(None, &name), made).await?;
         Ok(answer.into_response())
     }
 
@@ -872,7 +939,7 @@ impl Dashboards {
         stored: Stored<D>,
         status: StatusCode,
     ) -> Result<StoredAnswer, ApiError> {
-        let head = store::head(tx, D::KIND, at, stored.id)
+        let (_, head) = store::head(tx, D::KIND, at, stored.id)
             .await
             .map_err(refused)?
             .ok_or_else(|| internal("the object just written is not found"))?;
@@ -898,54 +965,67 @@ impl Dashboards {
 
     async fn update<D: Resource>(
         &self,
-        caller: &Caller,
-        ws: Uuid,
+        act: &Act<'_>,
         id: &str,
         if_match: &IfMatch,
         body: &[u8],
     ) -> Result<Response, ApiError> {
+        let (caller, ws) = (act.caller, act.ws);
         let (document, note): (D, Option<String>) = object_body::<D::Update>(body)?.into();
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
         let reads_all =
             !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
         let at = (caller.org_id, ws);
-        let mut tx = self.begin(caller, ws).await?;
-        let found = Self::found::<D>(&mut tx, at, &object, id).await?;
-        let current = Some(&found.stored.document);
-        Self::references(&mut tx, caller, ws, reads_all, &document, current).await?;
-        let stored = store::save(
-            &mut tx,
-            at,
-            object.id,
-            if_match,
-            &document,
-            caller.principal_id,
-            note.as_deref(),
-        )
-        .await
-        .map_err(refused)?
-        .ok_or_else(|| not_found::<D>(id))?;
-        let answer = Self::answer(&mut tx, at, stored, StatusCode::OK).await?;
-        tx.commit().await.map_err(store_error)?;
-        Ok(answer.into_response())
+        let object_id = D::Id::from_uuid(object.id).to_string();
+        let on = recorded::<D>(Some(&object_id), &object.name);
+        let mut attempt = self.attempt(act).await?;
+        let tx = attempt.tx();
+        let made = async {
+            let found = Self::found::<D>(tx, at, &object, id).await?;
+            let current = Some(&found.stored.document);
+            Self::references(tx, caller, ws, reads_all, &document, current).await?;
+            let stored = store::save(
+                tx,
+                at,
+                object.id,
+                if_match,
+                &document,
+                caller.principal_id,
+                note.as_deref(),
+            )
+            .await
+            .map_err(refused)?
+            .ok_or_else(|| not_found::<D>(id))?;
+            act.allowed(tx, &on).await?;
+            Self::answer(tx, at, stored, StatusCode::OK).await
+        }
+        .await;
+        Ok(act.end(attempt, &on, made).await?.into_response())
     }
 
     async fn delete<D: Resource>(
         &self,
-        caller: &Caller,
-        ws: Uuid,
+        act: &Act<'_>,
         id: &str,
         if_match: &IfMatch,
     ) -> Result<Response, ApiError> {
+        let (caller, ws) = (act.caller, act.ws);
         let object = self.changeable::<D>(caller, "manage", ws, id).await?;
-        let mut tx = self.begin(caller, ws).await?;
-        let deleted = store::delete(&mut tx, D::KIND, (caller.org_id, ws), object.id, if_match)
-            .await
-            .map_err(refused)?;
-        if !deleted {
-            return Err(not_found::<D>(id));
+        let object_id = D::Id::from_uuid(object.id).to_string();
+        let on = recorded::<D>(Some(&object_id), &object.name);
+        let mut attempt = self.attempt(act).await?;
+        let tx = attempt.tx();
+        let made = async {
+            let deleted = store::delete(tx, D::KIND, (caller.org_id, ws), object.id, if_match)
+                .await
+                .map_err(refused)?;
+            if !deleted {
+                return Err(not_found::<D>(id));
+            }
+            act.allowed(tx, &on).await
         }
-        tx.commit().await.map_err(store_error)?;
+        .await;
+        act.end(attempt, &on, made).await?;
         Ok(StatusCode::NO_CONTENT.into_response())
     }
 
@@ -1047,40 +1127,48 @@ impl Dashboards {
 
     async fn restore<D: Resource>(
         &self,
-        caller: &Caller,
-        ws: Uuid,
+        act: &Act<'_>,
         id: &str,
         if_match: &IfMatch,
         body: &[u8],
         reservation: Option<&Reservation>,
     ) -> Result<Response, ApiError> {
+        let (caller, ws) = (act.caller, act.ws);
         let body: RestoreVersion = object_body(body)?;
         let at = (caller.org_id, ws);
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
         // Asked always: the old document is read in the transaction.
         let reads_all = self.reads_queries(caller, ws).await?;
-        let mut tx = self.begin(caller, ws).await?;
-        let found = Self::found::<D>(&mut tx, at, &object, id).await?;
-        let (_, document) = Self::kept(&mut tx, at, object.id, body.number).await?;
-        let document: D = serde_json::from_value(document)
-            .map_err(|_| internal("a kept document does not read"))?;
-        let current = Some(&found.stored.document);
-        Self::references(&mut tx, caller, ws, reads_all, &document, current).await?;
-        let stored = store::restore(
-            &mut tx,
-            at,
-            object.id,
-            if_match,
-            &document,
-            caller.principal_id,
-            body.note.as_deref(),
-        )
-        .await
-        .map_err(refused)?
-        .ok_or_else(|| not_found::<D>(id))?;
-        let answer = Self::answer(&mut tx, at, stored, StatusCode::OK).await?;
-        idempotency::commit(tx, reservation, &answer).await?;
-        Ok(answer.into_response())
+        let object_id = D::Id::from_uuid(object.id).to_string();
+        let on = recorded::<D>(Some(&object_id), &object.name);
+        let mut attempt = self.attempt(act).await?;
+        let tx = attempt.tx();
+        let made = async {
+            let found = Self::found::<D>(tx, at, &object, id).await?;
+            let (_, document) = Self::kept(tx, at, object.id, body.number).await?;
+            let document: D = serde_json::from_value(document)
+                .map_err(|_| internal("a kept document does not read"))?;
+            let current = Some(&found.stored.document);
+            Self::references(tx, caller, ws, reads_all, &document, current).await?;
+            let stored = store::restore(
+                tx,
+                at,
+                object.id,
+                if_match,
+                &document,
+                caller.principal_id,
+                body.note.as_deref(),
+            )
+            .await
+            .map_err(refused)?
+            .ok_or_else(|| not_found::<D>(id))?;
+            act.allowed(tx, &on).await?;
+            let answer = Self::answer(tx, at, stored, StatusCode::OK).await?;
+            idempotency::store_answer(tx, reservation, &answer).await?;
+            Ok(answer)
+        }
+        .await;
+        Ok(act.end(attempt, &on, made).await?.into_response())
     }
 }
 
@@ -1123,6 +1211,12 @@ where
         api.clone(),
         api.clone(),
     );
+    let (create_entry, update_entry, delete_entry, restore_entry) = (
+        entries.create,
+        entries.update,
+        entries.delete,
+        entries.restore,
+    );
     router
         .mount(
             entries.list,
@@ -1140,12 +1234,19 @@ where
         .mount(
             entries.create,
             move |caller: SignedIn,
+                  recorder: Recorder,
                   Path(ws): Path<String>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
                 let (caller, ws) = at(caller, &ws)?;
+                let act = Act {
+                    caller: &caller,
+                    ws,
+                    recorder: &recorder,
+                    entry: create_entry,
+                };
                 create
-                    .create::<D>(&caller, ws, &body, reservation.as_ref())
+                    .create::<D>(&act, &body, reservation.as_ref())
                     .await
                     .map_err(HttpError)
             },
@@ -1160,12 +1261,19 @@ where
         .mount(
             entries.update,
             move |caller: SignedIn,
+                  recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
                   if_match: IfMatch,
                   body: Bytes| async move {
                 let (caller, ws) = at(caller, &ws)?;
+                let act = Act {
+                    caller: &caller,
+                    ws,
+                    recorder: &recorder,
+                    entry: update_entry,
+                };
                 update
-                    .update::<D>(&caller, ws, &id, &if_match, &body)
+                    .update::<D>(&act, &id, &if_match, &body)
                     .await
                     .map_err(HttpError)
             },
@@ -1173,11 +1281,18 @@ where
         .mount(
             entries.delete,
             move |caller: SignedIn,
+                  recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
                   if_match: IfMatch| async move {
                 let (caller, ws) = at(caller, &ws)?;
+                let act = Act {
+                    caller: &caller,
+                    ws,
+                    recorder: &recorder,
+                    entry: delete_entry,
+                };
                 delete
-                    .delete::<D>(&caller, ws, &id, &if_match)
+                    .delete::<D>(&act, &id, &if_match)
                     .await
                     .map_err(HttpError)
             },
@@ -1223,13 +1338,20 @@ where
         .mount(
             entries.restore,
             move |caller: SignedIn,
+                  recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   if_match: IfMatch,
                   body: Bytes| async move {
                 let (caller, ws) = at(caller, &ws)?;
+                let act = Act {
+                    caller: &caller,
+                    ws,
+                    recorder: &recorder,
+                    entry: restore_entry,
+                };
                 restore
-                    .restore::<D>(&caller, ws, &id, &if_match, &body, reservation.as_ref())
+                    .restore::<D>(&act, &id, &if_match, &body, reservation.as_ref())
                     .await
                     .map_err(HttpError)
             },

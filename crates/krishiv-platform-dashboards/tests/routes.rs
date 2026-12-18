@@ -21,6 +21,7 @@ use krishiv_platform_store::{Store, StoreConfig};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
+use sqlx::Connection as _;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -598,5 +599,65 @@ async fn a_document_of_a_later_release_is_listed_and_deleted() -> TestResult {
     assert_eq!(versions.status, StatusCode::OK, "{}", versions.body);
     let gone = send(&app, "DELETE", &uri, None, Some("\"1\"")).await?;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    Ok(())
+}
+
+/// The audit records of the workspace, oldest first: action, outcome, reason and the object's kind, id and name.
+async fn records(f: &Fixture) -> Result<Vec<[String; 6]>, Box<dyn Error>> {
+    let mut admin = sqlx::PgConnection::connect_with(&f.db.admin_options()).await?;
+    let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
+        "SELECT action, outcome, coalesce(reason_class, ''), coalesce(object_kind, ''), \
+         coalesce(object_id, ''), coalesce(object_name, '') \
+         FROM audit_records WHERE workspace_id = $1 ORDER BY insert_order",
+    )
+    .bind(f.ws)
+    .fetch_all(&mut admin)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| [r.0, r.1, r.2, r.3, r.4, r.5])
+        .collect())
+}
+
+#[tokio::test]
+async fn a_record_names_the_object_and_a_failed_change_keeps_only_its_record() -> TestResult {
+    let f = Fixture::new().await?;
+    let mine = app(&f, f.me, &[])?;
+    let queries = f.path("saved-queries");
+    let made = make(&mine, &queries, "revenue", query("SELECT 1")).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.id();
+    let uri = format!("{queries}/{id}");
+
+    let twice = make(&mine, &queries, "revenue", query("SELECT 2")).await?;
+    assert_eq!(twice.status, StatusCode::CONFLICT, "{}", twice.body);
+    let change = Some(json!({"document": query("SELECT 2")}));
+    let stale = send(&mine, "PATCH", &uri, change.clone(), Some("\"99\"")).await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(get(&mine, &uri).await?.body, made.body);
+    let saved = send(&mine, "PATCH", &uri, change, None).await?;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    let gone = send(&mine, "DELETE", &uri, None, None).await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT);
+
+    let left = records(&f).await?;
+    let outline: Vec<_> = left
+        .iter()
+        .map(|[action, outcome, reason, kind, id, name]| {
+            assert_eq!(reason.is_empty(), outcome == "allowed", "{action} {reason}");
+            [action, outcome, kind, id, name].map(String::as_str)
+        })
+        .collect();
+    let of = |action, outcome, id| [action, outcome, "saved_query", id, "revenue"];
+    assert_eq!(
+        outline,
+        [
+            of("saved_query.create", "allowed", id),
+            of("saved_query.create", "failed", ""),
+            of("saved_query.update", "failed", id),
+            of("saved_query.update", "allowed", id),
+            of("saved_query.delete", "allowed", id),
+        ]
+    );
     Ok(())
 }

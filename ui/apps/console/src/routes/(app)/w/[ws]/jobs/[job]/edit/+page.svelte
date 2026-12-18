@@ -5,7 +5,8 @@
      `definition` makes the next version, a rename alone does not). A `412` keeps what was typed and says someone
      saved in between: the job's page shows their version, and the next Save goes against it. Runs already started
      keep the version they started on. A job that runs as someone else saves only if it runs as the saver from then on
-     (`403 KRISHIV_JOB_RUN_AS_NOT_ALLOWED`): the page asks, then sends the same change with `run_as` the caller. -->
+     (`403 KRISHIV_JOB_RUN_AS_NOT_ALLOWED`): the page asks, then sends the same change with `run_as` the caller. A job
+     that a project deploys shows here but cannot be changed (`KRISHIV_JOB_MANAGED_BY_PROJECT`). -->
 <script lang="ts">
   import "#lib/queries/queries.css";
   import "#lib/jobs/jobs.css";
@@ -19,6 +20,7 @@
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { jobForm, patchOf, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
+  import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
   import { jobQuery } from "#lib/jobs/queries.ts";
   import { keys } from "#lib/query.ts";
@@ -106,7 +108,7 @@
   <div class="k-page-head">
     <div>
       <h1>{missing ? em.notFoundTitle() : title}</h1>
-      {#if base}
+      {#if base && !isManaged(base)}
         <p class="sub">{em.editSub({ next: base.current_version + 1, current: base.current_version })}</p>
       {/if}
     </div>
@@ -122,18 +124,26 @@
     {#if conflict !== undefined}
       <p class="k-callout k-callout--warn" role="alert">{em.editConflict({ current: conflict })}</p>
     {/if}
-    <JobForm
-      bind:values
-      {ws}
-      editing={true}
-      busy={save.isPending}
-      error={conflict !== undefined || askOpen ? null : save.error}
-      onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
-    >
-      {#snippet cancel()}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{em.cancelEdit()}</a>
-      {/snippet}
-    </JobForm>
+    {#if isManaged(before)}
+      <p class="k-callout">
+        {em.managedNote()}
+        <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{em.managedLink()}</a>
+      </p>
+    {/if}
+    <fieldset class="jb-readonly" disabled={isManaged(before)}>
+      <JobForm
+        bind:values
+        {ws}
+        editing={true}
+        busy={save.isPending}
+        error={conflict !== undefined || askOpen ? null : save.error}
+        onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
+      >
+        {#snippet cancel()}
+          <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{em.cancelEdit()}</a>
+        {/snippet}
+      </JobForm>
+    </fieldset>
   {/if}
 </div>
 

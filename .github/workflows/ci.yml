@@ -226,9 +226,10 @@ jobs:
         # A database of its own, migrated by plain sqlx as the migration owner (the roles exist: the tests made
         # them, with the test password); `prepare --check` fails when `.sqlx/` misses or differs from a query.
         run: |
-          # Pinned as cargo-deny is; `cargo sqlx --version` prints this line for 0.9.1.
-          want="sqlx-cli-sqlx 0.9.1"
-          [ "$(cargo sqlx --version 2>/dev/null)" = "$want" ] || cargo install sqlx-cli --version 0.9.1 \
+          # Pinned as cargo-deny is; `cargo sqlx --version` prints `sqlx-cli-sqlx <version>`.
+          # renovate: datasource=crate depName=sqlx-cli
+          v=0.9.1
+          [ "$(cargo sqlx --version 2>/dev/null)" = "sqlx-cli-sqlx $v" ] || cargo install sqlx-cli --version "$v" \
             --locked --no-default-features --features postgres,rustls --force
           docker exec "$PG_CONTAINER" psql -U postgres -qc \
             "CREATE DATABASE krishiv_sqlx_check OWNER krishiv_platform_owner"
@@ -271,8 +272,9 @@ jobs:
       - name: cargo-deny
         run: |
           # Pinned: a new cargo-deny release changes the gate only through a commit; an older binary is replaced.
-          want="cargo-deny 0.22.2"
-          [ "$(cargo deny --version 2>/dev/null)" = "$want" ] || cargo install cargo-deny --version 0.22.2 --locked --force
+          # renovate: datasource=crate depName=cargo-deny
+          v=0.22.3
+          [ "$(cargo deny --version 2>/dev/null)" = "cargo-deny $v" ] || cargo install cargo-deny --version "$v" --locked --force
           cargo deny check
 
   openapi:
@@ -393,7 +395,7 @@ jobs:
         run: python3 -m unittest discover -s deploy/compose
       # Node (for npx) comes from the action, pinned to the console's version, not from the runner host: on
       # a self-hosted runner `npx` was not on PATH and this step failed on every PR and on main (run 47522249665).
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ui/.node-version
       - name: markdownlint
@@ -448,7 +450,7 @@ jobs:
           # --python 3.13: the runner's default can be a free-threaded 3.14t, where semgrep's ruamel-yaml-clib
           # does not build.
           # renovate: datasource=pypi depName=semgrep
-          uvx --python 3.13 semgrep@1.187.0 scan --metrics=off --error --disable-version-check \
+          uvx --python 3.13 semgrep@1.189.0 scan --metrics=off --error --disable-version-check \
             $(for d in */; do printf -- '--config %s ' "${d%/}"; done) \
             --exclude target --exclude node_modules --exclude '*.gen.ts' "$GITHUB_WORKSPACE"
 
@@ -490,7 +492,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -571,7 +573,7 @@ jobs:
     steps:
       - name: Harden the runner (audit egress)
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
