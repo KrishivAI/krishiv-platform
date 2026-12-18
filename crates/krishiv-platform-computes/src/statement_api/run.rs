@@ -9,7 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
-use krishiv_platform_api::{ApiJson, HttpError};
+use krishiv_platform_api::{ApiJson, Caller, HttpError};
 use krishiv_platform_engine_client::Parameters;
 use krishiv_platform_types::{ApiError, ErrorCode, SupportId};
 use sha2::{Digest, Sha256};
@@ -51,8 +51,58 @@ pub(super) async fn run(
     let key = idempotency_key(&headers)?;
     let support = support.map(|Extension(id)| id.to_string());
 
-    let name_key = api.access.name_key(&request.compute);
-    let Some((compute_id, compute_name)) =
+    let compute = allowed(
+        &api,
+        &caller,
+        support.as_deref(),
+        workspace_id,
+        &request.compute,
+    )
+    .await?;
+    let request_hash = request_hash(&request, compute.id);
+    let row = begin(
+        &api,
+        &compute,
+        NewRun {
+            key,
+            request_hash,
+            text: request.text,
+            catalog: request.catalog,
+            schema: request.schema,
+            parameters,
+        },
+    )
+    .await?;
+
+    let (row, mut live) = follow(&api, &compute.owner, row, wait).await?;
+    if live.message.is_none() {
+        live.message = refusal_text(&api, &row);
+    }
+    Ok(ApiJson(body(&row, &compute.name, live)))
+}
+
+/// A compute the caller may run statements on.
+pub(super) struct Allowed {
+    /// The compute.
+    pub(super) id: Uuid,
+    /// Its name.
+    pub(super) name: String,
+    /// The rows' owner: the caller.
+    pub(super) owner: Owner,
+    /// The start gate's outside causes.
+    outside: Outside,
+}
+
+/// The compute `name` of the workspace, once the caller's `RUN` on it is decided.
+pub(super) async fn allowed(
+    api: &StatementApi,
+    caller: &Caller,
+    support: Option<&str>,
+    workspace_id: Uuid,
+    name: &str,
+) -> Result<Allowed, HttpError> {
+    let name_key = api.access.name_key(name);
+    let Some((id, name)) =
         statements::compute_named(&api.store, caller.org_id, workspace_id, &name_key)
             .await
             .map_err(store_internal)?
@@ -61,7 +111,7 @@ pub(super) async fn run(
     };
     match api
         .access
-        .run(&caller, support.as_deref(), workspace_id, compute_id)
+        .run(caller, support, workspace_id, id)
         .await
         .map_err(HttpError)?
     {
@@ -74,13 +124,45 @@ pub(super) async fn run(
             )));
         }
     }
-    let outside = api.access.outside(&caller).await.map_err(HttpError)?;
+    let outside = api.access.outside(caller).await.map_err(HttpError)?;
     let owner = Owner {
         org_id: caller.org_id,
         workspace_id,
         principal: caller.principal_id,
     };
 
+    Ok(Allowed {
+        id,
+        name,
+        owner,
+        outside,
+    })
+}
+
+/// A statement to begin.
+pub(super) struct NewRun {
+    /// Its idempotency key.
+    pub(super) key: String,
+    /// What a repeat of the key must match.
+    pub(super) request_hash: [u8; 32],
+    /// The text.
+    pub(super) text: String,
+    /// The session's current catalog.
+    pub(super) catalog: Option<String>,
+    /// The session's current schema.
+    pub(super) schema: Option<String>,
+    /// The text's parameters, checked.
+    pub(super) parameters: Parameters,
+}
+
+/// Commits the statement's row and hands its submit to a task of its own; the row, or the gate's refusal.
+pub(super) async fn begin(
+    api: &StatementApi,
+    allowed: &Allowed,
+    run: NewRun,
+) -> Result<Statement, HttpError> {
+    let owner = &allowed.owner;
+    let (workspace_id, compute_id) = (owner.workspace_id, allowed.id);
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
     let now = api.clock.now();
@@ -90,12 +172,12 @@ pub(super) async fn run(
         compute_id,
         session_id: Uuid::now_v7(),
         operation_id: Uuid::now_v7(),
-        idempotency_key: key,
-        request_hash: request_hash(&request, compute_id),
+        idempotency_key: run.key,
+        request_hash: run.request_hash,
         created_at: now,
     };
-    let row = match statements::insert(&api.store, &owner, &new).await {
-        Ok(Inserted::New) => console_row(&api, &owner, new.id).await?,
+    let row = match statements::insert(&api.store, owner, &new).await {
+        Ok(Inserted::New) => console_row(api, owner, new.id).await?,
         Ok(Inserted::Repeat(row)) => *row,
         Err(StatementError::KeyMismatch) => {
             return Err(HttpError(ApiError::new(
@@ -114,18 +196,18 @@ pub(super) async fn run(
             workspace_id,
             compute_id,
         };
-        match statements::start_for_statement(&api.store, &compute, &outside).await {
+        match statements::start_for_statement(&api.store, &compute, &allowed.outside).await {
             Ok(_) => {
                 let task = Task {
                     api: api.clone(),
-                    owner,
+                    owner: *owner,
                     compute,
-                    outside,
+                    outside: allowed.outside,
                     row: row.clone(),
-                    text: request.text,
-                    catalog: request.catalog,
-                    schema: request.schema,
-                    parameters,
+                    text: run.text,
+                    catalog: run.catalog,
+                    schema: run.schema,
+                    parameters: run.parameters,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -140,7 +222,7 @@ pub(super) async fn run(
                 };
                 let ended = statements::end_pending(
                     &api.store,
-                    &owner,
+                    owner,
                     row.id,
                     &end,
                     now,
@@ -154,7 +236,7 @@ pub(super) async fn run(
             }
             Err(AskError::NotFound) => {
                 // Deleted since the lookup: the row never ran.
-                statements::not_run(&api.store, &owner, row.id, now)
+                statements::not_run(&api.store, owner, row.id, now)
                     .await
                     .map_err(store_internal)?;
                 return Err(HttpError(ApiError::not_found()));
@@ -165,11 +247,7 @@ pub(super) async fn run(
         }
     }
 
-    let (row, mut live) = follow(&api, &owner, row, wait).await?;
-    if live.message.is_none() {
-        live.message = refusal_text(&api, &row);
-    }
-    Ok(ApiJson(body(&row, &compute_name, live)))
+    Ok(row)
 }
 
 /// The request's `Idempotency-Key` (the frame's middleware checked its form), or a fresh one.

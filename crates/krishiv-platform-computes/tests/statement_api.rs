@@ -18,6 +18,9 @@ use axum::middleware::Next;
 use axum::response::Response;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::statement_start::{
+    StartStatement, StartStatements, StatementStarts as _,
+};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
@@ -1510,5 +1513,106 @@ async fn a_run_that_does_not_wait_leaves_the_refusals_message_to_the_state() -> 
         .state_until(&id_of(&body)?, |b| b["state"] == "failed")
         .await?;
     assert_eq!(body["error"]["message"], "at 'x'", "{body}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_module_starts_statements_as_the_caller() -> TestResult {
+    let w = World::new("stmtapistarts").await?;
+    serving(&w).await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let request = |compute| StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute,
+        support: None,
+        statements: ["SELECT :a", "SELECT 2"]
+            .map(|text| StartStatement {
+                text: text.to_owned(),
+                parameters: Parameters::Named(vec![("a".to_owned(), ParamValue::BigInt(1))]),
+            })
+            .to_vec(),
+    };
+    let started = api.start(&caller, request(Some("etl"))).await?;
+    assert_eq!(started.len(), 2);
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: Some(1) });
+    for id in started {
+        // Its caller reads it as a statement of their own.
+        w.state_until(&id?.to_string(), |b| b["state"] == "succeeded")
+            .await?;
+    }
+    {
+        let script = w.engine.script();
+        let mut texts: Vec<_> = script.submitted.iter().map(|s| s.text.as_str()).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["SELECT 2", "SELECT :a"]);
+        assert!(
+            script
+                .submitted
+                .iter()
+                .all(|s| s.parameters == Parameters::Named(vec![("a".to_owned(), ParamValue::BigInt(1))]))
+        );
+    }
+
+    // Absent, hidden and the default that is not there read alike; a denial keeps its chain. Nothing starts.
+    let class = |e: ApiError| (e.status(), e.class().map(str::to_owned));
+    let absent = (404, Some("KRISHIV_COMPUTE_NOT_FOUND".to_owned()));
+    for compute in [Some("nothing"), None] {
+        let refused = api.start(&caller, request(compute)).await.map_err(class);
+        assert_eq!(refused.err().as_ref(), Some(&absent), "{compute:?}");
+    }
+    for (decision, answer) in [
+        (RunDecision::Hidden, absent.clone()),
+        (RunDecision::Denied { chain: json!([]) }, (403, None)),
+    ] {
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, decision);
+        let refused = api.start(&caller, request(Some("etl"))).await;
+        assert_eq!(refused.map_err(class).err(), Some(answer));
+    }
+    assert_eq!(w.engine.script().submitted.len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
+    let w = World::new("stmtapistartstop").await?;
+    ask_stop(&w.db.store, &w.key, &CLEAR).await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let request = StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        support: None,
+        statements: vec![StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::None,
+        }],
+    };
+    let started = api.start(&caller, request).await?;
+    let classes: Vec<_> = started
+        .iter()
+        .map(|s| s.as_ref().err().and_then(ApiError::class))
+        .collect();
+    assert_eq!(classes, [Some("KRISHIV_COMPUTE_STOPPED")]);
     Ok(())
 }
