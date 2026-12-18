@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! `GET /dropped`, "Recently deleted" (`catalog.md` §10): the rows of the trash the caller sees, by the rule `:undrop`
+//! `GET /dropped`, "Recently deleted": the rows of the trash the caller sees, by the rule `:undrop`
 //! and `:purge` answer `404` by ([`Dropped::shown_to`]).
 //!
 //! The statement keeps the rows the caller owns or dropped (all of them for a workspace admin), so only a row the

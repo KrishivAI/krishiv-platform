@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The audit record of a refusal on the catalog's platform API (`catalog.md` §12): a caller who sees a securable and
+//! The audit record of a refusal on the catalog's platform API: a caller who sees a securable and
 //! lacks the right the route needs.
 
 use jiff::Timestamp;

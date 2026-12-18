@@ -111,7 +111,7 @@ impl From<sqlx::Error> for TrashError {
     }
 }
 
-/// How many live rows a parent may hold after an undrop (`catalog.md` §12). Two undrops into one parent at the same
+/// How many live rows a parent may hold after an undrop. Two undrops into one parent at the same
 /// moment may each be counted without the other, so a parent can pass its limit by the rows undropped at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -321,7 +321,7 @@ impl Trash {
     /// The purge's rows per step.
     pub const BATCH: i64 = 100;
 
-    /// With other limits than `catalog.md` §12's.
+    /// With other limits than the default ones.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;

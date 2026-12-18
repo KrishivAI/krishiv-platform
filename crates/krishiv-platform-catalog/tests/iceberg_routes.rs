@@ -893,7 +893,7 @@ async fn each_write_needs_its_verb() -> TestResult {
     Ok(())
 }
 
-/// Journey J17 step 5 (`catalog.md` §12): each write of a namespace or a table leaves one record and one event, a
+/// Journey J17 step 5: each write of a namespace or a table leaves one record and one event, a
 /// refused one a record only, and one that fails nothing.
 #[tokio::test]
 async fn each_write_is_audited_and_evented_and_a_refusal_is_audited() -> TestResult {
@@ -1978,7 +1978,7 @@ async fn a_commit_that_loses_the_race_is_recorded() -> TestResult {
     Ok(())
 }
 
-/// The table writes' records and events (`catalog.md` §12): one record a write, `object.create` for the commit that
+/// The table writes' records and events: one record a write, `object.create` for the commit that
 /// makes a table live, and `object.created` beside `table.committed` there.
 #[tokio::test]
 async fn a_tables_create_and_commit_are_audited_and_evented() -> TestResult {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
 //! The handlers of `:undrop` and `:purge` on catalogs, schemas and objects, and of `GET /dropped` ([`list`])
-//! (`catalog.md` §10; the access rules are in [`super::routes`]).
+//! (the access rules are in [`super::routes`]).
 //!
 //! **One transaction, its locks in one order.** The caller's rights are read under the workspace's permission lock
 //! ([`TrashGate::rights`]), then the trash locks its rows from the top ([`Trash`]). The audit record, the event and
@@ -588,7 +588,7 @@ async fn record(
     Ok(())
 }
 
-/// The change's event (`catalog.md` §12), `object.undropped` or `object.purged` for a root of any kind: one for the
+/// The change's event, `object.undropped` or `object.purged` for a root of any kind: one for the
 /// securable the request names, with its name and the counts of what came or went with it.
 async fn event(
     tx: &mut TenantTx,

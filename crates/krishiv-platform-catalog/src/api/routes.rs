@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The route entries of the catalog's platform API (`catalog.md` §11; 0.2 bundle C1, draft): their paths, verbs,
+//! The route entries of the catalog's platform API (0.2 bundle C1, draft): their paths, verbs,
 //! audit actions and documents. [`super::trash_routes`] mounts the trash's, [`super::browse`] the others.
 //!
 //! **Access.** The frame checks only workspace membership (`use` on the workspace); the handlers decide on the
 //! securable, as the Iceberg routes do through the gate: a list answers what `visible()` lets the caller see (hidden
 //! means absent, X8) and a `GET` of an invisible id is the same `404` as a missing one.
 //!
-//! **The trash.** `visible()` gives nothing on a row in the trash (§5.1a), so the trash has one rule of its own for all
+//! **The trash.** `visible()` gives nothing on a row in the trash, so the trash has one rule of its own for all
 //! three surfaces: a caller to whom `GET /dropped` does not show a row (who is not its owner, a workspace admin, or
 //! the one who dropped it and still holds that right) gets `404` on its `:undrop` and `:purge`, so a `403` never tells
 //! that an id exists. `403` is for a caller who sees the row and lacks the further right:
 //! - `:undrop` makes a name live in the parent, so for a non-admin it also needs what creating that kind there needs:
-//!   the parent's create right and `USE` on the parents (for a catalog, `CREATE CATALOG` on the workspace, §4.3).
+//!   the parent's create right and `USE` on the parents (for a catalog, `CREATE CATALOG` on the workspace).
 //! - `:purge` ends the period that protects from a wrong `DROP`, so a row with files (every kind but a view, function
 //!   or metric view), and a schema or catalog with such a row in the trash under it, is a workspace admin's; a
 //!   non-admin purges only rows without files, and owns every row it deletes.

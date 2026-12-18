@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The JSON bodies of the catalog's platform API (`catalog.md` §11; 0.2 bundle C1, draft): the browse answers the
+//! The JSON bodies of the catalog's platform API (0.2 bundle C1, draft): the browse answers the
 //! console's catalog pages read (U1, krishiv-platform #174 follows these) and the trash's "Recently deleted" list,
-//! `UNDROP` and purge (§10, journey J17 "Recover and copy").
+//! `UNDROP` and purge (journey J17 "Recover and copy").
 //!
 //! Times are RFC 3339 strings and ids the rows' UUIDs as strings, as the rest of the API answers them. An Iceberg
 //! snapshot id is a decimal string too: it is 64-bit, and a JSON number loses digits past 2^53 in a browser.
 //!
 //! **Dotted names** (`full_name`, [`DroppedObject::name`], `GET /lookup?name=`) are written as SQL writes them: a
 //! part that is not a plain identifier (letters, digits and `_`, no digit first) stands in backquotes, a backquote
-//! in it doubled. A name may hold a `.` (§3.2), so only this form says where a part ends. `name` fields hold one
+//! in it doubled. A name may hold a `.`, so only this form says where a part ends. `name` fields hold one
 //! bare part, never quoted.
 
 use serde::{Deserialize, Serialize};

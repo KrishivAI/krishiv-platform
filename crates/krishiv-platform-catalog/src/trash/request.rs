@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! Step 1 of a `:purge` (`catalog.md` §10; topic T4 PR CR-1): in one transaction it ends the trash period of a row
+//! Step 1 of a `:purge` (topic T4 PR CR-1): in one transaction it ends the trash period of a row
 //! and of **every** row in the trash under it, also those dropped before it on their own. From that commit no node
 //! undrops any of them ([`PURGE_MARGIN`] is taken off `purge_after`, so a node whose clock is behind refuses too).
 //! Nothing is deleted here: the sweeper ([`TrashPurge`](super::TrashPurge)) is the only delete path.
 //!
-//! The safety stop of `storage.md` §6.3 is kept **per workspace** for requested purges: a request counts its own
+//! The safety stop of the storage design is kept **per workspace** for requested purges: a request counts its own
 //! tree and the workspace's requested rows that still wait ([`STOP_OBJECTS`], [`STOP_BYTES`]), and the sweeper
 //! holds a workspace above it ([`held_purges`]) without holding any other. While no
 //! [`FolderPurge`](super::FolderPurge) is registered, requested rows with files wait and keep counting.

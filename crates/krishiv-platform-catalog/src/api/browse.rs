@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
 //! The reads of live catalogs, schemas and objects, `GET /lookup`, a table's commits, and `PATCH` of an object
-//! (`catalog.md` §11; the access rules are in [`super::routes`]).
+//! (the access rules are in [`super::routes`]).
 //!
-//! **Hidden means absent** (§3.3). Every route decides on the whole path of the rows it read, from one read of the
+//! **Hidden means absent**. Every route decides on the whole path of the rows it read, from one read of the
 //! caller's grants in its transaction. A schema or object whose key starts with `__` is the platform's own and absent
 //! to everyone.
 //!
@@ -17,7 +17,7 @@
 //! `loadTable` does. It is read after the transaction ends, for [`METADATA_WITHIN`] at most. When it cannot be read the
 //! answer leaves them out and the server logs why: what the catalog's own rows say is still true.
 //!
-//! Not here yet: the audited read of another person's personal schema (§4.2, AU-T4b), as for `loadTable`.
+//! Not here yet: the audited read of another person's personal schema (AU-T4b), as for `loadTable`.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -729,7 +729,7 @@ impl BrowseRoutes {
             .await?;
         let mut row = seen(&mut tx, rights.as_ref(), Level::Object, id).await?;
         let kind = row.kind()?;
-        // Nobody changes what lies in the `system` catalog (§4.1), so no grant is missing and no owner can help.
+        // Nobody changes what lies in the `system` catalog, so no grant is missing and no owner can help.
         if row.c_kind == "system" {
             return Err(ApiError::new(
                 ErrorCode::PermissionDenied,
@@ -958,7 +958,7 @@ async fn key_of(tx: &mut TenantTx, of: Of, id: Uuid) -> Result<String, Stop> {
 }
 
 /// The live securables a dotted name names, visible or not. `workspace` in the first place is the workspace's default
-/// catalog, `me` the caller's personal schema, so an object of it is `me.<object>` (§4.1, §4.2).
+/// catalog, `me` the caller's personal schema, so an object of it is `me.<object>`.
 async fn named(tx: &mut TenantTx, caller: &Caller, parts: &[String]) -> Result<Vec<Row>, Stop> {
     let Some((first, below)) = parts.split_first() else {
         return Ok(Vec::new());

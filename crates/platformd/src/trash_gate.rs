@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The caller's rights on the trash (`catalog.md` §10), as `krishiv_platform_access::decision::decide` answers over
+//! The caller's rights on the trash, as `krishiv_platform_access::decision::decide` answers over
 //! one read of the caller's grants in the route's own transaction, after the locks that hold off a change of them
 //! ([`lock_permissions`], [`lock_principal`]: decide and write in one transaction).
 //!

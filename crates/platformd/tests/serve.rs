@@ -1508,7 +1508,7 @@ async fn readyz_is_503_while_the_public_listener_drains() -> TestResult {
     let (ops, public) = (running.ops, running.public);
     assert_eq!(readyz_until(ops, |s| s == Some(200)).await, Some(200));
 
-    // The purge of the trash is one of the process's own works (`catalog.md` §10).
+    // The purge of the trash is one of the process's own works.
     let mut tx = db.store.cross_organization().await?;
     let purge: i64 =
         sqlx::query_scalar("SELECT count(*) FROM queue_tasks WHERE name = 'catalog.trash_purge'")

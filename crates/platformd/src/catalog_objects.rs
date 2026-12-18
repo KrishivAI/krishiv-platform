@@ -4,7 +4,7 @@
 //! `table/<id>` and its like, named from the workspace down with their owners. The rows are catalog's and the
 //! routes are access's, two modules that do not depend on each other, so this program joins them.
 //!
-//! **The trash** (`catalog.md` §10): a securable in the trash is absent to every route (`404`), but for the removal
+//! **The trash**: a securable in the trash is absent to every route (`404`), but for the removal
 //! of a grant, which finds it through [`ObjectPath::removable`].
 
 use std::collections::BTreeMap;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! Securables by id, with the path they lie on and whether they are in the trash (`catalog.md` §5.1a, §10): what
+//! Securables by id, with the path they lie on and whether they are in the trash: what
 //! `platformd` builds the paths of the grants routes from. It decides nothing about the caller.
 
 use std::collections::BTreeMap;
