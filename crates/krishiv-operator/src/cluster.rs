@@ -3,6 +3,8 @@
 //! The API calls a reconcile makes, as a trait, and the answer classes it tells apart. [`crate::pass`] is written
 //! against [`Cluster`], so its order of calls is tested without a cluster; [`crate::kube_cluster`] is the real one.
 
+use std::future::Future;
+
 use k8s_openapi::api::core::v1::{Pod, Service};
 use krishiv_platform_compute_kubernetes::crd::{KrishivCompute, KrishivComputeStatus};
 use kube::api::DynamicObject;
@@ -39,24 +41,28 @@ impl ApiError {
 /// The calls on the operator's one namespace. Every call is bounded in time by its implementation.
 pub trait Cluster {
     /// GET of the object by name; `None` for a 404.
-    async fn object(&self, name: &str) -> Result<Option<DynamicObject>, ApiError>;
+    fn object(&self, name: &str) -> impl Future<Output = Result<Option<DynamicObject>, ApiError>>;
     /// GET of the Pod by name **from the API server**, never from a cache; `None` for a 404.
-    async fn pod(&self, name: &str) -> Result<Option<Pod>, ApiError>;
+    fn pod(&self, name: &str) -> impl Future<Output = Result<Option<Pod>, ApiError>>;
     /// The member's settings ConfigMap. A 404 is [`Settings::Missing`] with `again: false`.
-    async fn settings(&self, name: &str) -> Settings;
+    fn settings(&self, name: &str) -> impl Future<Output = Settings>;
     /// Replaces the object's status, only if the object is still at `object`'s `resourceVersion`, and returns the
     /// object as written.
-    async fn write_status(
+    fn write_status(
         &self,
         object: &KrishivCompute,
         status: &KrishivComputeStatus,
-    ) -> Result<KrishivCompute, ApiError>;
+    ) -> impl Future<Output = Result<KrishivCompute, ApiError>>;
     /// Creates the Service.
-    async fn create_service(&self, service: &Service) -> Result<(), ApiError>;
+    fn create_service(&self, service: &Service) -> impl Future<Output = Result<(), ApiError>>;
     /// GET of the Service by name; `None` for a 404.
-    async fn service(&self, name: &str) -> Result<Option<Service>, ApiError>;
+    fn service(&self, name: &str) -> impl Future<Output = Result<Option<Service>, ApiError>>;
     /// Creates the Pod and returns it as created.
-    async fn create_pod(&self, pod: &Pod) -> Result<Pod, ApiError>;
+    fn create_pod(&self, pod: &Pod) -> impl Future<Output = Result<Pod, ApiError>>;
     /// Deletes the Pod with this grace period; a 404 is success.
-    async fn delete_pod(&self, name: &str, grace_seconds: u32) -> Result<(), ApiError>;
+    fn delete_pod(
+        &self,
+        name: &str,
+        grace_seconds: u32,
+    ) -> impl Future<Output = Result<(), ApiError>>;
 }

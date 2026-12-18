@@ -29,6 +29,12 @@ pub struct KubeCluster {
     computes: Api<KrishivCompute>,
 }
 
+impl std::fmt::Debug for KubeCluster {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KubeCluster").finish_non_exhaustive()
+    }
+}
+
 impl KubeCluster {
     /// The APIs of `namespace` through `client`.
     #[must_use]
