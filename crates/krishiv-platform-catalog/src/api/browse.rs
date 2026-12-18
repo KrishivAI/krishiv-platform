@@ -7,8 +7,8 @@
 //! caller's grants in its transaction. A schema or object whose key starts with `__` is the platform's own and absent
 //! to everyone.
 //!
-//! **A list** reads its rows in rounds of [`ROUND_ROWS`], keeps the visible ones until the page is full, and reads on to
-//! the next visible one: only that gives a full page a token, so hidden rows behind it do not show. After [`ROUNDS`]
+//! **A list** reads its rows in rounds of `ROUND_ROWS`, keeps the visible ones until the page is full, and reads on to
+//! the next visible one: only that gives a full page a token, so hidden rows behind it do not show. After `ROUNDS`
 //! rounds the page ends as it is, perhaps empty, with a token that goes on, so nothing a caller may see is cut off. A
 //! token is readable by its holder: it names the last row only when the page holds it, and has the bare id of a hidden
 //! one, which is looked up in the same list only.

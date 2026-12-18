@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The handlers of `:undrop` and `:purge` on catalogs, schemas and objects, and of `GET /dropped` ([`list`])
+//! The handlers of `:undrop` and `:purge` on catalogs, schemas and objects, and of `GET /dropped` (`list`)
 //! (the access rules are in [`super::routes`]).
 //!
 //! **One transaction, its locks in one order.** The caller's rights are read under the workspace's permission lock

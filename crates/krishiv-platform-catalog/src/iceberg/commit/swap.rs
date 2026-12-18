@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! Steps 7 and 8 of the commit path: the one short transaction that swaps the metadata
 //! pointers and writes what a commit leaves behind (`commit_log`, the audit record and the outbox events
-//! ([`crate::iceberg::trace`]), the schema's byte total).
+//! (`crate::iceberg::trace`), the schema's byte total).
 //!
 //! **Locks, in this order:** the workspace (`FOR SHARE`), the schemas in id order (`FOR NO KEY UPDATE`: step 8 adds
 //! to their byte totals, and two commits that both held `FOR SHARE` would deadlock on that write), the caller's
