@@ -189,7 +189,7 @@ impl SandboxBackend for FakeBackend {
             state.objects.insert(
                 spec.id,
                 Object {
-                    install: spec.install.clone(),
+                    install: spec.install,
                     created_at,
                     observed: running(),
                 },
