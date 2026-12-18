@@ -6,13 +6,18 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
-use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_api::{
+    ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable, store_error,
+};
 use krishiv_platform_dashboards::routes::{Dashboards, entries, mount};
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_store::{Store, StoreConfig};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
@@ -71,6 +76,19 @@ impl Fixture {
         })
     }
 
+    /// The database through a pool of one connection.
+    fn one_connection(&self) -> Store {
+        Store::connect_lazy(&StoreConfig {
+            app: self.db.options(Role::App),
+            cross_org: self.db.options(Role::CrossOrg),
+            position: self.db.options(Role::Position),
+            housekeeping: self.db.options(Role::Housekeeping),
+            app_max_connections: 1,
+            cross_org_max_connections: 1,
+            acquire_timeout: Duration::from_secs(5),
+        })
+    }
+
     fn path(&self, collection: &str) -> String {
         format!("/api/v1/w/{}/{collection}", WorkspaceId::from_uuid(self.ws))
     }
@@ -102,13 +120,14 @@ impl AccessCheck for Allow {
     }
 }
 
-/// Holds these verbs on every saved query and dashboard of every workspace.
-struct Holds(&'static [&'static str]);
+/// Holds these verbs on every saved query and dashboard of every workspace. It takes a connection to answer, as the role
+/// check does: the routes' pool has one, so a route that asks inside its transaction times out.
+struct Holds(Store, &'static [&'static str]);
 
 impl HoldsCheck for Holds {
     fn holds<'a>(
         &'a self,
-        _caller: &'a Caller,
+        caller: &'a Caller,
         verb: &'static str,
         resource_kind: &'static str,
         params: &'a [(String, String)],
@@ -118,8 +137,16 @@ impl HoldsCheck for Holds {
             .any(|(k, v)| k == "ws" && v.starts_with("ws_"));
         let held = in_workspace
             && matches!(resource_kind, "saved_query" | "dashboard")
-            && self.0.contains(&verb);
-        Box::pin(async move { Ok(held) })
+            && self.1.contains(&verb);
+        Box::pin(async move {
+            let tx = self
+                .0
+                .organization(caller.org_id)
+                .await
+                .map_err(store_error)?;
+            tx.rollback().await.map_err(store_error)?;
+            Ok(held)
+        })
     }
 }
 
@@ -133,7 +160,8 @@ fn app(
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
         .authenticate(Extension(caller));
-    let api = Dashboards::new(f.db.store.clone(), Arc::new(Holds(verbs)));
+    let store = f.one_connection();
+    let api = Dashboards::new(store.clone(), Arc::new(Holds(store, verbs)));
     Ok(mount(router, &api)?.finish((), FrameConfig::default())?)
 }
 
@@ -544,5 +572,31 @@ async fn a_bad_body_says_what_is_wrong_and_writes_nothing() -> TestResult {
         assert_eq!(refused.class(), class, "{body}");
     }
     assert_eq!(get(&app, &queries).await?.body["items"], json!([]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_document_of_a_later_release_is_listed_and_deleted() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let queries = f.path("saved-queries");
+    let made = make(&app, &queries, "later", query("SELECT 1")).await?;
+    let uri = format!("{queries}/{}", made.id());
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    sqlx::query("UPDATE saved_queries SET document = document || '{\"later\": 1}'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    assert_eq!(
+        get(&app, &uri).await?.status,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let listed = get(&app, &queries).await?;
+    assert_eq!(listed.body["items"][0]["name"], "later");
+    let versions = get(&app, &format!("{uri}/versions")).await?;
+    assert_eq!(versions.status, StatusCode::OK, "{}", versions.body);
+    let gone = send(&app, "DELETE", &uri, None, Some("\"1\"")).await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
     Ok(())
 }

@@ -61,6 +61,9 @@ pub struct CreateAlert {
     pub name: String,
     /// The document of version 1.
     pub document: Alert,
+    /// The `version` of the saved query whose statement the caller has seen, which the alert then runs as the caller.
+    /// Another version than the current one: `409`.
+    pub saved_query_version: u64,
     /// A note for the version, at most 500 characters.
     #[serde(default)]
     pub note: Option<String>,
@@ -74,7 +77,12 @@ pub struct UpdateAlert {
     /// query's statement as it is now.
     #[serde(default)]
     pub document: Option<Alert>,
-    /// Turns the evaluations on or off; makes no version.
+    /// Needed with `document`: the `version` of the saved query whose statement the caller has seen. Another version
+    /// than the current one: `409`.
+    #[serde(default)]
+    pub saved_query_version: Option<u64>,
+    /// Turns the evaluations on or off; makes no version. Only the run-as principal turns one on: anyone else who may
+    /// change the alert saves its document, and it then runs as them.
     #[serde(default)]
     pub enabled: Option<bool>,
     /// A note for the version, at most 500 characters.
@@ -105,6 +113,8 @@ pub struct AlertObject {
     /// Whether the saved query changed or was deleted since: the alert still runs the statement its run-as
     /// principal saved it with.
     pub query_changed: bool,
+    /// The saved query's version that the alert runs.
+    pub saved_query_version: u64,
     /// Who made it.
     pub created_by: ObjectAuthor,
     /// When it was created.
@@ -186,7 +196,8 @@ pub static CREATE_ALERT: RouteEntry = RouteEntry::new(
 .versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "create_alert",
-    summary: "Creates an alert on a saved query the caller may read; it runs as the caller.",
+    summary: "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the \
+              query the body names (another is current: `409`).",
     request: Some(request::<CreateAlert>),
     answers: &[Answer::json(201, "The alert.", schema::<AlertObject>)],
 });
@@ -219,7 +230,8 @@ pub static UPDATE_ALERT: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "update_alert",
     summary: "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. \
-              `If-Match` takes the `version` (stale: `412`).",
+              `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is \
+              current: `409`).",
     request: Some(request::<UpdateAlert>),
     answers: &[Answer::json(200, "The alert.", schema::<AlertObject>)],
 });

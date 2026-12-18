@@ -90,7 +90,7 @@
             ]
           },
           "before": {
-            "description": "The older version's value; absent where there was none, and for a text with `lines`.",
+            "description": "The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in\nhow their lines end have no `lines`, and both values.",
             "type": [
               "object",
               "null"

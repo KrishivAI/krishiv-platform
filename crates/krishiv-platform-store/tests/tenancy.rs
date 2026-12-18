@@ -310,8 +310,8 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
     VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p}); \
     WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
-                                   created_by) \
-               VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}, gen_random_uuid(), '{}', {p}) RETURNING id), \
+                                   query_version, created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}, gen_random_uuid(), '{}', 1, {p}) RETURNING id), \
          s AS (INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a) \
     INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) \
     SELECT {org}, {ws}, id, gen_random_uuid(), 1, 'ok', now(), now() FROM a";
@@ -1724,6 +1724,10 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("device_requests", "user_hash", "principal_id"),
         ("device_requests", "address", "id"),
         ("invitations", "hash", "used_at"),
+        ("alerts", "query_document", "workspace_id"),
+        ("alerts", "document", "workspace_id"),
+        ("alert_states", "state", "next_due_at"),
+        ("alert_evaluations", "observed", "workspace_id"),
     ] {
         let mut tx = f.db.store.cross_organization().await?;
         let read = sqlx::query(AssertSqlSafe(format!("SELECT {secret} FROM {table}")))
