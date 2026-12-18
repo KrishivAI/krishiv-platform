@@ -5,7 +5,7 @@
 // api/openapi.stub.json are drafts until platformd serves them.
 import { api, body, ifMatch, type ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { keys } from "#lib/query.ts";
+import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 
 export type LookupAnswer = components["schemas"]["LookupAnswer"];
 export type LookupItem = components["schemas"]["LookupItem"];

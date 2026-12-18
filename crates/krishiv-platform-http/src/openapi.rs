@@ -105,6 +105,8 @@ pub struct Answer {
     pub description: &'static str,
     /// The JSON body, if any.
     pub body: Option<SchemaFn>,
+    /// The media type of a body of bytes, which has no schema: a file.
+    pub bytes: Option<&'static str>,
 }
 
 impl Answer {
@@ -115,6 +117,18 @@ impl Answer {
             status,
             description,
             body: Some(body),
+            bytes: None,
+        }
+    }
+
+    /// An answer whose body is bytes of `media_type`: a file. The counterpart of `RouteEntry::bytes_body`.
+    #[must_use]
+    pub const fn bytes(status: u16, description: &'static str, media_type: &'static str) -> Self {
+        Self {
+            status,
+            description,
+            body: None,
+            bytes: Some(media_type),
         }
     }
 
@@ -125,6 +139,7 @@ impl Answer {
             status,
             description,
             body: None,
+            bytes: None,
         }
     }
 }
@@ -233,6 +248,9 @@ pub fn document(table: &RouteTable, surface: Surface) -> Result<Value, Vec<DocPr
         }
         if entry.body_optional && doc.request.is_none() {
             problem("an optional body needs a request schema".to_owned());
+        }
+        if entry.bytes_body.is_some() && doc.request.is_some() {
+            problem("a body is bytes or has a request schema, not both".to_owned());
         }
         let mut names: BTreeSet<&str> = path_parameters(entry.path).into_iter().collect();
         if entry.list_order.is_some() {
@@ -404,6 +422,9 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         if let Some(body) = answer.body {
             response["content"] = json!({"application/json": {"schema": to_json(&body(schemas))}});
         }
+        if let Some(media_type) = answer.bytes {
+            response["content"] = bytes_content(media_type);
+        }
         responses.insert(answer.status.to_string(), response);
     }
     responses.insert(
@@ -427,6 +448,9 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
             "required": !entry.body_optional,
             "content": {"application/json": {"schema": to_json(&request(schemas))}},
         });
+    }
+    if let Some(media_type) = entry.bytes_body {
+        operation["requestBody"] = json!({"required": true, "content": bytes_content(media_type)});
     }
     if let Some(since) = entry.deprecated_since {
         operation["deprecated"] = Value::Bool(true);
@@ -453,6 +477,12 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         });
     }
     operation
+}
+
+/// The `content` of a body of bytes.
+fn bytes_content(media_type: &str) -> Value {
+    let schema = json!({"schema": {"type": "string", "format": "binary"}});
+    Value::Object(Map::from_iter([(media_type.to_owned(), schema)]))
 }
 
 /// `X-Request-Id` as it is written in headers (the constant is lower case, as `http` keeps it).

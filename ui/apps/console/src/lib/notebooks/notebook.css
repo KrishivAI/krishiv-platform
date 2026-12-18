@@ -1,0 +1,227 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The notebook page's layout: header, toolbar, the list of cells,
+   each with its bar (counter, kind, run, tools), its editor and its output. */
+.nb-page {
+  max-width: 1100px;
+}
+.nb-head {
+  align-items: flex-start;
+}
+.nb-where {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.nb-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.nb-alert,
+.nb-note {
+  margin: 0 0 12px;
+}
+.nb-alert p {
+  margin: 4px 0 0;
+}
+.nb-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0 12px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+.nb-cost,
+.nb-nocompute,
+.nb-add-label,
+.nb-keys,
+.nb-quiet {
+  color: var(--muted);
+  font-size: 13px;
+}
+.nb-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.nb-keys {
+  margin: 0 0 8px;
+}
+.nb-cells {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.nb-cell {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.nb-cell.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.nb-cell:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.nb-cell-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  min-height: 34px;
+}
+.nb-count {
+  font-family: var(--font-mono);
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 3ch;
+}
+.nb-cell-tools {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.nb-up svg {
+  transform: rotate(180deg);
+}
+.nb-ed {
+  border-top: 1px solid var(--border);
+}
+.nb-out {
+  border-top: 1px solid var(--border);
+  padding: 8px 12px;
+}
+.nb-status {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.nb-status.is-err {
+  color: var(--err);
+}
+.nb-grid {
+  max-height: 360px;
+  overflow: auto;
+}
+.nb-null {
+  color: var(--muted);
+  font-style: italic;
+}
+/* The Python kernel (piece 2): its state and tools in the toolbar, the start stages, a cell's text output. */
+.nb-kernel {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.nb-kernel-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.nb-kernel-tools {
+  display: inline-flex;
+  gap: 4px;
+}
+.nb-stages {
+  margin: 0 0 12px;
+}
+.nb-stages ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+}
+.nb-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+.nb-stage.is-current {
+  font-weight: 600;
+}
+.nb-stage.is-waiting {
+  color: var(--muted);
+}
+.nb-text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.nb-text.is-stderr,
+.nb-text.is-err {
+  color: var(--err);
+}
+.nb-item.is-notstored,
+.nb-out.is-earlier .nb-item {
+  opacity: 0.7;
+}
+.nb-notstored,
+.nb-earlier,
+.nb-from,
+.nb-lost {
+  margin: 4px 0;
+}
+.nb-img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.nb-md > :first-child {
+  margin-top: 0;
+}
+.nb-md > :last-child {
+  margin-bottom: 0;
+}
+.nb-md blockquote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+.nb-md code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+/* Versions (piece 4): the panel above the toolbar and the banner over an earlier version. */
+.nb-versions {
+  margin-bottom: 12px;
+}
+.nb-version-act {
+  text-align: end;
+  white-space: nowrap;
+}
+.nb-viewing h2 {
+  font-size: inherit;
+  margin: 0;
+}
+.nb-viewing-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 767px) {
+  .nb-versions .k-grid--cards td.nb-version-act {
+    display: block;
+    text-align: start;
+    padding-top: 8px;
+  }
+}

@@ -271,6 +271,32 @@ pub async fn create_mine(
     presented: crate::Presented,
     new: &crate::common::NewToken,
 ) -> Result<Result<CreatedToken, Refused>, CredentialError> {
+    create_of_kind(
+        conn,
+        org_id,
+        principal_id,
+        TokenKind::Personal,
+        presented,
+        new,
+    )
+    .await
+}
+
+/// [`create_mine`] for a token of `kind` acting as `principal_id`: a service principal's token
+/// (`POST /api/v1/org/service-principals/{sp}/tokens`) is [`TokenKind::Service`], made by an admin or a holder of
+/// `MANAGE` on it, from a console session as every credential. The caller checks that `principal_id` is a principal
+/// the token may act as, and holds its row so it cannot be deactivated before the commit.
+///
+/// # Errors
+/// As [`create`]. A refused body is `Ok(Err(_))` and writes nothing.
+pub async fn create_of_kind(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    principal_id: Uuid,
+    kind: TokenKind,
+    presented: crate::Presented,
+    new: &crate::common::NewToken,
+) -> Result<Result<CreatedToken, Refused>, CredentialError> {
     if let crate::Presented::Token(_) = presented {
         return Ok(Err(Refused::SessionRequired));
     }
@@ -299,7 +325,7 @@ pub async fn create_mine(
         }
     }
     let row = NewRow {
-        kind: TokenKind::Personal,
+        kind,
         principal_id,
         name: &name,
         scope: new.scope,

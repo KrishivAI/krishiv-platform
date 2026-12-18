@@ -4,7 +4,7 @@
 // are the draft's (api/openapi.stub.json) until platformd serves them.
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { keys } from "#lib/query.ts";
+import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 
 export type Branch = components["schemas"]["Branch"];
 type CreateBranch = components["schemas"]["CreateBranch"];

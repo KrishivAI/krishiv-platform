@@ -31,7 +31,7 @@
     SAMPLE_QUERY,
     type StepName,
   } from "#lib/onboarding.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import SampleData from "#lib/SampleData.svelte";
   import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
