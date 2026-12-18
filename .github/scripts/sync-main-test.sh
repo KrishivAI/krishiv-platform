@@ -22,7 +22,12 @@ case "$*" in
   "xtask compat") cat routes/* | wc -l >compat.json ;;
 esac
 STUB
-chmod +x "$dir/bin/cargo"
+# The console's generators, run from its folder: the schema is a copy of the stub.
+cat >"$dir/bin/pnpm" <<'STUB'
+#!/usr/bin/env bash
+if [ "$1" = gen:api ]; then cp api/openapi.stub.json src/lib/api/schema.gen.ts; fi
+STUB
+chmod +x "$dir/bin/cargo" "$dir/bin/pnpm"
 export PATH="$dir/bin:$PATH"
 
 check() {
@@ -30,6 +35,8 @@ check() {
   shift
   if "$@" >/dev/null 2>&1; then echo "ok   $label"; else echo "FAIL $label"; fails=$((fails + 1)); fi
 }
+refused() { ! "$script" main; }
+signed_merge() { git rev-parse -q --verify 'HEAD^2' && git log -1 --format=%B | grep -q Signed-off-by; }
 # side NAME: what one branch adds (a route, a dependency, a query), with the generated files written again.
 side() {
   echo "route $1" >"routes/$1"
@@ -62,7 +69,7 @@ check "the document holds both sides" test "$(sort openapi.json | tr '\n' ,)" = 
 check "the lock file holds both sides" test "$(grep -c '^dep ' Cargo.lock)" = 3
 check "compat.json written again" test "$(cat compat.json)" = 3
 check "both query files kept" test -f .sqlx/query-topic.json -a -f .sqlx/query-other.json
-check "a merge commit, signed off" bash -c 'git rev-parse -q --verify HEAD^2 && git log -1 --format=%B | grep -q Signed-off-by'
+check "a merge commit, signed off" signed_merge
 check "nothing left over" test -z "$(git status --porcelain)"
 check "again: nothing to do" "$script" main
 
@@ -73,7 +80,7 @@ git commit -q -a -m theirs
 git checkout -q topic
 echo ours >hand.txt
 git commit -q -a -m ours
-check "a hand-written conflict stops it" bash -c '! "$0" main' "$script"
+check "a hand-written conflict stops it" refused
 check "the generated files do not stay unmerged" test "$(git diff --name-only --diff-filter=U)" = hand.txt
 echo both >hand.txt
 git add hand.txt
@@ -82,7 +89,35 @@ check "the resolution is kept" test "$(cat hand.txt)" = both
 
 repo dirty
 echo change >>hand.txt
-check "uncommitted changes are refused" bash -c '! "$0" main' "$script"
+check "uncommitted changes are refused" refused
+
+# console NAME: a branch's stub, and the schema generated from it.
+console() {
+  mkdir -p ui/apps/console/api ui/apps/console/src/lib/api
+  echo "stub $1" >ui/apps/console/api/openapi.stub.json
+  cp ui/apps/console/api/openapi.stub.json ui/apps/console/src/lib/api/schema.gen.ts
+  git add -A
+  git commit -q -m "console $1"
+}
+repo console
+git checkout -q main
+console other
+git checkout -q topic
+console topic
+check "a stub conflict stops it" refused
+echo "stub both" >ui/apps/console/api/openapi.stub.json
+git add ui/apps/console/api/openapi.stub.json
+check "run again after resolving the stub: committed" "$script" main
+check "the schema is generated from the resolution" test "$(cat ui/apps/console/src/lib/api/schema.gen.ts)" = "stub both"
+
+repo other
+git checkout -q -b third main
+echo third >third.txt
+git add third.txt
+git commit -q -m third
+git checkout -q topic
+git merge -q --no-ff --no-commit third >/dev/null 2>&1 || true
+check "another merge in progress is refused" refused
 
 [ "$fails" -eq 0 ] || exit 1
 echo "sync-main-test: all cases pass"

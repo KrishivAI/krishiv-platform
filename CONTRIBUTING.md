@@ -77,6 +77,8 @@ Builds read the checked-in query data in `.sqlx/`. After you change a `query!`, 
 It merges main, takes main's side of generated files (`openapi.json`, `Cargo.lock` and the others), writes them again
 and commits the merge with your sign-off. It stops only on a conflict in a hand-written file: resolve it, `git add`
 it and run the script again. Never resolve a generated file by hand.
+Main's `Cargo.lock` replaces yours: if your branch had bumped a dependency in the lock file only, run
+`cargo update -p <crate>` again.
 
 ### Benchmarks
 
