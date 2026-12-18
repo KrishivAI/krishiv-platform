@@ -15,6 +15,7 @@ pub mod internal;
 pub mod openapi;
 pub mod respond;
 pub mod route;
+pub mod trace;
 
 pub use caller::{Caller, CallerClient, CallerToken, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
 pub use extract::{ApiJson, ApiQuery, ETag, IfMatch};
@@ -22,11 +23,11 @@ pub use extract::{ApiJson, ApiQuery, ETag, IfMatch};
 pub use krishiv_platform_telemetry::metrics::Metrics;
 pub use respond::{
     AnswerCause, BODY_LIMIT, CSRF_HEADER, ClientIds, ErrorLine, ErrorLog, FrameConfig, HttpError,
-    MAX_CLIENT_ID, ProtocolErrors, REQUEST_DEADLINE, REQUEST_ID, RouteSlot, answered_error, frame,
-    new_support_id,
+    ProtocolErrors, REQUEST_DEADLINE, REQUEST_ID, RouteSlot, answered_error, frame, new_support_id,
 };
 pub use route::{
     Audit, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, PathShape, QueryKind, QueryParam,
     RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED, STATE_CHANGING_GETS, Stability,
     Stage, TextParam, VersionField,
 };
+pub use trace::{KeptBudget, TraceContext};

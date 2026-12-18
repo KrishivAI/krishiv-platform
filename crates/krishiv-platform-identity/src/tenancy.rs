@@ -319,7 +319,8 @@ fn workspace_name() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
                         and not a reserved name.",
         "type": "string",
         "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
-        "not": {"anyOf": not},
+        // `not` under `krishiv-platform-http`'s `NOT_MARK`: utoipa's model drops a bare `not`, the document renames it.
+        "x-krishiv-not": {"anyOf": not},
     }))
     .unwrap_or_else(|_| {
         utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::Object(

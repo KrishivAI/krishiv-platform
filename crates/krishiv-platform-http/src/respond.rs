@@ -22,6 +22,11 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, SupportId};
+use tracing::Instrument;
+
+use crate::trace::{
+    CallerSlot, KEPT_ATTRIBUTE, KEPT_ERROR_BODY, KeptBudget, TraceContext, client_ids, kept,
+};
 
 /// `X-Request-Id`: the support id, on every answer.
 pub const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
@@ -67,13 +72,15 @@ pub fn answered_error(response: &Response) -> Option<&ApiError> {
 }
 
 /// What a caller sent as its own request id or trace context at a public root: kept, never
-/// adopted. In the request's extensions beside its [`SupportId`].
+/// adopted, and only when well formed. In the request's extensions beside its [`SupportId`] and [`TraceContext`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ClientIds {
-    /// The caller's `X-Request-Id`.
+    /// The caller's `X-Request-Id`: at most 128 characters of `[A-Za-z0-9._:-]`, else none.
     pub client_request_id: Option<String>,
-    /// The caller's `traceparent`.
+    /// The trace id of the caller's `traceparent` (32 lower-case hexadecimal digits), when it parses.
     pub client_trace_id: Option<String>,
+    /// The span id of the caller's `traceparent` (16 lower-case hexadecimal digits), when it parses.
+    pub client_span_id: Option<String>,
 }
 
 /// One server-side failure, as the frame logs it: the request's support id (which the answer carries, so a
@@ -99,8 +106,9 @@ pub struct ErrorLine {
     /// client sends itself is refused after the route is recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub route: Option<String>,
-    /// The caller's own `X-Request-Id`, when it sent one of at most [`MAX_CLIENT_ID`] bytes (a longer one is not
-    /// kept); the support id is the line's `support_id`.
+    /// The caller's own `X-Request-Id`, when it passed [`crate::trace`]'s check (at most
+    /// [`crate::trace::MAX_CLIENT_REQUEST_ID`] characters of a plain alphabet; else it is not kept); the support id is
+    /// the line's `support_id`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_id: Option<String>,
 }
@@ -263,6 +271,8 @@ pub struct FrameConfig {
     /// Where each answer is counted. A program passes its own [`Metrics`], the registry its ops listener serves
     /// (`krishiv_platform_api::serve`'s `/metrics`); the default is a fresh registry that nothing renders.
     pub metrics: Arc<Metrics>,
+    /// The kept budget of each organization's error answers.
+    pub kept_budget: Arc<KeptBudget>,
 }
 
 impl Default for FrameConfig {
@@ -272,6 +282,7 @@ impl Default for FrameConfig {
             deadline: REQUEST_DEADLINE,
             error_log: ErrorLog::default(),
             metrics: Arc::default(),
+            kept_budget: Arc::default(),
         }
     }
 }
@@ -287,7 +298,11 @@ pub fn new_support_id() -> SupportId {
     }
 }
 
-/// The outermost middleware: support id, client ids, the `Origin` check, the deadline, and the error shape.
+/// The outermost middleware: support id, client ids, the request span, the `Origin` check, the deadline, the
+/// error shape and the kept mark.
+///
+/// Every request starts its own trace, whose id is the support id; the caller's checked ids are attributes of
+/// the request span.
 pub async fn frame(State(config): State<FrameConfig>, request: Request, next: Next) -> Response {
     framed(&config, &[], request, next).await
 }
@@ -370,43 +385,63 @@ async fn framed(
         // authentication layer, so a cookie alone is a request without a credential (`401` in the protocol's body).
         request.headers_mut().remove(header::COOKIE);
     }
+    let caller = CallerSlot::default();
+    request.extensions_mut().insert(caller.clone());
+    let context = TraceContext::root(support_id);
     let headers = request.headers();
-    let client = ClientIds {
-        client_request_id: header_text(headers, &REQUEST_ID),
-        client_trace_id: header_text(headers, &HeaderName::from_static("traceparent")),
-    };
+    let client = client_ids(headers);
+    // At `ERROR`, so the log's verbosity never disables it: below its level the span would be gone, and with it
+    // the client ids of the frame's error line and the kept mark. A global
+    // `LevelFilter::OFF` still does; harmless while nothing else reads spans, but the trace exporter must
+    // put the log's level on the `JsonLines` layer alone (a per-layer filter), or `OFF` for the log ends traces too.
+    let span = tracing::error_span!(
+        "request",
+        trace_id = %context.trace_id,
+        span_id = %context.span_id,
+        client_trace_id = client.client_trace_id.as_deref(),
+        client_span_id = client.client_span_id.as_deref(),
+        client_request_id = client.client_request_id.as_deref(),
+        krishiv.kept = tracing::field::Empty,
+    );
     let refused = origin_refusal(config, request.method(), headers);
     let route = RouteSlot::default();
     let method = request.method().clone();
     let request_id = client.client_request_id.clone();
     request.extensions_mut().insert(support_id);
+    request.extensions_mut().insert(context);
     request.extensions_mut().insert(client);
     request.extensions_mut().insert(route.clone());
     let response = match refused {
         Some(error) => HttpError(error).into_response(),
-        None => match tokio::time::timeout(deadline, next.run(request)).await {
-            Ok(response) => response,
-            Err(_) => HttpError(
-                ApiError::new(
-                    ErrorCode::Unavailable,
-                    "The request took longer than the server allows.",
+        None => {
+            match tokio::time::timeout(deadline, next.run(request).instrument(span.clone())).await {
+                Ok(response) => response,
+                Err(_) => HttpError(
+                    ApiError::new(
+                        ErrorCode::Unavailable,
+                        "The request took longer than the server allows.",
+                    )
+                    .with_hint("Retry later.")
+                    .with_cause(
+                        Cause::new("the request deadline of ")
+                            .duration(deadline)
+                            .words(" passed"),
+                    ),
                 )
-                .with_hint("Retry later.")
-                .with_cause(
-                    Cause::new("the request deadline of ")
-                        .duration(deadline)
-                        .words(" passed"),
-                ),
-            )
-            .into_response(),
-        },
+                .into_response(),
+            }
+        }
     };
     let info = RequestInfo {
         method,
         route,
         request_id,
     };
-    let (response, code) = finish_in(response, support_id, &info, &config.error_log, protocol);
+    let (response, code) =
+        span.in_scope(|| finish_in(response, support_id, &info, &config.error_log, protocol));
+    if kept(code, caller.org(), &config.kept_budget, Instant::now()) {
+        span.record(KEPT_ATTRIBUTE, KEPT_ERROR_BODY);
+    }
     let template = info.route.0.get().map_or(UNMATCHED, String::as_str);
     config.metrics.http_request(
         template,
@@ -601,18 +636,6 @@ fn origin_refusal(
             "A browser session's change must come from the console.",
         ))
     }
-}
-
-/// The most bytes of a caller's `X-Request-Id` or `traceparent` that are kept (and so logged); a longer one is
-/// dropped, so a caller cannot make every error line as large as its headers.
-pub const MAX_CLIENT_ID: usize = 128;
-
-fn header_text(headers: &HeaderMap, name: &HeaderName) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|v| v.to_str().ok())
-        .filter(|v| v.len() <= MAX_CLIENT_ID)
-        .map(str::to_owned)
 }
 
 #[cfg(test)]

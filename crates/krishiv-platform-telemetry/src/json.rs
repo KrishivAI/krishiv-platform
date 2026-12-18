@@ -208,7 +208,7 @@ impl fmt::Debug for JsonLines {
 /// Appends `"name":value` to an object being written.
 fn member(line: &mut String, name: &str, value: &Value) {
     line.push(if line.is_empty() { '{' } else { ',' });
-    // A name is lower-case letters and underscores (the list's test), so it needs no escaping.
+    // A name is lower-case letters, underscores and dots (the list's test), so it needs no escaping.
     line.push('"');
     line.push_str(name);
     line.push_str("\":");

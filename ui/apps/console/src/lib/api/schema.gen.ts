@@ -3144,6 +3144,12 @@ export interface components {
       state: string;
       /** @description The statement's class (`query`, `dml`, ...). */
       statement_class?: string | null;
+      /**
+       * @description The console or MCP statement (`stmt_...`) that ran it, until that statement expires: its `:cancel` route
+       *     stops a live query. Absent for a query the platform's statement routes did not send (a notebook's, a job's,
+       *     a BI tool's) and once the statement has expired.
+       */
+      statement_id?: string | null;
       /** @description The statement, masked as the system tables mask it. */
       statement_text?: string | null;
       /** @description When it was submitted (RFC 3339). */

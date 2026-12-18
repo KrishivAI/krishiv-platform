@@ -75,6 +75,9 @@ pub use engine::{
 };
 pub use housekeeping::EngineReattach;
 pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
+#[cfg(feature = "bench")]
+#[doc(hidden)]
+pub use rows::convert_all;
 pub use rows::{ResultTypes, STORED_TYPES_MAX};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,

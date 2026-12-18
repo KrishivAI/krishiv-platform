@@ -523,7 +523,12 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                 deadline: protocol.deadline,
             });
         }
-        let inner = inner.fallback_service(split);
+        // Inside authentication, so it sees the `Caller` that layer inserts (for the frame's kept mark).
+        let inner = inner
+            .fallback_service(split)
+            .layer(axum::middleware::from_fn(
+                krishiv_platform_http::trace::note_caller,
+            ));
         let inner = match self.authenticate {
             Some(Wrap(wrap)) => wrap(inner),
             None => inner,
