@@ -30,6 +30,12 @@ export const ICONS = {
   ],
   cd: [["path", { d: "M6 9l6 6 6-6" }]],
   cr: [["path", { d: "M9 6l6 6-6 6" }]],
+  dash: [
+    ["rect", { x: "3", y: "3", width: "8", height: "10", rx: "1.5" }],
+    ["rect", { x: "13", y: "3", width: "8", height: "6", rx: "1.5" }],
+    ["rect", { x: "13", y: "11", width: "8", height: "10", rx: "1.5" }],
+    ["rect", { x: "3", y: "15", width: "8", height: "6", rx: "1.5" }],
+  ],
   table: [
     ["rect", { x: "3", y: "4", width: "18", height: "16", rx: "2" }],
     ["path", { d: "M3 10h18M9 10v10M15 10v10" }],

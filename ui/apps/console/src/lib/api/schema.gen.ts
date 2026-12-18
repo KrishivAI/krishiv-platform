@@ -2579,6 +2579,57 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/dashboards": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's dashboard objects the caller may read, by name, without their documents. */
+    get: operations["list_dashboards"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/dashboards/{dashboard}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** One dashboard with its current document. `ETag` is the `version`. */
+    get: operations["get_dashboard"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The state and the rows are read by each statement's id. */
+    post: operations["run_dashboard"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5292,6 +5343,100 @@ export interface components {
        * @description The rows its queries wrote.
        */
       rows_written?: number | null;
+    };
+    /** @description One object in a list, without its document. */
+    ObjectSummary: {
+      /** @description When it was created (RFC 3339). */
+      created_at: string;
+      /** @description Who made it. */
+      created_by: components["schemas"]["ObjectAuthor"];
+      /** @description The object's id. */
+      id: string;
+      /** @description The name, unique among the workspace's objects of the kind. */
+      name: string;
+      /** @description The document's title. */
+      title: string;
+      /** @description When it last changed. */
+      updated_at: string;
+      /**
+       * Format: int64
+       * @description The current version, also the object's `ETag`.
+       */
+      version: number;
+    };
+    /** @description The body of an error answer, `{"error": {...}}`. */
+    ErrorEnvelope: {
+      /** @description The error. */
+      error: components["schemas"]["ErrorBody"];
+    };
+    DashboardObject: {
+      /** @description When it was created (RFC 3339). */
+      created_at: string;
+      /** @description Who made it. */
+      created_by: components["schemas"]["ObjectAuthor"];
+      /**
+       * @description The current document, in the form a create takes. A later release may hold kinds this one does not
+       *     know.
+       */
+      document: Record<string, never>;
+      /** @description The id. */
+      id: string;
+      /** @description The name. */
+      name: string;
+      /** @description When it last changed. */
+      updated_at: string;
+      /**
+       * Format: int64
+       * @description The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
+       */
+      version: number;
+    };
+    /** @description `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller. */
+    RunDashboard: {
+      /** @description Only these panels, by `id`; every panel when absent. */
+      panels?: string[] | null;
+      /**
+       * @description The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a
+       *     `/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not
+       *     included; every panel of a run has the same two instants.
+       */
+      time_range?: string | null;
+      /**
+       * @description Values of the dashboard's variables by name, as text; one left out takes its default. A value is bound as a
+       *     typed parameter and is never part of a statement's text. A list or query variable with no value is "all": its
+       *     parameter is `NULL`.
+       */
+      variables?: {
+        [key: string]: string;
+      };
+    };
+    /** @description The answer of a run: what each panel reads its rows from. */
+    DashboardRun: {
+      /** @description One for each panel with a query, in document order. */
+      panels: components["schemas"]["PanelRun"][];
+      /**
+       * Format: int64
+       * @description The dashboard's version that ran.
+       */
+      version: number;
+    };
+    /** @description Who made an object or saved a version. */
+    ObjectAuthor: {
+      /** @description `usr_…`, or `sp_…` for a service principal. */
+      id: string;
+      /** @description `person`, `service` or `agent`. */
+      kind: string;
+    };
+    /** @description One panel of a run. A panel that could not start leaves the others alone. */
+    PanelRun: {
+      /** @description Why it did not start, as an error class. */
+      error_class?: string | null;
+      /** @description The same in a sentence. */
+      error_message?: string | null;
+      /** @description The panel's `id`. */
+      panel: string;
+      /** @description The statement to read the rows from (`stmt_…`); absent when it did not start. */
+      statement_id?: string | null;
     };
   };
   responses: never;
@@ -12391,6 +12536,143 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_dashboards: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+        page_token?: string;
+        /** @description `me`: only the caller's own. */
+        created_by?: "me";
+        /** @description Only the one of this name. */
+        name?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One page. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["ObjectSummary"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_dashboard: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        dashboard: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The dashboard. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DashboardObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  run_dashboard: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        dashboard: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RunDashboard"];
+      };
+    };
+    responses: {
+      /** @description What each panel reads its rows from. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DashboardRun"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

@@ -8,6 +8,7 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
+import { SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
@@ -209,6 +210,8 @@ const PAGES: {
     controls: 50,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 37 },
+  { path: "/w/acme/dashboards", ready: "Dashboards", controls: 21, overrides: salesPage() },
+  { path: SALES_PAGE, ready: "Sales", longReady: "Sales", controls: 36, overrides: salesPage() },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 const LONG_TEXT_WIDTHS = [390, 1440];

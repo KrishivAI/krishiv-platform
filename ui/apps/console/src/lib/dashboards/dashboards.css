@@ -1,0 +1,391 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* A dashboard's page: the row of choices, the 12-column grid, the panels and the charts. The series' colours are
+   here and not in the tokens: they are checked against each theme's surface for contrast and colour blindness. */
+:root,
+:root[data-theme="dark"] {
+  --chart-1: #338ced;
+  --chart-2: #e76624;
+  --chart-3: #00a888;
+  --chart-4: #d28e05;
+  --chart-5: #e24d8b;
+  --chart-6: #0aac23;
+  --chart-7: #9887ef;
+  --chart-8: #eb6263;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --chart-1: #257de0;
+    --chart-2: #f47230;
+    --chart-3: #00b894;
+    --chart-4: #f2a600;
+    --chart-5: #ee7fac;
+    --chart-6: #008a17;
+    --chart-7: #6a4ce2;
+    --chart-8: #ec4647;
+  }
+}
+:root[data-theme="light"] {
+  --chart-1: #257de0;
+  --chart-2: #f47230;
+  --chart-3: #00b894;
+  --chart-4: #f2a600;
+  --chart-5: #ee7fac;
+  --chart-6: #008a17;
+  --chart-7: #6a4ce2;
+  --chart-8: #ec4647;
+}
+.s1 {
+  --c: var(--chart-1);
+}
+.s2 {
+  --c: var(--chart-2);
+}
+.s3 {
+  --c: var(--chart-3);
+}
+.s4 {
+  --c: var(--chart-4);
+}
+.s5 {
+  --c: var(--chart-5);
+}
+.s6 {
+  --c: var(--chart-6);
+}
+.s7 {
+  --c: var(--chart-7);
+}
+.s8 {
+  --c: var(--chart-8);
+}
+
+/* ---------- The choices ---------- */
+.k-page.db-page {
+  padding: var(--space-6);
+}
+.db-filters,
+.db-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: var(--space-4);
+}
+.db-ranges button {
+  white-space: nowrap;
+}
+.db-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+.db-chip.db-range-pick {
+  display: none;
+}
+.db-chip .k-select,
+.db-chip .k-input {
+  width: auto;
+  min-width: 0;
+  max-width: 24ch;
+}
+.db-mine {
+  min-height: 44px;
+}
+.db-mine input {
+  margin: 0;
+}
+.db-bad {
+  margin: 0;
+  color: var(--err);
+}
+
+/* ---------- The grid ---------- */
+.db-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-auto-rows: 56px;
+  gap: 24px;
+}
+.db-panel {
+  grid-area: var(--y) / var(--x) / span var(--h) / span var(--w);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.db-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 12px 12px 0 20px;
+}
+.db-panel-head h2 {
+  margin: 0;
+  overflow: hidden;
+  font: 600 15px/20px var(--font-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-body {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 8px 20px 12px;
+  overflow: auto;
+}
+.db-body--old {
+  opacity: 0.55;
+}
+.db-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 8px;
+  padding: 0 20px 12px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.db-note,
+.db-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.db-fail {
+  display: flex;
+  gap: 10px;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.db-fail > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--warn);
+}
+.db-fail > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.db-fail p {
+  margin: 2px 0;
+}
+.db-fail code {
+  color: var(--muted);
+  font-size: 12px;
+}
+.db-panel--number .db-panel-head {
+  min-height: 20px;
+  padding: 12px 16px 0;
+}
+.db-panel--number .db-body {
+  gap: 2px;
+  padding: 4px 16px;
+}
+.db-panel--number .db-foot {
+  padding: 0 16px 12px;
+}
+.db-value {
+  flex: none;
+  margin: 0;
+  font: 500 32px/40px var(--font-display);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.db-change {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 20px;
+}
+.db-table {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.db-text {
+  max-width: 70ch;
+  overflow-wrap: anywhere;
+}
+.db-text > :first-child {
+  margin-top: 0;
+}
+
+/* ---------- The charts ---------- */
+.db-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+}
+.db-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.db-page .key {
+  flex: none;
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--c);
+}
+.db-plot {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 120px;
+  border-radius: var(--radius-sm);
+}
+.db-plot--bars {
+  overflow: hidden auto;
+}
+.db-plot svg {
+  display: block;
+}
+.db-plot text {
+  fill: var(--muted);
+  font: 400 12px var(--font-text);
+  font-variant-numeric: tabular-nums;
+}
+.db-plot .value {
+  fill: var(--text);
+}
+.db-plot .grid {
+  stroke: var(--border);
+}
+.db-plot .zero,
+.db-plot .cross {
+  stroke: var(--border-strong);
+}
+.db-plot .line {
+  fill: none;
+  stroke: var(--c);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+.db-plot .dot {
+  fill: var(--c);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.db-plot .bar {
+  fill: var(--c);
+}
+.db-plot .band {
+  fill: var(--row-hover);
+}
+.db-tip {
+  position: absolute;
+  z-index: 1;
+  max-width: min(280px, 100%);
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-pop);
+  font-size: 13px;
+  line-height: 20px;
+  pointer-events: none;
+}
+.db-tip .at,
+.db-tip .name {
+  color: var(--muted);
+}
+.db-tip .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.db-tip .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Below 12 columns the panels flow in reading order, two small ones in a row; each is as high as its content. */
+@media (max-width: 1279px) {
+  .db-grid {
+    grid-auto-rows: auto;
+    gap: 16px;
+  }
+  .db-panel {
+    grid-area: auto / auto / auto / span 12;
+    max-height: 480px;
+  }
+  .db-panel--number {
+    grid-column-end: span 6;
+  }
+  .db-panel--line .db-plot {
+    flex: none;
+    height: 260px;
+  }
+  .db-panel--bar .db-plot {
+    flex: 0 1 auto;
+    min-height: 160px;
+  }
+  .db-body {
+    flex: 0 1 auto;
+  }
+  .db-foot {
+    margin-top: auto;
+  }
+}
+@media (max-width: 767px) {
+  .k-page.db-page {
+    padding: var(--space-4);
+  }
+  .db-ranges {
+    display: none;
+  }
+  .db-chip.db-range-pick {
+    display: flex;
+    flex: 1 1 100%;
+  }
+  .db-panel-head {
+    padding: 12px 8px 0 16px;
+  }
+  .db-panel--number .db-panel-head h2 {
+    white-space: normal;
+  }
+  .db-body {
+    padding: 6px 16px 12px;
+  }
+  .db-foot {
+    padding: 0 16px 12px;
+  }
+  .db-value {
+    font-size: 26px;
+    line-height: 32px;
+  }
+  .db-chip,
+  .db-chip .k-select,
+  .db-chip .k-input {
+    flex: 1 1 auto;
+  }
+}
+@media (forced-colors: active) {
+  .db-page .key,
+  .db-plot .bar,
+  .db-plot .dot,
+  .db-plot .line {
+    forced-color-adjust: none;
+  }
+}

@@ -4,6 +4,7 @@
 // difference over 0.2% fails). Runs only in the pinned Playwright image (scripts/e2e-container.sh), so fonts
 // are the same on every machine.
 import { expect, test } from "@playwright/test";
+import { SALES_PAGE, salesPage } from "./dashboards-stubs";
 import {
   CAPABILITIES_CREATE_COMPUTE,
   DROPPED_PAGE,
@@ -174,6 +175,8 @@ const PAGES: Screen[] = [
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   { name: "job-edit", path: "/w/acme/jobs/daily_device_stats/edit", ready: "Edit daily_device_stats", at: NOW },
   { name: "notebook", path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices" },
+  { name: "dashboards", path: "/w/acme/dashboards", ready: "Dashboards", at: NOW, overrides: salesPage() },
+  { name: "dashboard", path: SALES_PAGE, ready: "Sales", at: NOW, overrides: salesPage() },
 ];
 
 for (const { name, path, ready, at, part, reads = [], overrides } of PAGES) {

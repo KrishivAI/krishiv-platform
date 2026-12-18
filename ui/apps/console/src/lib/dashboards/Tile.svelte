@@ -1,0 +1,155 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- One panel: its title, its rows in its form, when they were read, its query, and its own error. A panel never
+     fails its neighbours. While a newer run is on its way the last rows stay, dimmed. -->
+<script lang="ts">
+  import { resolve } from "$app/paths";
+  import { createQuery } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
+  import * as m from "#lib/i18n/gen/dashboards.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { markdown } from "#lib/notebooks/markdown.ts";
+  import Markdown from "#lib/notebooks/Markdown.svelte";
+  import { startedText } from "#lib/queries/model.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import BarChart from "./BarChart.svelte";
+  import { hasRows, type Panel, type PanelRun } from "./document.ts";
+  import LineChart from "./LineChart.svelte";
+  import NumberTile from "./NumberTile.svelte";
+  import PanelTable from "./PanelTable.svelte";
+  import { placed } from "./placed.ts";
+  import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { chartData, MAX_BARS, numberData } from "./rows.ts";
+  import { notAllowed } from "./text.ts";
+
+  let {
+    ws,
+    panel,
+    run,
+    renewing,
+    now,
+    retry,
+  }: {
+    ws: string;
+    panel: Panel;
+    /** This panel's part of the last run; undefined until the first run answers. */
+    run: PanelRun | undefined;
+    /** A newer run is on its way. */
+    renewing: boolean;
+    now: number;
+    retry: () => void;
+  } = $props();
+
+  /** The most rows each form reads: a number its two, a bar chart its bars, a table what the page draws. */
+  const MOST = { number: 2, bar: MAX_BARS, line: 5_000, table: 200, text: 0, unknown: 0 } as const;
+  const id = $derived(run?.statement_id ?? undefined);
+  const statement = createQuery(() => panelStatementQuery(ws, hasRows(panel) ? id : undefined));
+  const done = $derived(statement.data?.state === "succeeded");
+  const rows = createQuery(() => panelRowsQuery(ws, id, MOST[panel.viz.type], done && MOST[panel.viz.type] > 0));
+  const title = $derived(panel.title || m.untitled());
+  const chart = $derived(panel.viz.type === "line" || panel.viz.type === "bar");
+  let table = $state(false);
+
+  type Failure = { class: string; message: string };
+  const failure = $derived.by((): Failure | null => {
+    if (run?.error_class) return { class: run.error_class, message: run.error_message ?? "" };
+    const s = statement.data;
+    if (s?.state === "failed") return s.error ?? { class: "", message: "" };
+    return s?.state === "cancelled" ? { class: "", message: m.cancelledBody() } : null;
+  });
+  const gone = $derived(
+    rows.error instanceof ApiError && (rows.error.status === 404 || rows.error.status === 410) ? rows.error : null,
+  );
+  const dim = $derived(renewing || rows.isPlaceholderData);
+  const at = $derived(statement.data?.finished_at ?? statement.data?.submitted_at);
+  const headId = $derived(`panel-${panel.id}`);
+</script>
+
+{#snippet note(head: string, body: string, cls?: string)}
+  <div class="db-fail">
+    <Icon name="warn" small />
+    <div>
+      <strong>{head}</strong>
+      {#if body}<p>{body}</p>{/if}
+      {#if cls}<code>{cls}</code>{/if}
+    </div>
+  </div>
+{/snippet}
+
+{#snippet plain(text: string)}<p class="db-empty">{text}</p>{/snippet}
+
+<section class={["db-panel", `db-panel--${panel.viz.type}`]} aria-labelledby={headId} {@attach placed(panel.grid)}>
+  <header class="db-panel-head">
+    <h2 id={headId}>{title}</h2>
+    {#if chart && rows.data && !failure}
+      <button
+        class="k-btn k-btn--ghost k-btn--sm k-btn--icon"
+        aria-pressed={table}
+        aria-label={`${table ? m.showChart() : m.showTable()}: ${title}`}
+        title={table ? m.showChart() : m.showTable()}
+        onclick={() => (table = !table)}
+      >
+        <Icon name={table ? "usage" : "table"} small />
+      </button>
+    {/if}
+  </header>
+  <div class={["db-body", dim && "db-body--old"]} aria-busy={hasRows(panel) && !rows.data && !failure}>
+    {#if panel.viz.type === "text"}
+      <div class="db-text"><Markdown blocks={markdown(panel.viz.markdown)} /></div>
+    {:else if panel.viz.type === "unknown" || panel.source.type === "unknown"}
+      {@render note(m.unknownTitle(), m.unknownBody())}
+    {:else if failure}
+      {#if notAllowed(failure.class)}
+        {@render note(m.noAccessTitle(), m.noAccessBody())}
+      {:else if failure.class === "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND"}
+        {@render note(m.noQueryTitle(), m.noQueryBody())}
+      {:else}
+        {@render note(m.failedTitle(), failure.message, failure.class)}
+      {/if}
+    {:else if gone}
+      {@render note(m.failedTitle(), m.expiredBody())}
+    {:else if statement.isError || rows.isError}
+      <ErrorState error={statement.error ?? rows.error} onRetry={retry} />
+    {:else if !rows.data}
+      <span class="sr-only">{m.loadingPanel({ title })}</span>
+      <Loading lines={panel.viz.type === "number" ? 1 : 4} />
+    {:else if rows.data.rows.length === 0}
+      {@render plain(m.noRows())}
+    {:else if panel.viz.type === "number"}
+      {@const n = numberData(rows.data, panel.viz.value)}
+      {#if n === null}
+        {@render note(m.failedTitle(), m.noColumn({ column: panel.viz.value }))}
+      {:else if n === "empty"}
+        {@render plain(m.noRows())}
+      {:else}
+        <NumberTile data={n} />
+      {/if}
+    {:else if panel.viz.type === "table" || table}
+      <PanelTable rows={rows.data} {title} />
+    {:else}
+      {@const d = chartData(rows.data, panel.viz.x, panel.viz.y, panel.viz.type === "line")}
+      {#if "missing" in d}
+        {@render note(m.failedTitle(), m.noColumn({ column: d.missing }))}
+      {:else if panel.viz.type === "line"}
+        <LineChart data={d} {title} />
+        {#if rows.data.more}
+          <p class="db-note">{m.firstRows({ shown: new Intl.NumberFormat(locale()).format(rows.data.rows.length) })}</p>
+        {/if}
+      {:else}
+        <BarChart data={d} {title} />
+        {#if rows.data.more}<p class="db-note">{m.firstRows({ shown: MAX_BARS })}</p>{/if}
+      {/if}
+      {#if !("missing" in d) && d.hidden > 0}<p class="db-note">{m.firstSeries({ hidden: d.hidden })}</p>{/if}
+    {/if}
+  </div>
+  {#if id && hasRows(panel)}
+    <footer class="db-foot">
+      {#if at}<span>{m.asOf({ time: startedText(at, now, locale()) })}</span>{/if}
+      <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id })} aria-label={m.openQueryOf({ title })}>
+        {m.openQuery()}
+      </a>
+    </footer>
+  {/if}
+</section>
