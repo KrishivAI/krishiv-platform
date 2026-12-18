@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! J17 Recover and branch: a person drops a table and gets it back, then branches a large table for an experiment
-//! without copying it. Steps 1 to 5 need CR-1 (UNDROP over soft delete), steps 6 to 10 need CR-2 (zero-copy branches),
+//! without copying it. Steps 1 to 5 need CR-1 (UNDROP over soft delete), steps 6 to 11 need CR-2 (zero-copy branches),
 //! the CLI and the catalog UI. Checkpoint: Sat 01-16.
 
 use super::common::{Step, pending};
@@ -56,7 +56,7 @@ fn s05_the_sweeper_purges_a_dropped_table_after_its_retention() -> Step {
 fn s06_a_branch_of_a_large_table_is_created_in_under_five_seconds() -> Step {
     pending(
         "CR-2",
-        "branch a multi-GB table; the call returns in under 5 s; storage in the bucket grows by metadata only",
+        "branch a table (size from KRISHIV_JOURNEY_BRANCH_TABLE_BYTES, small by default); the call returns in under 5 s; storage in the bucket grows by metadata only",
     )
 }
 
@@ -70,26 +70,35 @@ fn s07_a_write_on_the_branch_leaves_the_main_table_untouched() -> Step {
 }
 
 #[test]
-#[ignore = "cli: krishiv branch create, list and delete (cli branches)"]
-fn s08_the_cli_creates_lists_and_deletes_a_branch() -> Step {
+#[ignore = "cli branches: branch-backed dev and test"]
+fn s08_dev_and_test_run_on_a_branch_the_catalog_shows() -> Step {
     pending(
-        "cli",
-        "krishiv branch create/list/delete against the stack; the list shows the branch and its base snapshot",
+        "cli branches",
+        "krishiv dev and krishiv test on a project work on a branch; the catalog lists it with its base and main is unchanged",
     )
 }
 
 #[test]
-#[ignore = "ui-catalog: the branch and dropped-tables views (T13)"]
-fn s09_the_catalog_page_shows_dropped_tables_and_branches() -> Step {
+#[ignore = "PG-1: Recently deleted (UNDROP)"]
+fn s09_the_catalog_page_lists_a_dropped_table_and_restores_it() -> Step {
     pending(
-        "T13",
-        "the catalog page lists a dropped table with Restore and a branch with its base; Restore works",
+        "PG-1",
+        "Recently deleted lists the dropped table with Restore; Restore brings it back",
+    )
+}
+
+#[test]
+#[ignore = "ui-catalog: the branch pages (T13, after CR-2)"]
+fn s10_the_catalog_page_shows_a_branch_and_its_base() -> Step {
+    pending(
+        "T13 branch pages",
+        "the catalog page lists a branch with its base",
     )
 }
 
 #[test]
 #[ignore = "CR-2: deleting a branch"]
-fn s10_deleting_a_branch_frees_what_only_it_wrote() -> Step {
+fn s11_deleting_a_branch_frees_what_only_it_wrote() -> Step {
     pending(
         "CR-2",
         "delete the branch; its own objects leave the bucket, the shared ones stay, main reads the same",

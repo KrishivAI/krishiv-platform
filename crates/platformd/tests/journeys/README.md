@@ -34,11 +34,12 @@ A failing step is an issue for the owner of the PR in its row.
 | 3 | UNDROP onto a reused name is refused naming the conflict | CR-1 |
 | 4 | PURGE removes it for good; the audit says who | CR-1 |
 | 5 | The sweeper purges after the retention | CR-1 |
-| 6 | A branch of a large table is created in under 5 s | CR-2 |
+| 6 | A branch of a table is created in under 5 s; storage grows by metadata only | CR-2 |
 | 7 | A write on the branch leaves main untouched | CR-2 |
-| 8 | The CLI creates, lists and deletes a branch | cli (branches) |
-| 9 | The catalog page shows dropped tables and branches | ui-catalog (T13) |
-| 10 | Deleting a branch frees what only it wrote | CR-2 |
+| 8 | `krishiv dev` and `test` run on a branch the catalog shows | cli branches |
+| 9 | The catalog page lists a dropped table and restores it | PG-1 |
+| 10 | The catalog page shows a branch and its base | ui-catalog (T13 branch pages, after CR-2) |
+| 11 | Deleting a branch frees what only it wrote | CR-2 |
 
 ## J20 Kubernetes (checkpoint Sat 01-09)
 
