@@ -2,8 +2,9 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Queries, `/w/{ws}/queries` (wireframe queries.html; the served `GET …/queries`): the live
      block (running and queued; read every 5 s while visible), five filters that live in the address (person "me"
-     first, "everyone" only with Monitor somewhere), and the ended list a page at a time with "Show more". A
-     cancelled query of yours offers Run again. No Cancel here until the server has a query cancel route. -->
+     first, "everyone" only with Monitor somewhere), and the ended list a page at a time with "Show more". A live
+     query your console statement runs offers Cancel (at once: it is your own); someone else's has no cancel route
+     yet. A cancelled query of yours offers Run again. -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
@@ -42,7 +43,8 @@
     type QueryRecord,
     type QuerySummary,
   } from "#lib/queries/model.ts";
-  import { finishedQuery, liveQuery, openAgain } from "#lib/queries/queries.ts";
+  import { cancelQuery, finishedQuery, liveQuery, openAgain } from "#lib/queries/queries.ts";
+  import { ApiError } from "#lib/api/client.ts";
   import { encodePath } from "#lib/sql/saved.ts";
   import { keys } from "#lib/query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
@@ -123,6 +125,21 @@
 
   let notice = $state<{ title: string; error?: unknown } | undefined>();
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+  // Cancel: only your own console statement's query (`cancel_by`), so at once, without a question.
+  const cancel = createMutation(() => ({
+    mutationFn: (q: QuerySummary) => cancelQuery(ws, q.cancel_by ?? ""),
+    onMutate: () => (notice = undefined),
+    onSuccess: (stopped: boolean) => {
+      if (!stopped) notice = { title: m.cancelFinished() };
+    },
+    onError: (error: unknown) =>
+      (notice =
+        error instanceof ApiError && error.status === 409
+          ? { title: m.cancelFinished() }
+          : { title: m.cancelFailed({ reason: reason(error) }), error }),
+    onSettled: () => client.invalidateQueries({ queryKey: keys.queryAll(ws) }),
+  }));
 
   const again = createMutation(() => ({
     // Never a run from here: the record's text is masked, so the SQL editor opens it for the person to check.
@@ -257,6 +274,16 @@
                     <span class="qy-meta">{m.queuedLine()}</span>
                   {/if}
                 </div>
+                {#if q.cancel_by}
+                  <button
+                    class="k-btn k-btn--sm"
+                    aria-label={m.cancelName({ query: firstLine(q.text) || q.id })}
+                    disabled={cancel.isPending}
+                    onclick={() => cancel.mutate(q)}
+                  >
+                    {m.cancel()}
+                  </button>
+                {/if}
               </li>
             {/each}
           </ul>

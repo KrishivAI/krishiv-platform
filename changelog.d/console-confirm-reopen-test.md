@@ -1,0 +1,1 @@
+- Internal: a console e2e test forces the confirm dialog race (Escape, then a change before the late `close`).

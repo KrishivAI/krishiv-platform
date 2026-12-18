@@ -58,7 +58,9 @@ deny = [
   { name = "aws-sdk-s3" },
   { name = "aws-sdk-sts" },
   # No anyhow in libraries; xtask and binaries map to their own errors too.
-  { name = "anyhow" },
+  # The one exception: codspeed, the measurement library under codspeed-divan-compat, a dev-dependency of the
+  # benchmarks (`benches/`) only, never in a product build.
+  { name = "anyhow", wrappers = ["codspeed"] },
   # Our own code uses jiff; chrono only through a dependency that forces it, each listed here with its
   # reason. arrow-array: Arrow IPC result pages of the statement path (J6, HQ1-1); arrow-array depends on
   # chrono unconditionally (owner-approved 2026-12-10).
