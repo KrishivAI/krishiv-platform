@@ -40,6 +40,7 @@ use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
+use krishiv_platform_api::statement_start::StatementStarts;
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, QueryParam, RouteEntry, VersionField, store_error, time_text,
@@ -59,6 +60,7 @@ use uuid::Uuid;
 use crate::api::{ObjectAuthor, ObjectDiff, ObjectSummary, ObjectVersion, RestoreVersion, request};
 use crate::diff::diff;
 use crate::document::Dashboard;
+use crate::run::RUN_DASHBOARD;
 use crate::saved_query::SavedQuery;
 use crate::store::{self, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow};
 
@@ -457,14 +459,16 @@ impl Entries {
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = saved_queries::SAVED_QUERIES.all().to_vec();
     entries.extend(dashboards::DASHBOARDS.all());
+    entries.push(&RUN_DASHBOARD);
     entries
 }
 
-/// The routes over a store, with the access module's answer to what a caller holds.
+/// The routes over a store, with the access module's answer to what a caller holds and the start of statements.
 #[derive(Clone)]
 pub struct Dashboards {
     store: Store,
     holds: Arc<dyn HoldsCheck>,
+    pub(crate) starts: Arc<dyn StatementStarts>,
 }
 
 impl std::fmt::Debug for Dashboards {
@@ -499,11 +503,11 @@ struct DiffQuery {
     to: Option<u64>,
 }
 
-fn internal(cause: impl Into<Cause>) -> ApiError {
+pub(crate) fn internal(cause: impl Into<Cause>) -> ApiError {
     ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
 }
 
-fn bad_field(field: &str, problem: &str) -> ApiError {
+pub(crate) fn bad_field(field: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
         format!("`{field}` {problem}."),
         vec![FieldProblem {
@@ -533,7 +537,7 @@ fn no_version() -> ApiError {
 }
 
 /// A store call's refusal as the API answers it.
-fn refused(error: StoreError) -> ApiError {
+pub(crate) fn refused(error: StoreError) -> ApiError {
     match error {
         StoreError::Invalid(problem) => {
             let text = problem.to_string();
@@ -585,7 +589,7 @@ fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
 }
 
 /// A JSON object body as `T` (serde reads a struct from an array by position too, so that is refused first).
-fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+pub(crate) fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
     if body.trim_ascii_start().first() != Some(&b'{') {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
@@ -664,24 +668,28 @@ fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
 }
 
 /// An object the caller may read, as decided before the handler's transaction.
-struct Readable {
-    id: Uuid,
-    name: String,
+pub(crate) struct Readable {
+    pub(crate) id: Uuid,
+    pub(crate) name: String,
     /// The caller made it.
     own: bool,
 }
 
-/// A call that changes an object: who makes it, in which workspace, and what records it.
-struct Act<'a> {
-    caller: &'a Caller,
-    ws: Uuid,
-    recorder: &'a Recorder,
-    entry: &'static RouteEntry,
+/// A call that changes or runs an object: who makes it, in which workspace, and what records it.
+pub(crate) struct Act<'a> {
+    pub(crate) caller: &'a Caller,
+    pub(crate) ws: Uuid,
+    pub(crate) recorder: &'a Recorder,
+    pub(crate) entry: &'static RouteEntry,
 }
 
 impl Act<'_> {
     /// Records the change of `object` in its transaction.
-    async fn allowed(&self, tx: &mut TenantTx, object: &Changed<'_>) -> Result<(), ApiError> {
+    pub(crate) async fn allowed(
+        &self,
+        tx: &mut TenantTx,
+        object: &Changed<'_>,
+    ) -> Result<(), ApiError> {
         self.recorder
             .record(tx, self.entry, object)
             .await
@@ -689,7 +697,7 @@ impl Act<'_> {
     }
 
     /// Ends `attempt` with what the change on `object` made: commits it, or takes it back and records the failure.
-    async fn end<T>(
+    pub(crate) async fn end<T>(
         &self,
         attempt: Attempt,
         object: &Changed<'_>,
@@ -704,7 +712,7 @@ impl Act<'_> {
 
 /// The object a record names. A create that failed made none, so it has no id, and its name is the caller's own text:
 /// the record has it only when it is a valid name.
-fn recorded<'a, D: Resource>(id: Option<&'a str>, name: &'a str) -> Changed<'a> {
+pub(crate) fn recorded<'a, D: Resource>(id: Option<&'a str>, name: &'a str) -> Changed<'a> {
     Changed {
         table: RecordTable::Workspace,
         object: Object {
@@ -719,19 +727,24 @@ fn recorded<'a, D: Resource>(id: Option<&'a str>, name: &'a str) -> Changed<'a> 
 }
 
 /// An object the caller may read, with its document.
-struct Found<D> {
-    stored: Stored<D>,
+pub(crate) struct Found<D> {
+    pub(crate) stored: Stored<D>,
     head: Head,
 }
 
 impl Dashboards {
-    /// Over `store`; `holds` answers whether a caller holds a verb on a kind in a workspace.
+    /// Over `store`; `holds` answers whether a caller holds a verb on a kind in a workspace, and `starts` starts the
+    /// statements of a run.
     #[must_use]
-    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>) -> Self {
-        Self { store, holds }
+    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>, starts: Arc<dyn StatementStarts>) -> Self {
+        Self {
+            store,
+            holds,
+            starts,
+        }
     }
 
-    async fn holds(
+    pub(crate) async fn holds(
         &self,
         caller: &Caller,
         verb: &'static str,
@@ -742,7 +755,7 @@ impl Dashboards {
         self.holds.holds(caller, verb, kind.word(), &params).await
     }
 
-    async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
+    pub(crate) async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
         self.store
             .workspace(caller.org_id, ws)
             .await
@@ -750,7 +763,7 @@ impl Dashboards {
     }
 
     /// A transaction to make a change in. A failure takes back the change and keeps its record.
-    async fn attempt(&self, act: &Act<'_>) -> Result<Attempt, ApiError> {
+    pub(crate) async fn attempt(&self, act: &Act<'_>) -> Result<Attempt, ApiError> {
         Attempt::begin(self.begin(act.caller, act.ws).await?)
             .await
             .map_err(|e| e.0)
@@ -758,7 +771,7 @@ impl Dashboards {
 
     /// The object `{id}`, if the caller may read it. It opens and ends a transaction, and then asks [`HoldsCheck`]: not
     /// for a caller that holds one.
-    async fn readable<D: Resource>(
+    pub(crate) async fn readable<D: Resource>(
         &self,
         caller: &Caller,
         ws: Uuid,
@@ -802,7 +815,7 @@ impl Dashboards {
     }
 
     /// The document of an object found readable; absent when it was deleted since.
-    async fn found<D: Resource>(
+    pub(crate) async fn found<D: Resource>(
         tx: &mut TenantTx,
         at: (Uuid, Uuid),
         object: &Readable,
@@ -1197,7 +1210,27 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let router = mount_kind::<SavedQuery, S>(router, api, &saved_queries::SAVED_QUERIES)?;
-    mount_kind::<Dashboard, S>(router, api, &dashboards::DASHBOARDS)
+    let router = mount_kind::<Dashboard, S>(router, api, &dashboards::DASHBOARDS)?;
+    let api = api.clone();
+    router.mount(
+        &RUN_DASHBOARD,
+        move |caller: Option<Extension<Caller>>,
+              recorder: Recorder,
+              Path((ws, id)): Path<(String, String)>,
+              IdempotentRequest(reservation): IdempotentRequest,
+              body: Bytes| async move {
+            let caller = signed_in(caller).map_err(HttpError)?;
+            let act = Act {
+                caller: &caller,
+                ws: workspace_of(&ws).map_err(HttpError)?,
+                recorder: &recorder,
+                entry: &RUN_DASHBOARD,
+            };
+            api.run(&act, &id, &body, reservation.as_ref())
+                .await
+                .map_err(HttpError)
+        },
+    )
 }
 
 fn mount_kind<D, S>(

@@ -90,6 +90,13 @@ impl PublicState {
     }
 }
 
+impl PublicState {
+    /// The statement routes' state, which also starts a dashboard's statements.
+    pub(crate) fn statements(&self) -> StatementApi {
+        self.statements.clone()
+    }
+}
+
 impl FromRef<PublicState> for AuthApi {
     fn from_ref(state: &PublicState) -> Self {
         state.auth.clone()
