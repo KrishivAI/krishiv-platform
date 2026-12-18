@@ -189,6 +189,25 @@ mod tests {
     }
 
     #[test]
+    fn the_draft_tools_pass_rule_1_and_none_is_served() -> Result<(), VocabularyError> {
+        let draft: Vocabulary =
+            serde_json::from_str(krishiv_platform_mcp_vocabulary::VOCABULARY_DRAFT_JSON)?;
+        draft.check()?;
+        let served = Vocabulary::load()?;
+        for tool in &draft.tools {
+            assert!(served.tool(&tool.name).is_none(), "{} is served", tool.name);
+            assert_eq!(tool.stability, "preview", "{}", tool.name);
+            assert_eq!(
+                tool.annotations.get("readOnlyHint"),
+                Some(&Value::Bool(tool.class == "read")),
+                "{}",
+                tool.name
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_note_whose_sentence_repeats_is_refused() {
         let mut vocabulary = Vocabulary::load().unwrap_or_else(|_| unreachable!("checked above"));
         if let Some(tool) = vocabulary.tools.iter_mut().find(|t| t.name == "run_query") {
