@@ -11,11 +11,15 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use krishiv_platform_store::queue::housekeeping::{Housekeeping, PassReport, Step, Work};
+use krishiv_platform_store::records::audit::{
+    AuditRecord, Outcome, Party, PrincipalKind, RecordTable,
+};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::partitions;
 use krishiv_platform_store::records::retention::{
     Holder, MAX_DAYS, RETENTION_TABLES, RetentionDeletes, period_in_effect,
 };
+use krishiv_platform_store::records::settings::place_hold;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use sqlx::{Connection, PgConnection};
@@ -357,6 +361,67 @@ async fn a_workspace_setting_and_a_legal_hold_keep_rows() -> TestResult {
     run(&db, &counters, 1_000).await?;
     // A keeps 5 days (past its uncapped period: no export needed); B keeps 60.
     assert_eq!(queries_left(&mut admin).await?, ["b"]);
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delete_step_waits_for_a_hold_being_placed_and_then_deletes_nothing_it_holds()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    organization(&mut admin, "open").await?;
+    old_partition(&mut admin, "query_history", 100).await?;
+    query_row(&mut admin, WS_A, "a-past", 100, Some(1)).await?;
+    query_row(&mut admin, WS_B, "b-past", 100, Some(2)).await?;
+    // The hold is placed and not yet committed: no other transaction sees its row.
+    let mut who = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Organization,
+        "caller.set",
+        Outcome::Allowed,
+    );
+    who.principal = Some(Party {
+        id: "p_1",
+        name: None,
+        kind: PrincipalKind::Person,
+    });
+    let mut placing = db.store.organization(Uuid::parse_str(ORG)?).await?;
+    place_hold(&mut placing, Uuid::new_v4(), "case 7", &who)
+        .await?
+        .ok_or("no organization")?;
+    let placing_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *placing)
+        .await?;
+    let watched = async {
+        // A step is blocked by the placement in Postgres itself, within a bound; then the hold commits.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let blocked: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid))",
+            )
+            .bind(placing_pid)
+            .fetch_one(&mut admin)
+            .await?;
+            if blocked > 0 {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err("the delete step never waited for the hold".into());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        placing.commit().await?;
+        Ok::<(), Box<dyn Error>>(())
+    };
+    let counters = Arc::new(RecordsCounters::default());
+    let (ran, watched) = tokio::join!(run(&db, &counters, 1_000), watched);
+    watched?;
+    ran?;
+    assert_eq!(queries_left(&mut admin).await?, ["a-past", "b-past"]);
+    assert!(apply_records(&mut admin, "audit_records").await?.is_empty());
+    let counts = counters.snapshot();
+    assert!(counts.rows_deleted.is_empty(), "{:?}", counts.rows_deleted);
     admin.close().await?;
     Ok(())
 }
