@@ -116,7 +116,7 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::compute_loop::{self, LocalComputes};
+use crate::compute_loop::{self, LocalComputes, SignerReaders};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
@@ -1174,7 +1174,10 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
-            let signer = self.signer;
+            let readers = SignerReaders {
+                keys: platform_keys,
+                slot: self.signer,
+            };
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
                 (Some(_), None) => {
@@ -1196,9 +1199,8 @@ impl Started {
                         authority,
                         computes,
                         compute_internal_url,
-                        platform_keys,
                         storage_folder,
-                        signer,
+                        readers,
                         stop,
                     )
                     .await;

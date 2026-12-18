@@ -462,9 +462,8 @@ mod tests {
             org_id: Uuid::new_v4(),
             principal_id: Uuid::new_v4(),
         };
-        let decided = access
-            .run(&caller, None, Uuid::new_v4(), Uuid::new_v4())
-            .await?;
+        let decided =
+            StatementAccess::run(&access, &caller, None, Uuid::new_v4(), Uuid::new_v4()).await?;
         assert_eq!(decided, RunDecision::Hidden);
         let outside = access.outside(&caller).await?;
         assert_eq!(

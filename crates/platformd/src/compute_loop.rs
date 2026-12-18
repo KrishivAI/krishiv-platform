@@ -223,22 +223,29 @@ pub(crate) async fn publish(store: &Store, signer: &Signer) -> Result<Vec<String
     Ok(retired)
 }
 
+/// The signer's two readers in this process.
+pub(crate) struct SignerReaders {
+    /// The key set of the compute-internal listener's verifier, asked to reload once the signer's key is published,
+    /// so a member's first token is known; `None` when `serve` has no such listener.
+    pub(crate) keys: Option<PlatformKeys>,
+    /// Where the public listener's token routes find the signer, from its publish on.
+    pub(crate) slot: SignerSlot,
+}
+
 /// Runs the compute loop until `stop` (see the module doc). Every failure before the executor serves (no install
 /// yet, the signer, its publish, the install id, the backend's start) is logged and tried again after
 /// [`WAIT_INSTALL`]; it never ends the process, and a fixed cause (a cgroup delegated, a volume mounted) is picked up
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
-/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `keys` is that listener's
-/// verifier's key set: asked to reload once the signer's key is published, so a member's first token is known.
-/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none. `signer` is where the public
-/// listener's token routes find the signer, from its publish on.
+/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener.
+/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none. `readers` learn of the signer
+/// once its key is published.
 pub(crate) async fn run(
     store: Store,
     authority: Arc<InstallAuthority>,
     computes: LocalComputes,
     compute_internal: Option<String>,
-    keys: Option<PlatformKeys>,
     storage_folder: Option<PathBuf>,
-    signer_slot: SignerSlot,
+    readers: SignerReaders,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
@@ -248,12 +255,12 @@ pub(crate) async fn run(
             &authority,
             &computes.local,
             compute_internal.as_deref(),
-            &signer_slot,
+            &readers.slot,
         )
         .await
         {
             Ok(Some(ready)) => {
-                if let Some(keys) = &keys {
+                if let Some(keys) = &readers.keys {
                     keys.reload_soon();
                 }
                 break ready;
