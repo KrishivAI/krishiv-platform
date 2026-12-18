@@ -60,16 +60,22 @@ fn s06_restore_brings_the_old_version_back() -> Step {
 
 #[test]
 #[ignore = "DB-1"]
-fn s07_an_alert_fires_and_posts() -> Step {
+fn s07_an_alert_fires() -> Step {
     pending(
         "DB-1",
-        "an alert on a query result fires when the result crosses its line and posts to its webhook",
+        "an alert on a query result fires when the result crosses its line",
     )
 }
 
 #[test]
+#[ignore = "JB-2: notification channels"]
+fn s08_the_alert_posts_to_its_webhook() -> Step {
+    pending("JB-2", "the fired alert posts to its webhook")
+}
+
+#[test]
 #[ignore = "DB-2"]
-fn s08_history_is_on_every_editable_object() -> Step {
+fn s09_history_is_on_every_editable_object() -> Step {
     pending(
         "DB-2",
         "the History panel is on a dashboard, a query and an alert",
@@ -78,7 +84,7 @@ fn s08_history_is_on_every_editable_object() -> Step {
 
 #[test]
 #[ignore = "DB-1"]
-fn s09_grafana_reads_through_flight_sql() -> Step {
+fn s10_grafana_reads_through_flight_sql() -> Step {
     pending(
         "DB-1",
         "Grafana reads the platform through its Flight SQL data source",
@@ -87,7 +93,7 @@ fn s09_grafana_reads_through_flight_sql() -> Step {
 
 #[test]
 #[ignore = "DB-1"]
-fn s10_no_access_is_not_found() -> Step {
+fn s11_no_access_is_not_found() -> Step {
     pending(
         "DB-1",
         "a person without access to the dashboard gets not found",

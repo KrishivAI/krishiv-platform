@@ -65,10 +65,10 @@ fn s07_a_run_is_cancelled() -> Step {
 }
 
 #[test]
-#[ignore = "JP-1"]
+#[ignore = "JB-2"]
 fn s08_a_run_is_replayed() -> Step {
     pending(
-        "JP-1",
+        "JB-2",
         "a finished run is replayed with the same parameters",
     )
 }

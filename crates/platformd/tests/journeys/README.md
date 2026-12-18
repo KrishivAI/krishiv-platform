@@ -52,7 +52,7 @@ A failing step is an issue for the owner of the PR in its row.
 | 5 | a workload profile sets the pod's resources; the pod carries them | KB-1 |
 | 6 | a compute policy refuses a disallowed setting; the compliance scan lists the offending compute | KB-1 |
 | 7 | drain-and-replace upgrade: new statements are served by the new compute while the old one drains | KB-1 |
-| 8 | one router pod is killed; statements keep succeeding through the others | RT-2 |
+| 8 | one router pod is killed; statements keep succeeding through the others | KB-1 |
 | 9 | a crashed compute pod shows on the health page and raises the alert | OP-1 |
 | 10 | helm uninstall leaves no pod, volume claim or secret of the platform behind | KB-1 |
 
@@ -64,12 +64,12 @@ A failing step is an issue for the owner of the PR in its row.
 | 2 | `krishiv dev` runs the project against a local engine and answers its sample query | cli |
 | 3 | `krishiv test` passes the sample test and fails a broken one with the failing statement named | cli |
 | 4 | `krishiv plan -t <target>` against an empty target lists every object it would create | cli |
-| 5 | `krishiv deploy -t <target>` creates the project's job; the job exists in the API | JB-1 |
-| 6 | the same deploy creates the dashboard declared in krishiv.yaml | DB-1 |
+| 5 | `krishiv deploy -t <target>` creates the project's job; the job exists in the API | cli, JB-1 |
+| 6 | the same deploy creates the dashboard declared in krishiv.yaml | cli, DB-1 |
 | 7 | a second plan shows no change | cli |
 | 8 | the console's run view shows the deployed job's run | JP-1 |
 | 9 | after a change and a deploy, `krishiv rollback` restores the previous definition | cli |
-| 10 | `krishiv dev` and `krishiv test` on a branch change nothing in main and the branch is deleted after | CR-2 |
+| 10 | `krishiv dev` and `krishiv test` on a branch change nothing in main and the branch is deleted after | cli branches |
 
 ## J14 Scheduled job (checkpoint Sat 01-16)
 
@@ -82,7 +82,7 @@ A failing step is an issue for the owner of the PR in its row.
 | 5 | the cost of the run is attributed to the owning team in the billing view | CO-1 |
 | 6 | two runs are compared side by side | JP-1 |
 | 7 | a running run is cancelled; its task stops and the run says cancelled | JP-1 |
-| 8 | a finished run is replayed with the same parameters | JP-1 |
+| 8 | a finished run is replayed with the same parameters | JB-2 |
 | 9 | a backfill over three dates creates three runs, each with its date parameter | JB-2 |
 | 10 | a failed run sends its notification to the configured webhook | JB-2 |
 
@@ -96,11 +96,14 @@ A failing step is an issue for the owner of the PR in its row.
 | 4 | an edit saves a new version; the history lists both with their authors | DB-1 |
 | 5 | the diff between two versions shows the changed query | DB-1 |
 | 6 | restoring the first version brings its definition back as a new version | DB-1 |
-| 7 | an alert on a query result fires when the result crosses its line and posts to its webhook | DB-1 |
-| 8 | the History panel is on a dashboard, a query and an alert | DB-2 |
-| 9 | Grafana reads the platform through its Flight SQL data source | DB-1 |
-| 10 | a person without access to the dashboard gets not found | DB-1 |
+| 7 | an alert on a query result fires when the result crosses its line | DB-1 |
+| 8 | the fired alert posts to its webhook | JB-2 |
+| 9 | the History panel is on a dashboard, a query and an alert | DB-2 |
+| 10 | Grafana reads the platform through its Flight SQL data source | DB-1 |
+| 11 | a person without access to the dashboard gets not found | DB-1 |
 
 J14 is named "Scheduled job" in the jobs topic and "cost per run" in the cost topic: the steps cover both (steps 4 and 5 are the cost part).
+
+J14 steps 8 to 10 need JB-2, planned to end about 01-18, after the journey's 01-16 checkpoint: the lead decides which of the two moves.
 
 The steps are a first reading of the 0.2 topics: the owner of each PR confirms or corrects its rows.
