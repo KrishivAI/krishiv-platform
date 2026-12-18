@@ -12,7 +12,8 @@
 //!
 //! Workers wake on `LISTEN` ([`CHANNEL`], [`wake`]) and on a timer; the timer is the guarantee, because a
 //! notification sent while nobody listens is lost. [`housekeeping`] is the one loop other areas register work in.
-//! Times of decisions come from the store's [`Clock`](crate::clock::Clock) and cross as microseconds.
+//! Times of decisions come from the store's [`Clock`](crate::clock::Clock) and cross as microseconds; what a clock
+//! that was ahead left behind is put right by [`claim`].
 
 pub mod housekeeping;
 
@@ -23,6 +24,10 @@ use crate::{CrossOrgTx, StoreError};
 
 /// The notification channel that wakes the queue's workers early.
 pub const CHANNEL: &str = "krishiv_queue";
+
+/// How far two workers' clocks may differ. [`claim`] takes a due time or a lease further ahead than a right clock
+/// could have written, plus this, for the mark of a clock that was wrong.
+pub const CLOCK_SLACK: SignedDuration = SignedDuration::from_mins(5);
 
 /// A holder and the epoch of its claim: every write of the claimed work checks both.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +110,11 @@ pub async fn register(
 /// Claims one due row of `names` whose lease is free or lapsed at `now`, for `lease`; the oldest due first.
 /// `None` when nothing of `names` is due or every due row is held. Commit `tx` before running the work.
 ///
+/// Both times were written from a worker's own clock, so one that was ahead may have left them far in the future,
+/// where the work would never run. A right clock writes a due time at most one period ahead and a lease at most
+/// `lease` ahead (give every worker the same one); a time more than [`CLOCK_SLACK`] past that counts as due, or
+/// as lapsed. A holder that lost its claim so writes nothing ([`fence`]).
+///
 /// # Errors
 /// A lease that is not positive, or the database.
 pub async fn claim(
@@ -115,20 +125,24 @@ pub async fn claim(
     lease: SignedDuration,
 ) -> Result<Option<Claim>, StoreError> {
     let lease_us = micros(lease)?;
+    let slack_us = micros(CLOCK_SLACK)?;
     let now_us = now.as_microsecond();
     let row = sqlx::query!(
         "UPDATE queue_tasks SET holder = $1, epoch = epoch + 1, \
              lease_expires_at = to_timestamp(($2::bigint + $3::bigint) / 1000000.0) \
          WHERE name = (SELECT name FROM queue_tasks \
              WHERE name = ANY($4::text[]) \
-               AND due_at <= to_timestamp($2::bigint / 1000000.0) \
-               AND (lease_expires_at IS NULL OR lease_expires_at <= to_timestamp($2::bigint / 1000000.0)) \
+               AND (due_at <= to_timestamp($2::bigint / 1000000.0) \
+                 OR due_at > to_timestamp(($2::bigint + period_us + $5::bigint) / 1000000.0)) \
+               AND (lease_expires_at IS NULL OR lease_expires_at <= to_timestamp($2::bigint / 1000000.0) \
+                 OR lease_expires_at > to_timestamp(($2::bigint + $3::bigint + $5::bigint) / 1000000.0)) \
              ORDER BY due_at, name LIMIT 1 FOR UPDATE SKIP LOCKED) \
          RETURNING name, epoch",
         holder,
         now_us,
         lease_us,
         names,
+        slack_us,
     )
     .fetch_optional(&mut **tx)
     .await?;

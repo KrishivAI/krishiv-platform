@@ -13,12 +13,22 @@
 # way, and first gets rustup, pinned by version and checksum, when its image has none.
 name: setup
 description: runner set-up (PATH, the runner's own target folder and Docker host on vps2)
+inputs:
+  tools:
+    description: >-
+      On a GitHub-hosted runner or a Celesto microVM, the tools this job runs that the image lacks, separated by
+      spaces: `nextest` (cargo-nextest), `uv` (uv and uvx). Default none. vps2's runner user has both, so it is
+      ignored there.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
     - name: runner set-up
       shell: bash
-      # Fixed values only (the runner user's folders), nothing from an event.
+      env:
+        TOOLS: ${{ inputs.tools }}
+      # Fixed values only (the runner user's folders and the job's own `tools` list), nothing from an event.
       run: | # zizmor: ignore[github-env]
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -40,16 +50,29 @@ runs:
             ;;
         esac
         if [ "$hosted" = true ]; then
-          # The image has rustup, Node and Docker but not cargo-nextest or uv, which vps2's runner user has
-          # (`rust` runs nextest; `workflow-lint` and `semgrep` run uvx). Both are pinned by digest in ci-tool.sh;
-          # `uvx` is `uv tool run` (ci-tool.sh unpacks `uv` alone).
+          # The image has rustup, Node and Docker but not cargo-nextest or uv, which vps2's runner user has. Only
+          # the jobs that run them ask (`tools: nextest` for `rust`, `tools: uv` for the uvx jobs), so the others
+          # download neither. Both are pinned by digest in ci-tool.sh; `uvx` is `uv tool run` (ci-tool.sh unpacks
+          # `uv` alone).
           scripts="$GITHUB_ACTION_PATH/../../scripts"
-          nextest=$("$scripts/ci-tool.sh" cargo-nextest)
-          uv=$("$scripts/ci-tool.sh" uv)
-          printf '#!/bin/sh\nexec "%s" tool run "$@"\n' "$uv" > "$(dirname "$uv")/uvx"
-          chmod 755 "$(dirname "$uv")/uvx"
-          dirname "$nextest" >> "$GITHUB_PATH"
-          dirname "$uv" >> "$GITHUB_PATH"
+          for tool in $TOOLS; do
+            case "$tool" in
+              nextest)
+                nextest=$("$scripts/ci-tool.sh" cargo-nextest)
+                dirname "$nextest" >> "$GITHUB_PATH"
+                ;;
+              uv)
+                uv=$("$scripts/ci-tool.sh" uv)
+                printf '#!/bin/sh\nexec "%s" tool run "$@"\n' "$uv" > "$(dirname "$uv")/uvx"
+                chmod 755 "$(dirname "$uv")/uvx"
+                dirname "$uv" >> "$GITHUB_PATH"
+                ;;
+              *)
+                echo "::error::setup: unknown tool '$tool' in tools (known: nextest, uv)"
+                exit 1
+                ;;
+            esac
+          done
           exit 0
         fi
         if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
