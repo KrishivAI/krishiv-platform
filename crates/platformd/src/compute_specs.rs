@@ -3,9 +3,9 @@
 //! The compute manager's spec resolver for the `local` backend ([`PlatformSpecs`]): what a member of an
 //! installed compute runs, the trust it is given and the activity the idle stop reads.
 //!
-//! - **The engine.** One configured binary and its version ([`LocalEngine`]): until a release catalog exists every
+//! - **The engine.** One configured binary and its version ([`MemberEngine`]): until a release catalog exists every
 //!   compute's `engine_setting` resolves to it. `krishiv.server.memberId` is set only when the binary takes it
-//!   ([`LocalEngine::member_id`], engine need CM-E1): an older engine refuses an unknown `krishiv.*` key at start,
+//!   ([`MemberEngine::member_id`], engine need CM-E1): an older engine refuses an unknown `krishiv.*` key at start,
 //!   and the readiness probe then identifies the member by its certificate's name (below the floor; the spec's
 //!   reading CS17 until CM-E1 ships).
 //! - **The size.** The member row's size from the install's size list, CPU in thousandths of a core.
@@ -21,6 +21,7 @@
 //! - **The activity**: `ListQueries` on the member's admin port (`local`'s `backend_ref` `admin_port` at the
 //!   member's host), with the program certificate.
 
+use krishiv_platform_compute_kubernetes::backend::{self as kubernetes, ADMIN_PORT};
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -55,9 +56,9 @@ pub const MEMBER_ID_KEY: &str = "krishiv.server.memberId";
 
 /// The engine binary every `local` member runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalEngine {
-    /// The binary.
-    pub binary: PathBuf,
+pub struct MemberEngine {
+    /// What a member runs: a binary (`local` members) or an image (`kubernetes` members).
+    pub artifact: EngineArtifact,
     /// Its exact version (`compute_members.engine_version`).
     pub version: String,
     /// Whether it takes [`MEMBER_ID_KEY`] (CM-E1).
@@ -65,6 +66,17 @@ pub struct LocalEngine {
     /// Whether it takes the catalog settings ([`krishiv_platform_computes::catalog_settings`]: a `token` read
     /// per request and `option.actAsUser`, engine PR #1239); an older engine refuses them at start.
     pub catalogs: bool,
+}
+
+impl MemberEngine {
+    /// The backend whose members run this engine (`computes.backend`).
+    #[must_use]
+    pub fn backend(&self) -> &'static str {
+        match self.artifact {
+            EngineArtifact::Binary(_) => local::KIND,
+            EngineArtifact::Image(_) => kubernetes::KIND,
+        }
+    }
 }
 
 /// The platform's verification keys and the members' compute-internal tokens: the identity module's
@@ -98,7 +110,7 @@ pub struct CatalogWiring {
 
 /// The `local` backend's spec resolver (see the module doc).
 pub struct PlatformSpecs {
-    engine: LocalEngine,
+    engine: MemberEngine,
     sizes: SizeList,
     certificate: Arc<ProgramCertificate>,
     credentials: Arc<dyn MemberCredentials>,
@@ -134,7 +146,7 @@ impl PlatformSpecs {
     /// keys and tokens of `credentials`.
     #[must_use]
     pub fn new(
-        engine: LocalEngine,
+        engine: MemberEngine,
         sizes: SizeList,
         certificate: Arc<ProgramCertificate>,
         credentials: Arc<dyn MemberCredentials>,
@@ -326,22 +338,30 @@ pub fn program_tls(
     })
 }
 
-/// The member's admin address: its host (from `address`) and `local`'s `admin_port`.
-fn admin_address(member: &MemberRow) -> Result<SocketAddr, BackendError> {
-    let host = member
-        .address
-        .as_deref()
-        .and_then(|a| a.parse::<SocketAddr>().ok())
-        .ok_or_else(|| unavailable("the member has no address"))?
+/// The member's admin address: its host (from `address`) and, for `kubernetes`, its Service's fixed
+/// [`ADMIN_PORT`]; for `local`, the reference's `admin_port`.
+fn admin_address(member: &MemberRow) -> Result<String, BackendError> {
+    let no_address = || unavailable("the member has no address");
+    let address = member.address.as_deref().ok_or_else(no_address)?;
+    let reference = member.backend_ref.as_ref();
+    if reference
+        .and_then(|r| r.get("backend"))
+        .and_then(Value::as_str)
+        == Some(kubernetes::KIND)
+    {
+        let (host, _) = address.rsplit_once(':').ok_or_else(no_address)?;
+        return Ok(format!("{host}:{ADMIN_PORT}"));
+    }
+    let ip = address
+        .parse::<SocketAddr>()
+        .map_err(|_| no_address())?
         .ip();
-    let port = member
-        .backend_ref
-        .as_ref()
+    let port = reference
         .and_then(|r| r.get("admin_port"))
         .and_then(Value::as_u64)
         .and_then(|p| u16::try_from(p).ok())
         .ok_or_else(|| unavailable("the member's reference has no admin port"))?;
-    Ok(SocketAddr::new(host, port))
+    Ok(SocketAddr::new(ip, port).to_string())
 }
 
 impl Specs for PlatformSpecs {
@@ -351,9 +371,10 @@ impl Specs for PlatformSpecs {
         compute: &ComputeRow,
         member: &MemberRow,
     ) -> Result<MemberSpec, BackendError> {
-        if compute.backend != local::KIND {
+        let backend = self.engine.backend();
+        if compute.backend != backend {
             return Err(invalid(format!(
-                "the compute's backend is {:?}; this platformd runs local members only",
+                "the compute's backend is {:?}; this platformd runs {backend} members only",
                 compute.backend
             )));
         }
@@ -376,7 +397,7 @@ impl Specs for PlatformSpecs {
                 memory_bytes: size.memory_bytes,
             },
             engine_version: self.engine.version.clone(),
-            engine: EngineArtifact::Binary(self.engine.binary.clone()),
+            engine: self.engine.artifact.clone(),
             spark_version: compute.spark_version.clone(),
             engine_config,
             environment_ref: None,
@@ -401,8 +422,8 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
     ) -> Result<Activity, BackendError> {
         let tls = self.member_tls(MemberId(member.id))?;
-        let client = AdminClient::connect_lazy(&admin_address(member)?.to_string(), Some(&tls))
-            .map_err(unavailable)?;
+        let client =
+            AdminClient::connect_lazy(&admin_address(member)?, Some(&tls)).map_err(unavailable)?;
         if client.busy().await.map_err(unavailable)? {
             Ok(Activity::Busy)
         } else {

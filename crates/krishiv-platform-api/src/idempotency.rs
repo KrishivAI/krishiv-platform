@@ -353,16 +353,32 @@ impl Idempotency {
     }
 }
 
-/// Commits a change's transaction with its answer (status, body, `Location`, `ETag`) stored under the request's
-/// reservation, or without one when the request had none. **When the reservation is no longer the key's, the
-/// change is rolled back** and the answer is `409 conflict`.
+/// Commits a change's transaction with its answer ([`store_answer`]), or rolls it back when the answer is refused.
+/// A change that leaves a record when it fails calls [`store_answer`] in its [`crate::audited::Attempt`] instead.
+///
+/// # Errors
+/// Those of [`store_answer`]; `500 internal` when the store refuses the commit.
+pub async fn commit(
+    mut tx: TenantTx,
+    reservation: Option<&Reservation>,
+    answer: &StoredAnswer,
+) -> Result<(), ApiError> {
+    if let Err(refused) = store_answer(&mut tx, reservation, answer).await {
+        tx.rollback().await.map_err(store_error)?;
+        return Err(refused);
+    }
+    tx.commit().await.map_err(store_error)
+}
+
+/// Stores a change's answer (status, body, `Location`, `ETag`) under the request's reservation, in the change's own
+/// transaction; nothing when the request had none. **An error means the change must not commit.**
 ///
 /// # Errors
 /// `409 conflict` when the key was taken over; `500 internal` when the store refuses, or when the answer's
-/// `Location` or `ETag` is not a valid header value (the change is rolled back, so the bad header surfaces at the
-/// first answer, not at a replay that would drop it).
-pub async fn commit(
-    mut tx: TenantTx,
+/// `Location` or `ETag` is not a valid header value (so the bad header surfaces at the first answer, not at a replay
+/// that would drop it).
+pub async fn store_answer(
+    tx: &mut TenantTx,
     reservation: Option<&Reservation>,
     answer: &StoredAnswer,
 ) -> Result<(), ApiError> {
@@ -374,7 +390,6 @@ pub async fn commit(
                 .is_some_and(|v| HeaderValue::from_str(v).is_err())
         });
     if let Some((name, _)) = bad_header {
-        tx.rollback().await.map_err(store_error)?;
         return Err(
             ApiError::new(ErrorCode::Internal, INTERNAL_MESSAGE).with_cause(
                 Cause::new("an answer's ")
@@ -397,18 +412,17 @@ pub async fn commit(
             answer.location.as_deref(),
             answer.etag.as_deref(),
         )
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
         if stored.rows_affected() != 1 {
-            tx.rollback().await.map_err(store_error)?;
             return Err(ApiError::new(
                 ErrorCode::Conflict,
                 "This request's Idempotency-Key was taken over by a later request; nothing was changed.",
             ));
         }
     }
-    tx.commit().await.map_err(store_error)
+    Ok(())
 }
 
 /// What [`idempotency`] hashes: the method, the path with its query, and the body.

@@ -2,7 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! `platformd serve`: the store checks, the public and ops listeners and the housekeeping loop of one process.
 //!
-//! **Start order** ([`start`]): [`Store::verify`] (each pool's role, never a superuser or `BYPASSRLS` one), then
+//! **Start order** ([`start`]): the OIDC client ([`oidc_client`]: a set
+//! [`krishiv_platform_identity::secret_ref::SECRETS_DIR`] must be a directory), then
+//! [`Store::verify`] (each pool's role, never a superuser or `BYPASSRLS` one), then
 //! the schema's compatibility row ([`migrate::schema_compat`]: this binary's [`RELEASE`] must be one the schema
 //! admits), then [`partitions::ensure`] on the housekeeping role's connection, then the install authority is
 //! read or made ([`AUTHORITY_DIR`], optional; [`crate::install_authority`]), then both routers are built, then
@@ -61,6 +63,7 @@ use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::console::{Console, ConsoleError};
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
@@ -81,6 +84,7 @@ use krishiv_platform_catalog::iceberg::routes::{
 };
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
+use krishiv_platform_computes::local;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_identity::authn::authenticate;
@@ -115,7 +119,7 @@ use tokio::net::{TcpListener, UnixListener};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::compute_loop::{self, LocalComputes};
+use crate::compute_loop::{self, Computes};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
@@ -347,8 +351,8 @@ pub struct ServeConfig {
     pub compute_internal: Option<SocketAddr>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
-    /// The `local` compute loop's settings ([`crate::compute_loop::LOCAL_ENGINE`]); `None`: no compute loop.
-    pub computes: Option<LocalComputes>,
+    /// The compute loop's settings ([`crate::compute_loop::Computes`]); `None`: no compute loop.
+    pub computes: Option<Computes>,
     /// The managed storage root ([`crate::managed::STORAGE_ROOT`]); `None`: the Iceberg commit path refuses every
     /// commit, and the start logs a warning.
     pub storage_root: Option<StorageRoot>,
@@ -403,11 +407,13 @@ impl ServeConfig {
         let authority_dir = var(AUTHORITY_DIR)
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
-        let computes = LocalComputes::from_vars(&var)?;
-        if computes.is_some() && authority_dir.is_none() {
+        let computes = Computes::from_vars(&var)?;
+        if let Some(computes) = &computes
+            && authority_dir.is_none()
+        {
             return Err(ServeError::Config(format!(
                 "{} is set but {AUTHORITY_DIR} is not: members are given the install authority's trust",
-                crate::compute_loop::LOCAL_ENGINE
+                computes.selector()
             )));
         }
         let published = published_on_loopback(&var)?;
@@ -633,7 +639,7 @@ pub struct Started {
     authority: Option<Arc<InstallAuthority>>,
     engine: Arc<dyn StatementEngine>,
     /// The compute loop's settings; `run` starts it only with an authority (checked by [`ServeConfig::from_vars`]).
-    computes: Option<LocalComputes>,
+    computes: Option<Computes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
 }
@@ -687,8 +693,8 @@ pub fn oidc_client(
         .map_err(|e| ServeError::Config(format!("the OIDC client: {e}")))
 }
 
-/// Checks the store, ensures the records partitions, builds both routers and binds both addresses, in that
-/// order (see the module documentation). It binds the addresses as given: the listener rule is checked in
+/// Builds the OIDC client, checks the store, ensures the records partitions, builds both routers and binds both
+/// addresses, in that order (see the module documentation). It binds the addresses as given: the listener rule is checked in
 /// [`ServeConfig::from_vars`], not here.
 ///
 /// # Errors
@@ -698,6 +704,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
     }
+    // Before the store is written to: a wrong secrets directory stops the start with nothing changed.
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let oidc = Arc::new(oidc_client(config, Arc::clone(&clock))?);
     let store = Store::connect_lazy(&StoreConfig {
         app: config.app.clone(),
         cross_org: config.cross_org.clone(),
@@ -757,11 +766,15 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         },
     )?;
     let public_table = RouteTable::new(public_entries()).map_err(ServeError::Table)?;
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
     // which the housekeeping loop's runner ends (see `Started::run`).
     let operations = Operations::new(store.clone()).listen().await;
-    let rules = computes_mount::install_rules()
+    // With no backend configured a compute is still made for `local`, and stays stopped.
+    let backend = config
+        .computes
+        .as_ref()
+        .map_or(local::KIND, Computes::backend);
+    let rules = computes_mount::install_rules(backend)
         .map_err(|e| ServeError::Config(format!("the computes' idle maximum: {e}")))?;
     let computes = ComputeApi::new(
         store.clone(),
@@ -793,7 +806,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             auth
         }
     };
-    let auth = auth.with_oidc(Arc::new(oidc_client(config, Arc::clone(&clock))?));
+    let auth = auth.with_oidc(oidc);
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -807,6 +820,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             authenticate,
         ))
         .access(Arc::new(RoleCheck::new(store.clone())))
+        .denials(
+            Denials::new(store.clone(), Arc::clone(&clock)).settings(
+                krishiv_platform_tenancy::settings::KEYS
+                    .iter()
+                    .map(|(key, ..)| *key),
+            ),
+        )
         .idempotency(Idempotency::new(store.clone(), clock))
         .mount_version()?
         .mount_audit_actions()?;
@@ -1919,6 +1939,13 @@ mod tests {
             matches!(&refused, Err(ServeError::Config(text)) if text.contains(SECRETS_DIR)),
             "{:?}",
             refused.as_ref().err()
+        );
+        // `start` says so before it reaches the store, which nothing answers for here.
+        let started = start(&missing).await;
+        assert!(
+            matches!(&started, Err(ServeError::Config(text)) if text.contains(SECRETS_DIR)),
+            "{:?}",
+            started.as_ref().err()
         );
         let present = config_with(&[(SECRETS_DIR, "/")])??;
         assert!(oidc_client(&present, Arc::new(SystemClock)).is_ok());

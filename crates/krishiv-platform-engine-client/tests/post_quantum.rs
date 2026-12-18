@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The engine channel (tonic over rustls) negotiates the hybrid post-quantum key exchange (X25519MLKEM768) with a
-//! member that offers it. Tonic picks the rustls provider itself, so the outbound client's test does not cover it.
+//! member that offers it, and a classical group with one that does not. Tonic picks the rustls provider itself, so the outbound client's test does not cover it.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -10,6 +10,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use krishiv_platform_engine_client::client::{EngineClient, Ids, TlsMaterial};
+use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -33,10 +34,9 @@ fn pem(label: &str, der: &[u8]) -> String {
     )
 }
 
-#[tokio::test]
-async fn the_engine_channel_negotiates_x25519_mlkem768() -> TestResult {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let mut server = rustls::ServerConfig::builder_with_provider(provider)
+/// Serves one TLS handshake with `provider`, calls it over the engine channel and returns the group negotiated.
+async fn negotiated(provider: CryptoProvider) -> Result<Option<String>, Box<dyn Error>> {
+    let mut server = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(
@@ -76,6 +76,27 @@ async fn the_engine_channel_negotiates_x25519_mlkem768() -> TestResult {
     let call = tokio::time::timeout(Duration::from_secs(10), client.status(ids));
     let (_, group) = tokio::join!(call, served);
 
-    assert_eq!(group??.as_deref(), Some("X25519MLKEM768"));
+    Ok(group??)
+}
+
+#[tokio::test]
+async fn the_engine_channel_negotiates_x25519_mlkem768() -> TestResult {
+    let group = negotiated(aws_lc_rs::default_provider()).await?;
+    assert_eq!(group.as_deref(), Some("X25519MLKEM768"));
+    Ok(())
+}
+
+/// Negative check: a server that offers no hybrid group still completes the handshake, on a classical one.
+#[tokio::test]
+async fn a_server_without_the_hybrid_group_gets_a_classical_one() -> TestResult {
+    let mut provider = aws_lc_rs::default_provider();
+    provider
+        .kx_groups
+        .retain(|g| format!("{:?}", g.name()) != "X25519MLKEM768");
+    let group = negotiated(provider).await?;
+    assert!(
+        matches!(group.as_deref(), Some("X25519" | "secp256r1" | "secp384r1")),
+        "{group:?}"
+    );
     Ok(())
 }

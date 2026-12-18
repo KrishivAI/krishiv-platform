@@ -146,7 +146,7 @@ impl Cluster for Fake {
 struct Probe(Fake);
 
 impl ReadyProbe for Probe {
-    async fn probe(&self, admin: &str) -> Option<Identity> {
+    async fn probe(&self, admin: &str, _: MemberId) -> Option<Identity> {
         let name = admin.split('.').next()?;
         let state = self.0.state();
         let member = Uuid::parse_str(&state.objects.get(name)?.spec.member_id).ok()?;
@@ -203,6 +203,10 @@ struct Yield;
 impl Pause for Yield {
     async fn pause(&self) {
         tokio::task::yield_now().await;
+    }
+
+    fn start_refused(&self, step: &'static str, error: &BackendError) {
+        eprintln!("{step}: refused, tried again: {error}");
     }
 }
 

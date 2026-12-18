@@ -89,10 +89,12 @@ pub struct Identity {
     pub member: Option<MemberId>,
 }
 
-/// The identity probe: `Some` when the member at `admin` (`host:port` of its admin port) answers.
+/// The identity probe: `Some` when the member at `admin` (`host:port` of its admin port) answers. `member` is the
+/// member expected there, whose name its certificate is verified against.
 pub trait ReadyProbe: Send + Sync {
     /// Probe once.
-    fn probe(&self, admin: &str) -> impl Future<Output = Option<Identity>> + Send;
+    fn probe(&self, admin: &str, member: MemberId)
+    -> impl Future<Output = Option<Identity>> + Send;
 }
 
 /// The `kubernetes` backend (see the module doc).
@@ -538,7 +540,7 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
             Phase::Running => {
                 let host = format!("{}.{}.svc", names::object(&m), self.config.namespace);
                 seen.address = Some(format!("{host}:{CONNECT_PORT}"));
-                match self.probe.probe(&format!("{host}:{ADMIN_PORT}")).await {
+                match self.probe.probe(&format!("{host}:{ADMIN_PORT}"), m).await {
                     Some(identity) => {
                         seen.state = ObservedState::Running;
                         seen.reported_member = identity.member;

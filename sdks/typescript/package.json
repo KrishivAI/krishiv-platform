@@ -1,0 +1,19 @@
+{
+  "name": "@krishiv/platform",
+  "version": "0.2.0-dev.0",
+  "description": "TypeScript SDK of the Krishiv Platform API",
+  "license": "Apache-2.0",
+  "repository": "github:KrishivAI/krishiv-platform",
+  "private": true,
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "files": ["dist", "src"],
+  "packageManager": "pnpm@12.22.0",
+  "scripts": {
+    "gen": "openapi-typescript ../../openapi.json -o src/schema.gen.ts && node scripts/header.js src/schema.gen.ts",
+    "build": "tsc",
+    "test": "tsc && node --test tests/*.test.js"
+  },
+  "dependencies": { "openapi-fetch": "0.17.0" },
+  "devDependencies": { "openapi-typescript": "7.13.0", "typescript": "6.0.3" }
+}

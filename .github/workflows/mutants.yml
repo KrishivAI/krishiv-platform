@@ -59,6 +59,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: cargo-mutants
+        # renovate: datasource=crate depName=cargo-mutants
         run: cargo install cargo-mutants --version 27.1.0 --locked
       - uses: ./.github/actions/test-services
       # `--in-place`: the runner is deleted after the job. `timeout` stops the run before the job's own limit, so the
