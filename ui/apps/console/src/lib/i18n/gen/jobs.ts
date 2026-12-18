@@ -33,7 +33,7 @@ export const stateTimedOut = (): string => msg("jobs", "stateTimedOut", "Timed o
 export const stateSkipped = (): string => msg("jobs", "stateSkipped", "Skipped");
 export const stateUnknown = (): string => msg("jobs", "stateUnknown", "Unknown");
 export const emptyTitle = (): string => msg("jobs", "emptyTitle", "No jobs yet");
-export const emptyBody = (): string => msg("jobs", "emptyBody", "A job runs SQL or Python tasks on a schedule or when you start it.");
+export const emptyBody = (): string => msg("jobs", "emptyBody", "A job runs SQL tasks on a schedule or when you start it.");
 export const noMatchTitle = (): string => msg("jobs", "noMatchTitle", "No job's last run failed");
 export const noMatchBody = (): string => msg("jobs", "noMatchBody", "None of the jobs you can see has a failed last run.");
 export const clearFilters = (): string => msg("jobs", "clearFilters", "Show all jobs");

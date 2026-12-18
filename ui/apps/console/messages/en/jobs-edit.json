@@ -12,6 +12,8 @@
   "problemName": "A name is 1 to 128 characters, not only spaces.",
   "problemNoTask": "A job has at least one task.",
   "problemTooManyTasks": "A job has at most {max} tasks.",
+  "problemTooManyTriggers": "A job has at most {max} schedules.",
+  "problemCompute": "Type auto, shared:<name> or job:<size>.",
   "problemKey": "A key starts with a lowercase letter, then lowercase letters, digits or _ (at most 64).",
   "problemKeyTaken": "An earlier task has this key.",
   "problemRetries": "A whole number from 0 to {max}.",
