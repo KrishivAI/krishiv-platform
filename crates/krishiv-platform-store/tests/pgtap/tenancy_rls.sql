@@ -45,6 +45,8 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         WHEN 'ub' THEN '00000000-0000-4000-8000-0000000000d3'
         WHEN 'qa' THEN '00000000-0000-4000-8000-0000000000c4'
         WHEN 'qb' THEN '00000000-0000-4000-8000-0000000000d4'
+        WHEN 'ga' THEN '00000000-0000-4000-8000-0000000000c5'
+        WHEN 'gb' THEN '00000000-0000-4000-8000-0000000000d5'
         -- The computes' rows (CM-T1), one per workspace `w`: `cm_<w>` a compute, `mb_<w>` its member.
         -- The catalog's rows (CT-T1), one set per workspace `w`: `ca_<w>` a catalog, `sc_<w>` a schema in it,
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
@@ -218,6 +220,40 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('principals', 'org_id', 'organization',
          'INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ({org}, gen_random_uuid(), ''service'', ''x'', ''x'')',
          'name = ''renamed''', false, NULL, false, NULL),
+        -- The agents module. An agent is a principal too, so its own-scope insert makes both; the rows of one agent
+        -- name the fixture's by its literal id.
+        ('agents', 'org_id', 'organization',
+         'WITH p AS (INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ({org}, gen_random_uuid(), '
+         '''agent'', ''g1'', ''g1'') RETURNING id) INSERT INTO agents (org_id, id, name_key, owner_id, purpose, '
+         'created_by) SELECT {org}, id, ''g1'', ''00000000-0000-4000-8000-0000000000c1'', ''x'', gen_random_uuid() '
+         'FROM p',
+         'software = ''renamed''', false, NULL, false, NULL),
+        ('agent_credentials', 'org_id', 'organization',
+         'INSERT INTO agent_credentials (org_id, id, agent_id, client_id, secret_hash, created_by, expires_at) '
+         'VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c5'', ''own'', sha256(''s''), '
+         'gen_random_uuid(), now())',
+         'last_used_at = now()', false, NULL, false, NULL),
+        ('agent_suspensions', 'org_id', 'organization',
+         'INSERT INTO agent_suspensions (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at, resumed_at, '
+         'resumed_by) VALUES ({org}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c5'', ''request'', ''owner'', '
+         'gen_random_uuid(), now(), now(), gen_random_uuid())',
+         'reason = ''renamed''', false, NULL, false, NULL),
+        -- One row per agent and workspace, which the fixture already holds.
+        ('agent_workspace_limits', 'org_id', 'workspace',
+         'INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000000c5'', gen_random_uuid()) '
+         'ON CONFLICT (org_id, workspace_id, agent_id) DO UPDATE SET version = agent_workspace_limits.version + 1',
+         'allow_trigger_run = true', false, NULL, false, NULL),
+        ('proposals', 'org_id', 'workspace',
+         'INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target, '
+         'object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at) VALUES ({org}, {ws}, '
+         'gen_random_uuid(), ''api'', gen_random_uuid(), ''x'', ''mcp'', ''x'', ''x'', ''job'', ''x'', ''MANAGE'', '
+         '''{}'', sha256(''{}''), 2, now())',
+         'error_class = ''renamed''', false, NULL, false, NULL),
+        ('context_items', 'org_id', 'workspace',
+         'INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, source, created_by) VALUES '
+         '({org}, {ws}, gen_random_uuid(), ''term'', ''own'', ''own'', ''{}'', ''glossary'', gen_random_uuid())',
+         'state = ''published''', false, NULL, false, NULL),
         ('team_members', 'org_id', 'organization',
          'INSERT INTO team_members (org_id, team_id, principal_id) VALUES ({org}, ''00000000-0000-4000-8000-0000000000c3'', ''00000000-0000-4000-8000-0000000000c1'')',
          'added_at = now()', false, NULL, false, NULL),
@@ -612,6 +648,30 @@ BEGIN
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_settings (org_id, key, value)
     SELECT tap_tests.id(o), 'sign_in.methods', 'password_and_second_step' FROM unnest(ARRAY['a', 'b']) AS o;
+    -- The agents module: per organization an agent `ga`, `gb` with a credential and a suspension, per workspace its
+    -- limits, a proposal and a context item.
+    INSERT INTO principals (org_id, id, kind, name, name_key)
+    SELECT tap_tests.id(o), tap_tests.id('g' || o), 'agent', 'g' || o, 'g' || o FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO agents (org_id, id, name_key, owner_id, purpose, created_by)
+    SELECT tap_tests.id(o), tap_tests.id('g' || o), 'fixture', tap_tests.id('p' || o), 'x', tap_tests.id('p' || o)
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO agent_credentials (org_id, id, agent_id, client_id, secret_hash, created_by, expires_at)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('g' || o), o, sha256('s'), tap_tests.id('p' || o), now()
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO agent_suspensions (org_id, id, agent_id, cause, suspended_as, suspended_by, tokens_end_at)
+    SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id('g' || o), 'request', 'owner', tap_tests.id('p' || o), now()
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('g' || o), tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO proposals (org_id, workspace_id, id, kind, proposer_id, proposer_name, source, summary, target,
+                           object_type, object_id, verb, payload, payload_sha256, payload_bytes, expires_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'api', tap_tests.id('g' || o), w, 'mcp', 'x', 'x',
+           'job', 'x', 'MANAGE', '{}', sha256('{}'), 2, now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO context_items (org_id, workspace_id, id, kind, name, name_key, document, source, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'term', w, w, '{}', 'glossary', tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('p' || o), tap_tests.id('p' || o)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);

@@ -34,6 +34,8 @@ krishiv-platform-outbound = 1
 # Module crates (O3, O4): shapes and handlers; they meet only through krishiv-platform-api.
 krishiv-platform-identity = 3
 krishiv-platform-access = 3
+# Agents as principals, their limits, proposals and activity records.
+krishiv-platform-agent = 3
 # The platform MCP role (ARCH-CHANGE-1): a service crate, no store.
 krishiv-platform-mcp = 3
 # The compute backend interface and its conformance suite (layer 2): no store, no sqlx.
