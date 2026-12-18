@@ -354,6 +354,51 @@ test("a cell that ends while the socket is down: Run all stops there and can be 
   await expect(all).toBeEnabled();
 });
 
+test("a cell another page load started, ending while the socket is down, ends here too; a newer run goes on", async ({
+  page,
+}) => {
+  const request = (cellId: string) => {
+    const m = reply("shell", "execute_request", {});
+    m.metadata = { cellId };
+    return m;
+  };
+  const ran = request("py1");
+  const s = await open(page, undefined, async (s) => {
+    await page.route(
+      (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions",
+      (route: Route) => route.fulfill({ json: { ...NOTEBOOK_SESSION, kernels: [{ ...KERNEL, state: "ready" }] } }),
+    );
+    s.bridge.replay = [iopub(ran, "execute_input", { execution_count: 4 }, { seq: 0 })];
+  });
+  const b = s.bridge;
+  const infos = () => b.requests.filter((r) => r.header.msg_type === "kernel_info_request");
+  await expect(cell(page, 3)).toContainText("[*]");
+  expect(infos()).toHaveLength(0);
+
+  // It ends while the socket is down; the kernel's answer to the question says so.
+  await b.last?.close({ code: 4000, reason: "" });
+  await expect.poll(() => infos().length, { timeout: 5_000 }).toBe(1);
+  await expect(cell(page, 3)).toContainText("[*]");
+  b.send(b.last, reply("shell", "kernel_info_reply", { status: "ok" }, infos()[0]));
+  await expect(cell(page, 3)).toContainText("[4]");
+  await expect(cell(page, 3)).toContainText("Ended while the connection was lost");
+
+  // The next time, a newer run of the cell starts between the question and its answer: that one goes on.
+  const second = request("py1");
+  b.replay = [];
+  b.send(b.last, iopub(second, "execute_input", { execution_count: 5 }, { seq: 0, exec_no: 2 }));
+  await expect(cell(page, 3)).toContainText("[*]");
+  await b.last?.close({ code: 4000, reason: "" });
+  await expect.poll(() => infos().length, { timeout: 5_000 }).toBe(2);
+  const third = request("py1");
+  b.send(b.last, iopub(third, "execute_input", { execution_count: 6 }, { seq: 0, exec_no: 3 }));
+  b.send(b.last, iopub(third, "stream", { name: "stdout", text: "new\n" }, { seq: 1, exec_no: 3 }));
+  b.send(b.last, reply("shell", "kernel_info_reply", { status: "ok" }, infos()[1]));
+  b.send(b.last, iopub(third, "stream", { name: "stdout", text: "more\n" }, { seq: 2, exec_no: 3 }));
+  await expect(page.getByRole("region", { name: "Result of cell 3" }).locator("pre")).toHaveText("new\nmore\n");
+  await expect(cell(page, 3)).toContainText("[*]");
+});
+
 test("a kernel that restarts at the open is waited for, then attached to", async ({ page }) => {
   const restarting = { ...KERNEL, state: "restarting" };
   const s = await open(page, restarting, async () => {

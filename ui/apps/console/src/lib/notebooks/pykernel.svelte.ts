@@ -89,8 +89,13 @@ export class PythonKernel {
   #table: Record<string, CellTableRow> = {};
   /** `execute_request` msg id -> what its run's end calls, with whether it ended well. */
   #ends: Record<string, (ok: boolean) => void> = {};
-  /** After a reconnect: the `kernel_info_request` sent and the runs that have ended by the time it is answered. */
-  #asked: { msgId: string; runs: string[] } | undefined;
+  /** Cell id -> the execution that its `running` state came from; also one that this page did not start. */
+  #running: Record<string, string | undefined> = {};
+  /**
+   * After a reconnect: the `kernel_info_request` sent and what has ended by the time it is answered: this page's
+   * runs, and the executions of other cells shown as running (a reload forgot their request).
+   */
+  #asked: { msgId: string; runs: string[]; shown: [cell: string, execution: string | undefined][] } | undefined;
   /** Cell id -> the number of its last stored read: an answer that a later read overtook is dropped. */
   #reads: Record<string, number> = {};
   /** The read of the stored outputs at the notebook's open: a connection's own read waits for it. */
@@ -148,15 +153,29 @@ export class PythonKernel {
    */
   #askEnded(conn: KernelConnection): void {
     const runs = Object.keys(this.#ends).filter((id) => !conn.waits(id));
+    const shown = Object.keys(this.runs)
+      .filter((cell) => this.runs[cell]?.state === "running" && !this.#waited(cell))
+      .map((cell): [string, string | undefined] => [cell, this.#running[cell]]);
     this.#asked = undefined;
-    if (runs.length === 0) return;
+    if (runs.length === 0 && shown.length === 0) return;
     const ask = kernelInfoRequest(this.#client);
-    this.#asked = { msgId: ask.header.msg_id, runs };
+    this.#asked = { msgId: ask.header.msg_id, runs, shown };
     conn.send(ask);
   }
 
+  /** Whether a run of this page still waits for the cell's reply. */
+  #waited(cell: string): boolean {
+    const id = this.#latest[cell];
+    return id !== undefined && this.#ends[id] !== undefined;
+  }
+
   /** The kernel answered: the runs asked about whose reply has not come have lost it. How they ended is not known. */
-  #endLost(runs: readonly string[]): void {
+  #endLost({ runs, shown }: { runs: readonly string[]; shown: readonly [string, string | undefined][] }): void {
+    for (const [cell, execution] of shown) {
+      // A run that started after the question goes on.
+      if (this.runs[cell]?.state !== "running" || this.#running[cell] !== execution || this.#waited(cell)) continue;
+      this.runs[cell] = { state: "unknown", count: this.runs[cell]?.count };
+    }
     for (const id of runs) {
       if (!this.#ends[id]) continue;
       const cell = this.#requests[id];
@@ -349,7 +368,7 @@ export class PythonKernel {
       const asked = this.#asked;
       if (asked && asked.msgId === parent) {
         this.#asked = undefined;
-        this.#endLost(asked.runs);
+        this.#endLost(asked);
       }
       return;
     }
@@ -364,6 +383,7 @@ export class PythonKernel {
     if (t === "execute_input" || t === "krishiv_execution_start") {
       const count = typeof m.content.execution_count === "number" ? m.content.execution_count : undefined;
       this.runs[cell] = { state: "running", count: count ?? this.runs[cell]?.count };
+      this.#running[cell] = n?.execution ?? parent;
     } else if (t === "execute_reply") {
       const status = m.content.status;
       const prev = this.runs[cell];
