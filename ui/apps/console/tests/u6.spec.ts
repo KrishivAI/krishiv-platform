@@ -96,7 +96,7 @@ const PAGES: {
   },
   { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
   { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
@@ -123,6 +123,19 @@ const PAGES: {
     controls: 49,
   },
   { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
+  { path: "/w/acme/projects", ready: "Projects", controls: 19 },
+  {
+    path: "/w/acme/projects/sales/targets/prod",
+    ready: "sales, target prod",
+    longReady: /sales/,
+    controls: 21,
+  },
+  {
+    path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
+    ready: "Deployment c3c3c3c3c3c3",
+    longReady: /c3c3c3c3c3c3/,
+    controls: 20,
+  },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 const LONG_TEXT_WIDTHS = [390, 1440];

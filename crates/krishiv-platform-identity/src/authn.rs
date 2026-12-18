@@ -35,7 +35,9 @@ use axum::http::HeaderMap;
 use axum::http::header::{AUTHORIZATION, COOKIE, USER_AGENT};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_api::{Caller, CallerToken, CapScope, HttpError, Restricted, TokenCap};
+use krishiv_platform_api::{
+    Caller, CallerClient, CallerToken, CapScope, HttpError, Restricted, TokenCap,
+};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::{SessionId, TokenId};
 use uuid::Uuid;
@@ -112,6 +114,11 @@ pub async fn authenticate(
         request.extensions_mut().insert(Caller {
             org_id: signed.org_id,
             principal_id: signed.principal_id,
+        });
+        request.extensions_mut().insert(match signed.token_kind {
+            None => CallerClient::Console,
+            Some(TokenKind::Cli) => CallerClient::Cli,
+            Some(TokenKind::Personal | TokenKind::Service) => CallerClient::Api,
         });
         if let Some(token) = signed.token() {
             request.extensions_mut().insert(CallerToken(token));

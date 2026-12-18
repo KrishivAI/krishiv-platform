@@ -35,10 +35,12 @@
 use axum::Extension;
 use axum::extract::{FromRef, Path, State};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError};
 use krishiv_platform_identity::tenancy::{SETTING, SETTING_PUT};
 use krishiv_platform_identity::{Setting, SettingValue};
 use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_store::settings::{DEFAULT_PERSONAL_QUOTA_BYTES, PERSONAL_QUOTA_KEY};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, has_id_form};
@@ -204,7 +206,7 @@ async fn stored(
 }
 
 /// The live workspace `{ws}` names for `caller`: `404` when it does not see it; for a `change`, `403` for a
-/// caller that is neither an organization admin nor the workspace's admin, and `409 not_ready` while `creating`.
+/// caller that is neither an organization admin nor the workspace's admin.
 /// No transaction is held when this returns ([`standing`]).
 async fn workspace_for(
     store: &Store,
@@ -216,22 +218,14 @@ async fn workspace_for(
         .await?
         .filter(|s| s.row.live())
         .ok_or_else(not_found)?;
-    if change {
-        if !standing.manages() {
-            return Err(HttpError(
-                ApiError::new(
-                    ErrorCode::PermissionDenied,
-                    "Only an organization admin or the workspace's admin can change its settings.",
-                )
-                .with_hint("Ask an admin of the workspace."),
-            ));
-        }
-        if standing.row.state == "creating" {
-            return Err(HttpError(ApiError::new(
-                ErrorCode::NotReady,
-                "The workspace is still being made.",
-            )));
-        }
+    if change && !standing.manages() {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "Only an organization admin or the workspace's admin can change its settings.",
+            )
+            .with_hint("Ask an admin of the workspace."),
+        ));
     }
     Ok(standing.row)
 }
@@ -296,6 +290,7 @@ async fn put(
     State(store): State<Store>,
     who: Option<Extension<Caller>>,
     Path((ws, key)): Path<(String, String)>,
+    recorder: Recorder,
     if_match: IfMatch,
     ApiJson(body): ApiJson<SettingValue>,
 ) -> Result<Response, HttpError> {
@@ -303,11 +298,57 @@ async fn put(
     let (shape, _) = key_of(&key).ok_or_else(not_found)?;
     check_value(shape, &body.value)?;
     let row = workspace_for(&store, caller, &ws, true).await?;
-    let mut tx = store
+    let value = body.value.to_string();
+    let tx = store
         .workspace(caller.org_id, row.id)
         .await
         .map_err(store_error)?;
-    let value = body.value.to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = if row.state == "creating" {
+        Err(HttpError(ApiError::new(
+            ErrorCode::NotReady,
+            "The workspace is still being made.",
+        )))
+    } else {
+        put_in(
+            attempt.tx(),
+            caller,
+            row.id,
+            (&key, &value),
+            &if_match,
+            &recorder,
+        )
+        .await
+    };
+    let on = Changed {
+        table: RecordTable::Workspace,
+        object: Object {
+            kind: "workspace_setting",
+            id: Some(&key),
+            name: Some(&key),
+        },
+        changes: &[],
+        details: &[],
+        compute_id: None,
+    };
+    let written = attempt.end(&recorder, &SETTING_PUT, &on, made).await?;
+    answer(
+        &key,
+        parse(&written.value)?,
+        written.version,
+        written.set_at,
+    )
+}
+
+/// The write of the setting `key` in its transaction, with its event and its record.
+async fn put_in(
+    tx: &mut TenantTx,
+    caller: Caller,
+    workspace: Uuid,
+    (key, value): (&str, &str),
+    if_match: &IfMatch,
+    recorder: &Recorder,
+) -> Result<Written, HttpError> {
     // A first write of a key that another writer is making locks nothing on the read and then finds the other's
     // row: a conditional `PUT` is `412` then, one without `If-Match` reads again (the row is there now, and
     // `FOR UPDATE` holds it) and writes once more.
@@ -318,12 +359,12 @@ async fn put(
             "SELECT version FROM workspace_settings WHERE key = $1 FOR UPDATE",
             key,
         )
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await
         .map_err(sql_error)?
         .unwrap_or(0);
         if_match.check(u64::try_from(current).map_err(out_of_range)?)?;
-        let written = upsert(&mut tx, caller, row.id, &key, &value, current).await?;
+        let written = upsert(tx, caller, workspace, key, value, current).await?;
         if let Some(written) = written {
             break written;
         }
@@ -331,9 +372,9 @@ async fn put(
             "SELECT EXISTS (SELECT 1 FROM workspaces WHERE org_id = $1 AND id = $2 AND state = 'active') \
              AS \"active!\"",
             caller.org_id,
-            row.id,
+            workspace,
         )
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await
         .map_err(sql_error)?;
         if !active {
@@ -345,28 +386,39 @@ async fn put(
         }
     };
     outbox::append(
-        &mut tx,
+        tx,
         &NewEvent {
             id: Uuid::now_v7(),
             kind: "workspace_setting.set".to_owned(),
-            workspace_id: Some(row.id),
+            workspace_id: Some(workspace),
             subject_type: "workspace_setting".to_owned(),
             subject_id: written.subject,
             seq: written.version,
             actor: json!({ "principal": caller.principal_id.to_string() }).to_string(),
-            data: json!({ "key": key, "value": body.value }).to_string(),
+            data: json!({ "key": key, "value": parse(value)? }).to_string(),
             schema: 1,
         },
     )
     .await
     .map_err(store_error)?;
-    tx.commit().await.map_err(store_error)?;
-    answer(
-        &key,
-        parse(&written.value)?,
-        written.version,
-        written.set_at,
-    )
+    recorder
+        .record(
+            tx,
+            &SETTING_PUT,
+            &Changed {
+                table: RecordTable::Workspace,
+                object: Object {
+                    kind: "workspace_setting",
+                    id: Some(key),
+                    name: Some(key),
+                },
+                changes: &[],
+                details: &[("value", value), ("version", &written.version.to_string())],
+                compute_id: None,
+            },
+        )
+        .await?;
+    Ok(written)
 }
 
 #[cfg(test)]

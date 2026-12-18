@@ -63,6 +63,7 @@ jiff = { version = "0.2.38", default-features = false, features = [
   "tzdb-bundle-always",
   "tzdb-zoneinfo",
 ] }
+krishiv-notebook-format = { path = "crates/krishiv-notebook-format" }
 krishiv-platform-agent = { path = "crates/krishiv-platform-agent" }
 krishiv-platform-access = { path = "crates/krishiv-platform-access" }
 krishiv-platform-api = { path = "crates/krishiv-platform-api" }

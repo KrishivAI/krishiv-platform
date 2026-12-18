@@ -12,9 +12,9 @@
 //!
 //! The four entries need a grant, so they are mounted only on a router with the access check ([`crate::access`]),
 //! which decides before the handler runs. `:cancel` honours `Idempotency-Key`: its answer is stored in the cancel's
-//! own transaction ([`crate::idempotency::commit`]), so a retry is a replay. **Not yet audited:** the cancels'
-//! `Audit::Action` record is written by the one-record-per-change helper (`REC-C`), which is not on this branch; the
-//! cancel's transaction calls it when it lands, and the audit test of `api.md` section 6 row 3 is the gate.
+//! own transaction ([`crate::idempotency::commit`]), so a retry is a replay. A cancel that
+//! cancels leaves two audit records in that transaction, its own and the one of the operation's end; a cancel of an
+//! operation that is cancelled already changes nothing and leaves none.
 //!
 //! `{ws}` takes the workspace's id here; a workspace's name in the path resolves with the frame's workspace
 //! resolver (TN1-1), which every `/w/{ws}/` route shares.
@@ -29,18 +29,22 @@ use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_store::{Store, Wakes};
+use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
+use krishiv_platform_store::{Store, TenantTx, Wakes};
 use krishiv_platform_types::{ApiError, ErrorCode, OperationId, PlatformId, WorkspaceId};
 use serde::Deserialize;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
+use crate::audited::{Attempt, Changed, Recorder, record_operation_end};
 use crate::caller::Caller;
 use crate::db::{not_a_workspace_id, store_error};
 use crate::extract::{ApiJson, ApiQuery};
 use crate::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use crate::openapi::{Answer, Doc, schema};
-use crate::operation::{self, CancelRule, MOVES_CHANNEL, Operation, Scope};
+use crate::operation::{
+    self, CancelRule, MOVES_CHANNEL, Operation, OperationState, Outcome, Scope,
+};
 use crate::respond::{HttpError, REQUEST_DEADLINE};
 use crate::route::{Audit, Credential, Method, QueryParam, RouteEntry};
 use crate::router::{ApiRouter, MountError};
@@ -372,21 +376,99 @@ impl Operations {
         caller: Caller,
         scope: Scope,
         id: OperationId,
-        reservation: Option<&Reservation>,
+        (recorder, reservation): (&Recorder, Option<&Reservation>),
     ) -> Result<Response, ApiError> {
-        let mut tx = self.begin(caller, scope).await?;
-        let cancelled = operation::cancel(&mut tx, scope, id, caller.principal_id, |kind| {
-            self.rule(kind)
-        })
-        .await?;
+        let mut attempt = Attempt::begin(self.begin(caller, scope).await?)
+            .await
+            .map_err(|e| e.0)?;
+        let made = self
+            .cancel_in(attempt.tx(), caller, scope, id, (recorder, reservation))
+            .await;
+        let (table, entry) = recorded_in(scope);
+        let object = id.to_string();
+        let on = Changed {
+            table,
+            object: Object {
+                kind: OperationId::KIND.name,
+                id: Some(&object),
+                name: None,
+            },
+            changes: &[],
+            details: &[],
+            compute_id: None,
+        };
+        attempt
+            .end(recorder, entry, &on, made.map_err(HttpError))
+            .await
+            .map(IntoResponse::into_response)
+            .map_err(|e| e.0)
+    }
+
+    /// The cancel, in its transaction.
+    async fn cancel_in(
+        &self,
+        tx: &mut TenantTx,
+        caller: Caller,
+        scope: Scope,
+        id: OperationId,
+        (recorder, reservation): (&Recorder, Option<&Reservation>),
+    ) -> Result<StoredAnswer, ApiError> {
+        let (cancelled, left) =
+            operation::cancel(tx, scope, id, caller.principal_id, |kind| self.rule(kind)).await?;
+        if let Some(left) = left {
+            record_cancel(recorder, tx, scope, &cancelled, left).await?;
+        }
         let body = serde_json::to_value(&cancelled).map_err(|_| {
             ApiError::new(ErrorCode::Internal, "The server failed to answer.")
                 .with_cause("an operation's answer does not serialise")
         })?;
         let answer = StoredAnswer::new(StatusCode::OK, body);
-        idempotency::commit(tx, reservation, &answer).await?;
-        Ok(answer.into_response())
+        idempotency::store_answer(tx, reservation, &answer).await?;
+        Ok(answer)
     }
+}
+
+/// The table of a cancel's records and the entry that names their action.
+const fn recorded_in(scope: Scope) -> (RecordTable, &'static RouteEntry) {
+    match scope {
+        Scope::Workspace(_) => (RecordTable::Workspace, &CANCEL_WORKSPACE_OPERATION),
+        Scope::Organization => (RecordTable::Organization, &CANCEL_ORG_OPERATION),
+    }
+}
+
+/// The two records of a cancel that moved `operation` from `left` to `cancelled`.
+async fn record_cancel(
+    recorder: &Recorder,
+    tx: &mut TenantTx,
+    scope: Scope,
+    operation: &Operation,
+    left: OperationState,
+) -> Result<(), ApiError> {
+    let (table, entry) = recorded_in(scope);
+    recorder
+        .record(
+            tx,
+            entry,
+            &Changed {
+                table,
+                object: Object {
+                    kind: OperationId::KIND.name,
+                    id: Some(&operation.id.to_string()),
+                    name: None,
+                },
+                changes: &[Change {
+                    field: "state",
+                    before: Some(left.as_str()),
+                    after: Some(operation.state.as_str()),
+                    secret: false,
+                }],
+                details: &[("kind", &operation.kind)],
+                compute_id: None,
+            },
+        )
+        .await
+        .map_err(|e| e.0)?;
+    record_operation_end(tx, scope, operation, &Outcome::Cancelled, None).await
 }
 
 /// An action that takes no fields (a `:cancel`): an absent body and `{}` pass, anything else is `400` (`api.md`
@@ -500,6 +582,7 @@ where
             &CANCEL_WORKSPACE_OPERATION,
             move |caller: Option<Extension<Caller>>,
                   Path((ws, op)): Path<(String, String)>,
+                  recorder: Recorder,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
@@ -507,7 +590,7 @@ where
                 let scope = Scope::Workspace(workspace_of(&ws).map_err(HttpError)?);
                 let id = operation_of(&op).map_err(HttpError)?;
                 cancel_ws
-                    .cancel(caller, scope, id, reservation.as_ref())
+                    .cancel(caller, scope, id, (&recorder, reservation.as_ref()))
                     .await
                     .map_err(HttpError)
             },
@@ -531,13 +614,19 @@ where
             &CANCEL_ORG_OPERATION,
             move |caller: Option<Extension<Caller>>,
                   Path(op): Path<String>,
+                  recorder: Recorder,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
                 no_fields(&body).map_err(HttpError)?;
                 let id = operation_of(&op).map_err(HttpError)?;
                 cancel_org
-                    .cancel(caller, Scope::Organization, id, reservation.as_ref())
+                    .cancel(
+                        caller,
+                        Scope::Organization,
+                        id,
+                        (&recorder, reservation.as_ref()),
+                    )
                     .await
                     .map_err(HttpError)
             },

@@ -64,6 +64,7 @@ use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::console::{Console, ConsoleError};
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
@@ -821,6 +822,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             authenticate,
         ))
         .access(Arc::new(PublicCheck::new(&store)))
+        .denials(
+            Denials::new(store.clone(), Arc::clone(&clock)).settings(
+                krishiv_platform_tenancy::settings::KEYS
+                    .iter()
+                    .map(|(key, ..)| *key),
+            ),
+        )
         .idempotency(Idempotency::new(store.clone(), clock))
         .mount_version()?
         .mount_audit_actions()?;
