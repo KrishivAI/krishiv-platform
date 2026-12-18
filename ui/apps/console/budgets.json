@@ -39,7 +39,6 @@
     "/(app)/w/[ws]/catalog/[...path]": "home-or-list",
     "/(app)/w/[ws]/catalog/__deleted": "home-or-list",
     "/(app)/w/[ws]/catalog/__new-table": "home-or-list",
-    "/(app)/w/[ws]/catalog/__branches": "home-or-list",
     "/(app)/w/[ws]/catalog/__connect": "home-or-list",
     "/(app)/w/[ws]/catalog/__connections/[connection]": "home-or-list",
     "/(app)/w/[ws]/catalog/__database/[...path]": "home-or-list",

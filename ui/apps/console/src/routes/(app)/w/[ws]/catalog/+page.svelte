@@ -53,7 +53,9 @@
 <div class="k-page">
   <div class="k-page-head">
     <h1>{m.explorerTitle()}</h1>
-    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/__branches", { ws })}>{m.tabBranches()}</a>
+    <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__branches" })}>
+      {m.tabBranches()}
+    </a>
     <a class="k-btn k-btn--ghost" href={resolve("/(app)/w/[ws]/catalog/__deleted", { ws })}>{m.deletedTitle()}</a>
   </div>
   <p>{m.explorerIntro({ ws })}</p>

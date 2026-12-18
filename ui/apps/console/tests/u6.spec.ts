@@ -103,7 +103,7 @@ const PAGES: {
   { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
   { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Catalog", controls: 19 },
+  { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
