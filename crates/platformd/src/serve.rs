@@ -87,7 +87,7 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
-use krishiv_platform_identity::routes::AuthApi;
+use krishiv_platform_identity::routes::{AuthApi, McpSigner};
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_outbound::Egress;
@@ -619,6 +619,8 @@ pub struct Started {
     computes: Option<LocalComputes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
+    /// Filled by the local compute loop, read by the token route of MCP clients.
+    mcp_signer: McpSigner,
 }
 
 impl fmt::Debug for Started {
@@ -740,6 +742,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         rules,
     );
     // Setup's redeem also makes the compute `default` (I12).
+    let mcp_signer = McpSigner::default();
     let auth = AuthApi::new(
         store.clone(),
         sign_in_host(&config.console_url),
@@ -747,6 +750,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
+    .with_mcp_signer(Arc::clone(&mcp_signer))
     .with_origin(config.console_url.as_str());
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
@@ -927,6 +931,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         engine,
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
+        mcp_signer,
     })
 }
 
@@ -1162,6 +1167,10 @@ impl Started {
             let stop = at(staged.clone(), 1);
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
+            let keys = compute_loop::KeyUsers {
+                verifier: platform_keys,
+                mcp_signer: self.mcp_signer,
+            };
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
                 (Some(_), None) => {
@@ -1183,7 +1192,7 @@ impl Started {
                         authority,
                         computes,
                         compute_internal_url,
-                        platform_keys,
+                        keys,
                         storage_folder,
                         stop,
                     )

@@ -15,7 +15,7 @@
 //! with no audit record.
 
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use axum::Extension;
 use axum::extract::connect_info::ConnectInfo;
@@ -47,6 +47,7 @@ use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
 use crate::session::{self, Origin, Stage};
 use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
+use crate::signer::Signer;
 use crate::throttle::{DeviceLimits, SignInLimits};
 
 /// The sentence of every failed password sign-in (section 2 item 5): an unknown address, a person with no
@@ -55,6 +56,10 @@ pub const FAILED_SIGN_IN: &str = "The address or the password is not right.";
 
 /// The class of `403` when the organization signs in without a password (section 6a rule 3).
 pub const PASSWORD_SIGN_IN_OFF: &str = "KRISHIV_PASSWORD_SIGN_IN_OFF";
+
+/// Where the install's signer appears once it is loaded, which is after the listener is up: the local compute loop
+/// loads it, and [`crate::mcp_token`] signs with it.
+pub type McpSigner = Arc<OnceLock<Arc<Signer>>>;
 
 /// What the handlers need: the store, the host name and version `GET /auth/setup/{code}` shows, the routes'
 /// rate limits ([`crate::throttle`]) and the OIDC client ([`crate::oidc_sign_in::OidcClient`]), shared by every
@@ -71,6 +76,7 @@ pub struct AuthApi {
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
+    mcp_signer: McpSigner,
 }
 
 impl AuthApi {
@@ -90,6 +96,7 @@ impl AuthApi {
             clock: Arc::new(SystemClock),
             passkeys: None,
             setup_compute: None,
+            mcp_signer: McpSigner::default(),
         }
     }
 
@@ -115,6 +122,14 @@ impl AuthApi {
     #[must_use]
     pub fn with_passkeys(mut self, party: PasskeyParty) -> Self {
         self.passkeys = Some(Arc::new(party));
+        self
+    }
+
+    /// The same state with the holder of the signer of MCP access tokens; while it is empty,
+    /// `POST /auth/mcp-token` answers `503`.
+    #[must_use]
+    pub fn with_mcp_signer(mut self, holder: McpSigner) -> Self {
+        self.mcp_signer = holder;
         self
     }
 
@@ -177,6 +192,11 @@ impl AuthApi {
         format!("{}/authorize", self.origin())
     }
 
+    /// The signer of MCP access tokens, when it is loaded.
+    pub(crate) fn mcp_signer(&self) -> Option<&Signer> {
+        self.mcp_signer.get().map(AsRef::as_ref)
+    }
+
     /// The routes' rate limits.
     pub(crate) fn limits(&self) -> &SignInLimits {
         &self.limits
@@ -213,6 +233,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::TOKEN,
         &auth::CLIENTS,
         &auth::AUTHORIZE,
+        &auth::MCP_TOKEN,
     ]
 }
 

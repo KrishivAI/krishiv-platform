@@ -133,8 +133,8 @@ Connection strings for each driver are added to this page with the compute endpo
 
 ## Signing in from an MCP client
 
-**Not complete in this release.** A client can register and you can allow it, but no route exchanges its code for a
-token yet, and the console has no page that asks you. What is served:
+**Not complete in this release.** A client can register, you can allow it, and it can trade its code for a token. The
+console has no page that asks you yet, and no MCP address accepts the token. What is served:
 
 1. The client registers itself at `POST /api/v1/auth/clients` (RFC 7591) with a name and 1 to 8 redirect addresses.
    Each must be an `http` address on your own machine (`127.0.0.1`, `[::1]` or `localhost`). The client gets an id and
@@ -147,6 +147,34 @@ token yet, and the console has no page that asks you. What is served:
 4. `POST /api/v1/me/client-consent` sends your answer, `{"request": {...}, "allow": true}` or `false`, and answers the
    address the browser goes to, with a code or with `error=access_denied`. It takes a full console session: a token is
    `403` with the class `KRISHIV_SESSION_REQUIRED`.
+
+5. `POST /api/v1/auth/mcp-token` trades the code for a token, in OAuth's own form (RFC 6749): an
+   `application/x-www-form-urlencoded` body with `grant_type=authorization_code`, `client_id`, `resource`, `code`,
+   `redirect_uri` and `code_verifier`. A parameter it does not know is ignored.
+
+```json
+{"access_token": "eyJ...", "token_type": "Bearer", "expires_in": 900, "refresh_token": "..."}
+```
+
+The access token is good for 15 minutes, for the MCP address of that one workspace and for nothing else. With
+`grant_type=refresh_token`, `client_id`, `resource` and `refresh_token` the client gets the next pair; a sign-in lasts
+30 days at most. Each code and each refresh token works once. A second use means that somebody else holds it, so it
+ends the sign-in and every token of it at once. Each issue is in the workspace's audit log as `mcp_token.issue`. Once
+you leave the workspace, the client gets no further token.
+
+`POST /api/v1/auth/mcp-token` answers a refusal as RFC 6749 section 5.2 does, `{"error": "...", "error_description":
+"..."}`:
+
+| `error` | Meaning |
+| --- | --- |
+| `invalid_request` | A parameter is missing or malformed, or the body is not a form. |
+| `invalid_client` | The client is not registered. |
+| `invalid_grant` | The code or refresh token is wrong, used or past its time, or you may no longer use the workspace. |
+| `invalid_target` | `resource` is not the MCP address of a workspace of this install. |
+| `unsupported_grant_type` | Another `grant_type`. |
+| `temporarily_unavailable` | `503`: the install cannot sign tokens yet. Nothing was used up; try again. |
+
+The classes of the other routes:
 
 | Class | Meaning |
 | --- | --- |

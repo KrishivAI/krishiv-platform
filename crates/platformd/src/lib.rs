@@ -18,6 +18,7 @@ mod log_text;
 pub mod managed;
 
 pub mod mcp_statements;
+pub mod mcp_tokens;
 
 pub mod migrate;
 mod mounts;
