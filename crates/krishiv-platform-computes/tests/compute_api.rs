@@ -1786,6 +1786,28 @@ async fn a_compute_of_0_1_and_a_registered_one_are_fixed() -> TestResult {
         .json("PATCH", &format!("{}/far", w.base()), &auto, None)
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    // Bounds would do nothing there, so they are refused as `mode: auto` is (review of #43, P3 3); an empty or
+    // removed `auto` is not a bound.
+    let bounds = serde_json::json!({ "auto": { "concurrency_max": 8 } });
+    let (status, _, c) = w
+        .json("PATCH", &format!("{}/far", w.base()), &bounds, None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    assert!(c.to_string().contains("takes no `auto` bounds"), "{c}");
+    for nothing in [
+        serde_json::json!({ "auto": null }),
+        serde_json::json!({ "auto": {} }),
+    ] {
+        let (status, _, c) = w
+            .json("PATCH", &format!("{}/far", w.base()), &nothing, None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{nothing}: {c}");
+    }
+    body["name"] = "bounded".into();
+    body["auto"] = serde_json::json!({ "idle_timeout_min_s": 120 });
+    let (status, _, c) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    body.as_object_mut().ok_or("body")?.remove("auto");
     body["name"] = "further".into();
     body["mode"] = "auto".into();
     let (status, _, c) = w.json("POST", &w.base(), &body, None).await?;

@@ -243,15 +243,16 @@ fn new_idle(
 /// person's from now on, also where `pinned` leaves it out.
 fn new_auto(api: &ComputeApi, current: &Current, patch: &Patch) -> Result<Auto, HttpError> {
     let mut auto = current.auto.clone();
+    let registered = current.backend == "registered";
     if let Some(Some(word)) = &patch.mode {
-        auto.set_mode(mode(word, current.backend == "registered")?);
+        auto.set_mode(mode(word, registered)?);
     }
     auto.bounds = match &patch.auto {
         None => auto.bounds,
-        Some(None) => bounds(&api.rules, &Value::Object(Map::new()))?,
+        Some(None) => bounds(&api.rules, &Value::Object(Map::new()), registered)?,
         Some(Some(changes)) => {
             let stored = serde_json::to_value(auto.bounds).map_err(internal)?;
-            bounds(&api.rules, &merged(stored, changes))?
+            bounds(&api.rules, &merged(stored, changes), registered)?
         }
     };
     if let Some(Some(words)) = &patch.pinned {
