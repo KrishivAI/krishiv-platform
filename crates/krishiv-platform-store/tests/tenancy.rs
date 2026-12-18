@@ -287,7 +287,15 @@ const IDENTITY_ORG_ROWS: &str = "\
     INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ({org}, {p}, 'org_admin', {p}); \
     INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
     VALUES ({org}, sha256('i'), 'invite', {p}, {p}, now() + interval '7 days'); \
-    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step')";
+    INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step'); \
+    WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) \
+               VALUES ({org}, gen_random_uuid(), 'c', ARRAY['http://127.0.0.1/cb']) RETURNING id), \
+         s AS (INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, \
+                                           challenge, code_hash, expires_at) \
+               SELECT {org}, gen_random_uuid(), id, {ws}, {p}, 'http://127.0.0.1/cb', \
+                      'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM', sha256('c'), now() + interval '1 minute' \
+               FROM c RETURNING id) \
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256('r'), id FROM s";
 
 /// One row of every workspace table of identity, access and tenancy (SH1-1), the person `{p}`'s.
 const IDENTITY_WORKSPACE_ROWS: &str = "\
@@ -505,6 +513,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("passkey_ceremonies", "org_id", "kind = 'register'"),
     ("api_tokens", "org_id", "name = 'renamed'"),
     ("device_requests", "org_id", "polled_at = now()"),
+    ("oauth_clients", "org_id", "name = 'renamed'"),
+    ("oauth_consents", "org_id", "redirect_uri = 'renamed'"),
+    ("oauth_refresh_tokens", "org_id", "used_at = now()"),
     ("grants", "org_id", "granted_at = now()"),
     ("org_grants", "org_id", "granted_at = now()"),
     ("grant_versions", "org_id", "version = 1"),
@@ -1787,6 +1798,11 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("device_requests", "device_hash", "expires_at"),
         ("device_requests", "user_hash", "principal_id"),
         ("device_requests", "address", "id"),
+        ("oauth_clients", "name", "id"),
+        ("oauth_clients", "address", "registered_at"),
+        ("oauth_consents", "code_hash", "expires_at"),
+        ("oauth_consents", "challenge", "principal_id"),
+        ("oauth_refresh_tokens", "token_hash", "consent_id"),
         ("invitations", "hash", "used_at"),
     ] {
         let mut tx = f.db.store.cross_organization().await?;

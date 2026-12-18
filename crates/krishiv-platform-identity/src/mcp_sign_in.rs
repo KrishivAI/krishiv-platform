@@ -7,11 +7,14 @@
 //!   Nothing about it is verified, so a person consents **every time**.
 //! - [`issue_code`]: after the consent, a code good [`CODE_SECONDS`] and once.
 //! - [`redeem_code`] and [`refresh`]: each spends its secret and answers a [`Grant`] with a new refresh token. A secret
-//!   that comes a second time may have been stolen, so it ends the whole family: every refresh token and every live
-//!   access token that came from the same consent.
+//!   that comes a second time may have been stolen, so it ends the consent.
 //!
-//! **The caller commits a refusal too**: [`Spent::Reused`] has deleted rows, and rolling back would keep the thief's
-//! tokens alive. Every refusal of a code or a token is one answer to the client (`invalid_grant`).
+//! One `oauth_consents` row is one consent, and the refresh tokens and the `mcp_token_ids` rows of the access tokens
+//! reference it with `ON DELETE CASCADE`. To end a consent is to delete its row ([`end_all`] for all of a person's).
+//! Every spend locks that row first, so a spend and an end are ordered: nothing can be added to a consent that ended.
+//!
+//! **The caller commits a refusal too**: it may have ended the consent, and rolling back would keep the thief's tokens
+//! alive. Every refusal of a code or a token is one answer to the client (`invalid_grant`).
 
 use std::net::IpAddr;
 
@@ -36,7 +39,7 @@ pub const REFRESH_PREFIX: &str = "kmcr";
 pub const CODE_SECONDS: u32 = 60;
 
 /// How long a consent lasts without the browser, over all its refreshes.
-pub const FAMILY_SECONDS: u32 = 30 * 24 * 60 * 60;
+pub const CONSENT_SECONDS: u32 = 30 * 24 * 60 * 60;
 
 /// How long a client nobody consented to is kept.
 const UNUSED_CLIENT_SECONDS: f64 = 86_400.0;
@@ -194,9 +197,15 @@ pub struct Consent<'a> {
     pub workspace: Uuid,
     /// The person.
     pub principal: Uuid,
+    /// The live session the person consented in.
+    pub session: Uuid,
 }
 
-/// Makes the code of a consent.
+/// Records a consent and makes its code. `None`: the session has ended, or the client is gone.
+///
+/// The session's row is locked `FOR SHARE` until the caller's transaction ends. Sign out everywhere
+/// ([`crate::session::end_all`]) deletes that row before it ends the person's consents, so a consent racing a sign-out
+/// is either ended by it or not made.
 ///
 /// # Errors
 /// No random bytes, or a database refusal.
@@ -204,8 +213,21 @@ pub async fn issue_code(
     conn: &mut PgConnection,
     org_id: Uuid,
     consent: &Consent<'_>,
-) -> Result<Secret, CredentialError> {
-    sqlx::query(
+) -> Result<Option<Secret>, CredentialError> {
+    let live: Option<(i32,)> = sqlx::query_as(
+        "SELECT 1 FROM sessions \
+         WHERE org_id = $1 AND id = $2 AND principal_id = $3 AND expires_at > clock_timestamp() \
+         FOR SHARE",
+    )
+    .bind(org_id)
+    .bind(consent.session)
+    .bind(consent.principal)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if live.is_none() {
+        return Ok(None);
+    }
+    let known = sqlx::query(
         "UPDATE oauth_clients SET consented_at = coalesce(consented_at, clock_timestamp()) \
          WHERE org_id = $1 AND id = $2",
     )
@@ -213,27 +235,30 @@ pub async fn issue_code(
     .bind(consent.client)
     .execute(&mut *conn)
     .await?;
+    if known.rows_affected() == 0 {
+        return Ok(None);
+    }
     let code = opaque::generate(CODE_PREFIX, org_id)?;
     sqlx::query(
-        "INSERT INTO oauth_codes (org_id, code_hash, client_id, redirect_uri, challenge, workspace_id, \
-                                  principal_id, family_id, expires_at) \
+        "INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, \
+                                     code_hash, expires_at) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp() + make_interval(secs => $9))",
     )
     .bind(org_id)
-    .bind(hash(CODE_DOMAIN, code.expose()).as_slice())
+    .bind(Uuid::new_v4())
     .bind(consent.client)
-    .bind(consent.redirect_uri)
-    .bind(consent.challenge)
     .bind(consent.workspace)
     .bind(consent.principal)
-    .bind(Uuid::new_v4())
+    .bind(consent.redirect_uri)
+    .bind(consent.challenge)
+    .bind(hash(CODE_DOMAIN, code.expose()).as_slice())
     .bind(f64::from(CODE_SECONDS))
     .execute(&mut *conn)
     .await?;
-    Ok(code)
+    Ok(Some(code))
 }
 
-/// For whom an access token is minted.
+/// For whom an access token is minted. Whether the person may still use the workspace is the caller's check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, sqlx::FromRow)]
 pub struct Grant {
     /// The workspace.
@@ -242,8 +267,8 @@ pub struct Grant {
     pub principal_id: Uuid,
     /// The client.
     pub client_id: Uuid,
-    /// The family, for the `mcp_token_ids` row.
-    pub family_id: Uuid,
+    /// The consent, for the `mcp_token_ids` row.
+    pub consent_id: Uuid,
 }
 
 /// How a code or a refresh token was spent.
@@ -256,10 +281,10 @@ pub enum Spent {
         /// The next refresh token.
         refresh: Secret,
     },
-    /// Unknown, expired, another client's or another workspace's, or the proof is wrong. Nothing changed, except that a
-    /// code with a wrong proof is spent.
+    /// Unknown, expired, another client's or another workspace's, or the proof is wrong. A code that came with a wrong
+    /// proof or address is ended.
     Refused,
-    /// It had been used: its family is ended. **Commit.**
+    /// It had been used: its consent is ended.
     Reused,
 }
 
@@ -270,14 +295,13 @@ pub fn org_of(prefix: &str, text: &str) -> Option<Uuid> {
 }
 
 #[derive(sqlx::FromRow)]
-struct Row {
+struct CodeRow {
     #[sqlx(flatten)]
     grant: Grant,
     redirect_uri: String,
     challenge: String,
     spent: bool,
     live: bool,
-    active: bool,
 }
 
 /// Spends `code` for `client` in a transaction of `workspace`. `redirect_uri` and `verifier` are the request's.
@@ -293,18 +317,17 @@ pub async fn redeem_code(
     redirect_uri: &str,
     verifier: &str,
 ) -> Result<Spent, CredentialError> {
-    let hashed = hash(CODE_DOMAIN, code);
     // The lock makes a second redeemer wait, and then see the first one's `redeemed_at`.
-    let row: Option<Row> = sqlx::query_as(
-        "SELECT c.workspace_id, c.principal_id, c.client_id, c.family_id, c.redirect_uri, c.challenge, \
-                c.redeemed_at IS NOT NULL AS spent, c.expires_at > clock_timestamp() AS live, \
-                p.state = 'active' AS active \
-         FROM oauth_codes c JOIN principals p ON p.org_id = c.org_id AND p.id = c.principal_id \
+    let row: Option<CodeRow> = sqlx::query_as(
+        "SELECT c.workspace_id, c.principal_id, c.client_id, c.id AS consent_id, c.redirect_uri, c.challenge, \
+                c.redeemed_at IS NOT NULL AS spent, \
+                c.expires_at > clock_timestamp() AND p.state = 'active' AS live \
+         FROM oauth_consents c JOIN principals p ON p.org_id = c.org_id AND p.id = c.principal_id \
          WHERE c.org_id = $1 AND c.code_hash = $2 AND c.client_id = $3 AND c.workspace_id = $4 \
          FOR UPDATE OF c",
     )
     .bind(org_id)
-    .bind(hashed.as_slice())
+    .bind(hash(CODE_DOMAIN, code).as_slice())
     .bind(client)
     .bind(workspace)
     .fetch_optional(&mut *conn)
@@ -312,42 +335,28 @@ pub async fn redeem_code(
     let Some(row) = row else {
         return Ok(Spent::Refused);
     };
+    let consent = row.grant.consent_id;
     if row.spent {
-        end_family(conn, org_id, workspace, row.grant.family_id).await?;
+        end(conn, org_id, consent).await?;
         return Ok(Spent::Reused);
     }
-    sqlx::query(
-        "UPDATE oauth_codes SET redeemed_at = clock_timestamp() WHERE org_id = $1 AND code_hash = $2",
-    )
-    .bind(org_id)
-    .bind(hashed.as_slice())
-    .execute(&mut *conn)
-    .await?;
-    if !row.live
-        || !row.active
-        || row.redirect_uri != redirect_uri
-        || !proves(verifier, &row.challenge)
-    {
+    if !row.live || row.redirect_uri != redirect_uri || !proves(verifier, &row.challenge) {
+        end(conn, org_id, consent).await?;
         return Ok(Spent::Refused);
     }
-    let refresh = opaque::generate(REFRESH_PREFIX, org_id)?;
     sqlx::query(
-        "INSERT INTO oauth_refresh_tokens (org_id, token_hash, family_id, client_id, workspace_id, principal_id, \
-                                           expires_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + make_interval(secs => $7))",
+        "UPDATE oauth_consents SET redeemed_at = clock_timestamp(), \
+                                   expires_at = clock_timestamp() + make_interval(secs => $3) \
+         WHERE org_id = $1 AND id = $2",
     )
     .bind(org_id)
-    .bind(hash(REFRESH_DOMAIN, refresh.expose()).as_slice())
-    .bind(row.grant.family_id)
-    .bind(client)
-    .bind(workspace)
-    .bind(row.grant.principal_id)
-    .bind(f64::from(FAMILY_SECONDS))
+    .bind(consent)
+    .bind(f64::from(CONSENT_SECONDS))
     .execute(&mut *conn)
     .await?;
     Ok(Spent::Good {
         grant: row.grant,
-        refresh,
+        refresh: new_refresh(conn, org_id, consent).await?,
     })
 }
 
@@ -357,10 +366,9 @@ struct RefreshRow {
     grant: Grant,
     spent: bool,
     live: bool,
-    active: bool,
 }
 
-/// Spends the refresh token `text` of `client` in a transaction of `workspace`. The next one ends when this one would.
+/// Spends the refresh token `text` of `client` in a transaction of `workspace`. The consent's end does not move.
 ///
 /// # Errors
 /// No random bytes, or a database refusal.
@@ -372,12 +380,16 @@ pub async fn refresh(
     text: &str,
 ) -> Result<Spent, CredentialError> {
     let hashed = hash(REFRESH_DOMAIN, text);
+    // The consent first, as an end locks them. Both, because a waiter re-reads only the rows it locks, and it must see
+    // the other spender's `used_at`.
     let row: Option<RefreshRow> = sqlx::query_as(
-        "SELECT t.workspace_id, t.principal_id, t.client_id, t.family_id, t.used_at IS NOT NULL AS spent, \
-                t.expires_at > clock_timestamp() AS live, p.state = 'active' AS active \
-         FROM oauth_refresh_tokens t JOIN principals p ON p.org_id = t.org_id AND p.id = t.principal_id \
-         WHERE t.org_id = $1 AND t.token_hash = $2 AND t.client_id = $3 AND t.workspace_id = $4 \
-         FOR UPDATE OF t",
+        "SELECT c.workspace_id, c.principal_id, c.client_id, c.id AS consent_id, t.used_at IS NOT NULL AS spent, \
+                c.expires_at > clock_timestamp() AND p.state = 'active' AS live \
+         FROM oauth_consents c \
+         JOIN oauth_refresh_tokens t ON t.org_id = c.org_id AND t.consent_id = c.id \
+         JOIN principals p ON p.org_id = c.org_id AND p.id = c.principal_id \
+         WHERE c.org_id = $1 AND t.token_hash = $2 AND c.client_id = $3 AND c.workspace_id = $4 \
+         FOR UPDATE OF c, t",
     )
     .bind(org_id)
     .bind(hashed.as_slice())
@@ -388,53 +400,68 @@ pub async fn refresh(
     let Some(row) = row else {
         return Ok(Spent::Refused);
     };
+    let consent = row.grant.consent_id;
     if row.spent {
-        end_family(conn, org_id, workspace, row.grant.family_id).await?;
+        end(conn, org_id, consent).await?;
         return Ok(Spent::Reused);
     }
-    if !row.live || !row.active {
+    if !row.live {
         return Ok(Spent::Refused);
     }
-    let next = opaque::generate(REFRESH_PREFIX, org_id)?;
     sqlx::query(
-        "WITH old AS (UPDATE oauth_refresh_tokens SET used_at = clock_timestamp() \
-                      WHERE org_id = $1 AND token_hash = $2 \
-                      RETURNING family_id, client_id, workspace_id, principal_id, expires_at) \
-         INSERT INTO oauth_refresh_tokens (org_id, token_hash, family_id, client_id, workspace_id, principal_id, \
-                                           expires_at) \
-         SELECT $1, $3, family_id, client_id, workspace_id, principal_id, expires_at FROM old",
+        "UPDATE oauth_refresh_tokens SET used_at = clock_timestamp() WHERE org_id = $1 AND token_hash = $2",
     )
     .bind(org_id)
     .bind(hashed.as_slice())
-    .bind(hash(REFRESH_DOMAIN, next.expose()).as_slice())
     .execute(&mut *conn)
     .await?;
     Ok(Spent::Good {
         grant: row.grant,
-        refresh: next,
+        refresh: new_refresh(conn, org_id, consent).await?,
     })
 }
 
-/// Ends a family: its refresh tokens and its live access tokens.
-async fn end_family(
+async fn new_refresh(
     conn: &mut PgConnection,
     org_id: Uuid,
-    workspace: Uuid,
-    family: Uuid,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM oauth_refresh_tokens WHERE org_id = $1 AND family_id = $2")
-        .bind(org_id)
-        .bind(family)
-        .execute(&mut *conn)
-        .await?;
+    consent: Uuid,
+) -> Result<Secret, CredentialError> {
+    let text = opaque::generate(REFRESH_PREFIX, org_id)?;
     sqlx::query(
-        "DELETE FROM mcp_token_ids WHERE org_id = $1 AND workspace_id = $2 AND family_id = $3",
+        "INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) VALUES ($1, $2, $3)",
     )
     .bind(org_id)
-    .bind(workspace)
-    .bind(family)
+    .bind(hash(REFRESH_DOMAIN, text.expose()).as_slice())
+    .bind(consent)
     .execute(&mut *conn)
     .await?;
+    Ok(text)
+}
+
+/// Ends one consent, and its tokens with it.
+async fn end(conn: &mut PgConnection, org_id: Uuid, consent: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM oauth_consents WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(consent)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+/// Ends every consent of a person, and their tokens with them, in every workspace.
+///
+/// # Errors
+/// A database refusal.
+pub async fn end_all(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    principal_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM oauth_consents WHERE org_id = $1 AND principal_id = $2")
+        .bind(org_id)
+        .bind(principal_id)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 

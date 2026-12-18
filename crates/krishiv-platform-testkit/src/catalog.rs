@@ -349,6 +349,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "DELETE",
         why: "housekeeping's sweep of ended ceremonies, per organization",
     },
+    XorgGrant {
+        table: "oauth_consents",
+        privilege: "DELETE",
+        why: "housekeeping's sweep of ended consents to MCP clients, per organization",
+    },
     // The API frame's aged rows (API1-1, `api.aged_rows`): per organization, under its settings.
     XorgGrant {
         table: "idempotency_keys",
@@ -799,6 +804,9 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "device_requests",
         &["org_id", "id", "principal_id", "expires_at"],
     ),
+    ("oauth_clients", &["org_id", "id", "registered_at"]),
+    ("oauth_consents", &["org_id", "principal_id", "expires_at"]),
+    ("oauth_refresh_tokens", &["org_id", "consent_id"]),
     (
         "invitations",
         &["org_id", "principal_id", "expires_at", "used_at"],

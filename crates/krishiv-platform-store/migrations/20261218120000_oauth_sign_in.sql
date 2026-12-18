@@ -1,8 +1,8 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
--- Sign-in of an MCP client (OAuth 2.1 with PKCE): the clients that registered themselves, the codes and the refresh
--- tokens. Codes and tokens are kept as their SHA-256 only. These are organization tables: the token route knows the
--- organization from the code's text, and learns the workspace from the row.
+-- Sign-in of an MCP client (OAuth 2.1 with PKCE): the clients that registered themselves, the consents with
+-- their codes, and the refresh tokens. Codes and tokens are kept as their SHA-256 only. These are organization
+-- tables: a code's text names its organization, and a person's consents end in every workspace at once.
 SET lock_timeout = '5s';
 
 CREATE TABLE oauth_clients (
@@ -21,49 +21,48 @@ CREATE TABLE oauth_clients (
 CREATE INDEX oauth_clients_unused ON oauth_clients (org_id, registered_at) WHERE consented_at IS NULL;
 SELECT tenancy_apply('oauth_clients', 'organization', xorg_select => ARRAY['org_id', 'id', 'registered_at']);
 
-CREATE TABLE oauth_codes (
+-- One consent of one person to one client for one workspace, with its one code. Everything the consent gave hangs from
+-- this row and goes with it: deleting it ends the refresh tokens and the live access tokens.
+CREATE TABLE oauth_consents (
     org_id uuid NOT NULL,
-    code_hash bytea NOT NULL CHECK (octet_length(code_hash) = 32),
+    id uuid NOT NULL,
     client_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    principal_id uuid NOT NULL,
     redirect_uri text NOT NULL,
     -- The `S256` challenge, 43 characters.
     challenge text NOT NULL CHECK (char_length(challenge) = 43),
-    workspace_id uuid NOT NULL,
-    principal_id uuid NOT NULL,
-    -- Every token that comes from this code has it: a code used twice ends them all.
-    family_id uuid NOT NULL,
-    expires_at timestamptz NOT NULL,
+    code_hash bytea NOT NULL CHECK (octet_length(code_hash) = 32),
     redeemed_at timestamptz,
-    PRIMARY KEY (org_id, code_hash),
+    -- The code's end; once it is redeemed, the end of the consent, which no refresh moves.
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (org_id, id),
+    UNIQUE (org_id, code_hash),
     FOREIGN KEY (org_id, client_id) REFERENCES oauth_clients (org_id, id) ON DELETE CASCADE,
     FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id),
     FOREIGN KEY (org_id, principal_id) REFERENCES principals (org_id, id)
 );
-CREATE INDEX oauth_codes_expires ON oauth_codes (org_id, expires_at);
-SELECT tenancy_apply('oauth_codes', 'organization', xorg_select => ARRAY['org_id', 'principal_id', 'expires_at']);
+CREATE INDEX oauth_consents_client ON oauth_consents (org_id, client_id);
+CREATE INDEX oauth_consents_principal ON oauth_consents (org_id, principal_id);
+SELECT tenancy_apply('oauth_consents', 'organization', xorg_select => ARRAY['org_id', 'principal_id', 'expires_at']);
+-- Housekeeping's sweep of ended sign-in rows (`store.sign_in_expired`), one organization at a time under its settings.
+GRANT DELETE ON oauth_consents TO krishiv_platform_xorg;
+CREATE INDEX oauth_consents_expires ON oauth_consents (expires_at);
 
 CREATE TABLE oauth_refresh_tokens (
     org_id uuid NOT NULL,
     token_hash bytea NOT NULL CHECK (octet_length(token_hash) = 32),
-    family_id uuid NOT NULL,
-    client_id uuid NOT NULL,
-    workspace_id uuid NOT NULL,
-    principal_id uuid NOT NULL,
-    -- The family's end, set at the consent: a refresh does not move it.
-    expires_at timestamptz NOT NULL,
-    -- A used one stays until the family ends, so that its second use is seen.
+    consent_id uuid NOT NULL,
+    -- A used one stays until the consent ends, so that its second use is seen.
     used_at timestamptz,
     PRIMARY KEY (org_id, token_hash),
-    FOREIGN KEY (org_id, client_id) REFERENCES oauth_clients (org_id, id) ON DELETE CASCADE,
-    FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id),
-    FOREIGN KEY (org_id, principal_id) REFERENCES principals (org_id, id)
+    FOREIGN KEY (org_id, consent_id) REFERENCES oauth_consents (org_id, id) ON DELETE CASCADE
 );
-CREATE INDEX oauth_refresh_tokens_family ON oauth_refresh_tokens (org_id, family_id);
-CREATE INDEX oauth_refresh_tokens_principal ON oauth_refresh_tokens (org_id, principal_id);
-CREATE INDEX oauth_refresh_tokens_expires ON oauth_refresh_tokens (org_id, expires_at);
-SELECT tenancy_apply('oauth_refresh_tokens', 'organization',
-                     xorg_select => ARRAY['org_id', 'family_id', 'principal_id', 'expires_at']);
+CREATE INDEX oauth_refresh_tokens_consent ON oauth_refresh_tokens (org_id, consent_id);
+SELECT tenancy_apply('oauth_refresh_tokens', 'organization', xorg_select => ARRAY['org_id', 'consent_id']);
 
--- The family of the sign-in a token came from; null for one that came from none.
-ALTER TABLE mcp_token_ids ADD COLUMN family_id uuid;
-CREATE INDEX mcp_token_ids_family ON mcp_token_ids (org_id, workspace_id, family_id) WHERE family_id IS NOT NULL;
+-- The consent a token came from; null for one that came from none.
+ALTER TABLE mcp_token_ids
+    ADD COLUMN consent_id uuid,
+    ADD FOREIGN KEY (org_id, consent_id) REFERENCES oauth_consents (org_id, id) ON DELETE CASCADE;
+CREATE INDEX mcp_token_ids_consent ON mcp_token_ids (org_id, consent_id) WHERE consent_id IS NOT NULL;
