@@ -8,7 +8,9 @@ use std::error::Error;
 use std::time::Duration;
 
 use krishiv_platform_access::decision::{Kind, Verb, never_an_agents};
-use krishiv_platform_access::write::{Entry, GrantWrite, WriteError, Written, grant_write};
+use krishiv_platform_access::write::{
+    Add, Entry, GrantOutcome, GrantWrite, WriteError, Written, grant_write,
+};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{AuditRecord, Outcome, RecordTable};
 use krishiv_platform_testkit::TestDb;
@@ -77,7 +79,7 @@ fn call<'a>(
     w: &World,
     kind: Kind,
     object_id: &'a str,
-    adds: &'a [Entry],
+    adds: &'a [Add],
     removes: &'a [Entry],
 ) -> GrantWrite<'a> {
     GrantWrite {
@@ -98,15 +100,30 @@ fn call<'a>(
     }
 }
 
+/// Adds that say nothing about the end.
+fn adds<const N: usize>(entries: [Entry; N]) -> [Add; N] {
+    entries.map(Add::from)
+}
+
 async fn tx(w: &World) -> Result<TenantTx, Box<dyn Error>> {
     Ok(w.db.store.workspace(w.org, w.ws).await?)
 }
 
 async fn write(w: &World, call: &GrantWrite<'_>) -> Result<Written, Box<dyn Error>> {
     let mut tx = tx(w).await?;
-    let written = grant_write(&mut tx, call).await?;
+    let written = written(&mut tx, call).await?;
     tx.commit().await?;
     Ok(written)
+}
+
+/// The call's result in the caller's transaction; a stale one is an error.
+async fn written(tx: &mut TenantTx, call: &GrantWrite<'_>) -> Result<Written, Box<dyn Error>> {
+    match grant_write(tx, call).await? {
+        GrantOutcome::Written(written) => Ok(written),
+        GrantOutcome::Stale { expected, current } => {
+            Err(format!("stale: sent {expected}, is {current}").into())
+        }
+    }
 }
 
 /// Counts of what the object's writes left: grant rows, its version, the permission version, records by action,
@@ -160,7 +177,17 @@ async fn a_change_raises_both_versions_and_writes_records_and_events() -> TestRe
         verb: Verb::Write,
         grantee: w.person,
     };
-    let made = write(&w, &call(&w, Kind::Table, "t1", &[read, write_, read], &[])).await?;
+    let made = write(
+        &w,
+        &call(
+            &w,
+            Kind::Table,
+            "t1",
+            &[read.into(), write_.into(), read.into()],
+            &[],
+        ),
+    )
+    .await?;
     assert!(made.changed);
     assert_eq!((made.version, made.permission_version), (1, Some(1)));
     assert_eq!(made.added, vec![read, write_]);
@@ -182,7 +209,7 @@ async fn a_change_raises_both_versions_and_writes_records_and_events() -> TestRe
         verb: Verb::Manage,
         grantee: w.person,
     };
-    let same = write(&w, &call(&w, Kind::Table, "t1", &[read], &[manage])).await?;
+    let same = write(&w, &call(&w, Kind::Table, "t1", &[read.into()], &[manage])).await?;
     assert!(!same.changed);
     assert_eq!((same.version, same.permission_version), (1, None));
     assert_eq!(left(&w, "t1").await?.creates, 2);
@@ -206,7 +233,7 @@ async fn a_change_raises_both_versions_and_writes_records_and_events() -> TestRe
     );
 
     // The permission version is the workspace's: another object's change raises it again.
-    let other = write(&w, &call(&w, Kind::Job, "j1", &[read], &[])).await?;
+    let other = write(&w, &call(&w, Kind::Job, "j1", &[read.into()], &[])).await?;
     assert_eq!((other.version, other.permission_version), (1, Some(3)));
     Ok(())
 }
@@ -218,7 +245,7 @@ async fn the_records_and_events_name_the_row() -> TestResult {
         verb: Verb::Create(Kind::Table),
         grantee: w.person,
     };
-    write(&w, &call(&w, Kind::Schema, "s1", &[create], &[])).await?;
+    write(&w, &call(&w, Kind::Schema, "s1", &[create.into()], &[])).await?;
     write(&w, &call(&w, Kind::Schema, "s1", &[], &[create])).await?;
     let mut tx = tx(&w).await?;
     let records: Vec<(String, String, String, String, Option<String>)> = sqlx::query_as(
@@ -294,7 +321,7 @@ async fn if_match_compares_after_the_lock() -> TestResult {
         verb: Verb::Read,
         grantee: w.person,
     };
-    write(&w, &call(&w, Kind::Table, "t2", &[read], &[])).await?;
+    write(&w, &call(&w, Kind::Table, "t2", &[read.into()], &[])).await?;
     let removes = [read];
     let mut stale = call(&w, Kind::Table, "t2", &[], &removes);
     stale.if_match = Some(0);
@@ -303,7 +330,7 @@ async fn if_match_compares_after_the_lock() -> TestResult {
     assert!(
         matches!(
             refused,
-            Err(WriteError::Stale {
+            Ok(GrantOutcome::Stale {
                 expected: 0,
                 current: 1
             })
@@ -325,7 +352,11 @@ async fn a_bad_call_writes_nothing() -> TestResult {
         grantee: w.person,
     };
     let mut tx = tx(&w).await?;
-    let both = grant_write(&mut tx, &call(&w, Kind::Table, "t3", &[read], &[read])).await;
+    let both = grant_write(
+        &mut tx,
+        &call(&w, Kind::Table, "t3", &[read.into()], &[read]),
+    )
+    .await;
     assert!(
         matches!(both, Err(WriteError::Both(e)) if e == read),
         "{both:?}"
@@ -395,10 +426,10 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
     let mut refused = 0;
     for kind in Kind::ALL {
         for verb in verbs().into_iter().filter(|v| never_an_agents(*v, kind)) {
-            let agent = [Entry {
+            let agent = adds([Entry {
                 verb,
                 grantee: w.agent,
-            }];
+            }]);
             let got = grant_write(&mut grants, &call(&w, kind, "x", &agent, &[])).await;
             refused += 1;
             assert!(
@@ -411,12 +442,12 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
     assert_eq!(refused, 2 * Kind::ALL.len() + 1);
     // An allowed verb of an agent is granted: READ on a table, USE on the secret.
     for (verb, kind) in [(Verb::Read, Kind::Table), (Verb::Use, Kind::Secret)] {
-        let agent = [Entry {
+        let agent = adds([Entry {
             verb,
             grantee: w.agent,
-        }];
+        }]);
         assert!(
-            grant_write(&mut grants, &call(&w, kind, "x", &agent, &[]))
+            written(&mut grants, &call(&w, kind, "x", &agent, &[]))
                 .await?
                 .changed,
             "{verb:?} on {kind:?}"
@@ -424,30 +455,30 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
     }
     // A person is refused no verb, rule 8's ones included (READ on the secret too).
     for verb in verbs() {
-        let person = [Entry {
+        let person = adds([Entry {
             verb,
             grantee: w.person,
-        }];
+        }]);
         assert!(
-            grant_write(&mut grants, &call(&w, Kind::Table, "x", &person, &[]))
+            written(&mut grants, &call(&w, Kind::Table, "x", &person, &[]))
                 .await?
                 .changed,
             "{verb:?}"
         );
     }
-    let secret_read = [Entry {
+    let secret_read = adds([Entry {
         verb: Verb::Read,
         grantee: w.person,
-    }];
+    }]);
     assert!(
-        grant_write(&mut grants, &call(&w, Kind::Secret, "x", &secret_read, &[]))
+        written(&mut grants, &call(&w, Kind::Secret, "x", &secret_read, &[]))
             .await?
             .changed
     );
     grants.rollback().await?;
 
     // A refusal among allowed adds refuses the whole call; removing an agent's row is always allowed.
-    let mixed = [
+    let mixed = adds([
         Entry {
             verb: Verb::Read,
             grantee: w.person,
@@ -456,7 +487,7 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
             verb: Verb::Manage,
             grantee: w.agent,
         },
-    ];
+    ]);
     let mut tx = tx(&w).await?;
     assert!(
         grant_write(&mut tx, &call(&w, Kind::Table, "t4", &mixed, &[]))
@@ -468,7 +499,7 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
         grantee: w.agent,
     }];
     assert!(
-        !grant_write(&mut tx, &call(&w, Kind::Table, "t4", &[], &remove))
+        !written(&mut tx, &call(&w, Kind::Table, "t4", &[], &remove))
             .await?
             .changed
     );
@@ -482,13 +513,13 @@ async fn an_agent_is_never_granted_what_rule_8_keeps_from_it() -> TestResult {
 #[tokio::test]
 async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResult {
     let w = world().await?;
-    let read = [Entry {
+    let read = adds([Entry {
         verb: Verb::Read,
         grantee: w.person,
-    }];
+    }]);
     let mut first = tx(&w).await?;
     assert!(
-        grant_write(&mut first, &call(&w, Kind::Table, "t5", &read, &[]))
+        written(&mut first, &call(&w, Kind::Table, "t5", &read, &[]))
             .await?
             .changed
     );
@@ -496,10 +527,10 @@ async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResul
     let store = w.db.store.clone();
     let (org, ws, admin, person) = (w.org, w.ws, w.admin, w.person);
     let second = tokio::spawn(async move {
-        let read = [Entry {
+        let read = adds([Entry {
             verb: Verb::Read,
             grantee: person,
-        }];
+        }]);
         let mut tx = store.workspace(org, ws).await?;
         let call = GrantWrite {
             workspace: ws,
@@ -517,7 +548,9 @@ async fn the_second_writer_waits_and_reads_the_first_writers_rows() -> TestResul
             ),
             actor: ACTOR,
         };
-        let written = grant_write(&mut tx, &call).await?;
+        let GrantOutcome::Written(written) = grant_write(&mut tx, &call).await? else {
+            return Err("stale without an If-Match".into());
+        };
         tx.commit().await?;
         Ok::<_, Box<dyn Error + Send + Sync>>(written)
     });

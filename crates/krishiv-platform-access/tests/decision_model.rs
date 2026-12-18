@@ -358,7 +358,12 @@ fn arb_rows(len: usize) -> impl Strategy<Value = Vec<GrantRow>> {
         arb_verb(),
         prop::sample::select(vec![P, T1, T2, OTHER]),
     )
-        .prop_map(|(at, verb, grantee)| GrantRow { at, verb, grantee });
+        .prop_map(|(at, verb, grantee)| GrantRow {
+            at,
+            verb,
+            grantee,
+            expires_at: None,
+        });
     prop::collection::vec(row, 0..10)
 }
 
@@ -474,31 +479,35 @@ fn a_viewer_without_use_on_the_schema_is_told_which_use_is_missing() {
         at: 3,
         verb: Verb::Read,
         grantee: P,
+        expires_at: None,
     }];
     let d = decide(&s, &path, &rows, Verb::Read);
     assert_eq!(d.outcome, Outcome::Hidden);
     assert_eq!(
         d.chain,
         vec![
-            Link {
-                on: 0,
-                verb: Verb::Use,
-                at: 0,
-                how: How::Role(Role::Viewer, None)
-            },
-            Link {
-                on: 1,
-                verb: Verb::Use,
-                at: 0,
-                how: How::Role(Role::Viewer, None)
-            },
-            Link {
-                on: 2,
-                verb: Verb::Use,
-                at: 2,
-                how: How::Missing
-            },
-        ]
+                    Link {
+                        on: 0,
+                        verb: Verb::Use,
+                        at: 0,
+                        how: How::Role(Role::Viewer, None)
+        expires_at: None,
+        },
+                    Link {
+                        on: 1,
+                        verb: Verb::Use,
+                        at: 0,
+                        how: How::Role(Role::Viewer, None)
+        expires_at: None,
+        },
+                    Link {
+                        on: 2,
+                        verb: Verb::Use,
+                        at: 2,
+                        how: How::Missing
+        expires_at: None,
+        },
+                ]
     );
     // A USE on the schema through a team opens it; the READ row on the table is the principal's.
     let rows = [
@@ -507,20 +516,22 @@ fn a_viewer_without_use_on_the_schema_is_told_which_use_is_missing() {
             at: 2,
             verb: Verb::Use,
             grantee: T1,
+            expires_at: None,
         },
     ];
     let d = decide(&s, &path, &rows, Verb::Read);
     assert_eq!(d.outcome, Outcome::Allowed);
     assert_eq!(d.chain[2].how, How::Team(T1));
     assert_eq!(
-        d.chain[3],
-        Link {
-            on: 3,
-            verb: Verb::Read,
-            at: 3,
-            how: How::Direct
-        }
-    );
+            d.chain[3],
+            Link {
+                on: 3,
+                verb: Verb::Read,
+                at: 3,
+                how: How::Direct
+    expires_at: None,
+    }
+        );
     // WRITE was not granted: visible, so 403, not 404.
     assert_eq!(
         decide(&s, &path, &rows, Verb::Write).outcome,
@@ -544,6 +555,7 @@ fn manage_does_not_give_write_in_a_foreign_catalog() {
         at: 1,
         verb: Verb::Write,
         grantee: P,
+        expires_at: None,
     }];
     assert_eq!(
         decide(&s, &owned, &on_catalog, Verb::Write).outcome,
@@ -554,18 +566,20 @@ fn manage_does_not_give_write_in_a_foreign_catalog() {
         at: 2,
         verb: Verb::Write,
         grantee: T1,
+        expires_at: None,
     }];
     let d = decide(&s, &path, &on_schema, Verb::Write);
     assert_eq!(d.outcome, Outcome::Allowed);
     assert_eq!(
-        d.chain[3],
-        Link {
-            on: 3,
-            verb: Verb::Write,
-            at: 2,
-            how: How::Team(T1)
-        }
-    );
+            d.chain[3],
+            Link {
+                on: 3,
+                verb: Verb::Write,
+                at: 2,
+                how: How::Team(T1)
+    expires_at: None,
+    }
+        );
     // In a catalog that is not foreign the admin's MANAGE covers WRITE.
     assert_eq!(
         decide(&s, &data_path(Kind::Catalog), &[], Verb::Write).outcome,
@@ -583,6 +597,7 @@ fn run_code_is_granted_by_name_only() {
         at: 0,
         verb: Verb::RunCode,
         grantee: T1,
+        expires_at: None,
     }];
     assert_eq!(
         decide(&s, &ws, &by_team, Verb::RunCode).outcome,
@@ -592,16 +607,18 @@ fn run_code_is_granted_by_name_only() {
         at: 0,
         verb: Verb::RunCode,
         grantee: P,
+        expires_at: None,
     }];
     let d = decide(&s, &ws, &by_name, Verb::RunCode);
     assert_eq!(d.outcome, Outcome::Allowed);
     assert_eq!(
         d.chain,
         vec![Link {
-            on: 0,
-            verb: Verb::RunCode,
-            at: 0,
-            how: How::Direct
+                    on: 0,
+                    verb: Verb::RunCode,
+                    at: 0,
+                    how: How::Direct
+        expires_at: None,
         }]
     );
 }
@@ -634,23 +651,25 @@ fn an_owner_manages_below_and_a_principal_not_active_holds_nothing() {
     assert_eq!(d.outcome, Outcome::Allowed);
     assert_eq!(d.chain[1].how, How::Role(Role::Viewer, Some(T1)));
     assert_eq!(
-        d.chain[2],
-        Link {
-            on: 2,
-            verb: Verb::Manage,
-            at: 2,
-            how: How::Owner
-        }
-    );
+            d.chain[2],
+            Link {
+                on: 2,
+                verb: Verb::Manage,
+                at: 2,
+                how: How::Owner
+    expires_at: None,
+    }
+        );
     assert_eq!(
-        d.chain[3],
-        Link {
-            on: 3,
-            verb: Verb::Manage,
-            at: 2,
-            how: How::Owner
-        }
-    );
+            d.chain[3],
+            Link {
+                on: 3,
+                verb: Verb::Manage,
+                at: 2,
+                how: How::Owner
+    expires_at: None,
+    }
+        );
     for state in [State::Pending, State::Deactivated, State::Absent] {
         s.state = state;
         let d = decide(&s, &path, &[], Verb::Use);
@@ -672,6 +691,7 @@ fn use_on_the_workspace_is_membership_and_does_not_flow() {
         at: 0,
         verb: Verb::Use,
         grantee: P,
+        expires_at: None,
     }];
     assert_eq!(
         decide(&s, &path[..1], &rows, Verb::Use).outcome,
@@ -686,6 +706,7 @@ fn use_on_the_workspace_is_membership_and_does_not_flow() {
         at: 1,
         verb: Verb::Use,
         grantee: P,
+        expires_at: None,
     }];
     assert_eq!(
         decide(&s, &path[..3], &rows, Verb::Use).outcome,
@@ -702,6 +723,7 @@ fn use_on_the_workspace_is_membership_and_does_not_flow() {
             at: 1,
             verb: Verb::Create(Kind::Table),
             grantee: P,
+            expires_at: None,
         },
     ];
     assert_eq!(
@@ -720,7 +742,12 @@ fn every_kind_word_reads_back() {
 
 #[test]
 fn an_agent_holds_no_manage_write_secret_read_operator_admin_or_team_right() {
-    let row = |at, verb, grantee| GrantRow { at, verb, grantee };
+    let row = |at, verb, grantee| GrantRow {
+        at,
+        verb,
+        grantee,
+        expires_at: None,
+    };
     let mut path = data_path(Kind::Catalog);
     path[2].owner = Some(P);
     let rows = vec![

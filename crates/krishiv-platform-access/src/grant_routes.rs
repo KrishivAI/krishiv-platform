@@ -63,11 +63,14 @@ use crate::decision::{Kind, Node, Outcome, Verb};
 use crate::grant_read::{Named, Viewer, object_grants, teams_of};
 use crate::grants::{self, GrantChange};
 use crate::read::{decide_many, decide_many_in, lock_permissions, lock_principal};
-use crate::write::{self, Entry, GrantWrite, WriteError};
+use crate::write::{self, Add, End, Entry, GrantOutcome, GrantWrite, WriteError};
 
 /// The class of `400` when an add would give an agent `MANAGE`, `WRITE` or a secret's `READ`
 /// (its error table).
 pub const AGENT_GRANT_NOT_ALLOWED: &str = "KRISHIV_AGENT_GRANT_NOT_ALLOWED";
+
+/// The class of `400` when an add would give `MANAGE` an end: its holder could grant themself a right without one.
+pub const GRANT_EXPIRY_ON_MANAGE: &str = "KRISHIV_GRANT_EXPIRY_ON_MANAGE";
 
 /// The future an [`ObjectPath`] answers with: the object's path, or `None` when there is no such object.
 pub type PathFuture<'a> =
@@ -383,6 +386,7 @@ impl GrantRoutes {
         let workspace = workspace_of(ws)?;
         let (kind, wire_id) = parse_object(&body.object)?;
         let verbs = verbs_of(kind, &body)?;
+        let end = end_of(add, &body)?;
         let grantee = grantee_of(&body.grantee, "grantee")?;
         let found = self.resolve(caller.org_id, workspace, &body.object).await?;
         let nodes = Self::nodes(workspace, &body.object, found.as_deref());
@@ -417,11 +421,11 @@ impl GrantRoutes {
         }
 
         let entries: Vec<Entry> = verbs.iter().map(|&verb| Entry { verb, grantee }).collect();
-        let none: &[Entry] = &[];
-        let (adds, removes) = if add {
-            (entries.as_slice(), none)
+        let (adds, removes): (Vec<Add>, Vec<Entry>) = if add {
+            let adds = entries.into_iter().map(|entry| Add { entry, end });
+            (adds.collect(), Vec::new())
         } else {
-            (none, entries.as_slice())
+            (Vec::new(), entries)
         };
         let principal = principal_party(&mut tx, caller.principal_id).await?;
         let mut record = AuditRecord::new(
@@ -444,8 +448,8 @@ impl GrantRoutes {
                 workspace,
                 kind,
                 object_id: &object.node.id,
-                adds,
-                removes,
+                adds: &adds,
+                removes: &removes,
                 granted_by: caller.principal_id,
                 if_match: None,
                 record,
@@ -454,7 +458,13 @@ impl GrantRoutes {
         )
         .await;
         match written {
-            Ok(_) => {}
+            Ok(GrantOutcome::Written(_)) => {}
+            // Only a call with an `If-Match` is stale, and this one has none.
+            Ok(GrantOutcome::Stale { .. }) => {
+                return Err(unkeyed(
+                    "the object's grants version changed during the write",
+                ));
+            }
             Err(WriteError::Agent { .. }) => {
                 drop(tx);
                 self.refused(&refusal, Some(AGENT_GRANT_NOT_ALLOWED))
@@ -472,9 +482,18 @@ impl GrantRoutes {
                 ));
             }
             Err(WriteError::Both(_)) => return Err(unkeyed("a row is both added and removed")),
-            Err(WriteError::Stale { .. }) => {
-                return Err(unkeyed(
-                    "the object's grants version changed during the write",
+            Err(WriteError::EndOnManage(_)) => {
+                return Err(ApiError::invalid_fields(
+                    "A MANAGE grant has no end.",
+                    vec![problem("expires_at", "not with MANAGE")],
+                )
+                .with_class(GRANT_EXPIRY_ON_MANAGE, None)
+                .with_hint("Grant the verbs the work needs, with an end, and leave MANAGE out."));
+            }
+            Err(WriteError::PastEnd(_)) => {
+                return Err(ApiError::invalid_fields(
+                    BAD_END,
+                    vec![problem("expires_at", "is not in the future")],
                 ));
             }
             Err(WriteError::Store(e)) => return Err(failure(&e)),
@@ -713,6 +732,24 @@ pub const fn grantable(kind: Kind, verb: Verb) -> bool {
         _ => kind.takes(verb),
     }
 }
+
+/// The end the body asks for (`expires_at`): an add's only, an RFC 3339 time with an offset. Whether it is in the
+/// future is the database's clock's answer ([`WriteError::PastEnd`]).
+fn end_of(add: bool, body: &GrantChange) -> Result<End, ApiError> {
+    let bad = |what: &str| ApiError::invalid_fields(BAD_END, vec![problem("expires_at", what)]);
+    match &body.expires_at {
+        None => Ok(End::Keep),
+        Some(_) if !add => Err(bad("only when a grant is added")),
+        Some(None) => Ok(End::Never),
+        Some(Some(at)) => at
+            .parse::<Timestamp>()
+            .map(End::At)
+            .map_err(|_| bad("is not an RFC 3339 time with an offset")),
+    }
+}
+
+/// The message of `400` on `expires_at`.
+const BAD_END: &str = "The end is not one this grant takes.";
 
 /// The body's verbs as the decision names them (module doc).
 fn verbs_of(kind: Kind, body: &GrantChange) -> Result<Vec<Verb>, ApiError> {

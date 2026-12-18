@@ -100,6 +100,11 @@
       "ChainLink": {
         "description": "One link of a decision's chain: the grant, where it sits and how the principal holds it.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end or is no grant.",
+            "format": "date-time",
+            "type": "string"
+          },
           "held_by": {
             "description": "How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),\n`organization_admin`; or `missing`.",
             "type": "string"
@@ -1225,6 +1230,11 @@
       "Grant": {
         "description": "One row of an object's grants.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end; an inherited row\nshows the parent grant's end, and a role has none.",
+            "format": "date-time",
+            "type": "string"
+          },
           "grantee": {
             "$ref": "#/components/schemas/PrincipalRef",
             "description": "The grantee."
@@ -1252,8 +1262,16 @@
       },
       "GrantChange": {
         "additionalProperties": false,
-        "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change; a call that changes nothing writes nothing.",
+        "description": "The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does\nnot are no change (an add that asks for another end than the grant has changes it); a call that changes nothing\nwrites nothing.",
         "properties": {
+          "expires_at": {
+            "description": "`POST` on an object of a workspace only: when the grants end (RFC 3339 with an offset, in the future).\nAbsent, a grant that exists keeps its end and a new one has none; `null` removes the end. `MANAGE` takes no\nend.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "grantee": {
             "description": "The grantee's id.",
             "type": "string"
@@ -3883,6 +3901,11 @@
       "Shared": {
         "description": "One row of the shared lists.",
         "properties": {
+          "expires_at": {
+            "description": "When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end.",
+            "format": "date-time",
+            "type": "string"
+          },
           "granted_at": {
             "description": "When (RFC 3339).",
             "format": "date-time",
@@ -8182,88 +8205,6 @@
         }
       }
     },
-    "/api/v1/org/people/{person}:reset-credentials": {
-      "post": {
-        "operationId": "reset_person_credentials",
-        "parameters": [
-          {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
-            "in": "path",
-            "name": "person",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OneUseCode"
-                }
-              }
-            },
-            "description": "The reset code.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`.",
-        "x-krishiv-needs": {
-          "resource_kind": "organization",
-          "verb": "manage"
-        }
-      }
-    },
     "/api/v1/org/role-bindings": {
       "get": {
         "operationId": "list_org_role_bindings",
@@ -11665,7 +11606,7 @@
             }
           }
         },
-        "summary": "Adds verbs on an object to a grantee; notifies the members it reaches.",
+        "summary": "Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches.",
         "x-krishiv-needs": {
           "resource_kind": "object",
           "verb": "manage"

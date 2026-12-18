@@ -18,6 +18,7 @@ pub mod cache;
 pub mod check;
 pub mod decide;
 pub mod decision;
+pub mod expiry;
 pub mod explain;
 pub mod grant_read;
 pub mod grant_routes;
