@@ -4,6 +4,7 @@
 //! default (CI has no engine binary); run it with the `openssl` command on the path and
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run --run-ignored only -E 'binary(real_engine)'`.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use krishiv_platform_computes::statement_api::{
     STATEMENT_GROUPS, StatementEngine, Submission, Submitted, Target,
 };
 use krishiv_platform_engine_client::TlsMaterial;
+use krishiv_platform_types::ParameterValue;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -205,6 +207,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         text: text.to_owned(),
         catalog: None,
         schema: None,
+        parameters: BTreeMap::new(),
     }
 }
 
@@ -557,5 +560,44 @@ async fn the_system_tables_show_a_person_their_own_rows_only() -> TestResult {
         engine.cancel(&running.target).await?,
         CancelAnswer::Cancelled
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn parameters_bind_as_their_types() -> TestResult {
+    let (server, engine) = start().await?;
+    let text = "it's a\\b' OR 1=1 --";
+    let s = Submission {
+        parameters: BTreeMap::from([
+            ("s".to_owned(), ParameterValue::String(text.to_owned())),
+            ("l".to_owned(), ParameterValue::Long(-7)),
+            ("d".to_owned(), ParameterValue::Double(0.5)),
+            ("b".to_owned(), ParameterValue::Boolean(false)),
+            ("day".to_owned(), ParameterValue::Date(-1)),
+            ("at".to_owned(), ParameterValue::Timestamp(1_500_000)),
+            ("all".to_owned(), ParameterValue::Null),
+            ("unread".to_owned(), ParameterValue::Long(1)),
+        ]),
+        ..submission(
+            &server,
+            "SELECT :s, concat_ws(' ', typeof(:s), typeof(:l), typeof(:d), typeof(:b), typeof(:day), typeof(:at)), \
+             :l = -7 AND :d = 0.5 AND NOT :b AND :day = DATE'1969-12-31' \
+             AND :at = TIMESTAMP'1970-01-01T00:00:01.5Z', \
+             (SELECT count(*) FROM range(5) WHERE :all IS NULL OR id = :all)",
+        )
+    };
+    match run(&engine, &s).await? {
+        Outcome::Rows(rows) => assert_eq!(
+            serde_json::Value::from(rows.into_iter().flatten().collect::<Vec<_>>()),
+            serde_json::json!([
+                text,
+                "string bigint double boolean date timestamp",
+                true,
+                "5"
+            ])
+        ),
+        failed @ Outcome::Failed(_) => return Err(format!("{failed:?}").into()),
+    }
     Ok(())
 }

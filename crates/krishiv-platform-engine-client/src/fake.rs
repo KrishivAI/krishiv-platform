@@ -29,7 +29,7 @@ use crate::proto::{
     ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetReadinessRequest,
     GetReadinessResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
     GetVersionResponse, InterruptRequest, InterruptResponse, ListQueriesRequest,
-    ListQueriesResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
+    ListQueriesResponse, NamedArgument, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
     OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, QueryContext,
     ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
     ReleaseSessionResponse, ResultComplete, RpcStatus, SparkThrowable,
@@ -128,6 +128,8 @@ pub struct State {
     pub identities: Vec<String>,
     /// An engine without read-only sessions (0.3.1): it ignores the request header and confirms nothing.
     pub no_read_only: bool,
+    /// The named arguments of every `ExecutePlan` with a statement, as sent.
+    pub arguments: Vec<Vec<NamedArgument>>,
     /// The [`READ_ONLY`] value of every Spark Connect call, as sent.
     pub read_only: Vec<Option<String>>,
     /// `GetStatus` is refused (an engine error that names no session).
@@ -355,7 +357,9 @@ impl Fake {
                 &op, "c1", None,
             ))])));
         }
-        let query = root.sql.map(|sql| sql.query).unwrap_or_default();
+        let sql = root.sql.unwrap_or_default();
+        st.arguments.push(sql.named_arguments);
+        let query = sql.query;
         st.queries.push(query.clone());
         match query.as_str() {
             "SELEX 1" | "USE SCHEMA `refused`" => {

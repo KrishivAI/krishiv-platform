@@ -9,9 +9,11 @@
 //! ([`CallError::NotReadOnly`]), and a plan is sent only after an answer to a call that carries none has.
 
 use crate::codec::ProstCodec;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use http::uri::PathAndQuery;
+use krishiv_platform_types::ParameterValue;
 use krishiv_platform_types::log::Cause;
 use prost::Message as _;
 use tonic::client::Grpc;
@@ -21,11 +23,12 @@ use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity
 
 use crate::proto::{
     CONTEXT_TYPE_SQL, Catalog, ERROR_INFO_TYPE_URL, ErrorInfo, ExecutePlanRequest,
-    ExecutePlanResponse, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetStatusRequest,
-    GetStatusResponse, INTERRUPT_TYPE_OPERATION_ID, InterruptRequest, InterruptResponse,
-    OperationStatusRequest, Plan, ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll,
-    ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse,
-    ReleaseUntil, RequestOption, RpcStatus, SetCurrentCatalog, Sql, UserContext,
+    ExecutePlanResponse, Expression, FetchErrorDetailsRequest, FetchErrorDetailsResponse,
+    GetStatusRequest, GetStatusResponse, INTERRUPT_TYPE_OPERATION_ID, InterruptRequest,
+    InterruptResponse, Literal, NamedArgument, NullDataType, NullType, OperationStatusRequest,
+    Plan, ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll, ReleaseExecuteRequest,
+    ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse, ReleaseUntil,
+    RequestOption, RpcStatus, SetCurrentCatalog, Sql, UserContext,
 };
 
 /// The `client_type` every request names.
@@ -403,9 +406,34 @@ impl EngineClient {
         sql: &str,
         reattachable: bool,
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
+        self.execute_sql_with(ids, sql, &BTreeMap::new(), reattachable)
+            .await
+    }
+
+    /// [`EngineClient::execute_sql`] with a value for each `:name` the text reads; a value the text does not read is
+    /// left alone by the engine.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn execute_sql_with(
+        &self,
+        ids: Ids<'_>,
+        sql: &str,
+        parameters: &BTreeMap<String, ParameterValue>,
+        reattachable: bool,
+    ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
         let relation = Relation {
             sql: Some(Sql {
                 query: sql.to_owned(),
+                named_arguments: parameters
+                    .iter()
+                    .map(|(name, value)| NamedArgument {
+                        key: name.clone(),
+                        value: Some(Expression {
+                            literal: Some(literal(value)),
+                        }),
+                    })
+                    .collect(),
             }),
             catalog: None,
         };
@@ -649,6 +677,25 @@ pub(crate) fn endpoint(address: &str, tls: Option<&TlsMaterial>) -> Result<Endpo
 fn path(method: &'static str) -> Result<PathAndQuery, CallError> {
     PathAndQuery::try_from(format!("{SERVICE}{method}"))
         .map_err(|e| CallError::NoAnswer(no_value(method, &e)))
+}
+
+/// A parameter's value as the literal the engine binds.
+fn literal(value: &ParameterValue) -> Literal {
+    let mut literal = Literal::default();
+    match value {
+        ParameterValue::Null => {
+            literal.null = Some(NullDataType {
+                null: Some(NullType {}),
+            });
+        }
+        ParameterValue::String(v) => literal.string = Some(v.clone()),
+        ParameterValue::Long(v) => literal.long = Some(*v),
+        ParameterValue::Double(v) => literal.double = Some(*v),
+        ParameterValue::Boolean(v) => literal.boolean = Some(*v),
+        ParameterValue::Date(v) => literal.date = Some(*v),
+        ParameterValue::Timestamp(v) => literal.timestamp = Some(*v),
+    }
+    literal
 }
 
 #[cfg(test)]

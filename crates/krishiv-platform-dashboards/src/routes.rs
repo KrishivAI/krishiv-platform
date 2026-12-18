@@ -30,6 +30,7 @@ use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
+use krishiv_platform_api::statement_start::StatementStarts;
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, QueryParam, RouteEntry, VersionField, store_error, time_text,
@@ -38,7 +39,7 @@ use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, DashboardId, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId,
-    PlatformId, SavedQueryId, ServicePrincipalId, WorkspaceId,
+    PlatformId, SavedQueryId, ServicePrincipalId, SupportId, WorkspaceId,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,7 @@ use uuid::Uuid;
 use crate::api::{ObjectAuthor, ObjectDiff, ObjectSummary, ObjectVersion, RestoreVersion, request};
 use crate::diff::diff;
 use crate::document::Dashboard;
+use crate::run::RUN_DASHBOARD;
 use crate::saved_query::SavedQuery;
 use crate::store::{self, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow};
 
@@ -445,6 +447,7 @@ impl Entries {
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = saved_queries::SAVED_QUERIES.all().to_vec();
     entries.extend(dashboards::DASHBOARDS.all());
+    entries.push(&RUN_DASHBOARD);
     entries
 }
 
@@ -453,6 +456,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
 pub struct Dashboards {
     store: Store,
     holds: Arc<dyn HoldsCheck>,
+    pub(crate) starts: Arc<dyn StatementStarts>,
 }
 
 impl std::fmt::Debug for Dashboards {
@@ -487,11 +491,11 @@ struct DiffQuery {
     to: Option<u64>,
 }
 
-fn internal(cause: impl Into<Cause>) -> ApiError {
+pub(crate) fn internal(cause: impl Into<Cause>) -> ApiError {
     ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
 }
 
-fn bad_field(field: &str, problem: &str) -> ApiError {
+pub(crate) fn bad_field(field: &str, problem: &str) -> ApiError {
     ApiError::invalid_fields(
         format!("`{field}` {problem}."),
         vec![FieldProblem {
@@ -512,7 +516,7 @@ fn no_version() -> ApiError {
 }
 
 /// A store call's refusal as the API answers it.
-fn refused(error: StoreError) -> ApiError {
+pub(crate) fn refused(error: StoreError) -> ApiError {
     match error {
         StoreError::Invalid(problem) => {
             let text = problem.to_string();
@@ -564,7 +568,7 @@ fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
 }
 
 /// A JSON object body as `T` (serde reads a struct from an array by position too, so that is refused first).
-fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
+pub(crate) fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
     if body.trim_ascii_start().first() != Some(&b'{') {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
@@ -639,20 +643,25 @@ fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
 }
 
 /// An object the caller may read.
-struct Found<D> {
+pub(crate) struct Found<D> {
     id: Uuid,
-    stored: Stored<D>,
+    pub(crate) stored: Stored<D>,
     head: Head,
 }
 
 impl Dashboards {
-    /// Over `store`; `holds` answers whether a caller holds a verb on a kind in a workspace.
+    /// Over `store`; `holds` answers whether a caller holds a verb on a kind in a workspace, and `starts` starts the
+    /// panels' statements.
     #[must_use]
-    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>) -> Self {
-        Self { store, holds }
+    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>, starts: Arc<dyn StatementStarts>) -> Self {
+        Self {
+            store,
+            holds,
+            starts,
+        }
     }
 
-    async fn holds(
+    pub(crate) async fn holds(
         &self,
         caller: &Caller,
         verb: &'static str,
@@ -663,7 +672,7 @@ impl Dashboards {
         self.holds.holds(caller, verb, kind.word(), &params).await
     }
 
-    async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
+    pub(crate) async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
         self.store
             .workspace(caller.org_id, ws)
             .await
@@ -671,7 +680,7 @@ impl Dashboards {
     }
 
     /// The object `{id}`, if the caller may read it.
-    async fn readable<D: Resource>(
+    pub(crate) async fn readable<D: Resource>(
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
@@ -1047,7 +1056,7 @@ impl Dashboards {
     }
 }
 
-/// Mounts the saved query and dashboard routes.
+/// Mounts the saved query and dashboard routes, with the dashboard's run.
 ///
 /// # Errors
 /// [`MountError`] as [`ApiRouter::mount`].
@@ -1056,7 +1065,29 @@ where
     S: Clone + Send + Sync + 'static,
 {
     let router = mount_kind::<SavedQuery, S>(router, api, &saved_queries::SAVED_QUERIES)?;
-    mount_kind::<Dashboard, S>(router, api, &dashboards::DASHBOARDS)
+    let router = mount_kind::<Dashboard, S>(router, api, &dashboards::DASHBOARDS)?;
+    let api = api.clone();
+    router.mount(
+        &RUN_DASHBOARD,
+        move |caller: Option<Extension<Caller>>,
+              support: Option<Extension<SupportId>>,
+              Path((ws, id)): Path<(String, String)>,
+              IdempotentRequest(reservation): IdempotentRequest,
+              body: Bytes| async move {
+            let caller = signed_in(caller).map_err(HttpError)?;
+            let ws = workspace_of(&ws).map_err(HttpError)?;
+            let support = support.map(|Extension(id)| id.to_string());
+            api.run(
+                &caller,
+                support.as_deref(),
+                (ws, &id),
+                &body,
+                reservation.as_ref(),
+            )
+            .await
+            .map_err(HttpError)
+        },
+    )
 }
 
 fn mount_kind<D, S>(

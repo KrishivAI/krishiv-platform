@@ -12,6 +12,8 @@
 //! holds the result and is **never stored**; the row keeps the class, the SQLSTATE and the position
 //! ([`crate::statements::ErrorDetail`]).
 
+use krishiv_platform_types::ParameterValue;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -56,7 +58,7 @@ pub struct Target {
 }
 
 /// One statement to submit. Its `Debug` leaves the text out (the text is never logged: it can hold literals).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub struct Submission {
     /// Where, under which ids, and for whom.
     pub target: Target,
@@ -66,6 +68,8 @@ pub struct Submission {
     pub catalog: Option<String>,
     /// The session's current schema, if the request named one.
     pub schema: Option<String>,
+    /// The values of the text's named parameters.
+    pub parameters: BTreeMap<String, ParameterValue>,
 }
 
 impl std::fmt::Debug for Submission {
@@ -75,6 +79,7 @@ impl std::fmt::Debug for Submission {
             .field("text_len", &self.text.len())
             .field("catalog", &self.catalog)
             .field("schema", &self.schema)
+            .field("parameters", &self.parameters)
             .finish()
     }
 }

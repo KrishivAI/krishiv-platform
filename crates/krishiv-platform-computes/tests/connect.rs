@@ -3,6 +3,7 @@
 //! [`ConnectEngine`] against the engine client's in-process fake Spark Connect server: each engine answer as the
 //! statement routes read it. No database.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,9 +17,11 @@ use krishiv_platform_computes::statements::{
     End, HeldOperation, OUTCOME_UNKNOWN, Reattach, Reattached,
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
+use krishiv_platform_engine_client::proto::Expression;
 use krishiv_platform_engine_client::proto::{
     OPERATION_STATE_SUCCEEDED, OPERATION_STATE_TERMINATING,
 };
+use krishiv_platform_types::ParameterValue;
 use uuid::Uuid;
 
 /// Every operation is kept far more often than any timeout a test sets.
@@ -45,6 +48,7 @@ fn submission(target: &Target, text: &str) -> Submission {
         text: text.to_owned(),
         catalog: None,
         schema: None,
+        parameters: BTreeMap::new(),
     }
 }
 
@@ -551,5 +555,32 @@ async fn submit_progress_keep_cancel_and_release_act_as_the_owner() -> TestResul
     let seen = fake.lock().identities.clone();
     assert!(seen.len() >= 7, "{seen:?}");
     assert!(seen.iter().all(|i| *i == who), "{seen:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn parameters_go_beside_the_text() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    let s = Submission {
+        parameters: BTreeMap::from([
+            ("a".to_owned(), ParameterValue::Null),
+            ("b".to_owned(), ParameterValue::Boolean(false)),
+        ]),
+        ..submission(&target, "SELECT 1")
+    };
+    engine.submit(&s).await?;
+    let sent = fake.lock().arguments.clone();
+    let [arguments] = sent.as_slice() else {
+        return Err(format!("{sent:?}").into());
+    };
+    let names: Vec<_> = arguments.iter().map(|a| a.key.as_str()).collect();
+    assert_eq!(names, ["a", "b"]);
+    let literal = |i: usize| {
+        let value: Option<&Expression> = arguments[i].value.as_ref();
+        value.and_then(|v| v.literal.clone()).unwrap_or_default()
+    };
+    assert!(literal(0).null.is_some_and(|t| t.null.is_some()));
+    // `false` is a value, not a field left out.
+    assert_eq!(literal(1).boolean, Some(false));
     Ok(())
 }

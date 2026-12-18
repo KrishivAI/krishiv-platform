@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The shapes of the routes that are agreed and not served yet: running a dashboard, and alerts with their
-//! evaluations. They are in the platform's route table, so the table's rules check them, but `serve` does not mount
+//! The shapes of the routes that are agreed and not served yet: alerts with their evaluations. They are in the platform's route table, so the table's rules check them, but `serve` does not mount
 //! them: they answer `404` and `openapi.json` leaves them out. An alert that can be made and is never evaluated
 //! would be worse than none.
-
-use std::collections::BTreeMap;
 
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
@@ -14,44 +11,6 @@ use serde::{Deserialize, Serialize};
 use crate::alert::Alert;
 use crate::api::{ObjectAuthor, request};
 use crate::routes::WORKSPACE_USE;
-
-/// `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RunDashboard {
-    /// Values of the dashboard's variables by name, as text; one left out takes its default. A value is bound as a
-    /// typed parameter and is never part of a statement's text.
-    #[serde(default)]
-    pub variables: BTreeMap<String, String>,
-    /// The time range, as the document writes it (`last_24h`); the document's when absent.
-    #[serde(default)]
-    pub time_range: Option<String>,
-    /// Only these panels, by `id`; every panel when absent.
-    #[serde(default)]
-    pub panels: Option<Vec<String>>,
-}
-
-/// The answer of a run: what each panel reads its rows from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
-pub struct DashboardRun {
-    /// The dashboard's version that ran.
-    pub version: u64,
-    /// One for each panel with a query, in document order.
-    pub panels: Vec<PanelRun>,
-}
-
-/// One panel of a run. A panel that could not start leaves the others alone.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
-pub struct PanelRun {
-    /// The panel's `id`.
-    pub panel: String,
-    /// The statement to read the rows from (`stmt_…`); absent when it did not start.
-    pub statement_id: Option<String>,
-    /// Why it did not start, as an error class.
-    pub error_class: Option<String>,
-    /// The same in a sentence.
-    pub error_message: Option<String>,
-}
 
 /// `POST /alerts`.
 #[derive(Debug, Clone, PartialEq, Deserialize, utoipa::ToSchema)]
@@ -135,26 +94,6 @@ pub struct AlertEvaluation {
     /// When it ended.
     pub ended_at: String,
 }
-
-/// `POST /api/v1/w/{ws}/dashboards/{dashboard}:run`.
-pub static RUN_DASHBOARD: RouteEntry = RouteEntry::new(
-    Method::Post,
-    "/api/v1/w/{ws}/dashboards/{dashboard}:run",
-    WORKSPACE_USE,
-    Audit::Action("dashboard.run"),
-)
-.phase(2)
-.doc(Doc {
-    operation_id: "run_dashboard",
-    summary: "Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The rows \
-              are read by each statement's id.",
-    request: Some(request::<RunDashboard>),
-    answers: &[Answer::json(
-        200,
-        "What each panel reads its rows from.",
-        schema::<DashboardRun>,
-    )],
-});
 
 /// `GET /api/v1/w/{ws}/alerts`.
 pub static LIST_ALERTS: RouteEntry = RouteEntry::new(
@@ -283,7 +222,6 @@ pub static LIST_EVALUATIONS: RouteEntry = RouteEntry::new(
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
     vec![
-        &RUN_DASHBOARD,
         &LIST_ALERTS,
         &CREATE_ALERT,
         &GET_ALERT,

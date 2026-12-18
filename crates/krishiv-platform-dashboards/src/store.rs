@@ -9,6 +9,8 @@
 //! and history only grows. The window does not slide: a replace leaves `started_at` alone. A restore always adds a
 //! row: replacing the newest would drop the version it undoes.
 
+use std::collections::BTreeMap;
+
 use krishiv_platform_http::IfMatch;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -638,6 +640,50 @@ pub async fn saved_query_of_another(
     .bind(principal)
     .fetch_optional(&mut *conn)
     .await?)
+}
+
+/// A live saved query found by its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NamedQuery {
+    /// Who made it.
+    pub created_by: Uuid,
+    /// The current document.
+    pub document: SavedQuery,
+}
+
+/// The live saved queries among `names`, by name.
+///
+/// # Errors
+/// [`StoreError::Json`] for a stored document that no longer reads, or a database error.
+pub async fn saved_queries_named(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    names: &[&str],
+) -> Result<BTreeMap<String, NamedQuery>, StoreError> {
+    if names.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let rows: Vec<(String, Uuid, String)> = sqlx::query_as(
+        "SELECT name, created_by, document::text FROM saved_queries \
+         WHERE org_id = $1 AND workspace_id = $2 AND name = ANY($3) AND deleted_at IS NULL",
+    )
+    .bind(org_id)
+    .bind(workspace_id)
+    .bind(names)
+    .fetch_all(&mut *conn)
+    .await?;
+    rows.into_iter()
+        .map(|(name, created_by, document)| {
+            let document = serde_json::from_str(&document)?;
+            Ok((
+                name,
+                NamedQuery {
+                    created_by,
+                    document,
+                },
+            ))
+        })
+        .collect()
 }
 
 fn version_row((n, author, author_kind, at_micros, note): VersionColumns) -> VersionRow {

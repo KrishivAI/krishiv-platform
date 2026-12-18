@@ -89,7 +89,7 @@ macro_rules! field {
 }
 
 /// A message struct and its `prost::Message` impl: each field `name: Type = tag kind module`, `module` one of
-/// `prost::encoding`'s (`string`, `bool`, `int32`, `int64`, `bytes`, `message`).
+/// `prost::encoding`'s (`string`, `bool`, `int32`, `int64`, `double`, `bytes`, `message`).
 macro_rules! message {
     (
         $(#[$m:meta])*
@@ -144,10 +144,66 @@ message! {
 }
 
 message! {
-    /// `spark.connect.SQL` (only `query`: the statement routes send no parameters).
+    /// `spark.connect.DataType` as a literal sends it: only the arm of the untyped `NULL` ([`DataType`] is the one
+    /// results are read with).
+    NullDataType {
+        /// `null = 1`.
+        null: Option<NullType> = 1 optional message,
+    }
+}
+
+message! {
+    /// `DataType.NULL`.
+    NullType {}
+}
+
+message! {
+    /// `Expression.Literal`: the `literal_type` arms a [`ParameterValue`] takes.
+    ///
+    /// [`ParameterValue`]: krishiv_platform_types::ParameterValue
+    Literal {
+        /// `null = 1`, with its type.
+        null: Option<NullDataType> = 1 optional message,
+        /// `boolean = 3`.
+        boolean: Option<bool> = 3 optional bool,
+        /// `long = 7`.
+        long: Option<i64> = 7 optional int64,
+        /// `double = 11`.
+        double: Option<f64> = 11 optional double,
+        /// `string = 13`.
+        string: Option<String> = 13 optional string,
+        /// `date = 16`: days since the epoch.
+        date: Option<i32> = 16 optional int32,
+        /// `timestamp = 17`: microseconds since the epoch.
+        timestamp: Option<i64> = 17 optional int64,
+    }
+}
+
+message! {
+    /// `spark.connect.Expression`: only the arm `literal`.
+    Expression {
+        /// `literal = 1`.
+        literal: Option<Literal> = 1 optional message,
+    }
+}
+
+message! {
+    /// One entry of `SQL.named_arguments` (on the wire a map is its entries, repeated).
+    NamedArgument {
+        /// The parameter's name, without the colon.
+        key: String = 1 scalar string,
+        /// Its value.
+        value: Option<Expression> = 2 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.SQL`: the text and its named parameters.
     Sql {
         /// The statement text.
         query: String = 1 scalar string,
+        /// `named_arguments = 4`.
+        named_arguments: Vec<NamedArgument> = 4 repeated message,
     }
 }
 
@@ -689,6 +745,7 @@ mod tests {
                 root: Some(Relation {
                     sql: Some(Sql {
                         query: "SELECT 1".into(),
+                        named_arguments: Vec::new(),
                     }),
                     ..Default::default()
                 }),
@@ -706,7 +763,10 @@ mod tests {
         // plan = 3 { root = 1 { sql = 10 (0x52) { query = 1 } } }.
         let plan = Plan {
             root: Some(Relation {
-                sql: Some(Sql { query: "x".into() }),
+                sql: Some(Sql {
+                    query: "x".into(),
+                    ..Default::default()
+                }),
                 ..Default::default()
             }),
         }

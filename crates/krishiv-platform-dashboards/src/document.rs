@@ -11,6 +11,8 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::values::{TIME_FROM, TIME_TO, TimeRange};
+
 /// The document version this crate writes. From version 2 on, a reader also takes the version before it (N reads N-1).
 pub const DOCUMENT_VERSION: u32 = 1;
 
@@ -37,7 +39,8 @@ pub struct Dashboard {
     /// The compute the panels run on, by name; `None` means the workspace's default compute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compute: Option<String>,
-    /// The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range.
+    /// The time range a viewer sees first, e.g. `last_24h`; `None` means the dashboard has no time range. A statement
+    /// reads it as `:time_from` and `:time_to`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub time_range: Option<String>,
     /// How often an open dashboard re-runs its panels.
@@ -231,6 +234,15 @@ pub enum DocumentError {
     /// A parameter's default is not a literal of its type.
     #[error("parameter '{0}': the default is not a value of its type")]
     Default(String),
+    /// The time range does not read.
+    #[error(
+        "the time range is `last_24h` (`m`, `h`, `d` or `w`, up to ten years), or two RFC 3339 instants with a `/` \
+         between them"
+    )]
+    TimeRange,
+    /// A variable has the name of a time range parameter.
+    #[error("'{0}' is the time range's: give the variable another name")]
+    Reserved(String),
     /// An alert's condition, times or destinations break a rule.
     #[error("the alert: {0}")]
     Alert(&'static str),
@@ -251,9 +263,17 @@ impl Dashboard {
         if self.panels.len() > MAX_PANELS || self.variables.len() > MAX_VARIABLES {
             return Err(DocumentError::TooMany);
         }
+        if let Some(range) = &self.time_range
+            && TimeRange::parse(range).is_none()
+        {
+            return Err(DocumentError::TimeRange);
+        }
         let mut names = HashSet::new();
         for v in &self.variables {
             check_name(&v.name)?;
+            if [TIME_FROM, TIME_TO].contains(&v.name.as_str()) {
+                return Err(DocumentError::Reserved(v.name.clone()));
+            }
             if !names.insert(v.name.as_str()) {
                 return Err(DocumentError::Duplicate(v.name.clone()));
             }

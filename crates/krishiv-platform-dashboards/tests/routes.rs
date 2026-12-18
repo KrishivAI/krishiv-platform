@@ -5,16 +5,23 @@
 //! `403` to change for a reader, and another workspace's is absent to its admin too.
 
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, Idempotency};
+use krishiv_platform_api::statement_start::{
+    StartFuture, StartStatement, StartStatements, StatementStarts,
+};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_dashboards::routes::{Dashboards, entries, mount};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::clock::SystemClock;
+use krishiv_platform_types::{
+    ApiError, ErrorCode, ParameterValue, PersonId, PlatformId, StatementId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -30,6 +37,7 @@ struct Fixture {
     other_ws: Uuid,
     me: Caller,
     other: Caller,
+    starts: Arc<Starts>,
 }
 
 impl Fixture {
@@ -68,6 +76,7 @@ impl Fixture {
             other_ws,
             me: caller(),
             other: caller(),
+            starts: Arc::default(),
         })
     }
 
@@ -132,9 +141,53 @@ fn app(
     let table = RouteTable::new(entries()).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
-        .authenticate(Extension(caller));
-    let api = Dashboards::new(f.db.store.clone(), Arc::new(Holds(verbs)));
+        .authenticate(Extension(caller))
+        .idempotency(Idempotency::new(f.db.store.clone(), Arc::new(SystemClock)));
+    let api = Dashboards::new(
+        f.db.store.clone(),
+        Arc::new(Holds(verbs)),
+        Arc::clone(&f.starts) as Arc<dyn StatementStarts>,
+    );
     Ok(mount(router, &api)?.finish((), FrameConfig::default())?)
+}
+
+/// Starts nothing: keeps what it was asked, and refuses a text that says so.
+#[derive(Default)]
+struct Starts(Mutex<Vec<Asked>>);
+
+/// One call: who, the compute, the statements.
+type Asked = (Uuid, Option<String>, Vec<StartStatement>);
+
+impl Starts {
+    fn asked(&self) -> Vec<Asked> {
+        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl StatementStarts for Starts {
+    fn start<'a>(&'a self, caller: &'a Caller, request: StartStatements<'a>) -> StartFuture<'a> {
+        let answers = request
+            .statements
+            .iter()
+            .map(|s| match s.text.as_str() {
+                "REFUSED" => Err(ApiError::new(ErrorCode::NotReady, "Stopped.")
+                    .with_class("KRISHIV_COMPUTE_STOPPED", None)),
+                _ => Ok(StatementId::from_uuid(Uuid::now_v7())),
+            })
+            .collect();
+        let denied = request.compute == Some("locked");
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push((
+            caller.principal_id,
+            request.compute.map(str::to_owned),
+            request.statements,
+        ));
+        Box::pin(async move {
+            if denied {
+                return Err(ApiError::permission_denied("No RUN.", json!([])));
+            }
+            Ok(answers)
+        })
+    }
 }
 
 struct Reply {
@@ -544,5 +597,196 @@ async fn a_bad_body_says_what_is_wrong_and_writes_nothing() -> TestResult {
         assert_eq!(refused.class(), class, "{body}");
     }
     assert_eq!(get(&app, &queries).await?.body["items"], json!([]));
+    Ok(())
+}
+
+/// A dashboard of panels `(id, source)` side by side, with the variable `region`.
+fn panels(compute: Option<&str>, sources: &[(&str, Value)]) -> Value {
+    let panels: Vec<Value> = sources
+        .iter()
+        .enumerate()
+        .map(|(i, (id, source))| {
+            let viz = if source["type"] == "none" {
+                json!({"type": "text", "markdown": "Hello"})
+            } else {
+                json!({"type": "table"})
+            };
+            json!({"id": id, "title": id, "grid": {"x": i, "y": 0, "w": 1, "h": 1}, "source": source, "viz": viz})
+        })
+        .collect();
+    json!({
+        "version": 1, "title": "Run", "compute": compute,
+        "variables": [{"name": "region", "label": "Region", "kind": {"type": "list", "values": ["eu", "us"]}}],
+        "panels": panels,
+    })
+}
+
+#[tokio::test]
+async fn a_run_starts_one_statement_a_panel() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let (queries, boards) = (f.path("saved-queries"), f.path("dashboards"));
+    let typed = json!({
+        "version": 1, "title": "Q", "sql": "SELECT :region, :least", "compute": "another",
+        "parameters": [{"name": "region", "type": "string"}, {"name": "least", "type": "long", "default": "3"}]
+    });
+    make(&app, &queries, "typed", typed).await?;
+    let needs = json!({
+        "version": 1, "title": "Q", "sql": "SELECT :day", "parameters": [{"name": "day", "type": "date"}]
+    });
+    make(&app, &queries, "needs", needs).await?;
+    let document = panels(
+        Some("reports"),
+        &[
+            ("a", json!({"type": "saved_query", "name": "typed"})),
+            ("note", json!({"type": "none"})),
+            ("b", json!({"type": "saved_query", "name": "needs"})),
+            ("c", json!({"type": "sql", "sql": "REFUSED"})),
+            ("d", json!({"type": "sql", "sql": "SELECT :region"})),
+        ],
+    );
+    let made = make(&app, &boards, "run", document).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let uri = format!("{boards}/{}:run", made.id());
+
+    let body = json!({"variables": {"region": "us"}});
+    let run = send(&app, "POST", &uri, Some(body), None).await?;
+    assert_eq!(run.status, StatusCode::OK, "{}", run.body);
+    assert_eq!(run.body["version"], 1);
+    let classes: Vec<_> = run.body["panels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            let started = p["statement_id"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("stmt_"));
+            (p["panel"].as_str(), started, p["error_class"].as_str())
+        })
+        .collect();
+    assert_eq!(
+        classes,
+        [
+            (Some("a"), true, None),
+            (Some("b"), false, Some("KRISHIV_PANEL_PARAMETER_INVALID")),
+            (Some("c"), false, Some("KRISHIV_COMPUTE_STOPPED")),
+            (Some("d"), true, None),
+        ]
+    );
+    // One call for all, as the caller, on the dashboard's compute; the values beside the text.
+    let asked = f.starts.asked();
+    let [(principal, compute, statements)] = asked.as_slice() else {
+        return Err(format!("{} calls", asked.len()).into());
+    };
+    assert_eq!(*principal, f.me.principal_id);
+    assert_eq!(compute.as_deref(), Some("reports"));
+    let texts: Vec<_> = statements.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["SELECT :region, :least", "REFUSED", "SELECT :region"]
+    );
+    let us = ParameterValue::String("us".to_owned());
+    assert_eq!(statements[0].parameters["region"], us);
+    assert_eq!(statements[0].parameters["least"], ParameterValue::Long(3));
+    assert_eq!(statements[2].parameters["region"], us);
+
+    // Only the panels asked for; a text panel starts nothing, and then no compute is asked.
+    let only = json!({"panels": ["d"]});
+    let run = send(&app, "POST", &uri, Some(only), None).await?;
+    assert_eq!(run.body["panels"].as_array().map(Vec::len), Some(1));
+    assert_eq!(f.starts.asked().len(), 1);
+    let text = json!({"panels": ["note"]});
+    let run = send(&app, "POST", &uri, Some(text), None).await?;
+    assert_eq!(
+        (run.status, &run.body["panels"]),
+        (StatusCode::OK, &json!([]))
+    );
+    for body in [
+        json!({"panels": ["nobody"]}),
+        json!({"variables": {"region": "moon"}}),
+        json!({"variables": {"nobody": "1"}}),
+        json!({"time_range": "soon"}),
+        json!({"compute": "mine"}),
+    ] {
+        let refused = send(&app, "POST", &uri, Some(body.clone()), None).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert!(f.starts.asked().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_is_for_who_reads_the_dashboard_and_its_queries() -> TestResult {
+    let f = Fixture::new().await?;
+    let (mine, theirs, admin) = (
+        app(&f, f.me, &[])?,
+        app(&f, f.other, &[])?,
+        app(&f, f.me, ADMIN)?,
+    );
+    let boards = f.path("dashboards");
+    make(
+        &theirs,
+        &f.path("saved-queries"),
+        "salaries",
+        query("SELECT 1"),
+    )
+    .await?;
+    let source = json!({"type": "saved_query", "name": "salaries"});
+    let made = make(&admin, &boards, "a", panels(None, &[("p", source)])).await?;
+    let uri = format!("{boards}/{}:run", made.id());
+
+    let hidden = send(&theirs, "POST", &uri, Some(json!({})), None).await?;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.class(), "KRISHIV_DASHBOARD_NOT_FOUND");
+    // The right to read the query is asked at the run, not only when the dashboard was saved.
+    let lost = send(&mine, "POST", &uri, Some(json!({})), None).await?;
+    let panel = &lost.body["panels"][0];
+    assert_eq!(
+        panel["error_class"],
+        "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND"
+    );
+    assert!(f.starts.asked().is_empty());
+    let run = send(&admin, "POST", &uri, Some(json!({})), None).await?;
+    assert!(
+        run.body["panels"][0]["statement_id"].is_string(),
+        "{}",
+        run.body
+    );
+    assert_eq!(
+        f.starts.asked()[0].1,
+        None,
+        "the workspace's default compute"
+    );
+
+    let sql = json!({"type": "sql", "sql": "SELECT 1"});
+    let made = make(&mine, &boards, "b", panels(Some("locked"), &[("p", sql)])).await?;
+    let uri = format!("{boards}/{}:run", made.id());
+    let denied = send(&mine, "POST", &uri, Some(json!({})), None).await?;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_run_answers_the_statements_it_started() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let boards = f.path("dashboards");
+    let sql = json!({"type": "sql", "sql": "SELECT 1"});
+    let made = make(&app, &boards, "a", panels(None, &[("p", sql)])).await?;
+    let uri = format!("{boards}/{}:run", made.id());
+    let mut answers = Vec::new();
+    for key in ["one", "one", "two"] {
+        let request = Request::post(&uri)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(IDEMPOTENCY_KEY, key)
+            .body(Body::from("{}"))?;
+        let response = app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await?;
+        answers.push(serde_json::from_slice::<Value>(&bytes)?);
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_ne!(answers[0], answers[2]);
+    assert_eq!(f.starts.asked().len(), 2);
     Ok(())
 }

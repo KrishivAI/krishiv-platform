@@ -764,10 +764,13 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = mount_usage(router, &usage)?;
-    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
+    let public_state = PublicState::new(store.clone(), auth, computes, Arc::clone(&engine));
+    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check. A
+    // dashboard's run starts its statements as the statement routes do.
     let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
         store.clone(),
         Arc::new(RoleCheck::new(store.clone())),
+        Arc::new(public_state.statements()),
     );
     let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
@@ -831,10 +834,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     .body_limit(ICEBERG_BODY_LIMIT);
     let public_router = mount_operations(router, &operations)?
         .protocol(iceberg)?
-        .finish(
-            PublicState::new(store.clone(), auth, computes, Arc::clone(&engine)),
-            frame,
-        )?;
+        .finish(public_state, frame)?;
     let console = match &config.console_dir {
         Some(dir) => Console::dir(dir)?,
         None => Console::compiled(CONSOLE_FILES)?,

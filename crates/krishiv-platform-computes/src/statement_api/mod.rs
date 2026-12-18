@@ -42,6 +42,7 @@ mod read;
 mod refusals;
 mod rows;
 mod run;
+mod starts;
 mod wire;
 
 use std::sync::Arc;
@@ -79,6 +80,7 @@ pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
 #[doc(hidden)]
 pub use rows::convert_all;
 pub use rows::{ResultTypes, STORED_TYPES_MAX};
+pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,
