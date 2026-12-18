@@ -53,8 +53,8 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
 }
 
 /// The entries this release serves: every entry of the internal listeners, and of the public listener only the
-/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase (the people directory, teams, OIDC
-/// providers, grants, alerts) is in [`entries`] but answers `404` until `serve` mounts it, so it is not published.
+/// ones `serve` mounts ([`serve::public_entries`]). An entry of a later phase is in
+/// [`entries`] but answers `404` until `serve` mounts it, so it is not published.
 #[must_use]
 pub fn served_entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     let public = serve::public_entries();

@@ -22,3 +22,29 @@ pub use names::{
 pub use trash::{
     FolderPurge, Level, PURGE_MARGIN, PurgeHook, Trash, TrashError, TrashPurge, held_for_files,
 };
+
+use krishiv_platform_store::owned::OwnedKind;
+
+/// The catalog's owned kinds (each module registers its owned kinds): catalogs,
+/// schemas and the objects in them (`objects.kind` is the kind word), each with its `owner_id`; a change of owner
+/// raises the row's `version` like any other change (TA4.15).
+pub const OWNED_KINDS: &[OwnedKind] = &[
+    OwnedKind {
+        table: "catalogs",
+        kind: "'catalog'",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+    },
+    OwnedKind {
+        table: "schemas",
+        kind: "'schema'",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+    },
+    OwnedKind {
+        table: "objects",
+        kind: "kind",
+        owner: "owner_id",
+        touch: "version = version + 1, updated_at = now()",
+    },
+];

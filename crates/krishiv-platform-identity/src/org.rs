@@ -117,8 +117,9 @@ pub struct PersonPatch {
     pub name: Option<String>,
 }
 
-/// `POST /api/v1/org/people/{person}:deactivate`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+/// `POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
+/// `reassign_to`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Deactivate {
     /// The person or unmanaged service principal that becomes owner of everything the person owns; without it the
@@ -368,7 +369,7 @@ entry!(
 entry!(
     /// `POST /api/v1/org/people`.
     PERSON_ADD, Post, "/api/v1/org/people", Audit::Action("person.add"),
-    doc("add_person", "Adds a `pending` person and makes their invitation, shown once.",
+    doc("add_person", "Adds a `pending` person and makes their invitation, shown once. A console session only: a token is `403 session_required`.",
         Some(schema::<NewPerson>), &[Answer::json(201, "The person and the invitation.", schema::<AddedPerson>)])
 );
 entry!(
@@ -395,14 +396,16 @@ entry!(
 entry!(
     /// `POST /api/v1/org/people/{person}:reactivate`.
     PERSON_REACTIVATE, Post, "/api/v1/org/people/{person}:reactivate", Audit::Action("person.reactivate"),
-    doc("reactivate_person", "Makes a deactivated person active again.", None,
+    doc("reactivate_person", "Makes a deactivated person active again; one who never accepted their invitation is `pending` again \
+         (reinvite them).", None,
         &[Answer::json(200, "The person.", schema::<Person>)])
 );
 entry!(
     /// `POST /api/v1/org/people/{person}:reset-credentials`.
     PERSON_RESET, Post, "/api/v1/org/people/{person}:reset-credentials", Audit::Action("person.reset_credentials"),
     doc("reset_person_credentials",
-        "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once.",
+        "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. \
+         A console session only: a token is `403 session_required`.",
         None, &[Answer::json(200, "The reset code.", schema::<OneUseCode>)])
 );
 entry!(
@@ -410,7 +413,7 @@ entry!(
     PERSON_REINVITE, Post, "/api/v1/org/people/{person}:reinvite", Audit::Action("person.reinvite"),
     doc("reinvite_person",
         "Makes a new invitation for a `pending` person and voids the earlier one; another state is \
-         `409 person_not_pending`.",
+         `409 person_not_pending`. A console session only: a token is `403 session_required`.",
         None, &[Answer::json(200, "The invitation.", schema::<OneUseCode>)])
 );
 entry!(
@@ -528,7 +531,10 @@ entry!(
     /// `DELETE /api/v1/org/service-principals/{service_principal}`.
     SERVICE_PRINCIPAL_DELETE, Delete, "/api/v1/org/service-principals/{service_principal}",
     Audit::Action("service_principal.delete"),
-    doc("delete_service_principal", "Deletes a service principal with its tokens, grants and bindings.", None,
+    doc("delete_service_principal",
+        "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships \
+         is `409 principal_in_use`.",
+        None,
         DELETED),
     versioned
 );

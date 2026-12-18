@@ -573,6 +573,10 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
+    entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
+    entries.extend(krishiv_platform_identity::service_principal_routes::entries());
+    entries.extend(krishiv_platform_identity::team_routes::entries());
+    entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_tenancy::entries());
@@ -737,7 +741,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
-    .with_origin(config.console_url.as_str());
+    .with_origin(config.console_url.as_str())
+    // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
+    .with_owned_kinds(
+        krishiv_platform_catalog::OWNED_KINDS
+            .iter()
+            .chain(krishiv_platform_computes::OWNED_KINDS)
+            .copied(),
+    );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
@@ -765,6 +776,10 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         .mount_audit_actions()?;
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
+    let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
+    let router = krishiv_platform_identity::team_routes::mount(router)?;
+    let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
     // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
