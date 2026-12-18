@@ -3599,7 +3599,8 @@
                   "project deployment",
                   "file",
                   "notebook session",
-                  "kernel"
+                  "kernel",
+                  "project plan"
                 ],
                 "type": "string"
               },

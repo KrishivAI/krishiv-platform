@@ -319,6 +319,8 @@ ids! {
     NotebookSessionId => "nbs", "notebook session";
     /// A kernel of a notebook session.
     KernelId => "krn", "kernel";
+    /// A plan of a project for a target, which a deployment applies. The prefix is ours.
+    ProjectPlanId => "pln", "project plan";
 }
 
 #[cfg(test)]
