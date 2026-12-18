@@ -40,6 +40,9 @@ export function makeQueryClient(
     defaultOptions: {
       queries: {
         staleTime: 30_000,
+        // Every change is told. By default only a change of the fields read so far is, so a read that fails before the
+        // page first looks at `isPending` or `error` (it waits for another read) would show as loading for good.
+        notifyOnChangeProps: "all",
         // A 4xx will not change on a retry; anything else gets two more tries.
         retry: (failures, error) => !(error instanceof ApiError && error.status < 500) && failures < 2,
       },
