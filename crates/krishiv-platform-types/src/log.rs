@@ -307,6 +307,7 @@ pub const LOG_FIELDS: &[LogField] = &[
     ),
     field("code", FieldSource::Event, "The API's error code."),
     field("class", FieldSource::Event, "The engine's error class."),
+    field("task", FieldSource::Event, "The queue task's name."),
     field(
         "cause",
         FieldSource::Event,

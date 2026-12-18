@@ -570,7 +570,7 @@ pub async fn claim(
         if let Some(claimed) = epoch {
             if row.ahead {
                 tracing::warn!(
-                    compute = %key.compute_id,
+                    compute_id = %key.compute_id,
                     "claimed a compute whose lease was too far ahead: a worker's clock is or was wrong"
                 );
             }
