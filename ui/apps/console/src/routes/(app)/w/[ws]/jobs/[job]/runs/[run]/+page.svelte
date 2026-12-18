@@ -30,6 +30,7 @@
     waitReasonText,
     type Run,
   } from "#lib/jobs/model.ts";
+  import { pairSearch } from "#lib/jobs/pair.ts";
   import { runQuery, runTasksQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
   import { keys } from "#lib/query.ts";
@@ -130,13 +131,23 @@
           {#if r.repair_pass > 0}<span>{m.runRepairPass({ n: r.repair_pass })}</span>{/if}
         </p>
       </div>
-      {#if v.busy && v.state !== "cancelling"}
-        <div class="actions">
+      <div class="actions">
+        {#if r.job_version != null}
+          <!-- eslint-disable svelte/no-navigation-without-resolve -- resolve() with the query string behind it -->
+          <a
+            class="k-btn"
+            href={resolve("/(app)/w/[ws]/jobs/[job]/compare", { ws, job: jobName }) + pairSearch(undefined, r.id)}
+          >
+            {m.compareRun()}
+          </a>
+          <!-- eslint-enable svelte/no-navigation-without-resolve -->
+        {/if}
+        {#if v.busy && v.state !== "cancelling"}
           <button class="k-btn k-btn--danger" disabled={cancel.isPending} onclick={() => cancel.mutate()}>
             {m.cancelRun()}
           </button>
-        </div>
-      {/if}
+        {/if}
+      </div>
     </div>
     <div role="status">
       {#if asked}<p class="k-callout">{m.cancelAsked()}</p>{/if}

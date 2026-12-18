@@ -8222,6 +8222,638 @@
         }
       }
     },
+    "/api/v1/w/{ws}/notebook-sessions": {
+      "post": {
+        "operationId": "create_notebook_session",
+        "summary": "The caller's session for one notebook: the compute its SQL and Python cells run on and the Connect session they share. Idempotent per person and file: a second call answers the same session. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNotebookSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{s}": {
+      "get": {
+        "operationId": "get_notebook_session",
+        "summary": "The session and its kernels. An expired session answers 410 `KRISHIV_NOTEBOOK_SESSION_RESTARTED` for a day, then 404; the page reads both the same way. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "switch_notebook_compute",
+        "summary": "Moves the session to another compute: a new Connect session, so temporary views and settings are gone. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchNotebookCompute"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The session on its new compute.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookSession"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_notebook_session",
+        "summary": "Ends the session and stops its kernels. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Ended."
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{s}:rotate-connect-session": {
+      "post": {
+        "operationId": "rotate_connect_session",
+        "summary": "After the engine ended the Connect session for being idle: a compare-and-set from `old`, so callers at the same time end with one new id. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateConnectSession"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The current Connect session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectSessionId"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-sessions/{s}/kernels/{k}:stop": {
+      "post": {
+        "operationId": "stop_kernel",
+        "summary": "Stops one kernel of the session now; its outputs and the file stay. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook session's id.",
+            "in": "path",
+            "name": "s",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The kernel's id.",
+            "in": "path",
+            "name": "k",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The kernel as it stops.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Kernel"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-tickets": {
+      "post": {
+        "operationId": "create_notebook_ticket",
+        "summary": "A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every 45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with `take_over`, 202 `handing_over` until their last save lands. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotebookTicketRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The ticket.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookTicket"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Handing over: ask again after `retry_after_ms`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookHandover"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/notebook-presence/{file}": {
+      "get": {
+        "operationId": "get_notebook_presence",
+        "summary": "Who is editing the notebook and since when; no content. 404 without read access to the file. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook's file id.",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The presence.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookPresence"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "release_notebook_presence",
+        "summary": "Gives up the caller's own editing row. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The notebook's file id.",
+            "in": "path",
+            "name": "file",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Given up."
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions": {
+      "get": {
+        "operationId": "list_file_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "With `true`, the files deleted at the path, in place of the live file's versions.",
+            "in": "query",
+            "name": "deleted",
+            "required": false,
+            "schema": {
+              "enum": ["true", "false"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          },
+          {
+            "description": "The most versions, or deleted files, of one page.",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The `next_page_token` of the page before.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionList"
+                }
+              }
+            },
+            "description": "A page of versions, or of deleted files with `deleted=true`, newest first."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on."
+          }
+        },
+        "summary": "The versions of a file whose bytes are still held, or the files deleted at its path. Not yet on main: the catalog's shape from its pending branch."
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
+      "post": {
+        "operationId": "restore_file",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "vol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileEntry"
+                }
+              }
+            },
+            "description": "The file."
+          },
+          "409": {
+            "description": "The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on."
+          }
+        },
+        "summary": "Makes an earlier version of a file its current one, or brings back a deleted file. Not yet on main: the catalog's shape from its pending branch."
+      }
+    },
     "/api/v1/w/{ws}/onboarding": {
       "get": {
         "operationId": "wsOnboarding",
@@ -9766,6 +10398,85 @@
         }
       }
     },
+    "/api/v1/w/{ws}/runs/{run}/comparison": {
+      "get": {
+        "operationId": "compare_runs",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run to compare it with: `run_…`.",
+            "in": "query",
+            "name": "with",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunComparison"
+                }
+              }
+            },
+            "description": "The comparison.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Two runs side by side (READ on both): the parameters and the parts of the definition that differ, and for each task how long its last attempt took and what its queries read and wrote.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/runs/{run}/tasks": {
       "get": {
         "operationId": "list_run_tasks",
@@ -9964,6 +10675,235 @@
   },
   "components": {
     "schemas": {
+      "CreateNotebookSession": {
+        "type": "object",
+        "required": ["file_id"],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "The notebook's catalog file id: a rename or move keeps it."
+          },
+          "compute": {
+            "type": "string",
+            "description": "A compute the caller may use; absent, the last one used for this file, else the workspace's default."
+          }
+        }
+      },
+      "SwitchNotebookCompute": {
+        "type": "object",
+        "required": ["compute"],
+        "additionalProperties": false,
+        "properties": {
+          "compute": {
+            "type": "string"
+          }
+        }
+      },
+      "RotateConnectSession": {
+        "type": "object",
+        "required": ["old"],
+        "additionalProperties": false,
+        "properties": {
+          "old": {
+            "type": "string",
+            "description": "The Connect session id the engine ended."
+          }
+        }
+      },
+      "ConnectSessionId": {
+        "type": "object",
+        "required": ["connect_session_id"],
+        "properties": {
+          "connect_session_id": {
+            "type": "string"
+          }
+        }
+      },
+      "NotebookSession": {
+        "type": "object",
+        "required": ["id", "file_id", "compute", "connect_session_id", "kernels", "created_at"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "compute": {
+            "type": "string",
+            "description": "The compute's name."
+          },
+          "connect_session_id": {
+            "type": "string",
+            "description": "SQL cells send it with each statement; Python cells share it."
+          },
+          "kernels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Kernel"
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Kernel": {
+        "type": "object",
+        "required": ["id", "language", "state", "kernel_no", "since"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string",
+            "enum": ["python"],
+            "x-krishiv-open": true
+          },
+          "state": {
+            "type": "string",
+            "enum": ["starting", "ready", "restarting", "stopped"],
+            "x-krishiv-open": true
+          },
+          "stage": {
+            "type": "string",
+            "enum": ["queued", "sandbox", "environment", "kernel", "session"],
+            "x-krishiv-open": true,
+            "description": "While `starting`: the stage it is in."
+          },
+          "reason": {
+            "type": "string",
+            "enum": ["user", "idle", "lifetime", "admin", "crash"],
+            "x-krishiv-open": true,
+            "description": "While `stopped`: why."
+          },
+          "outputs_lost": {
+            "type": "boolean",
+            "description": "While `stopped`: some output never reached the store."
+          },
+          "stops_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Set from 10 minutes before an idle stop, and from an hour before the lifetime ends: the earlier of the two. While a cell runs only the lifetime applies. True at the read; a later cell moves it."
+          },
+          "stop_reason": {
+            "type": "string",
+            "enum": ["idle", "lifetime"],
+            "x-krishiv-open": true,
+            "description": "With `stops_at`: which stop it is."
+          },
+          "kernel_no": {
+            "type": "integer",
+            "description": "A label for the session's kernels, never an order: the page tells a restarted kernel from the one it knew."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NotebookTicketRequest": {
+        "type": "object",
+        "required": ["right"],
+        "additionalProperties": false,
+        "properties": {
+          "file_id": {
+            "type": "string"
+          },
+          "git_copy_id": {
+            "type": "string",
+            "description": "Instead of `file_id`: read the two sides of a conflict in the caller's own Git copy (right `read`)."
+          },
+          "right": {
+            "type": "string",
+            "enum": ["read", "edit", "run"]
+          },
+          "kernel_id": {
+            "type": "string",
+            "description": "With `run`: the kernel the socket is for (the caller's own)."
+          },
+          "take_over": {
+            "type": "boolean",
+            "description": "With `edit`: take editing over from the person holding it."
+          }
+        }
+      },
+      "NotebookTicket": {
+        "type": "object",
+        "required": ["ticket", "right", "expires_at"],
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "description": "Sent as `Authorization: Bearer` on the notebook paths of the data plane, and as the first message on a kernel socket; never with the cookie."
+          },
+          "right": {
+            "type": "string",
+            "enum": ["read", "edit", "run"]
+          },
+          "generation": {
+            "type": "integer",
+            "description": "With `edit`: the editing row's generation, to read only. A save after a take over is refused with `KRISHIV_NOTEBOOK_BEING_EDITED`; a stale `If-Match` with `KRISHIV_NOTEBOOK_CHANGED`."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NotebookHandover": {
+        "type": "object",
+        "required": ["state", "retry_after_ms", "holder"],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["handing_over"]
+          },
+          "retry_after_ms": {
+            "type": "integer",
+            "description": "Ask again after this many milliseconds (500 today)."
+          },
+          "holder": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "NotebookPresence": {
+        "type": "object",
+        "required": ["file_id"],
+        "properties": {
+          "file_id": {
+            "type": "string"
+          },
+          "holder": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "description": "Absent when nobody is editing."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "Version": {
         "type": "object",
         "required": ["platform", "api"],
@@ -10968,6 +11908,165 @@
       "PageToken": {
         "description": "An opaque page token, as the server wrote it.",
         "type": "string"
+      },
+      "DeletedFile": {
+        "description": "A deleted file of the path: what an undelete (`:restore` with `file_id`) names.",
+        "properties": {
+          "deleted_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "more_versions": {
+            "description": "Whether it has more versions than these.",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "The deleted row's token, the undelete's `if_version`.",
+            "type": "string"
+          },
+          "versions": {
+            "description": "Its newest versions whose bytes are still held, newest first, at most 100; none when it cannot come back.",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["file_id", "version", "deleted_at", "versions", "more_versions"],
+        "type": "object"
+      },
+      "FileEntry": {
+        "description": "A file as a list or a completed upload shows it.",
+        "properties": {
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The file's id."
+          },
+          "modified_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "modified_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "The principal that wrote the current version, with its name; absent for bytes written outside the platform."
+          },
+          "path": {
+            "description": "The path in the volume.",
+            "type": "string"
+          },
+          "size": {
+            "description": "Bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The current version's token (`If-Match` / `if_version` of the next write).",
+            "type": "string"
+          }
+        },
+        "required": ["path", "file_id", "size", "version", "modified_at"],
+        "type": "object"
+      },
+      "FileId": {
+        "description": "A file id.",
+        "examples": ["fil_01jde6x3rgf8xsrbaebxn7q34x"],
+        "pattern": "^fil_[0-9a-hjkmnp-tv-z]{26}$",
+        "type": "string"
+      },
+      "FileVersionEntry": {
+        "description": "A version of a file whose bytes are still held.",
+        "properties": {
+          "committed_at": {
+            "description": "RFC 3339.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/VersionKind",
+            "description": "What made it."
+          },
+          "size": {
+            "description": "Bytes; absent when they were not recorded.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The version's name, which `:restore` takes: `s<number>`, or `x<store version id>` for an outside write found\nonly in the store's history.",
+            "type": "string"
+          },
+          "written_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "The principal that wrote it, with its name; absent for bytes written outside the platform."
+          }
+        },
+        "required": ["version", "kind", "committed_at"],
+        "type": "object"
+      },
+      "FileVersionList": {
+        "description": "The answer to `GET /volumes/{vol}/files/{path}/versions`: the versions of the file at the path or, with\n`deleted=true`, the files deleted there. `page_size` counts the one it lists.",
+        "properties": {
+          "deleted": {
+            "description": "With `deleted=true`: the files deleted at the path, the newest delete first.",
+            "items": {
+              "$ref": "#/components/schemas/DeletedFile"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The next page's token; absent on the last page."
+          },
+          "versions": {
+            "description": "The live file's versions, newest first; empty with `deleted=true`.",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionEntry"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["versions"],
+        "type": "object"
+      },
+      "RestoreRequest": {
+        "additionalProperties": false,
+        "description": "`POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with\n`file_id`, brings back a file deleted at the path.",
+        "properties": {
+          "file_id": {
+            "$ref": "#/components/schemas/FileId",
+            "description": "The deleted file to bring back."
+          },
+          "if_version": {
+            "description": "The file's `version` as the caller read it; with `file_id`, the deleted file's.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version's name, as `list_file_versions` gives it.",
+            "type": "string"
+          }
+        },
+        "required": ["version", "if_version"],
+        "type": "object"
+      },
+      "VersionKind": {
+        "anyOf": [
+          {
+            "enum": ["save", "outside"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a version came to be.",
+        "x-krishiv-open": true
       },
       "PasskeyChallenge": {
         "description": "A WebAuthn ceremony's first half: the options for the browser's authenticator call.",
@@ -12364,6 +13463,10 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 30
+          },
+          "session_id": {
+            "type": "string",
+            "description": "A notebook session's Connect session id (`NotebookSession.connect_session_id`): the statement runs in that engine session, beside the notebook's Python cells. Not yet served: the console's proposal."
           }
         }
       },
@@ -13850,6 +14953,143 @@
           }
         },
         "required": ["items"]
+      },
+      "RunComparison": {
+        "description": "`GET /runs/{run}/comparison?with={run}`: two runs side by side.",
+        "type": "object",
+        "required": ["a", "b", "parameters", "tasks"],
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/Run",
+            "description": "The run of the path."
+          },
+          "b": {
+            "$ref": "#/components/schemas/Run",
+            "description": "The run of `with`."
+          },
+          "parameters": {
+            "description": "The parameters whose values differ.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            }
+          },
+          "definition": {
+            "description": "What differs between the definitions of the two runs' versions, such as `compute`, `parameters.day` or `tasks.load.statements`; a task that only one of them has is `tasks.load`, whole. `None` when the job of one of the runs was deleted, and its versions with it.",
+            "type": ["array", "null"],
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            }
+          },
+          "tasks": {
+            "description": "The tasks that either run has an attempt of, by key.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskComparison"
+            }
+          }
+        }
+      },
+      "Difference": {
+        "description": "One field that differs.",
+        "type": "object",
+        "required": ["field"],
+        "properties": {
+          "field": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "a": {
+            "description": "Its value in `a`; `None` when it is not set there."
+          },
+          "b": {
+            "description": "Its value in `b`; `None` when it is not set there."
+          }
+        }
+      },
+      "TaskComparison": {
+        "description": "One task in both runs.",
+        "type": "object",
+        "required": ["task_key"],
+        "properties": {
+          "task_key": {
+            "description": "The task.",
+            "type": "string"
+          },
+          "a": {
+            "description": "Its last attempt in `a`; `None` when it has none there.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ComparedAttempt"
+              }
+            ]
+          },
+          "b": {
+            "description": "Its last attempt in `b`; `None` when it has none there.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ComparedAttempt"
+              }
+            ]
+          }
+        }
+      },
+      "ComparedAttempt": {
+        "description": "A task's last attempt in a run, as a comparison shows it. The three sums are over the attempt's queries in the query history; each is `None` when it is not known whole.",
+        "type": "object",
+        "required": ["task_kind", "state", "repair_pass", "attempt", "replayed"],
+        "properties": {
+          "task_kind": {
+            "description": "The task's kind, such as `sql`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "The state, as in `GET /runs/{run}/tasks`.",
+            "type": "string"
+          },
+          "repair_pass": {
+            "description": "The repair pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "attempt": {
+            "description": "The attempt in the pass.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "replayed": {
+            "description": "Its result was taken from the run that this run replays: nothing ran here, so it has no duration and no sums.",
+            "type": "boolean"
+          },
+          "duration_ms": {
+            "description": "How long it ran, in milliseconds; `None` when it never started or is not over.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "bytes_scanned": {
+            "description": "The bytes its queries scanned.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "rows_read": {
+            "description": "The rows its queries read.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "rows_written": {
+            "description": "The rows its queries wrote.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          }
+        }
       }
     }
   }
