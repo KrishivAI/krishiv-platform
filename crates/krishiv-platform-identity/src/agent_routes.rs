@@ -25,6 +25,7 @@ use krishiv_platform_agent::api::{
     TransferAgent,
 };
 use krishiv_platform_agent::suspension::Standing;
+use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::{
@@ -36,7 +37,7 @@ use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     AgentCredentialId, ApiError, ErrorCode, FieldProblem, Page, PlatformId as _, PrincipalKind,
-    PrincipalRef, ServicePrincipalId, SupportId, WorkspaceId,
+    PrincipalRef, ServicePrincipalId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -44,8 +45,8 @@ use crate::agent::{self, Failure, MAX_LIVE_CREDENTIALS, Outcome, Refused};
 use crate::authn::Signed;
 use crate::common::{ORG_ADMIN, ORG_USE, WS_ADMIN, WS_USE};
 use crate::own::{
-    Context, ListQuery, Paging, credential_failure, may_change, next_token, open, paging,
-    session_required, signed,
+    Context, ListQuery, Paging, asked_name, credential_failure, may_change, next_token, open,
+    paging, session_required, signed,
 };
 use crate::routes::{AuthApi, commit, internal, store_failure};
 
@@ -450,45 +451,67 @@ async fn list(
 async fn create(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Peer,
     IdempotentRequest(reservation): IdempotentRequest,
     headers: HeaderMap,
     ApiJson(body): ApiJson<CreateAgent>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let agent = done(agent::create(&mut tx, org_id, context.signed.principal_id, &body).await)?;
-    let id = agent.id.to_string();
-    context
-        .record(
-            &mut tx,
-            &AGENT_CREATE,
-            object(&id, &agent.name),
-            &[
-                ("owner", &agent.owner.id),
-                ("owner_kind", owner_kind(&agent.owner)),
-            ],
-        )
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let agent = done(agent::create(tx, org_id, context.signed.principal_id, &body).await)?;
+        let id = agent.id.to_string();
+        context
+            .record(
+                tx,
+                &AGENT_CREATE,
+                object(&id, Some(&agent.name)),
+                &[
+                    ("owner", &agent.owner.id),
+                    ("owner_kind", owner_kind(&agent.owner)),
+                ],
+            )
+            .await?;
+        let tag = tag(&agent)?;
+        let stored = StoredAnswer::new(StatusCode::CREATED, body_of(&agent)?)
+            .location(format!("/api/v1/org/agents/{id}"))
+            .etag(tag.text());
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok::<_, HttpError>(stored)
+    }
+    .await;
+    let refused_create = Object {
+        kind: "agent",
+        id: None,
+        name: asked_name(&body.name),
+    };
+    let stored = context
+        .end(attempt, &AGENT_CREATE, refused_create, &[], made)
         .await?;
-    let tag = tag(&agent)?;
-    let stored = StoredAnswer::new(StatusCode::CREATED, body_of(&agent)?)
-        .location(format!("/api/v1/org/agents/{id}"))
-        .etag(tag.text());
-    idempotency::commit(tx, reservation.as_ref(), &stored)
-        .await
-        .map_err(HttpError)?;
     Ok(stored.into_response())
 }
 
 /// An agent as a record's object.
-fn object<'a>(id: &'a str, name: &'a str) -> Object<'a> {
+fn object<'a>(id: &'a str, name: Option<&'a str>) -> Object<'a> {
     Object {
         kind: "agent",
         id: Some(id),
-        name: Some(name),
+        name,
+    }
+}
+
+/// A credential of an agent as a record's object.
+const fn credential_object(id: Option<&str>) -> Object<'_> {
+    Object {
+        kind: "agent_credential",
+        id,
+        name: None,
     }
 }
 
@@ -514,31 +537,44 @@ async fn get(
 async fn update(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Peer,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<ChangeAgent>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = agent_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    standing(&mut tx, &context.signed, id).await?;
-    let (agent, wrote) = done(agent::update(&mut tx, org_id, id, &body, &if_match).await)?;
-    if wrote {
-        context
-            .record(
-                &mut tx,
-                &AGENT_UPDATE,
-                object(&id.to_string(), &agent.name),
-                &[],
-            )
-            .await?;
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        standing(tx, &context.signed, id).await?;
+        let (agent, wrote) = done(agent::update(tx, org_id, id, &body, &if_match).await)?;
+        if wrote {
+            context
+                .record(
+                    tx,
+                    &AGENT_UPDATE,
+                    object(&id.to_string(), Some(&agent.name)),
+                    &[],
+                )
+                .await?;
+        }
+        Ok::<_, HttpError>(agent)
     }
-    commit(tx).await?;
+    .await;
+    let agent = context
+        .end(
+            attempt,
+            &AGENT_UPDATE,
+            object(&id.to_string(), None),
+            &[],
+            made,
+        )
+        .await?;
     answer(agent)
 }
 
@@ -546,28 +582,41 @@ async fn update(
 async fn delete(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Peer,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<StatusCode, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let if_match = IfMatch::parse(headers.get(IF_MATCH)).map_err(HttpError)?;
     let id = agent_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let gone =
-        done(agent::delete(&mut tx, org_id, id, &if_match, context.signed.principal_id).await)?;
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let gone =
+            done(agent::delete(tx, org_id, id, &if_match, context.signed.principal_id).await)?;
+        context
+            .record(
+                tx,
+                &AGENT_DELETE,
+                object(&id.to_string(), Some(&gone.name)),
+                &[],
+            )
+            .await?;
+        Ok::<_, HttpError>(())
+    }
+    .await;
     context
-        .record(
-            &mut tx,
+        .end(
+            attempt,
             &AGENT_DELETE,
-            object(&id.to_string(), &gone.name),
+            object(&id.to_string(), None),
             &[],
+            made,
         )
         .await?;
-    commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -575,37 +624,51 @@ async fn delete(
 async fn transfer(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Peer,
     path: Result<Path<String>, PathRejection>,
     IdempotentRequest(reservation): IdempotentRequest,
     headers: HeaderMap,
     ApiJson(body): ApiJson<TransferAgent>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let id = agent_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    let (agent, wrote) = done(agent::transfer(&mut tx, org_id, id, &body.owner).await)?;
-    if wrote {
-        context
-            .record(
-                &mut tx,
-                &AGENT_TRANSFER,
-                object(&id.to_string(), &agent.name),
-                &[
-                    ("owner", &agent.owner.id),
-                    ("owner_kind", owner_kind(&agent.owner)),
-                ],
-            )
-            .await?;
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let (agent, wrote) = done(agent::transfer(tx, org_id, id, &body.owner).await)?;
+        if wrote {
+            context
+                .record(
+                    tx,
+                    &AGENT_TRANSFER,
+                    object(&id.to_string(), Some(&agent.name)),
+                    &[
+                        ("owner", &agent.owner.id),
+                        ("owner_kind", owner_kind(&agent.owner)),
+                    ],
+                )
+                .await?;
+        }
+        let tag = tag(&agent)?;
+        let stored = StoredAnswer::new(StatusCode::OK, body_of(&agent)?).etag(tag.text());
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok::<_, HttpError>(stored)
     }
-    let tag = tag(&agent)?;
-    let stored = StoredAnswer::new(StatusCode::OK, body_of(&agent)?).etag(tag.text());
-    idempotency::commit(tx, reservation.as_ref(), &stored)
-        .await
-        .map_err(HttpError)?;
+    .await;
+    let stored = context
+        .end(
+            attempt,
+            &AGENT_TRANSFER,
+            object(&id.to_string(), None),
+            &[],
+            made,
+        )
+        .await?;
     Ok(stored.into_response())
 }
 
@@ -653,44 +716,47 @@ async fn list_credentials(
 async fn create_credential(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Peer,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<CreateCredential>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     if context.signed.session().is_none() {
         return Err(session_required());
     }
     let id = agent_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    standing(&mut tx, &context.signed, id).await?;
-    let made = done(
-        agent::create_credential(
-            &mut tx,
-            org_id,
-            id,
-            body.expires_at,
-            context.signed.principal_id,
-        )
-        .await,
-    )?;
-    let credential = made.credential.id.to_string();
-    context
-        .record(
-            &mut tx,
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        standing(tx, &context.signed, id).await?;
+        let made = done(
+            agent::create_credential(tx, org_id, id, body.expires_at, context.signed.principal_id)
+                .await,
+        )?;
+        let credential = made.credential.id.to_string();
+        context
+            .record(
+                tx,
+                &AGENT_CREDENTIAL_CREATE,
+                credential_object(Some(&credential)),
+                &[("agent", &id.to_string())],
+            )
+            .await?;
+        Ok::<_, HttpError>(made)
+    }
+    .await;
+    let made = context
+        .end(
+            attempt,
             &AGENT_CREDENTIAL_CREATE,
-            Object {
-                kind: "agent_credential",
-                id: Some(&credential),
-                name: None,
-            },
+            credential_object(None),
             &[("agent", &id.to_string())],
+            made,
         )
         .await?;
-    commit(tx).await?;
     Ok((StatusCode::CREATED, ApiJson(made)).into_response())
 }
 
@@ -698,36 +764,45 @@ async fn create_credential(
 async fn delete_credential(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Peer,
     path: Result<Path<(String, String)>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<StatusCode, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let (id, credential) = two_ids::<ServicePrincipalId, AgentCredentialId>(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = open(&api, org_id).await?;
-    standing(&mut tx, &context.signed, id).await?;
-    if !agent::delete_credential(&mut tx, org_id, id, credential)
-        .await
-        .map_err(|e| store_failure(&e))?
-    {
-        return Err(not_found());
+    let mut attempt = context.attempt(&api).await?;
+    let made = async {
+        let tx = attempt.tx();
+        standing(tx, &context.signed, id).await?;
+        if !agent::delete_credential(tx, org_id, id, credential)
+            .await
+            .map_err(|e| store_failure(&e))?
+        {
+            return Err(not_found());
+        }
+        context
+            .record(
+                tx,
+                &AGENT_CREDENTIAL_DELETE,
+                credential_object(Some(&credential.to_string())),
+                &[("agent", &id.to_string())],
+            )
+            .await?;
+        Ok::<_, HttpError>(())
     }
+    .await;
     context
-        .record(
-            &mut tx,
+        .end(
+            attempt,
             &AGENT_CREDENTIAL_DELETE,
-            Object {
-                kind: "agent_credential",
-                id: Some(&credential.to_string()),
-                name: None,
-            },
+            credential_object(Some(&credential.to_string())),
             &[("agent", &id.to_string())],
+            made,
         )
         .await?;
-    commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -779,38 +854,52 @@ async fn list_admitted(
 async fn admit(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Peer,
     path: Result<Path<String>, PathRejection>,
     IdempotentRequest(reservation): IdempotentRequest,
     headers: HeaderMap,
     ApiJson(body): ApiJson<AdmitAgent>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let ws = workspace_id(path)?;
     let org_id = context.signed.org_id;
-    let mut tx = in_workspace(&api, org_id, ws).await?;
-    let (agent, admitted) =
-        done(agent::admit(&mut tx, org_id, ws, body.agent, context.signed.principal_id).await)?;
-    let id = agent.id.to_string();
-    if admitted {
-        context
-            .record_in_workspace(
-                &mut tx,
-                &WORKSPACE_AGENT_ADMIT,
-                object(&id, &agent.name),
-                &[("role", "viewer")],
-            )
-            .await?;
+    let mut attempt = Attempt::begin(in_workspace(&api, org_id, ws).await?).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let (agent, admitted) =
+            done(agent::admit(tx, org_id, ws, body.agent, context.signed.principal_id).await)?;
+        let id = agent.id.to_string();
+        if admitted {
+            context
+                .record_in_workspace(
+                    tx,
+                    &WORKSPACE_AGENT_ADMIT,
+                    object(&id, Some(&agent.name)),
+                    &[("role", "viewer")],
+                )
+                .await?;
+        }
+        let stored = StoredAnswer::new(StatusCode::CREATED, body_of(&agent)?).location(format!(
+            "/api/v1/w/{}/agents/{id}",
+            WorkspaceId::from_uuid(ws)
+        ));
+        idempotency::store_answer(tx, reservation.as_ref(), &stored)
+            .await
+            .map_err(HttpError)?;
+        Ok::<_, HttpError>(stored)
     }
-    let stored = StoredAnswer::new(StatusCode::CREATED, body_of(&agent)?).location(format!(
-        "/api/v1/w/{}/agents/{id}",
-        WorkspaceId::from_uuid(ws)
-    ));
-    idempotency::commit(tx, reservation.as_ref(), &stored)
-        .await
-        .map_err(HttpError)?;
+    .await;
+    let stored = context
+        .end_in_workspace(
+            attempt,
+            &WORKSPACE_AGENT_ADMIT,
+            object(&body.agent.to_string(), None),
+            &[],
+            made,
+        )
+        .await?;
     Ok(stored.into_response())
 }
 
@@ -818,26 +907,39 @@ async fn admit(
 async fn remove(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Peer,
     path: Result<Path<(String, String)>, PathRejection>,
     headers: HeaderMap,
 ) -> Result<StatusCode, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     may_change(&context.signed)?;
     let (ws, id) = two_ids::<WorkspaceId, ServicePrincipalId>(path)?;
     let ws = ws.as_uuid();
     let org_id = context.signed.org_id;
-    let mut tx = in_workspace(&api, org_id, ws).await?;
-    let agent = done(agent::remove(&mut tx, org_id, ws, id, context.signed.principal_id).await)?;
+    let mut attempt = Attempt::begin(in_workspace(&api, org_id, ws).await?).await?;
+    let made = async {
+        let tx = attempt.tx();
+        let agent = done(agent::remove(tx, org_id, ws, id, context.signed.principal_id).await)?;
+        context
+            .record_in_workspace(
+                tx,
+                &WORKSPACE_AGENT_REMOVE,
+                object(&id.to_string(), Some(&agent.name)),
+                &[],
+            )
+            .await?;
+        Ok::<_, HttpError>(())
+    }
+    .await;
     context
-        .record_in_workspace(
-            &mut tx,
+        .end_in_workspace(
+            attempt,
             &WORKSPACE_AGENT_REMOVE,
-            object(&id.to_string(), &agent.name),
+            object(&id.to_string(), None),
             &[],
+            made,
         )
         .await?;
-    commit(tx).await?;
     Ok(StatusCode::NO_CONTENT)
 }

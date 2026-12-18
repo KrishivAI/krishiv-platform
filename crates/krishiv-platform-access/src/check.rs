@@ -227,8 +227,10 @@ impl DecisionCheck {
 
 /// What the full decision answers on one object.
 enum Answer {
-    /// No such object, or it is hidden from the caller.
+    /// No such object.
     Absent,
+    /// The object is there and hidden from the caller: the same `404`, marked for the refusal's audit record.
+    Hidden,
     /// Visible, and the verb is not held (or the principal is not active).
     Denied,
     /// The verb is held.
@@ -268,7 +270,8 @@ impl DecisionCheck {
             _ if absent => Answer::Absent,
             Some(Outcome::Allowed) => Answer::Allowed,
             Some(Outcome::Denied | Outcome::Inactive(_)) => Answer::Denied,
-            Some(Outcome::Hidden) | None => Answer::Absent,
+            Some(Outcome::Hidden) => Answer::Hidden,
+            None => Answer::Absent,
         })
     }
 }
@@ -305,6 +308,7 @@ impl AccessCheck for DecisionCheck {
                     "You do not have the access this needs.",
                 )
                 .with_hint("Ask an admin of the workspace or the organization.")),
+                Answer::Hidden => Err(ApiError::hidden()),
                 Answer::Absent => Err(ApiError::not_found()),
             }
         })

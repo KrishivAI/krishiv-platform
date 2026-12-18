@@ -18,6 +18,7 @@ use krishiv_platform_store::outbox::{
 };
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Housekeeping};
 use krishiv_platform_store::roles::Role;
+use krishiv_platform_store::webhooks::EndpointHold;
 use krishiv_platform_store::{CrossOrgTx, StoreError};
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use sqlx::postgres::PgListener;
@@ -657,6 +658,47 @@ async fn old_rows_go_as_a_prefix_and_a_reader_behind_them_is_told_to_reload() ->
     remove(&s, OutboxRemoval::default()).await?;
     let left: Vec<Uuid> = positions(&s).await?.iter().map(|r| r.0).collect();
     assert_eq!(left, [unstamped.id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_an_active_endpoint_holds_what_it_has_not_been_sent() -> TestResult {
+    let s = setup().await?;
+    let mut relay = relay_of(&s, 1000);
+    let mut ids = Vec::new();
+    for n in 1..=3 {
+        let e = event(Some(s.a1), Uuid::new_v4(), n);
+        ids.push(e.id);
+        append(&s, s.a, Some(s.a1), &e).await?;
+    }
+    relay.pass().await?;
+    let p: Vec<i64> = positions(&s).await?.iter().filter_map(|r| r.1).collect();
+    age(&s, &ids, SignedDuration::from_hours(3)).await?;
+    // One endpoint was sent the first event; the paused and failing ones are further behind.
+    for (name, state, position) in [
+        ("sent", "active", p[0]),
+        ("off", "paused", 0),
+        ("bad", "failing", 0),
+    ] {
+        let mut tx = s.db.store.workspace(s.a, s.a1).await?;
+        sqlx::query(
+            "INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, \
+             secret_ref, state, position, owner_id) \
+             VALUES ($1, $2, $3, $4, $4, 'https://example.com/hook', '{run.finished}', 'env:X', $5, $6, $3)",
+        )
+        .bind(s.a)
+        .bind(s.a1)
+        .bind(Uuid::new_v4())
+        .bind(name)
+        .bind(state)
+        .bind(position)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+    remove(&s, OutboxRemoval::default().holding(Arc::new(EndpointHold))).await?;
+    let left: Vec<Uuid> = positions(&s).await?.iter().map(|r| r.0).collect();
+    assert_eq!(left, &ids[1..]);
     Ok(())
 }
 
