@@ -48,8 +48,8 @@
 //! at each call.
 //!
 //! **Replaced when:** the cloud's admin run state and `org_certificates` answer [`StatementAccess::outside`];
-//! and J6-B replaces `NoEngine` with a writable session, which needs the rule for an agent's
-//! principal (no credential of one reaches this route today: an agent holds no `api_tokens` row and no session).
+//! and a statement may run in a writable engine session (every one is read-only today), which needs the rule for
+//! an agent's principal (no credential of one reaches this route today: an agent holds no `api_tokens` row and no session).
 
 use jiff::Timestamp;
 use std::sync::Arc;

@@ -151,7 +151,83 @@ pub struct Egress {
     pub allow_private_hosts: Vec<String>,
 }
 
+/// The variable naming the cell's own ranges ([`Egress::cell_ranges`]): CIDR ranges separated by commas.
+pub const EGRESS_CELL_RANGES: &str = "KRISHIV_EGRESS_CELL_RANGES";
+
+/// The variable naming the hosts that may reach a private address ([`Egress::allow_private_hosts`]): host names
+/// separated by commas. A name is letters, digits and `-` in dot-separated labels: a name with `_` (which some
+/// internal DNS zones use) is refused, fail closed. An IPv4 address may be named (`10.1.2.3`, matching an
+/// `https://10.1.2.3` issuer); an IPv6 literal cannot.
+pub const EGRESS_PRIVATE_HOSTS: &str = "KRISHIV_EGRESS_PRIVATE_HOSTS";
+
+/// Why an egress variable is refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EgressConfigError {
+    /// An item of [`EGRESS_CELL_RANGES`] is not a CIDR range.
+    #[error("{EGRESS_CELL_RANGES}: {0}")]
+    Range(CidrError),
+    /// An item of [`EGRESS_PRIVATE_HOSTS`] is not a host name.
+    #[error("{EGRESS_PRIVATE_HOSTS}: not a host name: {0:?}")]
+    Host(String),
+}
+
+/// The non-empty items of a comma-separated value, trimmed.
+fn items(text: &str) -> impl Iterator<Item = &str> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+}
+
+/// A host name as [`Egress::allow_private_hosts`] keeps it (lower case), or `None` for a text that is not one: a
+/// URL, a host with a port or a path, an empty label or one that starts or ends with `-`.
+fn host_name(text: &str) -> Option<String> {
+    let name = text.strip_suffix('.').unwrap_or(text);
+    let labels_ok = name.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+    });
+    (labels_ok && name.len() <= 253).then(|| name.to_ascii_lowercase())
+}
+
 impl Egress {
+    /// The policy from [`EGRESS_CELL_RANGES`] and [`EGRESS_PRIVATE_HOSTS`] as `var` reads them; an unset or empty
+    /// variable is an empty list.
+    ///
+    /// # Errors
+    /// [`EgressConfigError`] for the first item that is not a CIDR range or a host name.
+    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self, EgressConfigError> {
+        let cell_ranges = var(EGRESS_CELL_RANGES)
+            .as_deref()
+            .map(|text| {
+                items(text)
+                    .map(str::parse)
+                    .collect::<Result<Vec<Cidr>, _>>()
+            })
+            .transpose()
+            .map_err(EgressConfigError::Range)?
+            .unwrap_or_default();
+        let allow_private_hosts = var(EGRESS_PRIVATE_HOSTS)
+            .as_deref()
+            .map(|text| {
+                items(text)
+                    .map(|item| {
+                        host_name(item).ok_or_else(|| EgressConfigError::Host(item.to_owned()))
+                    })
+                    .collect::<Result<Vec<String>, _>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        Ok(Self {
+            cell_ranges,
+            allow_private_hosts,
+        })
+    }
+
     /// Whether a request to `host` may reach `addr`.
     #[must_use]
     pub fn admits(&self, host: &str, addr: IpAddr) -> bool {
@@ -300,6 +376,55 @@ mod tests {
             "::ffff:10.0.0.0/95",
         ] {
             assert!(bad.parse::<Cidr>().is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn egress_reads_its_two_variables() -> Result<(), Box<dyn std::error::Error>> {
+        let vars = |ranges: Option<&str>, hosts: Option<&str>| {
+            let (ranges, hosts) = (ranges.map(str::to_owned), hosts.map(str::to_owned));
+            move |name: &str| match name {
+                EGRESS_CELL_RANGES => ranges.clone(),
+                EGRESS_PRIVATE_HOSTS => hosts.clone(),
+                _ => None,
+            }
+        };
+        assert_eq!(Egress::from_vars(vars(None, None))?, Egress::default());
+        assert_eq!(
+            Egress::from_vars(vars(Some(" "), Some(",")))?,
+            Egress::default()
+        );
+        let egress = Egress::from_vars(vars(
+            Some("10.20.0.0/16, fd00:1::/32,"),
+            Some("IdP.Corp.Example., login.internal"),
+        ))?;
+        assert_eq!(
+            egress.cell_ranges,
+            vec!["10.20.0.0/16".parse()?, "fd00:1::/32".parse()?]
+        );
+        assert_eq!(
+            egress.allow_private_hosts,
+            vec!["idp.corp.example".to_owned(), "login.internal".to_owned()]
+        );
+        // The named host reaches a private address; the cell's range is refused even for it.
+        assert!(egress.admits("idp.corp.example", "10.1.2.3".parse()?));
+        assert!(!egress.admits("idp.corp.example", "10.20.0.5".parse()?));
+        assert!(!egress.admits("other.example", "10.1.2.3".parse()?));
+
+        assert!(matches!(
+            Egress::from_vars(vars(Some("10.0.0.0/8,10.0.0.0"), None)),
+            Err(EgressConfigError::Range(_))
+        ));
+        for bad in [
+            "https://idp.example",
+            "idp.example:8443",
+            "idp.example/x",
+            "a..b",
+            "-",
+        ] {
+            let error = Egress::from_vars(vars(None, Some(bad)));
+            assert_eq!(error, Err(EgressConfigError::Host(bad.to_owned())), "{bad}");
         }
         Ok(())
     }

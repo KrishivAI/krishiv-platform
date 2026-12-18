@@ -24,13 +24,17 @@ use krishiv_platform_computes::pass::{Activity, Specs};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_engine_client::fake::{self, Admin};
-use krishiv_platform_identity::authority::{Authority, ProgramCertificate, ROLE_STATEMENTS};
+use krishiv_platform_identity::authority::{
+    Authority, ISSUER_LIFE, LOCK_WAIT, ProgramCertificate, ROLE_STATEMENTS,
+};
 use krishiv_platform_testkit::TestDb;
 use platformd::compute_specs::{
     CatalogWiring, LocalEngine, MEMBER_ID_KEY, MemberCredentials, PlatformSpecs,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
+
+const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -212,6 +216,51 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
     ));
     let causes = specs.refusal_causes(&key).await?;
     assert_eq!(causes.holding().count(), 0, "{causes:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_renewed_authority_changes_a_running_members_trust_version_and_files() -> TestResult {
+    let now = SystemTime::now();
+    let dir = std::env::temp_dir().join(format!("platformd-specs-{}", Uuid::new_v4()));
+    let install = Uuid::new_v4().to_string();
+    let (old, _) = Authority::load_or_create(&dir, &install, now - ISSUER_LIFE + 20 * DAY)?;
+    let root = old.root_sha256()?;
+    let certificate = Arc::new(ProgramCertificate::new(
+        Arc::new(old),
+        ROLE_STATEMENTS,
+        now,
+    )?);
+    let specs = specs(&certificate, false);
+    let (key, row) = (key(), member(Uuid::new_v4(), None, None));
+    let before = specs
+        .member_trust(&key, &compute(local::KIND), &row)
+        .await?;
+    let version = specs
+        .trust_version(&key, &compute(local::KIND), &row)
+        .await?;
+    assert_eq!(version, before.version());
+
+    let (renewed, did) = Authority::renew(&dir, &install, &root, now, LOCK_WAIT)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert!(did.is_some());
+    certificate.adopt(Arc::new(renewed), now)?;
+    assert_ne!(
+        specs
+            .trust_version(&key, &compute(local::KIND), &row)
+            .await?,
+        version,
+        "the compute pass sees a difference"
+    );
+    let after = specs
+        .member_trust(&key, &compute(local::KIND), &row)
+        .await?;
+    assert_eq!(
+        after.client_ca_pem,
+        certificate.authority().program_ca_pem()
+    );
+    assert_ne!(after.client_ca_pem, before.client_ca_pem);
+    assert_ne!(after.certificate_pem, before.certificate_pem);
     Ok(())
 }
 
