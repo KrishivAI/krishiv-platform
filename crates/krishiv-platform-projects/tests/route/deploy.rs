@@ -5,7 +5,8 @@
 
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
 use krishiv_platform_api::project_kind::ProjectKind;
-use krishiv_platform_projects::deploy::{OBJECT_MOVED, PLAN_GONE, TARGET_MOVED};
+use krishiv_platform_projects::deploy::{LOSE, OBJECT_MOVED, PLAN_GONE, TARGET_MOVED};
+use krishiv_platform_projects::room::Limits;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ProjectDeploymentId, ProjectPlanId};
 use serde_json::json;
@@ -15,6 +16,17 @@ use super::*;
 
 /// The routes as `who` calls them, with the `Idempotency-Key` middleware.
 fn app(w: &World, who: Uuid, access: Access, kinds: &Arc<Schemas>) -> TestResult<Router> {
+    limited(w, who, access, kinds, ROOMY)
+}
+
+/// [`app`] with `limits` on the stored bytes.
+fn limited(
+    w: &World,
+    who: Uuid,
+    access: Access,
+    kinds: &Arc<Schemas>,
+    limits: Limits,
+) -> TestResult<Router> {
     let access = Arc::new(access);
     let table = RouteTable::new(project_entries()).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
@@ -25,7 +37,7 @@ fn app(w: &World, who: Uuid, access: Access, kinds: &Arc<Schemas>) -> TestResult
         }))
         .idempotency(Idempotency::new(w.db.store.clone(), Arc::new(SystemClock)));
     let kind: Arc<dyn ProjectKind> = kinds.clone();
-    let projects = Projects::new(w.db.store.clone(), access, ROOMY).with_kinds([kind]);
+    let projects = Projects::new(w.db.store.clone(), access, limits).with_kinds([kind]);
     Ok(mount_projects(router, &projects)?.finish((), FrameConfig::default())?)
 }
 
@@ -333,5 +345,98 @@ async fn the_same_key_answers_the_first_deployment_again() -> TestResult {
     // Without the key the plan is gone.
     let bare = deploy(&w, &ann, &json!({"plan": id}), None).await?;
     assert_eq!(bare.body["error"]["class"], PLAN_GONE);
+    Ok(())
+}
+
+/// The bytes charged for the deployment `id`: its bundle and its resolved set.
+async fn charged(w: &World, id: Uuid) -> TestResult<u64> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let bytes: i64 = sqlx::query_scalar(
+        "SELECT (SELECT size FROM project_blobs WHERE hash = d.bundle_hash) \
+              + (SELECT size FROM project_blobs WHERE hash = d.resolved_hash) \
+         FROM project_deployments d WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(u64::try_from(bytes)?)
+}
+
+/// The id a deploy answered, as a row id.
+fn deployment_of(answered: &Answered) -> TestResult<Uuid> {
+    let text = answered.body["id"]
+        .as_str()
+        .ok_or("a deployment without an id")?;
+    Ok(text.parse::<ProjectDeploymentId>()?.as_uuid())
+}
+
+#[tokio::test]
+async fn a_deploy_that_needs_the_room_of_an_older_deployment_takes_its_files_and_records_it()
+-> TestResult {
+    let w = world().await?;
+    let ann = app(&w, w.ann, MAKER_ANN(&w), &Arc::default())?;
+    let mut ids = Vec::new();
+    for tar in [b"one".as_slice(), b"two", b"three"] {
+        let id = planned(&w, &ann, tar, json!([])).await?;
+        let answered = deploy(&w, &ann, &json!({"plan": id}), None).await?;
+        assert_eq!(answered.status, StatusCode::ACCEPTED, "{}", answered.body);
+        ids.push(deployment_of(&answered)?);
+    }
+    let four = planned(&w, &ann, b"four", json!([])).await?;
+    // Ann is charged the two newer deployments, the upload and plan of `four`, and the deployment's bundle again: the
+    // older uploads go first, and then the oldest deployment, which the target no longer needs.
+    let (bundle, plan) = {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let sizes: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT size FROM project_blobs WHERE hash = l.bundle_hash), \
+                    (SELECT size FROM project_blobs WHERE hash = l.resolved_hash) FROM project_plans l",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        (u64::try_from(sizes.0)?, u64::try_from(sizes.1)?)
+    };
+    let mut limit = 2 * bundle + plan;
+    for id in &ids[1..] {
+        limit += charged(&w, *id).await?;
+    }
+    let tight = Limits {
+        principal: limit,
+        ..ROOMY
+    };
+    let small = limited(&w, w.ann, MAKER_ANN(&w), &Arc::default(), tight)?;
+    let answered = deploy(&w, &small, &json!({"plan": four}), None).await?;
+    assert_eq!(answered.status, StatusCode::ACCEPTED, "{}", answered.body);
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let storage: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id, storage::text FROM project_deployments ORDER BY id")
+            .fetch_all(&mut *tx)
+            .await?;
+    let lost: Vec<(String, Value)> = sqlx::query_as(
+        "SELECT object_id, details FROM audit_records WHERE action = $1 ORDER BY at, id",
+    )
+    .bind(LOSE)
+    .fetch_all(&mut *tx)
+    .await?;
+    let bundles: i64 = sqlx::query_scalar("SELECT count(*) FROM project_bundles")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    let oldest = ids[0];
+    for (id, kept) in &storage {
+        let want = if *id == oldest { "lost" } else { "held" };
+        assert_eq!(kept, want, "{id}");
+    }
+    assert_eq!(
+        lost,
+        vec![(
+            ProjectDeploymentId::from_uuid(oldest).to_string(),
+            json!({"cause": "deploy"})
+        )]
+    );
+    // Only the upload of `four` is left.
+    assert_eq!(bundles, 1);
     Ok(())
 }
