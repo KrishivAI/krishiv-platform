@@ -322,10 +322,22 @@ impl JobDefinition {
             }
         }
         if done == self.tasks.len() {
-            None
-        } else {
-            waiting.iter().position(|n| *n > 0)
+            return None;
         }
+        // A task left over may only follow the cycle: walk back through left-over tasks until one repeats.
+        let left = |i: usize| waiting.get(i).is_some_and(|n| *n > 0);
+        let mut at = waiting.iter().position(|n| *n > 0)?;
+        let mut seen = BTreeSet::new();
+        while seen.insert(at) {
+            at = self
+                .tasks
+                .get(at)?
+                .after
+                .iter()
+                .filter_map(|u| index.get(u.as_str()).copied())
+                .find(|&j| j != at && left(j))?;
+        }
+        Some(at)
     }
 }
 
@@ -355,6 +367,16 @@ mod tests {
             timeout_seconds: None,
             compute: auto(),
         }
+    }
+
+    #[test]
+    fn a_cycle_is_reported_at_a_task_on_it_not_at_one_that_follows_it() {
+        let def = job(vec![
+            sql("report", &["a"]),
+            sql("a", &["b"]),
+            sql("b", &["a"]),
+        ]);
+        assert!(matches!(def.first_in_cycle(), Some(1 | 2)));
     }
 
     #[test]

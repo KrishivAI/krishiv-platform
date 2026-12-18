@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! The statement routes' engine (HQ1-2b): a [`ConnectEngine`] presenting `platformd`'s program certificate (role
 //! `statements`, from the install authority, [`InstallAuthority::program_certificate`]) to each member, anchored
-//! at the install root, checking the member's server name [`member_server_name`]. Never plain gRPC.
+//! at the install root, checking the member's [`server_name`]. Never plain gRPC.
 //!
 //! **Before the certificate exists** (no authority directory, or no install before `platformd admin init`) every
 //! call is answered [`NO_ENGINE`] and nothing reaches a member, as before HQ1-2b. The first call after `init` reads
@@ -24,6 +24,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
+use krishiv_platform_computes::backend::MemberId;
+use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
     CancelAnswer, ConnectEngine, KEEP_EVERY, NoAnswer, PageLimits, PageRead, Progress, ResultTypes,
     StatementEngine, Submission, Submitted, Target, TlsSource,
@@ -32,7 +34,6 @@ use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use tokio::sync::OnceCell;
-use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
@@ -57,14 +58,6 @@ fn no_read() -> NoAnswer {
     NoAnswer(NO_READ.into())
 }
 
-/// The DNS name of member `member`'s server certificate: CS17's one name `m-<member id>`. The start path that
-/// issues it is row J6-A2's (`local::admin_probe::server_name`), not on this branch; whichever of the two lands
-/// second replaces this function with a call to that one, so the format has one owner.
-#[must_use]
-pub fn member_server_name(member: Uuid) -> String {
-    format!("m-{member}")
-}
-
 /// The material for each member from `certificate`: the install root as the trust anchor, the current program
 /// certificate (renewed when due) and the member's server name.
 pub fn tls_source(certificate: Arc<ProgramCertificate>) -> TlsSource {
@@ -77,7 +70,7 @@ pub fn tls_source(certificate: Arc<ProgramCertificate>) -> TlsSource {
             ca_pem: certificate.authority().root_pem().to_owned(),
             cert_pem: issued.chain_pem,
             key_pem: issued.key_pem,
-            domain: member_server_name(member),
+            domain: server_name(MemberId(member)),
         })
     })
 }
@@ -226,6 +219,8 @@ impl StatementEngine for ProgramEngine {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::*;
 
     fn target() -> Target {
@@ -269,7 +264,10 @@ mod tests {
         assert_eq!(material.cert_pem, issued.chain_pem);
         assert_eq!(material.key_pem, issued.key_pem);
         assert_eq!(material.domain, format!("m-{member}"));
-        assert_eq!(source(Uuid::nil())?.domain, member_server_name(Uuid::nil()));
+        assert_eq!(
+            source(Uuid::from_u128(0x1234))?.domain,
+            "m-00000000-0000-0000-0000-000000001234"
+        );
         Ok(())
     }
 
@@ -281,14 +279,5 @@ mod tests {
         let waiting = ProgramEngine::with(None, KEEP_EVERY, Duration::from_secs(3600));
         assert!(waiting.may_read());
         assert!(!waiting.may_read());
-    }
-
-    #[test]
-    fn the_server_name_is_the_members() {
-        let member = Uuid::from_u128(0x1234);
-        assert_eq!(
-            member_server_name(member),
-            "m-00000000-0000-0000-0000-000000001234"
-        );
     }
 }

@@ -8,7 +8,8 @@ description: "Limits on agents in the Krishiv Platform: queries, memory, scans, 
 > [Tools](tools.md)) and the sessions of one replica; everything else on this page is the design.
 
 Each agent has limits in each workspace it is admitted to. A workspace admin sets the workspace's defaults and
-can set other numbers for one agent; an empty value means the workspace default.
+can set other numbers for one agent, higher or lower; an empty value means the workspace default. A default holds
+for each agent on its own, not for all agents together.
 
 | Limit | Name | Default |
 |---|---|---|
@@ -20,7 +21,8 @@ can set other numbers for one agent; an empty value means the workspace default.
 | Rows and bytes returned by a tool | `max_result_rows`, `max_result_bytes` | Workspace default |
 | Tool calls per minute | `tool_calls_per_minute` | Workspace default |
 | Open MCP sessions | `max_sessions` | 2 |
-| May start job runs | `allow_trigger_run` | `false` |
+| Seconds one query may run | `max_query_seconds` | Workspace default, 600 until an admin sets another |
+| May start and cancel job runs | `allow_trigger_run` | `false` |
 | Compute its tools use | `default_compute_id` | The workspace's default MCP compute |
 
 People who use the platform MCP have limits too: `person_tool_calls_per_minute` (120) and
@@ -31,6 +33,11 @@ an agent's queries run in a group of their own at normal priority.
 
 Tool calls are counted on each MCP replica. A principal with sessions on several replicas can make up to that
 many times the limit; the session limit bounds how many.
+
+Every number has a largest value: 2,147,483,647 for a count, 9,007,199,254,740,991 for rows and bytes, and
+31,536,000 (a year) for seconds. A larger one is refused.
+
+An agent removed from a workspace keeps nothing: admitted again, it starts with the workspace's defaults.
 
 ## When a limit is reached
 

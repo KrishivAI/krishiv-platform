@@ -145,6 +145,8 @@ struct Cursor {
 /// A ready attempt as the search saw it.
 #[derive(Debug)]
 struct Candidate {
+    /// 0 for a live run, 1 for a backfill.
+    rank: i32,
     holder: Holder,
     attempt: AttemptKey,
     run_as: Uuid,
@@ -205,21 +207,23 @@ impl Dispatch<'_> {
                 }
             };
             after = Some(last);
-            // In the order of each holder's first attempt, so the oldest work gets the slots first.
-            let mut holders: Vec<Holder> = Vec::new();
-            let mut by_holder: BTreeMap<Holder, Vec<Candidate>> = BTreeMap::new();
+            // In the order of each holder's first attempt, so the oldest work gets the slots first; every
+            // holder's live work before any backfill.
+            let mut groups: Vec<(i32, Holder)> = Vec::new();
+            let mut by_group: BTreeMap<(i32, Holder), Vec<Candidate>> = BTreeMap::new();
             for candidate in page {
-                let holder = candidate.holder;
-                let of = by_holder.entry(holder).or_default();
+                let group = (candidate.rank, candidate.holder);
+                let of = by_group.entry(group).or_default();
                 if of.is_empty() {
-                    holders.push(holder);
+                    groups.push(group);
                 }
                 of.push(candidate);
             }
-            for holder in holders {
+            for group in groups {
+                let holder = group.1;
                 let used = per_org.entry(holder.org_id).or_default();
                 let budget = (MAX_PER_ORG - *used).min(free_slots - done.claimed.len());
-                let candidates = by_holder.remove(&holder).unwrap_or_default();
+                let candidates = by_group.remove(&group).unwrap_or_default();
                 if budget == 0 {
                     continue;
                 }
@@ -302,6 +306,7 @@ impl Dispatch<'_> {
             let no_version: bool = row.try_get("no_version")?;
             let compute: Option<String> = row.try_get("compute")?;
             page.push(Candidate {
+                rank: row.try_get("rank")?,
                 holder: Holder {
                     org_id: row.try_get("org_id")?,
                     workspace_id: row.try_get("workspace_id")?,
