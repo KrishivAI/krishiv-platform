@@ -59,6 +59,8 @@ krishiv-platform-projects = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
+# Cost attribution and budgets: the declared cost tag keys; no edge to computes, jobs or records (the rules are the store's).
+krishiv-platform-cost = 3
 krishiv-platform-compute-docker = 3
 platformd = 4
 # A program of its own (router.md section 8); never Postgres, never a key (walls below).

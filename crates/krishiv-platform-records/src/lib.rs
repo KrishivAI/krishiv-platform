@@ -6,14 +6,22 @@
 //! (ended ones), for the console's Queries pages, the CLI and agents. The tables and their writers are the
 //! store's (AU-T1, the collector AU-T2).
 //!
+//! [`split`] shares a member's running time in an hour among its queries, and [`hours`] is the
+//! housekeeping job that calls it and writes `usage_hours`. [`late`] pays the records that come
+//! after an hour is final, and [`expire`] deletes what is old.
+//!
 //! AU-T2 so far: [`ingest`], a collector batch checked before its transaction, and [`collect`], the one-machine
 //! collector task that drives a member's collector.
 //! [`write`](mod@write) is the batch's transaction, [`serve`] the route's handler and the in-process post that call it.
 
 pub mod collect;
+pub mod expire;
+pub mod hours;
 pub mod ingest;
+pub mod late;
 pub mod queries;
 pub mod serve;
+pub mod split;
 pub mod write;
 
 use krishiv_platform_api::RouteEntry;

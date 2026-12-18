@@ -1,22 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The workspace's usage (BI-T14's open part): `GET /api/v1/w/{ws}/usage?group_by=&from=&to=`, the Usage page's totals
-//! and its "by person, compute, job" tables.
+//! The workspace's usage: `GET /api/v1/w/{ws}/usage?group_by=&from=&to=`, the Usage page's totals and its tables.
 //!
-//! **Phase 1** reads `query_history` only ([`krishiv_platform_store::records::usage`]): per group `queries`,
-//! `wall_ns`, `cpu_ns` and `bytes_scanned`, with `basis: "queries"` and `compute_hours: null`, which say that
-//! there are no compute-hours, no idle and no money yet. Phase 3 (O9b) adds `compute_hours` from `usage_hours`
-//! and `basis: "hours"` on the same route, fields only added. The open edition never has money (section 13).
+//! **Two sources** ([`krishiv_platform_store::records::usage`]): the queries that ended in the range, with their own
+//! figures, and the running time of the computes in the hours that start in it. The hours are kept
+//! [`HOURS_KEPT_DAYS`] days. A range that starts earlier has `basis: "queries"` and no figure of hours: a part of them
+//! would look like the whole.
 //!
 //! **Who sees what:** an admin of the workspace (`manage` on it, asked of the [`HoldsCheck`]: a question, never a
-//! recorded decision) sees every query; any other member only the queries they ran or acted in, so their groups are
-//! their own. The answer's `scope` says which (`workspace` or `own`).
+//! recorded decision) sees everything; any other member only the queries they ran or acted in, and the idle and not
+//! attributed time of the computes their teams own. The answer's `scope` says which (`workspace` or `own`).
 //!
-//! **Parameters:** `group_by` is a comma list of `person`, `agent`, `job`, `compute`, `day` (none: totals only);
-//! `from` and `to` are RFC 3339 times on the query's end, `[from, to)`, by default the 30 days before now; the
+//! **Cost** is worked out at read time from the operator's rates of today ([`cost`]).
+//!
+//! **Parameters:** `group_by` is a comma list of `person`, `agent`, `job`, `compute`, `day`, `team` and one `tag:<key>`
+//! (none: totals only); `from` and `to` are RFC 3339 times, `[from, to)`, by default the 30 days before now; the
 //! range is at most [`MAX_RANGE_DAYS`] days. An admin's read of a whole year scans every daily partition of
-//! `query_history` in it: fine for phase 1; its point cost is set when PL3 assigns the costs.
+//! `query_history` in it: its point cost is set when PL3 assigns the costs.
 
+mod cost;
+
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -24,9 +28,13 @@ use axum::extract::Path;
 use jiff::{RoundMode, SignedDuration, Timestamp, TimestampRound, Unit};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::clock::Clock;
-use krishiv_platform_store::records::usage::{self, Grouping, UsageFigures, UsageGroup};
+use krishiv_platform_store::cost_tags::is_key;
+use krishiv_platform_store::records::usage::{
+    self, GroupKind, Grouping, HOURS_KEPT_DAYS, Own, Reach, UsageFigures, UsageGroup,
+};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, PersonId, PlatformId, ServicePrincipalId, WorkspaceId,
+    ApiError, ComputeId, ErrorCode, FieldProblem, PersonId, PlatformId, ServicePrincipalId, TeamId,
+    WorkspaceId,
 };
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -47,6 +55,9 @@ pub const DEFAULT_RANGE_DAYS: i64 = 30;
 /// The longest range one call reads.
 pub const MAX_RANGE_DAYS: i64 = 366;
 
+/// No hour is final sooner after its end.
+const FINAL_AFTER: SignedDuration = SignedDuration::from_hours(2);
+
 /// `GET /api/v1/w/{ws}/usage`.
 pub static GET_USAGE: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -61,8 +72,8 @@ pub static GET_USAGE: RouteEntry = RouteEntry::new(
 .text_query(USAGE_PARAMS)
 .doc(Doc {
     operation_id: "get_usage",
-    summary: "The workspace's usage in a range: totals and groups by person, agent, job, compute or day \
-              (phase 1: from the query history, no compute-hours).",
+    summary: "The workspace's usage in a range: its queries, compute-hours, core-hours and cost, in total \
+              and by person, agent, job, compute, day, team or a cost tag.",
     request: None,
     answers: &[Answer::json(
         200,
@@ -75,8 +86,9 @@ pub static GET_USAGE: RouteEntry = RouteEntry::new(
 const USAGE_PARAMS: &[TextParam] = &[
     TextParam {
         name: "group_by",
-        description: "A comma list of `person`, `agent`, `job`, `compute` and `day`: the groups the answer holds \
-                      besides the totals; absent, totals only.",
+        description: "A comma list of `person`, `agent`, `job`, `compute`, `day`, `team` and one `tag:<key>` of a cost \
+                      tag: the groups the answer holds besides the totals; absent, totals only. `team` and \
+                      `tag:<key>` need a range that starts in the last 35 days.",
         values: &[],
         format: None,
     },
@@ -105,7 +117,7 @@ pub fn usage_entries() -> Vec<&'static RouteEntry> {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UsageQuery {
-    /// Comma list of `person`, `agent`, `job`, `compute`, `day`.
+    /// Comma list of `person`, `agent`, `job`, `compute`, `day`, `team`, `tag:<key>`.
     #[serde(default)]
     pub group_by: Option<String>,
     /// RFC 3339; by default `to` less [`DEFAULT_RANGE_DAYS`] days.
@@ -120,8 +132,10 @@ pub struct UsageQuery {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum UsageBasis {
-    /// The queries' own time (phase 1): no compute-hours, no idle.
+    /// The queries only: the range starts before the oldest hour that is kept.
     Queries,
+    /// The queries, and the computes' running time by the hour.
+    Hours,
 }
 
 /// Whose queries the answer holds.
@@ -132,6 +146,42 @@ pub enum UsageScope {
     Workspace,
     /// The caller's own queries.
     Own,
+}
+
+/// How idle time is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum IdleBasis {
+    /// From the queries' records: time that was read to its end and in which no query ran.
+    Inferred,
+}
+
+/// What a group's keys stand for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// Every key has a value.
+    Value,
+    /// A key has none: no job, no agent, no team, not tagged.
+    None,
+    /// The values of the tag that are past the month's limit and count together.
+    Other,
+    /// Time in which no query ran; in groups by person, agent or job.
+    Idle,
+    /// Time of which it is not known who used it; in groups by person, agent or job.
+    NotAttributed,
+}
+
+impl From<GroupKind> for Kind {
+    fn from(kind: GroupKind) -> Self {
+        match kind {
+            GroupKind::Value => Self::Value,
+            GroupKind::Nothing => Self::None,
+            GroupKind::Other => Self::Other,
+            GroupKind::Idle => Self::Idle,
+            GroupKind::NotAttributed => Self::NotAttributed,
+        }
+    }
 }
 
 /// The figures of a group or of the range.
@@ -145,26 +195,48 @@ pub struct Figures {
     pub cpu_ns: i64,
     /// The bytes they scanned.
     pub bytes_scanned: i64,
-    /// Compute-hours: null in phase 1 (no `usage_hours` yet).
+    /// The computes' running time, in hours, also the part that costs nothing. Null when `basis` is `queries`. Below
+    /// zero when a correction takes more from a group than the range has of it.
     #[schema(value_type = Option<f64>)]
     pub compute_hours: Option<f64>,
+    /// The running time that costs, times the cores of each size. Null also when the cores of one of its sizes are not
+    /// known (`cores_missing_sizes`).
+    #[schema(value_type = Option<f64>)]
+    pub core_hours: Option<f64>,
+    /// Its cost at today's rates, in the smallest unit of the operator's currency. Null also when a size that ran in
+    /// the range has no rate (`cost_missing_sizes`).
+    #[schema(value_type = Option<i64>)]
+    pub cost: Option<i64>,
 }
 
-impl From<UsageFigures> for Figures {
-    fn from(f: UsageFigures) -> Self {
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a figure for people; a year of a thousand computes is exact to the microsecond"
+)]
+fn hours_of(us: i64) -> f64 {
+    us as f64 / 3_600_000_000.0
+}
+
+impl Figures {
+    fn of(f: &UsageFigures, basis: UsageBasis, cost: Option<i64>) -> Self {
+        let hours = basis == UsageBasis::Hours;
         Self {
             queries: f.queries,
             wall_ns: f.wall_ns,
             cpu_ns: f.cpu_ns,
             bytes_scanned: f.bytes_scanned,
-            compute_hours: None,
+            compute_hours: hours.then(|| hours_of(f.running_us)),
+            core_hours: (hours && f.unknown_sizes.is_empty()).then(|| hours_of(f.core_us)),
+            cost: cost.filter(|_| hours),
         }
     }
 }
 
-/// One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job).
+/// One group: a key is null when the answer is not grouped by it or the group has none; `kind` says why.
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct Group {
+    /// What the keys stand for.
+    pub kind: Kind,
     /// The principal's id (`usr_...`, `sp_...`).
     pub person: Option<String>,
     /// The principal's name.
@@ -181,16 +253,24 @@ pub struct Group {
     pub compute: Option<String>,
     /// The compute's name.
     pub compute_name: Option<String>,
-    /// The UTC day of the queries' end, `YYYY-MM-DD`.
+    /// The UTC day of the queries' end and of the hours, `YYYY-MM-DD`.
     pub day: Option<String>,
+    /// The id of the team that owns the compute or job (`team_...`).
+    pub team: Option<String>,
+    /// The team's name; null also when the team is gone.
+    pub team_name: Option<String>,
+    /// The value of the cost tag.
+    pub tag: Option<String>,
     /// Its figures.
     #[serde(flatten)]
     pub figures: Figures,
 }
 
-impl From<UsageGroup> for Group {
-    fn from(g: UsageGroup) -> Self {
+impl Group {
+    fn of(g: UsageGroup, basis: UsageBasis, cost: Option<i64>) -> Self {
         Self {
+            kind: g.kind.into(),
+            figures: Figures::of(&g.figures, basis, cost),
             person: g.person,
             person_name: g.person_name,
             person_kind: g.person_kind,
@@ -200,9 +280,27 @@ impl From<UsageGroup> for Group {
             compute: g.compute,
             compute_name: g.compute_name,
             day: g.day,
-            figures: g.figures.into(),
+            team: g.team.map(|id| TeamId::from_uuid(id).to_string()),
+            team_name: g.team_name,
+            tag: g.tag,
         }
     }
+}
+
+/// Which work has its job on its time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct JobAttribution {
+    /// The kinds of task whose queries carry their job. The time of every other kind counts under no job.
+    pub task_kinds: Vec<String>,
+}
+
+/// A compute whose running time nobody measures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct NotMetered {
+    /// The compute (`cmp_...`).
+    pub id: String,
+    /// Its name.
+    pub name: String,
 }
 
 /// The answer of `GET /api/v1/w/{ws}/usage`.
@@ -218,18 +316,42 @@ pub struct UsageBody {
     #[serde(serialize_with = "rfc3339")]
     #[schema(value_type = String, format = DateTime)]
     pub to: Timestamp,
-    /// The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`).
+    /// The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`, `team`, `tag:<key>`).
     pub group_by: Vec<String>,
-    /// What the figures count (`queries` in phase 1).
+    /// What the figures count.
     pub basis: UsageBasis,
     /// Whose queries are counted.
     pub scope: UsageScope,
-    /// Compute-hours of the range: null in phase 1.
+    /// Compute-hours of the range, as in `totals`.
     #[schema(value_type = Option<f64>)]
     pub compute_hours: Option<f64>,
-    /// The sums over every query of the range the caller may see, cut groups included.
+    /// Core-hours of the range, as in `totals`.
+    #[schema(value_type = Option<f64>)]
+    pub core_hours: Option<f64>,
+    /// Cost of the range, as in `totals`. The groups' costs add up to it, those that were left out included.
+    #[schema(value_type = Option<i64>)]
+    pub cost: Option<i64>,
+    /// Whether no hour of the range changes any more. A late record is then counted in a later hour.
+    pub is_final: bool,
+    /// How idle time is known.
+    pub idle_basis: IdleBasis,
+    /// The part of the queries' time, from 0 to 1, that was shared by wall time, since a query had no CPU figure. Null
+    /// without such time.
+    #[schema(value_type = Option<f64>)]
+    pub wall_share: Option<f64>,
+    /// Which work has its job on its time.
+    pub job_attribution: JobAttribution,
+    /// The cost tag keys with more values in a month than count by name; the rest is in the group of kind `other`.
+    pub other_keys: Vec<String>,
+    /// The registered computes, whose running time is in no figure; empty for a caller who is no admin.
+    pub not_metered_computes: Vec<NotMetered>,
+    /// The sizes whose cores are not known, since no list has them.
+    pub cores_missing_sizes: Vec<String>,
+    /// The sizes that ran and have no rate.
+    pub cost_missing_sizes: Vec<String>,
+    /// The sums over everything in the range the caller may see, cut groups included.
     pub totals: Figures,
-    /// The groups, by day, person, agent, job then compute; empty with no `group_by`.
+    /// The groups, by day, person, agent, job, compute, team then tag; empty with no `group_by`.
     pub groups: Vec<Group>,
     /// Whether groups past [`GROUP_LIMIT`] were left out (the totals still count them).
     pub truncated: bool,
@@ -260,25 +382,37 @@ fn grouping_of(text: Option<&str>) -> Result<(Grouping, Vec<String>), ApiError> 
             "job" => g.job = true,
             "compute" => g.compute = true,
             "day" => g.day = true,
+            "team" => g.team = true,
+            other if other.strip_prefix("tag:").is_some_and(is_key) => {
+                let key = other["tag:".len()..].to_owned();
+                if g.tag.as_ref().is_some_and(|tag| *tag != key) {
+                    return Err(bad("group_by", "takes one `tag:<key>`"));
+                }
+                g.tag = Some(key);
+            }
             other => {
                 return Err(bad(
                     "group_by",
-                    format!("`{other}` is not one of person, agent, job, compute, day"),
+                    format!(
+                        "`{other}` is not one of person, agent, job, compute, day, team, tag:<key>"
+                    ),
                 ));
             }
         }
     }
-    let names = [
+    let mut names: Vec<String> = [
         (g.day, "day"),
         (g.person, "person"),
         (g.agent, "agent"),
         (g.job, "job"),
         (g.compute, "compute"),
+        (g.team, "team"),
     ]
     .into_iter()
     .filter(|(on, _)| *on)
     .map(|(_, name)| name.to_owned())
     .collect();
+    names.extend(g.tag.iter().map(|key| format!("tag:{key}")));
     Ok((g, names))
 }
 
@@ -333,6 +467,7 @@ pub struct Usage {
     store: Store,
     clock: Arc<dyn Clock>,
     admin: Arc<dyn HoldsCheck>,
+    rates: Arc<BTreeMap<String, u64>>,
 }
 
 impl std::fmt::Debug for Usage {
@@ -349,7 +484,16 @@ impl Usage {
             store,
             clock,
             admin,
+            rates: Arc::default(),
         }
+    }
+
+    /// With the operator's cost of an hour of each size, in the smallest unit of their currency; a size without one is
+    /// left out.
+    #[must_use]
+    pub fn rates(mut self, rates: BTreeMap<String, u64>) -> Self {
+        self.rates = Arc::new(rates);
+        self
     }
 
     /// Whether `caller` administers the workspace `ws` (`ws_text` as the path has it); an error (the question
@@ -373,37 +517,98 @@ impl Usage {
         query: &UsageQuery,
     ) -> Result<UsageBody, ApiError> {
         let (grouping, group_by) = grouping_of(query.group_by.as_deref())?;
-        let (from, to) = range_of(query, self.clock.now())?;
+        let now = self.clock.now();
+        let (from, to) = range_of(query, now)?;
+        let oldest = now
+            .checked_sub(SignedDuration::from_hours(HOURS_KEPT_DAYS * 24))
+            .map_err(|_| bad("from", "is too early"))?;
+        let basis = if from >= oldest {
+            UsageBasis::Hours
+        } else {
+            UsageBasis::Queries
+        };
+        if basis == UsageBasis::Queries && (grouping.team || grouping.tag.is_some()) {
+            return Err(bad(
+                "from",
+                format!("is at most {HOURS_KEPT_DAYS} days ago for groups by team or tag"),
+            ));
+        }
         let admin = self.is_admin(caller, ws_text).await?;
         // A principal's public id is `usr_...` for a person and `sp_...` for a service principal (an agent's
         // principal too); the caller's uuid is one of them.
-        let own = [
+        let ids = [
             PersonId::from_uuid(caller.principal_id).to_string(),
             ServicePrincipalId::from_uuid(caller.principal_id).to_string(),
         ];
+        let reach = Reach {
+            from,
+            to,
+            own: (!admin).then_some(Own {
+                ids: &ids,
+                principal: caller.principal_id,
+            }),
+            hours: basis == UsageBasis::Hours,
+        };
         let mut tx = self
             .store
             .workspace(caller.org_id, ws.as_uuid())
             .await
             .map_err(store_error)?;
-        let read = usage::usage(&mut tx, from, to, grouping, (!admin).then_some(&own[..]))
+        let read = usage::usage(&mut tx, reach, &grouping)
             .await
             .map_err(store_error)?;
+        let not_metered = if admin {
+            usage::not_metered(&mut tx).await.map_err(store_error)?
+        } else {
+            Vec::new()
+        };
         tx.rollback().await.map_err(store_error)?;
+        let priced = cost::price(
+            &self.rates,
+            &read.totals.sizes,
+            read.groups.iter().map(|g| &g.figures.sizes),
+        );
+        let totals = Figures::of(&read.totals, basis, priced.total);
+        let ended = to.duration_since(now) <= -FINAL_AFTER;
         Ok(UsageBody {
             workspace_id: ws.to_string(),
             from,
             to,
             group_by,
-            basis: UsageBasis::Queries,
+            basis,
             scope: if admin {
                 UsageScope::Workspace
             } else {
                 UsageScope::Own
             },
-            compute_hours: None,
-            totals: read.totals.into(),
-            groups: read.groups.into_iter().map(Group::from).collect(),
+            compute_hours: totals.compute_hours,
+            core_hours: totals.core_hours,
+            cost: totals.cost,
+            is_final: ended && !read.is_open,
+            idle_basis: IdleBasis::Inferred,
+            wall_share: (read.attributed_us > 0)
+                .then(|| hours_of(read.by_wall_us) / hours_of(read.attributed_us)),
+            // No engine event names a job yet.
+            job_attribution: JobAttribution {
+                task_kinds: Vec::new(),
+            },
+            other_keys: read.other_keys,
+            not_metered_computes: not_metered
+                .into_iter()
+                .map(|(id, name)| NotMetered {
+                    id: ComputeId::from_uuid(id).to_string(),
+                    name,
+                })
+                .collect(),
+            cores_missing_sizes: read.totals.unknown_sizes,
+            cost_missing_sizes: priced.missing,
+            totals,
+            groups: read
+                .groups
+                .into_iter()
+                .zip(priced.groups)
+                .map(|(group, cost)| Group::of(group, basis, cost))
+                .collect(),
             truncated: read.truncated,
         })
     }
@@ -495,15 +700,31 @@ mod tests {
     }
 
     #[test]
-    fn group_by_takes_the_five_keys_in_the_answers_order() -> Result<(), ApiError> {
+    fn group_by_takes_the_keys_in_the_answers_order() -> Result<(), ApiError> {
         let (g, names) = grouping_of(Some("compute, person,day,"))?;
         assert!(g.person && g.compute && g.day && !g.job && !g.agent);
         assert_eq!(names, ["day", "person", "compute"]);
         let (g, names) = grouping_of(None)?;
         assert!(!g.any());
         assert!(names.is_empty());
-        let e = grouping_of(Some("team")).err();
-        assert_eq!(e.map(|e| e.code()), Some(ErrorCode::InvalidRequest));
+        let (g, names) = grouping_of(Some("tag:project,team,tag:project"))?;
+        assert!(g.team && g.any());
+        assert_eq!(g.tag.as_deref(), Some("project"));
+        assert_eq!(names, ["team", "tag:project"]);
+        for refused in [
+            "teams",
+            "tag:",
+            "tag:Project",
+            "tag:tag:project",
+            "tag:a,tag:b",
+        ] {
+            let e = grouping_of(Some(refused)).err();
+            assert_eq!(
+                e.map(|e| e.code()),
+                Some(ErrorCode::InvalidRequest),
+                "{refused}"
+            );
+        }
         Ok(())
     }
 
@@ -590,21 +811,22 @@ mod tests {
     }
 
     #[test]
-    fn phase_one_figures_say_no_compute_hours() -> Result<(), serde_json::Error> {
-        let v = serde_json::to_value(Group::from(UsageGroup {
-            person: Some("usr_a".to_owned()),
-            figures: UsageFigures {
-                queries: 2,
-                wall_ns: 3,
-                cpu_ns: 4,
-                bytes_scanned: 5,
-            },
-            ..UsageGroup::default()
-        }))?;
-        assert_eq!(v["person"], "usr_a");
-        assert!(v["job"].is_null());
-        assert_eq!(v["queries"], 2);
-        assert!(v["compute_hours"].is_null());
-        Ok(())
+    fn a_figure_of_hours_is_null_when_it_is_not_known() {
+        let mut f = UsageFigures {
+            running_us: 5_400_000_000,
+            core_us: 43_200_000_000,
+            ..UsageFigures::default()
+        };
+        let shown = |f: &UsageFigures, basis| {
+            let f = Figures::of(f, basis, Some(7));
+            (f.compute_hours, f.core_hours, f.cost)
+        };
+        assert_eq!(
+            shown(&f, UsageBasis::Hours),
+            (Some(1.5), Some(12.0), Some(7))
+        );
+        assert_eq!(shown(&f, UsageBasis::Queries), (None, None, None));
+        f.unknown_sizes = vec!["gone".to_owned()];
+        assert_eq!(shown(&f, UsageBasis::Hours), (Some(1.5), None, Some(7)));
     }
 }

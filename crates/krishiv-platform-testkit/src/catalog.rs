@@ -55,6 +55,11 @@ use krishiv_platform_store::roles::Role;
 use sqlx::postgres::PgRow;
 use sqlx::{Connection, Executor, PgConnection, Row};
 
+mod positioned;
+
+pub use positioned::RELAY_COLUMNS;
+use positioned::fold_content;
+
 /// One install-wide table: its row-security state and the exact privileges each role has (table-level privileges
 /// as `SELECT`, column-level as `SELECT (col)`). The migration owner owns every table and is not listed.
 #[derive(Debug, Clone, Copy)]
@@ -273,6 +278,11 @@ pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
     ),
     // `query_history_end()` reads the live row's content as the owner.
     ("query_live", &[("owner_select", "r", OWNER, WS_COND, "")]),
+    // `usage_late_record()`, the trigger on `query_history`, runs as the owner whoever writes the history (CO-1).
+    (
+        "usage_late_records",
+        &[("owner_insert", "a", OWNER, "", WS_COND)],
+    ),
 ];
 
 /// The tenant tables whose rows the relay stamps with a position: each has the position role's grants and two
@@ -371,6 +381,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "ingest_positions",
         privilege: "INSERT",
         why: "the ingest loop's first position of a member's stream (AU-T2)",
+    },
+    XorgGrant {
+        table: "ingest_gaps",
+        privilege: "INSERT",
+        why: "the ingest loop's row for lost segments of a member's event file (CO-1)",
     },
     XorgGrant {
         table: "audit_records",
@@ -713,8 +728,20 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
     XorgColumnGrant {
         table: "ingest_positions",
         privilege: "UPDATE",
-        columns: &["position", "updated_at", "member_ended_at", "final_at"],
-        why: "the batch's position, the final batch and the interval close (AU-T2)",
+        columns: &[
+            "position",
+            "updated_at",
+            "member_ended_at",
+            "final_at",
+            "read_through",
+        ],
+        why: "the batch's position, the final batch, the interval close (AU-T2) and how far the file was read (CO-1)",
+    },
+    XorgColumnGrant {
+        table: "ingest_gaps",
+        privilege: "UPDATE",
+        columns: &["lost_to"],
+        why: "the first record after a loss ends its stretch (CO-1)",
     },
 ];
 
@@ -756,6 +783,31 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             // The interval close's and the sweep's `WHERE member_id = ...`.
             "member_id",
         ],
+    ),
+    // The split's job finds the hours that are not final; housekeeping deletes by the hour (CO-1).
+    (
+        "usage_hour_state",
+        &[
+            "org_id",
+            "workspace_id",
+            "compute_id",
+            "member_id",
+            "hour_start",
+            "state",
+        ],
+    ),
+    (
+        "usage_hours",
+        &["org_id", "workspace_id", "id", "hour_start"],
+    ),
+    ("usage_day_sums", &["org_id", "workspace_id", "day"]),
+    ("cost_tag_values", &["org_id", "workspace_id", "month"]),
+    ("usage_late_records", &["org_id", "workspace_id", "id"]),
+    // `cost.budget_evaluate` finds the budgets (CO-1).
+    ("budgets", &["org_id", "workspace_id", "id"]),
+    (
+        "budget_alerts",
+        &["org_id", "workspace_id", "budget_id", "month"],
     ),
     (
         "audit_records",
@@ -869,7 +921,11 @@ pub const CROSS_ORG_KEYS: &[CrossOrgKey] = &[CrossOrgKey {
     target_columns: &["region", "label"],
 }];
 
-/// The `SECURITY DEFINER` functions, by signature as Postgres prints it, and the one role that may execute each.
+/// Instead of a role in [`DEFINER_FUNCTIONS`]: a trigger's function, which no role may execute by itself.
+const TRIGGER_ONLY: &str = "";
+
+/// The `SECURITY DEFINER` functions, by signature as Postgres prints it, and the one role that may execute each
+/// (`TRIGGER_ONLY`: none).
 pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ("setup_link_redeem(bytea)", APP),
     ("setup_link_peek(bytea)", APP),
@@ -897,6 +953,7 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
         "query_history_platform_end(uuid,uuid,text,text,text,timestamp with time zone)",
         XORG,
     ),
+    ("usage_late_record()", TRIGGER_ONLY),
 ];
 
 /// The materialized views and foreign tables allowed (none: row security applies to neither).
@@ -1560,9 +1617,14 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
         match DEFINER_FUNCTIONS.iter().find(|(n, _)| *n == name) {
             Some((listed, role)) => {
                 seen.insert(*listed);
-                if !definer || holders != [(*role).to_owned()] {
+                let expected: &[&str] = if *role == TRIGGER_ONLY {
+                    &[]
+                } else {
+                    std::slice::from_ref(role)
+                };
+                if !definer || holders != expected {
                     found.push(format!(
-                        "{name}: definer {definer}, EXECUTE {holders:?}; the list says {role} only"
+                        "{name}: definer {definer}, EXECUTE {holders:?}; the list says {expected:?} only"
                     ));
                 }
             }
@@ -1862,39 +1924,6 @@ fn policies_of(all: &BTreeMap<i64, Vec<Policy>>, oid: i64, org_col: &str) -> Vec
             p
         })
         .collect()
-}
-
-/// The columns the relay alone writes on a positioned table.
-pub const RELAY_COLUMNS: [&str; 3] = ["insert_order", "position", "positioned_at"];
-
-/// A positioned table's application role may insert exactly its content columns (every column but
-/// [`RELAY_COLUMNS`]), which differ per table: that set of column grants is written as one `INSERT (<content>)`, so
-/// the comparison with the helper's scratch table holds. Any other set is left as it is and fails the comparison.
-async fn fold_content(
-    conn: &mut PgConnection,
-    oid: i64,
-    grants: BTreeSet<(String, String)>,
-) -> Result<BTreeSet<(String, String)>, sqlx::Error> {
-    let columns: Vec<String> = sqlx::query_scalar(
-        "SELECT attname::text FROM pg_attribute WHERE attrelid = $1::bigint::oid AND attnum > 0 \
-         AND NOT attisdropped ORDER BY attnum",
-    )
-    .bind(oid)
-    .fetch_all(&mut *conn)
-    .await?;
-    let mut folded = grants;
-    for role in [APP, XORG] {
-        let content: BTreeSet<(String, String)> = columns
-            .iter()
-            .filter(|c| !RELAY_COLUMNS.contains(&c.as_str()))
-            .map(|c| (role.to_owned(), format!("INSERT ({c})")))
-            .collect();
-        if content.is_subset(&folded) {
-            folded = folded.difference(&content).cloned().collect();
-            folded.insert((role.to_owned(), "INSERT (<content>)".to_owned()));
-        }
-    }
-    Ok(folded)
 }
 
 /// What the helper writes for one kind of table.
