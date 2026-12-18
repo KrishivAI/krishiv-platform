@@ -296,9 +296,14 @@
     display: flex;
     gap: var(--space-2);
   }
+  /* Five tabs fit one row of a 360 px phone with less padding. Longer words (another language) still wrap rather than
+     scroll out of sight. */
   @media (max-width: 767px) {
     .o-tabs {
       flex-wrap: wrap;
+    }
+    .o-tabs .k-tab {
+      padding: 0 6px;
     }
   }
   .o-panel {
