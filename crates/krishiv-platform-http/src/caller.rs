@@ -33,6 +33,18 @@ pub struct Caller {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CallerToken(pub TokenId);
 
+/// What a signed-in request came through: the authentication layer inserts it beside the [`Caller`], and an audit
+/// record names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CallerClient {
+    /// A console session.
+    Console,
+    /// A token of the command line.
+    Cli,
+    /// Any other token.
+    Api,
+}
+
 /// The class of the `403` a bearer token gets when its [`TokenCap`] does not cover a route (never widen them).
 pub const TOKEN_SCOPE: &str = "KRISHIV_TOKEN_SCOPE";
 

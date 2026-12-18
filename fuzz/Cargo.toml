@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# A workspace of its own: cargo-fuzz builds it with a nightly toolchain, and no other gate compiles it.
+[package]
+name = "krishiv-platform-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+jiff = "0.2"
+krishiv-platform-catalog = { path = "../crates/krishiv-platform-catalog" }
+krishiv-platform-identity = { path = "../crates/krishiv-platform-identity" }
+libfuzzer-sys = "0.4"
+serde_json = "1"
+uuid = "1"
+
+[[bin]]
+name = "identity_jose"
+path = "fuzz_targets/identity_jose.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "identity_text"
+path = "fuzz_targets/identity_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catalog_text"
+path = "fuzz_targets/catalog_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catalog_avro"
+path = "fuzz_targets/catalog_avro.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "catalog_update"
+path = "fuzz_targets/catalog_update.rs"
+test = false
+doc = false
+bench = false

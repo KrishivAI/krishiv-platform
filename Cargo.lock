@@ -1967,9 +1967,11 @@ dependencies = [
  "axum",
  "jiff 0.2.46",
  "krishiv-platform-http",
+ "krishiv-platform-sandbox-backend",
  "krishiv-platform-store",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
  "serde",
  "serde_json",
  "sqlx",
@@ -2178,6 +2180,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.22.1",
+ "codspeed-divan-compat",
  "getrandom 0.4.3",
  "hmac",
  "jiff 0.2.46",
@@ -2317,6 +2320,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-sandbox-backend"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "krishiv-platform-compute-backend",
+ "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-store"
 version = "0.1.0"
 dependencies = [
@@ -2406,6 +2423,16 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "toml",
+]
+
+[[package]]
+name = "krishiv-sandbox-protocol"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

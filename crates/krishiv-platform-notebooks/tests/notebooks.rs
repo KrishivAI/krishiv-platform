@@ -289,7 +289,8 @@ impl World {
         let ws = WorkspaceId::from_uuid(self.ws);
         let mut request = Request::builder()
             .method(method)
-            .uri(format!("/api/v1/w/{ws}/{path}"));
+            .uri(format!("/api/v1/w/{ws}/{path}"))
+            .header("user-agent", "notebook-tests");
         let body = match body {
             Some(body) => {
                 request = request.header("content-type", "application/json");

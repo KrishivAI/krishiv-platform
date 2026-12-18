@@ -6,6 +6,7 @@
 //! yet; for a day after that it answers 410, then 404. Every query names the person, so another member gets 404.
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_error, time_text};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{
@@ -320,7 +321,7 @@ impl Notebooks {
         workspace: Uuid,
         file: Uuid,
         compute: Option<&str>,
-        support: Option<&str>,
+        recorder: &Recorder,
     ) -> Result<NotebookSession, ApiError> {
         let person = caller.principal_id;
         let now = self.clock.now();
@@ -380,7 +381,7 @@ impl Notebooks {
             "notebook_session.create",
             "notebook_session",
             &NotebookSessionId::from_uuid(id).to_string(),
-            By::Caller(person, support),
+            By::Caller(person, recorder),
             &[
                 ("file_id", &FileId::from_uuid(file).to_string()),
                 ("compute_id", &ComputeId::from_uuid(compute.id).to_string()),
@@ -425,7 +426,7 @@ impl Notebooks {
         workspace: Uuid,
         session: Uuid,
         compute: &str,
-        support: Option<&str>,
+        recorder: &Recorder,
     ) -> Result<NotebookSession, ApiError> {
         let person = caller.principal_id;
         let now = self.clock.now();
@@ -473,7 +474,7 @@ impl Notebooks {
                 "notebook_session.switch_compute",
                 "notebook_session",
                 &NotebookSessionId::from_uuid(session).to_string(),
-                By::Caller(person, support),
+                By::Caller(person, recorder),
                 &[
                     ("from", &ComputeId::from_uuid(row.compute_id).to_string()),
                     ("to", &ComputeId::from_uuid(compute.id).to_string()),
@@ -497,7 +498,7 @@ impl Notebooks {
         caller: &Caller,
         workspace: Uuid,
         session: Uuid,
-        support: Option<&str>,
+        recorder: &Recorder,
     ) -> Result<(), ApiError> {
         let person = caller.principal_id;
         let now = self.clock.now();
@@ -514,7 +515,7 @@ impl Notebooks {
         if ended.ok_or_else(ApiError::not_found)? {
             return tx.commit().await.map_err(store_error);
         }
-        kernels::stop_all(&mut tx, session, caller, support, now)
+        kernels::stop_all(&mut tx, session, caller, recorder, now)
             .await
             .map_err(store_error)?;
         sqlx::query(concat!(
@@ -532,7 +533,7 @@ impl Notebooks {
             "notebook_session.delete",
             "notebook_session",
             &NotebookSessionId::from_uuid(session).to_string(),
-            By::Caller(person, support),
+            By::Caller(person, recorder),
             &[],
         )
         .await

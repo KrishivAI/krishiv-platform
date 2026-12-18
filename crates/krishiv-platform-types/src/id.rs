@@ -309,6 +309,8 @@ ids! {
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
+    /// A sandbox: the place a notebook's kernel or a job's task runs in.
+    SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
     /// A file of a volume: a rename or a move keeps it. The prefix is ours, like the two below.

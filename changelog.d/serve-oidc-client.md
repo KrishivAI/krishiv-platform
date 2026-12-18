@@ -1,8 +1,7 @@
 - Added: `platformd serve`'s OIDC sign-in routes (`POST /api/v1/auth/oidc/{provider}:begin` and the callback) reach
   the organization's provider: discovery, the key set and the token exchange (`:begin` answered `503` for every
-  provider before). An organization's providers are added through the provider admin routes, which `serve` does
-  not mount yet (they answer `404`, `:test` included): until it does, an organization served by `platformd serve`
-  has no provider to sign in with.
+  provider before). An organization admin adds the provider with the
+  provider admin routes.
 - Added: `KRISHIV_EGRESS_CELL_RANGES` (CIDR ranges the OIDC client never reaches, for any host),
   `KRISHIV_EGRESS_PRIVATE_HOSTS` (host names that may reach a private address, for an identity provider on a company
   network) and `KRISHIV_PLATFORM_OIDC_SECRETS_DIR` (the directory `file:NAME` client secrets are read from; `serve`

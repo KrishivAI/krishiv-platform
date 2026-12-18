@@ -8,7 +8,8 @@ use std::sync::Arc;
 use axum::Extension;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::HoldsCheck;
-use krishiv_platform_api::{Caller, HttpError, not_a_workspace_id, store_error};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::{Caller, HttpError, RouteEntry, not_a_workspace_id, store_error};
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable,
 };
@@ -83,6 +84,39 @@ impl Notebooks {
             .workspace(caller.org_id, workspace)
             .await
             .map_err(store_error)
+    }
+
+    /// Writes the audit record of the change `entry` to the `kind` with this `id` (none when it was being made) that
+    /// failed with `error`, and gives the answer. The change itself is already rolled back; what the caller may not
+    /// see or do leaves no record here.
+    pub(crate) async fn failed(
+        &self,
+        (caller, workspace): (&Caller, Uuid),
+        recorder: &Recorder,
+        entry: &'static RouteEntry,
+        (kind, id): (&'static str, Option<&str>),
+        error: ApiError,
+    ) -> HttpError {
+        let error = HttpError(error);
+        let attempt = match self.tx(caller, workspace).await {
+            Ok(tx) => Attempt::begin(tx).await,
+            Err(e) => Err(HttpError(e)),
+        };
+        let Ok(attempt) = attempt else {
+            return error;
+        };
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind,
+                id,
+                name: None,
+            },
+            changes: &[],
+            details: &[],
+            compute_id: None,
+        };
+        attempt.failed(recorder, entry, &on, error).await
     }
 
     /// The file, when the caller may read it, else 404.
@@ -227,8 +261,8 @@ pub(crate) async fn principal(tx: &mut TenantTx, id: Uuid) -> Result<Principal, 
 /// Who made a change.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum By<'a> {
-    /// The caller of a request.
-    Caller(Uuid, Option<&'a str>),
+    /// The caller of a request, and what the request says of itself.
+    Caller(Uuid, &'a Recorder),
     /// The platform itself, for this reason.
     System(&'static str),
 }
@@ -255,8 +289,8 @@ pub(crate) async fn record(
     });
     let mut all = details.to_vec();
     let who = match by {
-        By::Caller(person, support_id) => {
-            record.support_id = support_id;
+        By::Caller(person, recorder) => {
+            recorder.fill(&mut record);
             Some(principal(tx, person).await?)
         }
         By::System(reason) => {

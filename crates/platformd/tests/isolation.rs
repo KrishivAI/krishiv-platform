@@ -147,7 +147,9 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/auth/methods", Class::PreAuth),
     (
         "/api/v1/auth/invitations/{code}",
-        Class::NotServed("invitations, ID1-5"),
+        // The code's text names its organization and only that organization's rows are read, as the setup
+        // code's; a code with another organization's id is `404` (identity `tests/people_routes.rs`).
+        Class::PreAuth,
     ),
     ("/api/v1/auth/keys", Class::NotServed("signing keys, ID1-8")),
     ("/api/v1/me", Class::Me),

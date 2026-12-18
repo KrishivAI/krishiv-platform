@@ -22,6 +22,7 @@ use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PersonId, PlatformId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -202,14 +203,32 @@ impl World {
         })
     }
 
-    /// `(action, object_id, details)` of the organization's audit records with `action`, oldest first.
+    /// `(action, object_id, details)` of the organization's allowed audit records with `action`, oldest first.
     async fn records(
         &self,
         action: &str,
     ) -> Result<Vec<(String, Option<String>, Option<Value>)>, Box<dyn Error>> {
         let mut tx = self.db.store.organization(self.org).await?;
         let rows = sqlx::query_as(
-            "SELECT action, object_id, details FROM org_audit_records WHERE action = $1 ORDER BY at, id",
+            "SELECT action, object_id, details FROM org_audit_records WHERE action = $1 AND outcome = 'allowed' ORDER BY at, id",
+        )
+        .bind(action)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok(rows)
+    }
+
+    /// `(outcome, reason_class, object_id)` of the organization's audit records with `action` that are not allowed
+    /// ones, oldest first.
+    async fn refusals(
+        &self,
+        action: &str,
+    ) -> Result<Vec<(String, Option<String>, Option<String>)>, Box<dyn Error>> {
+        let mut tx = self.db.store.organization(self.org).await?;
+        let rows = sqlx::query_as(
+            "SELECT outcome, reason_class, object_id FROM org_audit_records \
+             WHERE action = $1 AND outcome <> 'allowed' ORDER BY at, id",
         )
         .bind(action)
         .fetch_all(&mut *tx)
@@ -692,7 +711,15 @@ async fn new_recovery_codes_need_a_session_and_a_second_step_and_end_the_old_one
     );
     tx.commit().await?;
 
-    // One record, of the allowed change only.
+    // One record of the allowed change, one of the refused one. (The two `403`s are the access layer's to record.)
+    assert_eq!(
+        world.refusals("credential.update").await?,
+        [(
+            "failed".to_owned(),
+            Some(own::NO_SECOND_STEP.to_owned()),
+            Some(PersonId::from_uuid(world.person).to_string()),
+        )]
+    );
     let records = world.records("credential.update").await?;
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].2, Some(json!({"kind": "recovery"})));
@@ -884,6 +911,57 @@ async fn me_changes_under_if_match_and_records_the_fields() -> TestResult {
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0].1.as_deref(), body["id"].as_str());
     assert_eq!(records[0].2, Some(json!({"fields": "theme,time_zone"})));
+    // The stale patch and the refused values each left one failed record of the caller; a body that does not read
+    // left none.
+    let failed = world.refusals("me.update").await?;
+    let reasons: Vec<_> = failed.iter().filter_map(|r| r.1.as_deref()).collect();
+    assert_eq!(reasons[0], "conflict", "{reasons:?}");
+    assert!(reasons.len() > 1, "{reasons:?}");
+    assert!(
+        reasons[1..].iter().all(|r| *r == "invalid_request"),
+        "{reasons:?}"
+    );
+    assert!(
+        failed
+            .iter()
+            .all(|r| r.0 == "failed" && r.2.as_deref() == body["id"].as_str()),
+        "{failed:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_token_leaves_one_failed_record_and_no_token() -> TestResult {
+    let world = World::new().await?;
+    let full = world.full_session("browser").await?;
+    // The last name cannot be written to a text column: the record leaves it out and the answer stays `400`.
+    for (body, name) in [
+        (
+            json!({"name": "late", "scope": "read", "expires_at": "2001-01-01T00:00:00Z"}),
+            Some("late"),
+        ),
+        (json!({"name": "a\u{0}b", "scope": "read"}), None),
+    ] {
+        let made = world
+            .call("POST", "/api/v1/me/tokens", As::Cookie(&full), Some(body))
+            .await?;
+        assert_eq!(made.status, StatusCode::BAD_REQUEST, "{}", made.body);
+        let mut tx = world.db.store.organization(world.org).await?;
+        let last: (String, Option<String>) = sqlx::query_as(
+            "SELECT outcome, object_name FROM org_audit_records WHERE action = 'token.create' \
+             ORDER BY at DESC, id DESC LIMIT 1",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        assert_eq!(last, ("failed".to_owned(), name.map(str::to_owned)));
+    }
+    assert_eq!(world.refusals("token.create").await?.len(), 2);
+    assert!(world.records("token.create").await?.is_empty());
+    let listed = world
+        .call("GET", "/api/v1/me/tokens", As::Cookie(&full), None)
+        .await?;
+    assert_eq!(listed.body["items"], json!([]));
     Ok(())
 }
 

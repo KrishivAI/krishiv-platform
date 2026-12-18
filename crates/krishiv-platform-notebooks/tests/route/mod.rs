@@ -72,6 +72,11 @@ async fn a_session_needs_the_file_and_a_compute_of_the_person() -> TestResult {
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(w.count("SELECT count(*) FROM notebook_sessions").await?, 0);
+    // The missing file leaves no record, the compute one that failed.
+    let failed = "SELECT count(*) FROM audit_records WHERE action = 'notebook_session.create' \
+                  AND outcome = 'failed' AND object_id IS NULL AND user_agent = 'notebook-tests'";
+    assert_eq!(w.count(failed).await?, 1);
+    assert_eq!(w.count("SELECT count(*) FROM audit_records").await?, 1);
     Ok(())
 }
 
@@ -85,6 +90,12 @@ async fn an_unused_session_is_over_after_two_hours_but_not_with_a_kernel() -> Te
     assert_eq!(status, StatusCode::GONE, "{answer}");
     let class = answer.pointer("/error/class").and_then(Value::as_str);
     assert_eq!(class, Some("KRISHIV_NOTEBOOK_SESSION_RESTARTED"));
+    let body = json!({ "compute": "big" });
+    let (status, answer) = w.call(w.ann, "PATCH", &path, Some(body)).await?;
+    assert_eq!(status, StatusCode::GONE, "{answer}");
+    let failed = "SELECT count(*) FROM audit_records WHERE action = 'notebook_session.switch_compute' \
+                  AND outcome = 'failed' AND reason_class = 'KRISHIV_NOTEBOOK_SESSION_RESTARTED'";
+    assert_eq!(w.count(failed).await?, 1);
     let (status, next) = w.open(w.ann).await?;
     assert_eq!(status, StatusCode::OK, "{next}");
     let id = text(&next, "id")?;
@@ -154,7 +165,8 @@ async fn a_stop_is_told_and_recorded_once() -> TestResult {
     let events = "SELECT count(*) FROM outbox WHERE type = 'kernel.state' \
                   AND data->>'state' = 'stopped' AND data->>'reason' = 'user'";
     assert_eq!(w.count(events).await?, 1);
-    let records = "SELECT count(*) FROM audit_records WHERE action = 'kernel.stop'";
+    let records = "SELECT count(*) FROM audit_records WHERE action = 'kernel.stop' \
+                   AND outcome = 'allowed' AND user_agent = 'notebook-tests'";
     assert_eq!(w.count(records).await?, 1);
     Ok(())
 }
