@@ -124,7 +124,7 @@ const PAGES: {
     overrides: VOLUME_PAGE,
   },
   { path: "/w/acme/catalog/~deleted", ready: "Recently deleted", controls: 22, overrides: DROPPED_PAGE },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 24 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
