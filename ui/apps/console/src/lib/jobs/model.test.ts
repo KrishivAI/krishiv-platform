@@ -38,7 +38,7 @@ const job = (id: string, states: string[], extra: Partial<Job> = {}): Job => ({
   paused: false,
   owner: { kind: "person", id: "usr_1" },
   run_as: { kind: "person", id: "usr_1" },
-  managed_by: "",
+  managed_by: "console",
   created_at: "2026-12-01T00:00:00Z",
   updated_at: "2026-12-01T00:00:00Z",
   version: 1,

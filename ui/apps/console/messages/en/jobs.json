@@ -10,6 +10,8 @@
   "colNext": "Next run",
   "colOwner": "Owner",
   "paused": "Paused",
+  "managed": "Managed by a project",
+  "projects": "Projects",
   "noRuns": "No runs yet",
   "noNext": "Not scheduled",
   "nextFar": "More than 31 days away",
