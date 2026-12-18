@@ -288,7 +288,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 57;
+const OPERATIONS: usize = 61;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -439,7 +439,7 @@ const WITHOUT_ALLOWED: [&str; 6] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 10] = [
+const WITHOUT_FAILED: [&str; 11] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for an agent that is not there; else only an error of ours.
@@ -459,6 +459,8 @@ const WITHOUT_FAILED: [&str; 10] = [
     "remove_agent",
     // Fails only of an error of ours.
     "revoke_my_sessions",
+    // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
+    "test_oidc_provider",
 ];
 
 /// The operations on people, teams and service principals, which have no call here yet. The identity crate's route
@@ -549,6 +551,28 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         .await?;
     run.fails("update_organization", stale("", json!({"name": "Acme"})))
         .await?;
+    // Nothing answers at a name under `.invalid`, so the test's checks do not pass.
+    let idp = || {
+        json!({"name": "Okta", "issuer": "https://idp.invalid", "client_id": "krishiv",
+               "client_secret_ref": "env:OIDC", "owns_email_domains": false})
+    };
+    let provider = run.made("create_oidc_provider", with("", idp())).await?;
+    let provider = text(&provider, "id")?;
+    run.fails("create_oidc_provider", with("", idp())).await?;
+    run.made("test_oidc_provider", to(&provider)).await?;
+    run.made(
+        "update_oidc_provider",
+        with(&provider, json!({"name": "Okta SSO"})),
+    )
+    .await?;
+    run.fails(
+        "update_oidc_provider",
+        stale(&provider, json!({"name": "Okta"})),
+    )
+    .await?;
+    run.fails("delete_oidc_provider", stale(&provider, Value::Null))
+        .await?;
+    run.made("delete_oidc_provider", to(&provider)).await?;
     let making = run
         .made("create_workspace", with("", json!({"name": "sales"})))
         .await?;

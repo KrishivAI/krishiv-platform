@@ -1,0 +1,4 @@
+# The console's supply-chain rules (ui/pnpm-workspace.yaml): no version younger than 7 days, exact versions.
+minimumReleaseAge: 10080
+savePrefix: ""
+engineStrict: true
