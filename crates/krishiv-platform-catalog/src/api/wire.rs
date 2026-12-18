@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The JSON bodies of the catalog's platform API (0.2 bundle C1, draft): the browse answers the
 //! console's catalog pages read (U1, krishiv-platform #174 follows these) and the trash's "Recently deleted" list,
 //! `UNDROP` and purge (journey J17 "Recover and copy").

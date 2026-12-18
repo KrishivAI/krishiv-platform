@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog's platform API (0.2 bundle C1 "Catalog completion and UNDROP", topic T4 PR
 //! CR-1, **draft**): the browse routes the console's catalog pages read and the trash's "Recently deleted",
 //! `UNDROP` and purge (journey J17 "Recover and copy").

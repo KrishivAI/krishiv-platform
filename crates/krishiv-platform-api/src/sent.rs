@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What a request was sent with, as its audit records name it: the support id
 //! and the bearer token. One extractor for both, so a route that records the one records the other.
 

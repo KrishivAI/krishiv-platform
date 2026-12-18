@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The reads of live catalogs, schemas and objects, `GET /lookup`, a table's commits, and `PATCH` of an object
 //! (the access rules are in [`super::routes`]).
 //!

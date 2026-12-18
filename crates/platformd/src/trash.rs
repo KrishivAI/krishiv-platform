@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog's trash as this program composes it: every purged or hard-deleted securable loses its grants in the
 //! same transaction (`catalog.md` section 5.1a). The trash is catalog's and the grants are access's, two modules that
 //! never depend on each other, so the hook between them is here.

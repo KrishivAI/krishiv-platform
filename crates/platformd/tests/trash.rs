@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The trash as `platformd` composes it (`catalog.md` section 5.1a "Trash"): the purge, on the housekeeping's
 //! cross-organization connection, and a hard delete both take the grants with the row.
 

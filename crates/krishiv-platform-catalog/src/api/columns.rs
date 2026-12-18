@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the browse routes answer from an Iceberg document: the columns of its current schema with their types as
 //! Spark SQL writes them, and each snapshot's operation.
 

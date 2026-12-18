@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `GET /dropped`, `:undrop` and `:purge` as `platformd` serves them (`catalog.md` section 10): the rights of the
 //! caller's real grants, the answers, and what each change leaves in the audit log and the outbox.
 //!

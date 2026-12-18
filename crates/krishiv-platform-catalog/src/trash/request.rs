@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Step 1 of a `:purge` (topic T4 PR CR-1): in one transaction it ends the trash period of a row
 //! and of **every** row in the trash under it, also those dropped before it on their own. From that commit no node
 //! undrops any of them ([`PURGE_MARGIN`] is taken off `purge_after`, so a node whose clock is behind refuses too).

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog's browse routes, lookup, commits and `PATCH` as `platformd` decides them (`catalog.md` sections 3.3 and
 //! 11): the caller's real grants, what is hidden, the pages, and what a change leaves in the audit log and the outbox.
 

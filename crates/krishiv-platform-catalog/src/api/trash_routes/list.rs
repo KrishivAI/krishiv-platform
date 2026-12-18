@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `GET /dropped`, "Recently deleted": the rows of the trash the caller sees, by the rule `:undrop`
 //! and `:purge` answer `404` by ([`Dropped::shown_to`]).
 //!

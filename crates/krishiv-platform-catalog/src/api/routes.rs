@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The route entries of the catalog's platform API (0.2 bundle C1, draft): their paths, verbs,
 //! audit actions and documents. [`super::trash_routes`] mounts the trash's, [`super::browse`] the others.
 //!

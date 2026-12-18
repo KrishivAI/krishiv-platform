@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The catalog's securables as objects of the grants routes:
 //! `table/<id>` and its like, named from the workspace down with their owners. The rows are catalog's and the
 //! routes are access's, two modules that do not depend on each other, so this program joins them.

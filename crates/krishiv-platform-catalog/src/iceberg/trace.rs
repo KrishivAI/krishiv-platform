@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What a write of a namespace or a table leaves behind: one audit
 //! record and one outbox event, both in the write's own transaction, and for a write the access checker refused one
 //! `denied` record and no event.

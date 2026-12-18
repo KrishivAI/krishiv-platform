@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The grants of a purged securable: the purge deletes them in its own transaction, with the securable's row.
 //!
 //! It is not a `grant_write`: no version is raised, and no `grant.delete` record or event is written. The purge's own

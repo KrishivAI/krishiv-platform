@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The handlers of `:undrop` and `:purge` on catalogs, schemas and objects, and of `GET /dropped` (`list`)
 //! (the access rules are in [`super::routes`]).
 //!
