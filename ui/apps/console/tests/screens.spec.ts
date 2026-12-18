@@ -141,6 +141,18 @@ const PAGES: Screen[] = [
     at: NOW,
     overrides: DROPPED_PAGE,
   },
+  { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
+  { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
+  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  {
+    name: "job-compare",
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    at: NOW,
+  },
+  { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
+  { name: "job-edit", path: "/w/acme/jobs/daily_device_stats/edit", ready: "Edit daily_device_stats", at: NOW },
+  { name: "notebook", path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices" },
 ];
 
 for (const { name, path, ready, at, part, reads = [], overrides } of PAGES) {

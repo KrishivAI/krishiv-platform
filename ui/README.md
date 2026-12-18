@@ -20,8 +20,8 @@ Rules the checks hold (U5-U6):
   inline. `scripts/serve.js` stands in for platformd's serving until platformd serves the built files.
   `patches/@sveltejs__kit@3.4.0.patch` removes the inline style of SvelteKit's route announcer; `src/app.css` hides
   it instead. A SvelteKit upgrade must carry the patch forward or the policy test fails.
-- **Network:** only `src/lib/api/client.ts` calls `fetch` (ESLint); it sends `X-Krishiv-Csrf` and turns the
-  error object into `ApiError`.
+- **Network:** only `client.ts`, `data-plane.ts` and `part.ts` in `src/lib/api/` call `fetch` (ESLint).
+  `client.ts` sends `X-Krishiv-Csrf` and turns the error object into `ApiError`.
 - **Text:** every visible string is a message in `messages/en/<area>.json` (keys camelCase, never built from
   pieces); the en-XA run fails on text that is not from the catalog. TA5.9 (c): Paraglide was not taken because
   its SDK fetches a plugin from a CDN at build time.

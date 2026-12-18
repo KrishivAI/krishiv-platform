@@ -46,10 +46,13 @@ on:
         required: false
 permissions: {}
 concurrency:
+  # A pull request run is grouped by its number, never by `github.ref`: once the PR is merged, a late event (a body
+  # edit, a label, a re-run) gets `refs/heads/main` as its ref and would cancel main's run.
   # In a call from nightly.yml, `github.workflow` and `github.event_name` are the caller's. A scheduled or
   # dispatched run gets a group of its own, so nothing cancels it and it cancels nothing.
-  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'workflow_dispatch' }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.run_id || '' }}
+  # Only a pull request's older run is cancelled: a running push to main finishes, so main gets a verdict.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
 jobs:
@@ -146,6 +149,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          tools: nextest
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -488,6 +493,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          tools: uv
       - name: our rules (refused trigger, pins, vps2)
         run: .github/scripts/xtask.sh workflow-lint
       - name: zizmor
@@ -508,6 +515,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          tools: uv
       - name: semgrep (OSS rules, Rust + TS/JS)
         # Fails on any finding; an accepted one gets `# nosemgrep: <rule-id>` with a reason on the line above. The
         # rules are p/rust, p/typescript and p/javascript at the semgrep-rules commit pinned, file by file with its

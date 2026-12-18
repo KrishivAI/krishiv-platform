@@ -3,7 +3,7 @@
 // The reads every signed-in page shares: `me` in the frame's layout, the workspaces for the switcher, and
 // `me/capabilities` once per workspace. Query options, so a `load` can prefetch the same entry a component reads.
 import { api, body, workspaceIds } from "./api/client";
-import { keys } from "./query";
+import { frameKeys as keys } from "./frame-query";
 
 export const meQuery = () => ({
   queryKey: keys.me(),

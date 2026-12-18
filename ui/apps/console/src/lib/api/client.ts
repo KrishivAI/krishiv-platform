@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The one module that calls `fetch` (ESLint refuses `fetch` and `EventSource` elsewhere). It adds the CSRF
+// The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`
+// and `part.ts`). It adds the CSRF
 // header a cookie session needs, an `Idempotency-Key` on the operations the document marks, and turns the
 // error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";
@@ -96,6 +97,9 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
+  // A job, and Run now.
+  "POST /api/v1/w/{ws}/jobs",
+  "POST /api/v1/w/{ws}/jobs/{job}:run",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -146,7 +150,8 @@ async function withWorkspaceId(request: Request, ids: WorkspaceIds): Promise<Req
   });
 }
 
-async function toApiError(response: Response): Promise<ApiError> {
+/** The typed error of an error answer. */
+export async function toApiError(response: Response): Promise<ApiError> {
   let parsed: unknown;
   try {
     parsed = await response.clone().json();
@@ -184,33 +189,6 @@ export async function openStream(
   if (!response.ok) throw await toApiError(response);
   if (!response.body) throw new ApiError(response.status, undefined);
   return response.body;
-}
-
-/**
- * A call to the data plane's small-file path with a ticket from `POST …/tickets`: the ticket is the only
- * credential, so the request carries no cookie and no CSRF header. The URL must be on the page's own origin (the
- * console's CSP allows no other). Throws `ApiError` on an error answer.
- */
-export async function dataPlane(
-  url: string,
-  ticket: string,
-  init: { method: "GET" | "PUT"; body?: string; headers?: Record<string, string> },
-  options: { fetch?: typeof globalThis.fetch } = {},
-): Promise<Response> {
-  const target = new URL(url, globalThis.location?.origin);
-  if (globalThis.location && target.origin !== globalThis.location.origin) throw new ApiError(0, undefined);
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Ticket ${ticket}`);
-  const request = new Request(target, {
-    method: init.method,
-    headers,
-    body: init.body,
-    credentials: "omit",
-    cache: "no-store",
-  });
-  const response = await (options.fetch ?? globalThis.fetch)(request);
-  if (!response.ok) throw await toApiError(response);
-  return response;
 }
 
 // TODO(UI-C, first list page): a list helper that follows `next_page_token`.
