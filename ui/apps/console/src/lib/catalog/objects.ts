@@ -219,11 +219,12 @@ export type PurgeRefusal = "gone" | "too_large" | "forbidden" | "other";
 
 /**
  * What a purge's error means on the page: no longer in the trash, past the purge safety stop (nothing was purged), a
- * workspace admin's to purge (files, or another owner's rows under it), or another error.
+ * workspace admin's to purge (files, or another owner's rows under it), or another error. The safety stop is told by
+ * the error's class: its code is `conflict`, as for any other 409.
  */
-export function purgeRefusal(error: Pick<ApiError, "status" | "code">): PurgeRefusal {
+export function purgeRefusal(error: Pick<ApiError, "status" | "errorClass">): PurgeRefusal {
   if (error.status === 404) return "gone";
-  if (error.status === 409 && error.code === "KRISHIV_PURGE_TOO_LARGE") return "too_large";
+  if (error.status === 409 && error.errorClass === "KRISHIV_PURGE_TOO_LARGE") return "too_large";
   if (error.status === 403) return "forbidden";
   return "other";
 }
