@@ -14,6 +14,7 @@ pub mod authority;
 pub mod credential;
 pub mod device;
 pub mod device_routes;
+pub mod field_schema;
 pub mod jose;
 pub mod me;
 pub mod oidc_callback;
@@ -37,8 +38,10 @@ pub mod sign_in;
 pub mod signer;
 pub mod tenancy;
 pub mod throttle;
+pub mod time_zone_names;
 pub mod token;
 pub mod verifier;
+pub mod webauthn_schema;
 pub mod workspace;
 
 pub use common::{

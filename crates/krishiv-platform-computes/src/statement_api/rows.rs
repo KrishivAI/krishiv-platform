@@ -338,6 +338,26 @@ pub(super) fn decode(ipc: &[u8], types: Option<&ResultTypes>) -> Result<Batch, R
     })
 }
 
+/// Reads one IPC stream and converts every row of it as a page does: the rows and the bytes of their JSON text.
+/// For the benchmarks only (feature `bench`); the statement path calls [`decode`] and [`Batch::row`] itself. The
+/// error is a [`RowError`]'s text, which never names a value.
+///
+/// # Errors
+/// The text of the first [`RowError`].
+#[cfg(feature = "bench")]
+pub fn convert_all(ipc: &[u8], types: Option<&ResultTypes>) -> Result<(usize, u64), String> {
+    let batch = decode(ipc, types).map_err(|e| e.to_string())?;
+    let mut bytes = 0_u64;
+    for k in 0..batch.len() {
+        let Some(row) = batch.row(k) else {
+            break;
+        };
+        let (_, size) = row.map_err(|e| e.to_string())?;
+        bytes = bytes.saturating_add(size);
+    }
+    Ok((batch.len(), bytes))
+}
+
 /// Counts the bytes written to it.
 struct Counter(u64);
 

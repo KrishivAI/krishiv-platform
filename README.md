@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/built_with-Rust-B7410E.svg" alt="Built with Rust">
   <img src="https://img.shields.io/badge/status-early-orange.svg" alt="Status: early">
   <a href="https://krishiv.ai"><img src="https://img.shields.io/badge/web-krishiv.ai-0A0B0C.svg" alt="Website: krishiv.ai"></a>
+  <a href="https://app.codspeed.io/KrishivAI/krishiv-platform?utm_source=badge"><img src="https://img.shields.io/endpoint?url=https://codspeed.io/badge.json" alt="CodSpeed"/></a>
 </p>
 
 ---

@@ -92,12 +92,16 @@ pub struct Setup {
     /// The organization's name: required by a setup link, refused by a recover link (which makes no
     /// organization).
     #[serde(default)]
+    #[schema(schema_with = crate::field_schema::optional_person_name)]
     pub organization: Option<String>,
     /// The first person's name.
+    #[schema(schema_with = crate::field_schema::person_name)]
     pub name: String,
     /// The first person's address.
+    #[schema(schema_with = crate::field_schema::email)]
     pub email: String,
     /// The first person's password.
+    #[schema(schema_with = crate::field_schema::new_password)]
     pub password: krishiv_platform_types::Secret,
 }
 
@@ -128,6 +132,7 @@ pub struct PasskeyResponse {
     /// The ceremony's id from its `:begin`.
     pub challenge_id: String,
     /// The `PublicKeyCredential`, as WebAuthn's JSON form.
+    #[schema(schema_with = crate::webauthn_schema::assertion)]
     pub credential: serde_json::Value,
 }
 
@@ -151,6 +156,7 @@ pub struct Redirect {
 #[serde(deny_unknown_fields)]
 pub struct DeviceStart {
     /// The client's name, shown on the device page.
+    #[schema(schema_with = crate::field_schema::client_name)]
     pub client_name: String,
 }
 
