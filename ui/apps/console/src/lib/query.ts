@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The query keys the pages use: the frame's and their own (how a key is built: `frame-query.ts`). What every page
-// loads imports `frame-query.ts` instead, so a new key here adds nothing to the frame's size.
-import { catalogKeys } from "./catalog/keys";
+// loads imports `frame-query.ts` instead, so a new key here adds nothing to the frame's size;
+// the catalog pages' keys are in `catalog/keys.ts`.
 import { frameKeys } from "./frame-query";
 
 export const keys = {
   ...frameKeys,
-  ...catalogKeys,
   authMethods: () => ["auth", "methods"] as const,
   setupLink: (code: string) => ["auth", "setup", code] as const,
   invitation: (code: string) => ["auth", "invitation", code] as const,

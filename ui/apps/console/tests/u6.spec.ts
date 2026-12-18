@@ -124,7 +124,7 @@ const PAGES: {
     overrides: VOLUME_PAGE,
   },
   { path: "/w/acme/catalog/~deleted", ready: "Recently deleted", controls: 22, overrides: DROPPED_PAGE },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 22 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 23 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
@@ -143,6 +143,7 @@ const PAGES: {
     controls: 28,
   },
   { path: "/w/acme/jobs/new", ready: "New job", controls: 32 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 21 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "Edit daily_device_stats",

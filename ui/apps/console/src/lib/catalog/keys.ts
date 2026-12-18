@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The catalog pages' query keys, on their own so these pages load no other page's (`query.ts` has all of them).
+// The catalog pages' query keys, on their own so these pages load no other page's and no other page loads them.
 export const catalogKeys = {
   // The catalog tree and explorer: roots are the subject types of catalog's events, so `object.created`
   // in a schema refreshes that schema's level without touching the others.

@@ -151,6 +151,7 @@ const PAGES: Screen[] = [
     at: NOW,
   },
   { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
+  { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   { name: "job-edit", path: "/w/acme/jobs/daily_device_stats/edit", ready: "Edit daily_device_stats", at: NOW },
   { name: "notebook", path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices" },
 ];
