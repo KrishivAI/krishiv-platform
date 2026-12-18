@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! `cargo xtask sdks [--check]`: the generated part of the Python SDK, `TypedDict` models and the table of
+//! operations, written from `openapi.json`. The client around it is written by hand (TA1.7).
+//!
+//! A schema keyword this module does not know is an error, so a new construct is never typed wrongly in
+//! silence.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use serde_json::{Map, Value};
+
+const DOCUMENT: &str = "openapi.json";
+const FILE: &str = "sdks/python/src/krishiv_platform/_generated.py";
+
+/// Keywords that do not change the Python type.
+const IGNORED: &[&str] = &[
+    "description",
+    "example",
+    "examples",
+    "format",
+    "maxLength",
+    "maximum",
+    "minLength",
+    "minimum",
+    "not",
+    "pattern",
+    "propertyNames",
+    "x-krishiv-open",
+];
+const TYPED: &[&str] = &[
+    "$ref",
+    "additionalProperties",
+    "allOf",
+    "anyOf",
+    "enum",
+    "items",
+    "oneOf",
+    "properties",
+    "required",
+    "type",
+];
+const METHODS: &[&str] = &["delete", "get", "patch", "post", "put"];
+
+/// Writes the models, or with `--check` fails when the committed file differs.
+pub(crate) fn command(root: &Path, args: &[String]) -> Result<(), Vec<String>> {
+    let check = match args {
+        [] => false,
+        [a] if a == "--check" => true,
+        _ => {
+            return Err(vec![format!(
+                "sdks: unknown arguments {args:?} (usage: cargo xtask sdks [--check])"
+            )]);
+        }
+    };
+    let failed = |file: &str, e: &dyn std::fmt::Display| vec![format!("{file}: {e}")];
+    let source = std::fs::read_to_string(root.join(DOCUMENT)).map_err(|e| failed(DOCUMENT, &e))?;
+    let document: Value = serde_json::from_str(&source).map_err(|e| failed(DOCUMENT, &e))?;
+    let text = python(&document).map_err(|e| failed(DOCUMENT, &e))?;
+    let path = root.join(FILE);
+    if check {
+        if std::fs::read_to_string(&path).map_err(|e| failed(FILE, &e))? != text {
+            return Err(vec![format!(
+                "{FILE} is not what {DOCUMENT} gives; run `cargo xtask sdks` and commit it"
+            )]);
+        }
+    } else {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(|e| failed(FILE, &e))?;
+        }
+        std::fs::write(&path, text).map_err(|e| failed(FILE, &e))?;
+    }
+    Ok(())
+}
+
+/// The Python module for `document`.
+fn python(document: &Value) -> Result<String, String> {
+    let schemas = document
+        .pointer("/components/schemas")
+        .and_then(Value::as_object)
+        .ok_or("no components.schemas")?;
+    let mut out = String::from(
+        "# SPDX-License-Identifier: Apache-2.0\n\
+         # Copyright 2026 Krishiv AI\n\
+         \"\"\"Models and operations, written by `cargo xtask sdks` from openapi.json. Do not edit.\"\"\"\n\n\
+         from __future__ import annotations\n\n\
+         from typing import Any, Literal, NotRequired, Required, TypeAlias, TypedDict, Union\n",
+    );
+    // Classes first, then the aliases, which Python evaluates at once: their references are quoted.
+    let mut aliases = String::new();
+    let mut names: Vec<&String> = schemas.keys().collect();
+    names.sort_unstable();
+    for name in names {
+        let schema = object(&schemas[name], name)?;
+        if let Some(parts) = object_parts(schema, name)? {
+            write_typed_dict(&mut out, name, schema, &parts)?;
+        } else {
+            let ty = type_of(schema, name)?;
+            let _ = write!(aliases, "\n{name}: TypeAlias = {ty}\n");
+        }
+    }
+    out.push_str(&aliases);
+    write_operations(&mut out, document)?;
+    Ok(out)
+}
+
+fn object<'a>(value: &'a Value, at: &str) -> Result<&'a Map<String, Value>, String> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| format!("{at}: not a schema object"))?;
+    match map
+        .keys()
+        .find(|k| !IGNORED.contains(&k.as_str()) && !TYPED.contains(&k.as_str()))
+    {
+        Some(k) => Err(format!("{at}: unknown schema keyword `{k}`")),
+        None => Ok(map),
+    }
+}
+
+/// The parts of a schema that becomes a `TypedDict`: an object with properties, or an `allOf` of such objects
+/// and references to them.
+type Parts<'a> = Vec<&'a Map<String, Value>>;
+
+/// `None` for any other schema.
+fn object_parts<'a>(schema: &'a Map<String, Value>, at: &str) -> Result<Option<Parts<'a>>, String> {
+    if schema.contains_key("properties") {
+        return Ok(Some(vec![schema]));
+    }
+    let Some(all) = schema.get("allOf").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    all.iter()
+        .map(|part| object(part, at))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+fn write_typed_dict(
+    out: &mut String,
+    name: &str,
+    schema: &Map<String, Value>,
+    parts: &[&Map<String, Value>],
+) -> Result<(), String> {
+    let mut bases = Vec::new();
+    let mut fields = Vec::new();
+    for part in parts {
+        if let Some(reference) = part.get("$ref") {
+            bases.push(reference_name(reference, name)?);
+            continue;
+        }
+        let required: Vec<&str> = part
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|r| r.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let Some(properties) = part.get("properties").and_then(Value::as_object) else {
+            return Err(format!("{name}: an `allOf` part without properties"));
+        };
+        for (field, property) in properties {
+            let at = format!("{name}.{field}");
+            let ty = type_of(object(property, &at)?, &at)?;
+            let wrapper = if required.contains(&field.as_str()) {
+                "Required"
+            } else {
+                "NotRequired"
+            };
+            fields.push((field.as_str(), format!("{wrapper}[{ty}]")));
+        }
+    }
+    let base = if bases.is_empty() {
+        "TypedDict".to_owned()
+    } else {
+        bases.join(", ")
+    };
+    let doc = schema.get("description").and_then(Value::as_str);
+    if fields.iter().any(|(f, _)| is_keyword(f)) {
+        // A field named like a Python keyword has no class form.
+        if !bases.is_empty() {
+            return Err(format!("{name}: a keyword field in an `allOf`"));
+        }
+        let _ = write!(out, "\n\n{name} = TypedDict(\n    \"{name}\",\n    {{\n");
+        for (field, ty) in &fields {
+            let _ = writeln!(out, "        \"{field}\": {},", quoted(ty));
+        }
+        out.push_str("    },\n)\n");
+        return Ok(());
+    }
+    let _ = write!(out, "\n\nclass {name}({base}):\n");
+    if let Some(doc) = doc {
+        let _ = writeln!(out, "    \"\"\"{}\"\"\"\n", docstring(doc));
+    }
+    if fields.is_empty() {
+        out.push_str("    pass\n");
+    }
+    for (field, ty) in fields {
+        let _ = writeln!(out, "    {field}: {ty}");
+    }
+    Ok(())
+}
+
+fn type_of(schema: &Map<String, Value>, at: &str) -> Result<String, String> {
+    if let Some(reference) = schema.get("$ref") {
+        // Quoted: an alias is evaluated where it stands, before a later name exists.
+        return Ok(format!("\"{}\"", reference_name(reference, at)?));
+    }
+    if let Some(values) = schema.get("enum").and_then(Value::as_array) {
+        let literals = values
+            .iter()
+            .map(|v| python_literal(v, at))
+            .collect::<Result<Vec<_>, _>>()?;
+        let literal = format!("Literal[{}]", literals.join(", "));
+        let nullable = schema
+            .get("type")
+            .and_then(Value::as_array)
+            .is_some_and(|t| t.iter().any(|v| v == "null"));
+        return Ok(if nullable {
+            union(vec![literal, "None".to_owned()])
+        } else {
+            literal
+        });
+    }
+    for keyword in ["anyOf", "oneOf"] {
+        if let Some(choices) = schema.get(keyword).and_then(Value::as_array) {
+            let types = choices
+                .iter()
+                .map(|c| type_of(object(c, at)?, at))
+                .collect::<Result<Vec<_>, _>>()?;
+            return Ok(union(types));
+        }
+    }
+    match schema.get("type") {
+        None => Ok("Any".to_owned()),
+        Some(Value::String(t)) => simple(t, schema, at),
+        Some(Value::Array(types)) => types
+            .iter()
+            .map(|t| simple(t.as_str().unwrap_or_default(), schema, at))
+            .collect::<Result<Vec<_>, _>>()
+            .map(union),
+        Some(other) => Err(format!("{at}: `type` is {other}")),
+    }
+}
+
+/// A value of an `enum` as Python writes it.
+fn python_literal(value: &Value, at: &str) -> Result<String, String> {
+    match value {
+        Value::Null => Ok("None".to_owned()),
+        Value::Bool(true) => Ok("True".to_owned()),
+        Value::Bool(false) => Ok("False".to_owned()),
+        Value::String(_) | Value::Number(_) => Ok(value.to_string()),
+        _ => Err(format!("{at}: an `enum` value {value}")),
+    }
+}
+
+fn simple(name: &str, schema: &Map<String, Value>, at: &str) -> Result<String, String> {
+    Ok(match name {
+        "string" => "str".to_owned(),
+        "boolean" => "bool".to_owned(),
+        "integer" => "int".to_owned(),
+        "number" => "float".to_owned(),
+        "null" => "None".to_owned(),
+        "array" => match schema.get("items") {
+            Some(items) => format!("list[{}]", type_of(object(items, at)?, at)?),
+            None => "list[Any]".to_owned(),
+        },
+        "object" => match schema.get("additionalProperties") {
+            Some(values @ Value::Object(map)) if !map.is_empty() => {
+                format!("dict[str, {}]", type_of(object(values, at)?, at)?)
+            }
+            _ => "dict[str, Any]".to_owned(),
+        },
+        other => return Err(format!("{at}: unknown type `{other}`")),
+    })
+}
+
+/// `Union[...]` of the distinct types, in their first order. `Union` rather than `|`, which fails at run time
+/// between two quoted names.
+fn union(types: Vec<String>) -> String {
+    let mut distinct: Vec<String> = Vec::new();
+    for t in types {
+        if !distinct.contains(&t) {
+            distinct.push(t);
+        }
+    }
+    if distinct.len() == 1 {
+        return distinct.remove(0);
+    }
+    format!("Union[{}]", distinct.join(", "))
+}
+
+fn reference_name(reference: &Value, at: &str) -> Result<String, String> {
+    reference
+        .as_str()
+        .and_then(|r| r.strip_prefix("#/components/schemas/"))
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{at}: unsupported `$ref` {reference}"))
+}
+
+/// A type written as a Python string literal, for the functional `TypedDict` form.
+fn quoted(ty: &str) -> String {
+    Value::String(ty.to_owned()).to_string()
+}
+
+fn docstring(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace("\"\"\"", "'''")
+        .trim_end_matches('"')
+        .replace('\n', "\n    ")
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn is_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "False"
+            | "None"
+            | "True"
+            | "and"
+            | "as"
+            | "assert"
+            | "async"
+            | "await"
+            | "break"
+            | "class"
+            | "continue"
+            | "def"
+            | "del"
+            | "elif"
+            | "else"
+            | "except"
+            | "finally"
+            | "for"
+            | "from"
+            | "global"
+            | "if"
+            | "import"
+            | "in"
+            | "is"
+            | "lambda"
+            | "nonlocal"
+            | "not"
+            | "or"
+            | "pass"
+            | "raise"
+            | "return"
+            | "try"
+            | "while"
+            | "with"
+            | "yield"
+    )
+}
+
+/// `OPERATIONS`: each operation id with its method and path, in the order of the ids.
+fn write_operations(out: &mut String, document: &Value) -> Result<(), String> {
+    let paths = document
+        .get("paths")
+        .and_then(Value::as_object)
+        .ok_or("no paths")?;
+    let mut operations = Vec::new();
+    for (path, item) in paths {
+        for method in METHODS {
+            let Some(operation) = item.get(method) else {
+                continue;
+            };
+            let id = operation
+                .get("operationId")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("{method} {path}: no operationId"))?;
+            operations.push((id, method.to_uppercase(), path));
+        }
+    }
+    operations.sort_unstable();
+    out.push_str("\n\nOPERATIONS: dict[str, tuple[str, str]] = {\n");
+    for (id, method, path) in operations {
+        let _ = writeln!(out, "    \"{id}\": (\"{method}\", \"{path}\"),");
+    }
+    out.push_str("}\n");
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "sdks_tests.rs"]
+mod tests;
