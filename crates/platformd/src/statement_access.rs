@@ -395,12 +395,14 @@ mod tests {
                     verb: Verb::Use,
                     at: 0,
                     how: How::Member,
+                    expires_at: None,
                 },
                 Link {
                     on: 1,
                     verb: Verb::Run,
                     at: 1,
                     how: How::Missing,
+                    expires_at: None,
                 },
             ],
         };

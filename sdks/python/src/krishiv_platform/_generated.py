@@ -63,6 +63,7 @@ class CatalogItem(TypedDict):
 class ChainLink(TypedDict):
     """One link of a decision's chain: the grant, where it sits and how the principal holds it."""
 
+    expires_at: NotRequired[str]
     held_by: Required[str]
     object: Required[str]
     role: NotRequired[str]
@@ -380,6 +381,7 @@ class FloorReplace(TypedDict):
 class Grant(TypedDict):
     """One row of an object's grants."""
 
+    expires_at: NotRequired[str]
     grantee: Required["PrincipalRef"]
     kind: Required[str]
     source: Required["GrantSource"]
@@ -388,8 +390,10 @@ class Grant(TypedDict):
 
 class GrantChange(TypedDict):
     """The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-    not are no change; a call that changes nothing writes nothing."""
+    not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+    writes nothing."""
 
+    expires_at: NotRequired[Union[str, None]]
     grantee: Required[str]
     kind: NotRequired[str]
     object: Required[str]
@@ -952,6 +956,7 @@ class SetupLink(TypedDict):
 class Shared(TypedDict):
     """One row of the shared lists."""
 
+    expires_at: NotRequired[str]
     granted_at: Required[str]
     granted_by: Required["PrincipalRef"]
     grantee: Required["PrincipalRef"]

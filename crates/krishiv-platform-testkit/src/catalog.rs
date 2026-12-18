@@ -259,10 +259,18 @@ pub const OWNER_READ_POLICY: (&str, &str, &str, &str) = ("owner_read", "r", OWNE
 
 /// The migration owner's policies on a tenant table besides the helper's two, exactly, for a definer function that
 /// writes it (forced row security binds the owner, which has no `BYPASSRLS`). Each reaches the holder's rows only,
-/// with tenancy's own expression ([`WS_COND`]), so an unset setting reaches none. `query_history`:
-/// `query_history_rewrite()`, the ingest loop's fill and replace; `query_history_platform_end()` reads through the
-/// select.
+/// with tenancy's own expression ([`WS_COND`]) or, on `grants`, the lapsed ones of the holder's organization
+/// ([`LAPSED_COND`]), so an unset setting reaches none. `query_history`: `query_history_rewrite()`, the ingest loop's
+/// fill and replace; `query_history_platform_end()` reads through the select.
 pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
+    // `grants_lapse()`, `principals_lapsed_grants()` and `grants_lapsed_key()` remove lapsed grants.
+    (
+        "grants",
+        &[
+            ("owner_delete", "d", OWNER, LAPSED_COND, ""),
+            ("owner_select", "r", OWNER, LAPSED_COND, ""),
+        ],
+    ),
     (
         "query_history",
         &[
@@ -274,6 +282,19 @@ pub const OWNER_POLICIES: &[(&str, &[ListedPolicy])] = &[
     // `query_history_end()` reads the live row's content as the owner.
     ("query_live", &[("owner_select", "r", OWNER, WS_COND, "")]),
 ];
+
+/// The restrictive policies on a tenant table, exactly: each narrows `tenancy` for the application role. `grants`: a
+/// grant past its end is not read.
+pub const RESTRICTIVE_POLICIES: &[(&str, &[ListedPolicy])] = &[(
+    "grants",
+    &[(
+        "unexpired",
+        "r",
+        APP,
+        "((expires_at IS NULL) OR (expires_at > statement_timestamp()))",
+        "",
+    )],
+)];
 
 /// The tenant tables whose rows the relay stamps with a position: each has the position role's grants and two
 /// policies, exactly as `position_apply` writes them.
@@ -853,6 +874,10 @@ pub const ORG_COND: &str =
 pub const WS_COND: &str = "((<org> = (NULLIF(current_setting('krishiv.org_id'::text, true), ''::text))::uuid) \
      AND (workspace_id = (NULLIF(current_setting('krishiv.workspace_id'::text, true), ''::text))::uuid))";
 
+/// The grants of the holder's organization that are past their end, as Postgres prints it.
+pub const LAPSED_COND: &str = "((<org> = (NULLIF(current_setting('krishiv.org_id'::text, true), ''::text))::uuid) \
+     AND (expires_at <= statement_timestamp()))";
+
 /// The helper's one signature, as Postgres prints it.
 const HELPER: &str = "tenancy_apply(regclass,text,name,text[],text[])";
 
@@ -880,8 +905,12 @@ pub const CROSS_ORG_KEYS: &[CrossOrgKey] = &[CrossOrgKey {
     target_columns: &["region", "label"],
 }];
 
+/// The `SECURITY DEFINER` trigger functions. A trigger needs no `EXECUTE`, so no role holds it.
+pub const DEFINER_TRIGGERS: &[&str] = &["grants_lapsed_key()", "principals_lapsed_grants()"];
+
 /// The `SECURITY DEFINER` functions, by signature as Postgres prints it, and the one role that may execute each.
 pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
+    ("grants_lapse(text,text)", APP),
     ("setup_link_redeem(bytea)", APP),
     ("setup_link_peek(bytea)", APP),
     (
@@ -1107,21 +1136,25 @@ async fn tables(
                 ));
             }
         }
-        if let Some((_, listed)) = OWNER_POLICIES.iter().find(|(t, _)| *t == name) {
-            for (n, cmd, role, qual, chk) in *listed {
-                let owner = (
+        for (list, of, permissive) in [
+            ("OWNER_POLICIES", OWNER_POLICIES, true),
+            ("RESTRICTIVE_POLICIES", RESTRICTIVE_POLICIES, false),
+        ] {
+            let listed = of.iter().find(|(t, _)| *t == name).map(|(_, l)| *l);
+            for (n, cmd, role, qual, chk) in listed.unwrap_or_default() {
+                let policy = (
                     (*n).to_owned(),
                     (*cmd).to_owned(),
-                    true,
+                    permissive,
                     (*role).to_owned(),
                     (*qual).to_owned(),
                     (*chk).to_owned(),
                 );
-                if let Some(i) = have.iter().position(|p| *p == owner) {
+                if let Some(i) = have.iter().position(|p| *p == policy) {
                     have.remove(i);
                 } else {
                     found.push(format!(
-                        "{name}: on OWNER_POLICIES and without the owner's {n} policy {owner:?}"
+                        "{name}: on {list} and without the {n} policy {policy:?}"
                     ));
                 }
             }
@@ -1577,6 +1610,14 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
                     ));
                 }
             }
+            None if DEFINER_TRIGGERS.contains(&name.as_str()) => {
+                seen.extend(DEFINER_TRIGGERS.iter().filter(|t| **t == name));
+                if !definer || !holders.is_empty() {
+                    found.push(format!(
+                        "{name}: definer {definer}, EXECUTE {holders:?}; a trigger's is held by nobody"
+                    ));
+                }
+            }
             None if definer => found.push(format!("{name}: SECURITY DEFINER and not on the list")),
             None if !holders.is_empty() => {
                 found.push(format!("{name}: EXECUTE held by {holders:?}"));
@@ -1584,7 +1625,8 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
             None => {}
         }
     }
-    for (listed, _) in DEFINER_FUNCTIONS {
+    let functions = DEFINER_FUNCTIONS.iter().map(|(listed, _)| listed);
+    for listed in functions.chain(DEFINER_TRIGGERS) {
         if !seen.contains(listed) {
             found.push(format!("{listed}: a listed definer function is missing"));
         }
@@ -1771,6 +1813,7 @@ async fn helper_pinned(
         .chain(XORG_COLUMN_GRANTS.iter().map(|g| g.table))
         .chain(XORG_SELECT.iter().map(|(t, _)| *t))
         .chain(OWNER_POLICIES.iter().map(|(t, _)| *t))
+        .chain(RESTRICTIVE_POLICIES.iter().map(|(t, _)| *t))
         .chain(POSITION_SELECT.iter().map(|(t, _)| *t))
         .collect();
     for table in listed {
@@ -1784,8 +1827,8 @@ async fn helper_pinned(
         .await?;
         if !present {
             found.push(format!(
-                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES or POSITION_SELECT \
-                 and not a tenant table"
+                "{table}: listed in XORG_GRANTS, XORG_COLUMN_GRANTS, XORG_SELECT, OWNER_POLICIES, RESTRICTIVE_POLICIES \
+                 or POSITION_SELECT and not a tenant table"
             ));
         }
     }

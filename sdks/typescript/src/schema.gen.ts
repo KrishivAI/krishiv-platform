@@ -1230,7 +1230,7 @@ export interface paths {
         /** The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows. */
         get: operations["list_grants"];
         put?: never;
-        /** Adds verbs on an object to a grantee; notifies the members it reaches. */
+        /** Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches. */
         post: operations["add_grants"];
         /** Removes verbs on an object from a grantee. */
         delete: operations["remove_grants"];
@@ -1725,6 +1725,11 @@ export interface components {
         };
         /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
         ChainLink: {
+            /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end or is no grant.
+             */
+            expires_at?: string;
             /**
              * @description How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
              *     `organization_admin`; or `missing`.
@@ -2320,6 +2325,12 @@ export interface components {
         };
         /** @description One row of an object's grants. */
         Grant: {
+            /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end; an inherited row
+             *     shows the parent grant's end, and a role has none.
+             */
+            expires_at?: string;
             /** @description The grantee. */
             grantee: components["schemas"]["PrincipalRef"];
             /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
@@ -2331,9 +2342,17 @@ export interface components {
         };
         /**
          * @description The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-         *     not are no change; a call that changes nothing writes nothing.
+         *     not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+         *     writes nothing.
          */
         GrantChange: {
+            /**
+             * Format: date-time
+             * @description `POST` on an object of a workspace only: when the grants end (RFC 3339 with an offset, in the future).
+             *     Absent, a grant that exists keeps its end and a new one has none; `null` removes the end. `MANAGE` takes no
+             *     end.
+             */
+            expires_at?: string | null;
             /** @description The grantee's id. */
             grantee: string;
             /** @description For `CREATE`, the object kind it creates. */
@@ -3340,6 +3359,11 @@ export interface components {
         SetupLinkKind: ("setup" | "recover") | string;
         /** @description One row of the shared lists. */
         Shared: {
+            /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end.
+             */
+            expires_at?: string;
             /**
              * Format: date-time
              * @description When (RFC 3339).

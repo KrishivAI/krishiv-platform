@@ -17,8 +17,9 @@
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
 -- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
--- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression), and
--- the position role reads
+-- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression; on
+-- `grants` the application role's restrictive `unexpired` and the owner's `owner_select` and `owner_delete`, which reach
+-- lapsed rows only, for `grants_lapse()` and the two triggers, ID1-e), and the position role reads
 -- nothing, unless it is `positioned` (`position_apply`, the testkit's `POSITIONED`): then it also has the position
 -- role's `position_read` and `position_stamp`, the application role inserts content columns only and updates or
 -- deletes nothing, and the position role reads the positions of every organization (never the content) and stamps
@@ -925,6 +926,28 @@ BEGIN
         RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_select'),
                        (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
                        tbl || ': owner_select reaches the holder''s rows only, tenancy''s expression');
+    ELSIF tbl = 'grants' THEN
+        -- A grant with an end (ID1-e; the testkit's `RESTRICTIVE_POLICIES` and `OWNER_POLICIES`).
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'unexpired', 'owner_select',
+                                                      'owner_delete'],
+                                 tbl || ': exactly the two policies, the end''s and the owner''s two');
+        RETURN NEXT policy_roles_are('public', tbl, 'unexpired', ARRAY['krishiv_platform_app'],
+                                     tbl || ': unexpired binds the application role');
+        RETURN NEXT policy_cmd_is('public', tbl, 'unexpired', 'SELECT', tbl || ': unexpired covers reads');
+        RETURN NEXT is((SELECT permissive || ' ' || qual FROM pg_policies
+                        WHERE tablename = tbl AND policyname = 'unexpired'),
+                       'RESTRICTIVE ((expires_at IS NULL) OR (expires_at > statement_timestamp()))',
+                       tbl || ': unexpired only narrows, to the rows without an end or before it');
+        FOREACH p IN ARRAY ARRAY['owner_select', 'owner_delete'] LOOP
+            RETURN NEXT policy_roles_are('public', tbl, p, ARRAY['krishiv_platform_owner'],
+                                         tbl || ': ' || p || ' is the migration owner''s only');
+            RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = p),
+                           '((org_id = (NULLIF(current_setting(''krishiv.org_id''::text, true), ''''::text))::uuid) '
+                           'AND (expires_at <= statement_timestamp()))',
+                           tbl || ': ' || p || ' reaches lapsed rows of the holder''s organization only');
+        END LOOP;
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_select', 'SELECT', tbl || ': owner_select only reads');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_delete', 'DELETE', tbl || ': owner_delete only deletes');
     ELSE
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org'], tbl || ': exactly the two policies');
     END IF;

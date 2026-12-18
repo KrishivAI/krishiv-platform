@@ -36,6 +36,36 @@ When you grant something that gives nothing, the answer warns you. `parent_not_v
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
 In SQL on a compute, `GRANT` and `REVOKE` are refused in 0.1 ([what a statement may do](#what-a-statement-may-do)).
 
+### A grant with an end
+
+`POST …/grants` takes an optional `expires_at`, an RFC 3339 time with an offset that is in the future. It applies to
+every verb in the request.
+
+| `expires_at` in the request | New grant | Grant that exists |
+|---|---|---|
+| absent | no end | keeps its end, or its lack of one |
+| `null` | no end | loses its end |
+| a time | ends then | ends then, earlier or later than before |
+
+There is no longest time. Some things have no end: a `MANAGE` grant (`KRISHIV_GRANT_EXPIRY_ON_MANAGE`), a grant at
+the organization level, a role, and a removal. A grant without an end and one with an end can give the same right, for
+example through a team and directly; the right then stays.
+
+From the time you set, new requests are refused and the grant is no longer listed. The rest follows later:
+
+| What | When it stops |
+|---|---|
+| Decisions on API routes, statements and the Iceberg catalog | at `expires_at` |
+| An open compute session that needs `RUN` | within 30 seconds |
+| Whatever reacts to a removed grant, and the `grant.expire` audit record | about a minute later |
+| A storage key that was already handed out | at its own end, at most 15 minutes later |
+| A statement that is running | when it finishes |
+| A notebook or Python session that is running | when its sandbox is stopped |
+| A streaming query that is running | not by itself: stop it yourself |
+
+What the grantee made in the meantime stays theirs. An edit that sends the `ETag` it read before the end can get one
+`412` after it: read the grants again.
+
 ## Roles
 
 A role is a named set of grants.
@@ -67,7 +97,7 @@ In 0.1 a statement on a compute (from the console or `/statements`) only reads, 
 ## "Why can't I?"
 
 `POST /api/v1/w/{ws}/access:explain` with `verb`, `object` and, optionally, `principal` answers `allowed` and the
-chain of grants: for each link, the object, the verb, who holds it and what it came through. When access is
+chain of grants: for each link, the object, the verb, who holds it, what it came through and, when it has one, its end. When access is
 denied, the answer names the missing link, for example the `USE` on a parent.
 
 Asking about yourself needs only `USE` on the workspace and is not recorded. Asking about someone else needs
