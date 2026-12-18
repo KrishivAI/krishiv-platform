@@ -467,20 +467,15 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
 }
 
 /// The functions of the platform's signer that make a token.
-const MINTS: [&str; 3] = ["compute_internal_token", "compute_token", "statement_token"];
+const MINTS: [&str; 2] = ["compute_internal_token", "compute_token"];
 
 /// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
 /// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
-/// two routes after `RUN` on the compute.
+/// route after `RUN` on the compute.
 const MINT_CALLERS: &[(&str, &str, usize)] = &[
     (
         "crates/krishiv-platform-identity/src/compute_token.rs",
         "compute_token",
-        1,
-    ),
-    (
-        "crates/krishiv-platform-identity/src/compute_token.rs",
-        "statement_token",
         1,
     ),
     (

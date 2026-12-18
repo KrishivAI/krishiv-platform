@@ -109,8 +109,8 @@ impl AuthApi {
         self
     }
 
-    /// The same state with what [`crate::compute_token`]'s routes need: who may run on a compute, and the place the
-    /// signer is put in; without them those routes answer `503`.
+    /// The same state with what [`crate::compute_token`]'s route needs: who may run on a compute, and the place the
+    /// signer is put in; without them it answers `503`.
     #[must_use]
     pub fn with_compute_tokens(mut self, run: Arc<dyn ComputeRun>, signer: SignerSlot) -> Self {
         self.compute_tokens = Some((run, signer));
@@ -183,7 +183,7 @@ impl AuthApi {
         self.clock.now()
     }
 
-    /// What [`crate::compute_token`]'s routes need, when the install has it.
+    /// What [`crate::compute_token`]'s route needs, when the install has it.
     pub(crate) fn compute_tokens(&self) -> Option<(&dyn ComputeRun, &SignerSlot)> {
         self.compute_tokens
             .as_ref()

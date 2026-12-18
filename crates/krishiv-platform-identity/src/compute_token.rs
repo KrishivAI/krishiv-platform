@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The handlers of the workspace audience's two short tokens (section 3a rules 4 and 4a, ID1-8): `POST
-//! /api/v1/w/{ws}/computes/{compute}/tokens` ([`workspace::COMPUTE_TOKEN`]) and `POST
-//! /api/v1/w/{ws}/computes/{compute}/statement-tokens` ([`workspace::STATEMENT_TOKEN`]).
+//! The handler of the workspace audience's compute token (section 3a rule 4, ID1-8): `POST
+//! /api/v1/w/{ws}/computes/{compute}/tokens` ([`workspace::COMPUTE_TOKEN`]).
 //!
 //! **Who may ask.** A console session or a token of scope `write`: the signed token names no scope, so it carries all
 //! its holder's rights, and a `read` or `run` token must not be turned into one (`own::may_change`; the frame's
@@ -15,9 +14,6 @@
 //!
 //! **No signer yet.** The key is loaded in the background, once the install exists ([`SignerSlot`]); until then, and on
 //! an install without an authority directory or computes, the answer is `503`.
-//!
-//! The handle-bound form of a statement token needs a space, and no space exists yet: it answers the one `404` of rule
-//! 4a, after the body was read.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -39,11 +35,10 @@ use krishiv_platform_types::{
 use uuid::Uuid;
 
 use crate::authn::Signed;
-use crate::authority::AuthorityError;
 use crate::own::{self, Context};
 use crate::routes::{AuthApi, commit, internal, store_failure};
-use crate::signer::{Minted, Signer};
-use crate::workspace::{self, ComputeToken, StatementTokenRequest};
+use crate::signer::Signer;
+use crate::workspace::{self, ComputeToken};
 
 /// `RUN` on a compute, as `platformd` answers it over the access decision.
 pub trait ComputeRun: Send + Sync + fmt::Debug {
@@ -86,10 +81,10 @@ impl SignerSlot {
 /// The entries [`mount`] mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&workspace::COMPUTE_TOKEN, &workspace::STATEMENT_TOKEN]
+    vec![&workspace::COMPUTE_TOKEN]
 }
 
-/// Mounts [`entries`]; the state's [`AuthApi`] needs [`AuthApi::with_compute_tokens`], else both answer `503`.
+/// Mounts [`entries`]; the state's [`AuthApi`] needs [`AuthApi::with_compute_tokens`], else the route answers `503`.
 ///
 /// # Errors
 /// [`MountError`] as [`ApiRouter::mount`].
@@ -98,9 +93,7 @@ where
     S: Clone + Send + Sync + 'static,
     AuthApi: FromRef<S>,
 {
-    router
-        .mount(&workspace::COMPUTE_TOKEN, compute_token)?
-        .mount(&workspace::STATEMENT_TOKEN, statement_token)
+    router.mount(&workspace::COMPUTE_TOKEN, compute_token)
 }
 
 /// `POST /api/v1/w/{ws}/computes/{compute}/tokens`.
@@ -114,39 +107,7 @@ async fn compute_token(
 ) -> Result<Response, HttpError> {
     let context = Context::new(own::signed(signed_in)?, &headers, peer, support);
     let place = place(&context, path)?;
-    answer(
-        &api,
-        &context,
-        &place,
-        &workspace::COMPUTE_TOKEN,
-        |signer, subject, _compute, now| signer.compute_token(subject, now),
-    )
-    .await
-}
-
-/// `POST /api/v1/w/{ws}/computes/{compute}/statement-tokens`.
-async fn statement_token(
-    State(api): State<AuthApi>,
-    signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
-    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    path: Result<Path<(String, String)>, PathRejection>,
-    headers: HeaderMap,
-    ApiJson(body): ApiJson<StatementTokenRequest>,
-) -> Result<Response, HttpError> {
-    let context = Context::new(own::signed(signed_in)?, &headers, peer, support);
-    let place = place(&context, path)?;
-    if body.statement.is_some() || body.space.is_some() {
-        return Err(HttpError(ApiError::not_found()));
-    }
-    answer(
-        &api,
-        &context,
-        &place,
-        &workspace::STATEMENT_TOKEN,
-        Signer::statement_token,
-    )
-    .await
+    answer(&api, &context, &place).await
 }
 
 /// What the path names.
@@ -169,14 +130,8 @@ fn place(
     })
 }
 
-/// Decides, mints with `mint`, records the mint under `entry` and answers the token.
-async fn answer(
-    api: &AuthApi,
-    context: &Context,
-    place: &Place,
-    entry: &'static RouteEntry,
-    mint: impl FnOnce(&Signer, Subject, Uuid, SystemTime) -> Result<Minted, AuthorityError>,
-) -> Result<Response, HttpError> {
+/// Decides, mints, records the mint and answers the token.
+async fn answer(api: &AuthApi, context: &Context, place: &Place) -> Result<Response, HttpError> {
     let (run, slot) = api.compute_tokens().ok_or_else(no_signer)?;
     let caller = Caller {
         org_id: context.signed.org_id,
@@ -198,7 +153,8 @@ async fn answer(
         workspace_id: place.workspace,
         principal_id: caller.principal_id,
     };
-    let minted = mint(&signer, subject, compute_id, SystemTime::from(api.now()))
+    let minted = signer
+        .compute_token(subject, SystemTime::from(api.now()))
         .map_err(|_| internal("a token of the workspace audience could not be signed"))?;
     let mut tx = api
         .store()
@@ -208,7 +164,7 @@ async fn answer(
     context
         .record_on_compute(
             &mut tx,
-            entry,
+            &workspace::COMPUTE_TOKEN,
             &ComputeId::from_uuid(compute_id).to_string(),
         )
         .await?;

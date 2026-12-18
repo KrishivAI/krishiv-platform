@@ -639,7 +639,7 @@ pub struct Started {
     computes: Option<LocalComputes>,
     /// The managed storage root's folder, for the members' catalogs ([`compute_loop::catalog_wiring`]).
     storage_folder: Option<PathBuf>,
-    /// Where the compute loop puts the signer for the public listener's token routes.
+    /// Where the compute loop puts the signer for the public listener's compute token route.
     signer: SignerSlot,
 }
 

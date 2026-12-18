@@ -228,7 +228,7 @@ pub(crate) struct SignerReaders {
     /// The key set of the compute-internal listener's verifier, asked to reload once the signer's key is published,
     /// so a member's first token is known; `None` when `serve` has no such listener.
     pub(crate) keys: Option<PlatformKeys>,
-    /// Where the public listener's token routes find the signer, from its publish on.
+    /// Where the public listener's compute token route finds the signer, from its publish on.
     pub(crate) slot: SignerSlot,
 }
 

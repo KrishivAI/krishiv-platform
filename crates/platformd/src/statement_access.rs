@@ -342,8 +342,8 @@ impl StatementAccess for DecisionStatements {
     }
 }
 
-/// The token routes' `RUN` (identity section 3a rules 4 and 4a): the same decision and the same record of a refusal as a
-/// statement's, on the compute the path names.
+/// The compute token route's `RUN` (identity section 3a rule 4): the same decision and the same record of a refusal
+/// as a statement's, on the compute the path names.
 impl ComputeRun for DecisionStatements {
     fn run<'a>(
         &'a self,

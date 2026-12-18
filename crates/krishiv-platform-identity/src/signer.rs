@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The `platform` issuer's token signer, key-file form, and the mints that use it: the compute-internal token of a
-//! compute's member (the internal-token row), the compute token and the page's statement token.
+//! compute's member (the internal-token row) and the compute token.
 //!
 //! **The key.** One P-256 key in [`SIGNER_FILE`] beside the install authority's keys (the authority directory,
 //! owner-only), written under a fresh name and put in place without replacing, as the authority's file is; a file
@@ -15,9 +15,8 @@
 //! numbers. [`Signer::compute_internal_token`] is the compute manager's mint (here because the claims type lives with
 //! the verifier's check): audience [`COMPUTE_INTERNAL_AUDIENCE`], kind `compute`, the member, workspace and
 //! organisation, no workload (a compute a person or a job starts has none), [`COMPUTE_TOKEN_LIFE`].
-//! [`Signer::compute_token`] and [`Signer::statement_token`] are the mints of [`crate::compute_token`]'s routes, over
-//! [`WorkspaceClaims`], for [`WORKSPACE_TOKEN_LIFE`] and [`STATEMENT_TOKEN_LIFE`]: one function a kind, and neither can
-//! set a sandbox's claims.
+//! [`Signer::compute_token`] is the mint of [`crate::compute_token`]'s route, over [`WorkspaceClaims`], for
+//! [`WORKSPACE_TOKEN_LIFE`]; it cannot set a sandbox's claims.
 //!
 //! [`Signer::jwks`] is the `platform` key set as a JWKS document, what a member is given as its verification keys.
 
@@ -57,9 +56,6 @@ pub const COMPUTE_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
 /// A compute token's life. It is neither renewed nor recalled: the holder asks for a new one, which is decided again,
 /// so this is also how long one outlives its holder's `RUN`.
 pub const WORKSPACE_TOKEN_LIFE: Duration = Duration::from_secs(15 * 60);
-/// A statement token's life, as [`WORKSPACE_TOKEN_LIFE`] in all else. Shorter, because a page holds it and asks for
-/// the next one itself.
-pub const STATEMENT_TOKEN_LIFE: Duration = Duration::from_secs(5 * 60);
 /// The internal token's caller kind of a compute's member.
 pub const KIND_COMPUTE: &str = "compute";
 
@@ -347,24 +343,6 @@ impl Signer {
         self.workspace_token(
             &WorkspaceClaims::compute(subject),
             WORKSPACE_TOKEN_LIFE,
-            now,
-        )
-    }
-
-    /// The page's statement token of `subject` for the compute `compute_id` (section 3a rule 4a), issued at `now` for
-    /// [`STATEMENT_TOKEN_LIFE`].
-    ///
-    /// # Errors
-    /// [`AuthorityError::Build`] when the claims cannot be encoded or signed.
-    pub fn statement_token(
-        &self,
-        subject: Subject,
-        compute_id: Uuid,
-        now: SystemTime,
-    ) -> Result<Minted, AuthorityError> {
-        self.workspace_token(
-            &WorkspaceClaims::statement(subject, compute_id),
-            STATEMENT_TOKEN_LIFE,
             now,
         )
     }

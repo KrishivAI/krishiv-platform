@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The compute and statement token routes (`compute_token.rs`) through the frame against a migrated database, with the
+//! The compute token route (`compute_token.rs`) through the frame against a migrated database, with the
 //! `RUN` answer given by the test: who may ask, what is minted and recorded, and what an install with no signer says.
 //! Needs `KRISHIV_PLATFORM_TEST_DATABASE_URL`.
 
@@ -35,7 +35,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 
 const COMPUTE: Uuid = Uuid::from_u128(0xC0);
 
-/// Every caller holds `USE` on every workspace: the routes' own decision is the test's subject.
+/// Every caller holds `USE` on every workspace: the route's own decision is the test's subject.
 #[derive(Debug)]
 struct Anyone;
 
@@ -158,26 +158,21 @@ impl World {
     }
 
     /// `POST …/computes/{rest}` in the workspace.
-    async fn post(
-        &self,
-        rest: &str,
-        bearer: &str,
-        body: Option<Value>,
-    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+    async fn post(&self, rest: &str, bearer: &str) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let ws = WorkspaceId::from_uuid(self.ws);
-        let mut request = Request::post(format!("/api/v1/w/{ws}/computes/{rest}"))
+        let request = Request::post(format!("/api/v1/w/{ws}/computes/{rest}"))
             .header(header::AUTHORIZATION, format!("Bearer {bearer}"));
-        if body.is_some() {
-            request = request.header(header::CONTENT_TYPE, "application/json");
-        }
-        let body = body.map_or_else(Body::empty, |b| Body::from(b.to_string()));
-        let response = self.app.clone().oneshot(request.body(body)?).await?;
+        let response = self
+            .app
+            .clone()
+            .oneshot(request.body(Body::empty())?)
+            .await?;
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
         Ok((status, serde_json::from_slice(&bytes)?))
     }
 
-    /// `(action, principal, object)` of the workspace's records of the two mints, oldest first.
+    /// `(action, principal, object)` of the workspace's records of the mint, oldest first.
     async fn records(&self) -> Result<Vec<(String, String, String)>, Box<dyn Error>> {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         let rows = sqlx::query_as(
@@ -199,35 +194,26 @@ fn claims(answer: &Value) -> Result<Value, Box<dyn Error>> {
 }
 
 #[tokio::test]
-async fn a_caller_who_may_run_gets_each_token_and_each_is_recorded() -> TestResult {
+async fn a_caller_who_may_run_gets_a_compute_token_and_it_is_recorded() -> TestResult {
     let world = World::new().await?;
     world.sign()?;
     let bearer = world.bearer(TokenScope::Write).await?;
-    let (status, compute) = world.post("etl/tokens", &bearer, None).await?;
-    assert_eq!(status, StatusCode::CREATED, "{compute}");
-    let (status, statement) = world
-        .post("etl/statement-tokens", &bearer, Some(json!({})))
-        .await?;
-    assert_eq!(status, StatusCode::CREATED, "{statement}");
-    for (answer, compute_id, life) in [
-        (&compute, Value::Null, 15 * 60),
-        (&statement, json!(COMPUTE), 5 * 60),
-    ] {
-        let claims = claims(answer)?;
-        let from = claims["iat"].as_i64().ok_or("no iat")?;
-        assert_eq!(claims["exp"].as_i64(), Some(from + life));
-        assert_eq!(claims["sub"], world.person.to_string());
-        assert_eq!(claims["org_id"], world.org.to_string());
-        assert_eq!(claims["workspace_id"], world.ws.to_string());
-        assert_eq!(claims["compute_id"], compute_id);
-        let ends: jiff::Timestamp = answer["expires_at"].as_str().ok_or("no end")?.parse()?;
-        assert_eq!(claims["exp"], ends.as_second());
-    }
+    let (status, answer) = world.post("etl/tokens", &bearer).await?;
+    assert_eq!(status, StatusCode::CREATED, "{answer}");
+    let claims = claims(&answer)?;
+    let from = claims["iat"].as_i64().ok_or("no iat")?;
+    assert_eq!(claims["exp"].as_i64(), Some(from + 15 * 60));
+    assert_eq!(claims["sub"], world.person.to_string());
+    assert_eq!(claims["org_id"], world.org.to_string());
+    assert_eq!(claims["workspace_id"], world.ws.to_string());
+    assert_eq!(claims["compute_id"], Value::Null);
+    let ends: jiff::Timestamp = answer["expires_at"].as_str().ok_or("no end")?.parse()?;
+    assert_eq!(claims["exp"], ends.as_second());
     let who = PersonId::from_uuid(world.person).to_string();
     let object = format!("compute/{}", ComputeId::from_uuid(COMPUTE));
     assert_eq!(
         world.records().await?,
-        ["token.compute", "token.statement"].map(|a| (a.to_owned(), who.clone(), object.clone()))
+        [("token.compute".to_owned(), who, object)]
     );
     Ok(())
 }
@@ -239,23 +225,20 @@ async fn a_read_and_a_run_token_get_no_signed_token() -> TestResult {
     world.sign()?;
     for scope in [TokenScope::Read, TokenScope::Run] {
         let bearer = world.bearer(scope).await?;
-        for (route, body) in [("tokens", None), ("statement-tokens", Some(json!({})))] {
-            let (status, answer) = world.post(&format!("etl/{route}"), &bearer, body).await?;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{scope:?} {route}: {answer}");
-            assert!(answer.get("token").is_none(), "{answer}");
-        }
+        let (status, answer) = world.post("etl/tokens", &bearer).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{scope:?}: {answer}");
+        assert!(answer.get("token").is_none(), "{answer}");
     }
     assert_eq!(world.records().await?, []);
     Ok(())
 }
 
-/// A compute the caller does not see is `404` and one it may not run on `403`, with or without a signer; the
-/// handle-bound form has no space to name yet.
+/// A compute the caller does not see is `404` and one it may not run on `403`, with or without a signer.
 #[tokio::test]
 async fn the_decision_comes_before_the_signer() -> TestResult {
     let world = World::new().await?;
     let bearer = world.bearer(TokenScope::Write).await?;
-    let (status, answer) = world.post("etl/tokens", &bearer, None).await?;
+    let (status, answer) = world.post("etl/tokens", &bearer).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
     for signed in [false, true] {
         if signed {
@@ -265,18 +248,9 @@ async fn the_decision_comes_before_the_signer() -> TestResult {
             ("absent", StatusCode::NOT_FOUND),
             ("locked", StatusCode::FORBIDDEN),
         ] {
-            for (route, body) in [("tokens", None), ("statement-tokens", Some(json!({})))] {
-                let (status, answer) = world
-                    .post(&format!("{compute}/{route}"), &bearer, body)
-                    .await?;
-                assert_eq!(status, want, "{compute} {route}: {answer}");
-            }
+            let (status, answer) = world.post(&format!("{compute}/tokens"), &bearer).await?;
+            assert_eq!(status, want, "{compute}: {answer}");
         }
-        let bound = json!({"statement": "stmt_1", "space": "spc_1"});
-        let (status, answer) = world
-            .post("etl/statement-tokens", &bearer, Some(bound))
-            .await?;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
     }
     assert_eq!(world.records().await?, []);
     Ok(())
