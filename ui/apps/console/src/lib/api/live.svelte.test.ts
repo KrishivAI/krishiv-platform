@@ -43,9 +43,11 @@ afterEach(() => {
 
 const opened = () => streams.at(-1) as Options;
 
-it("a rename drops the held names before the queries of the workspace ask again", () => {
+it("a rename drops the held names, then everything under the root asks again on a new stream", async () => {
   opened().onEvent({ id: "1", type: "workspace.renamed", subject: { type: "workspace", id: "ws_1" } });
-  expect(order).toEqual(["forget", "invalidate w/acme/workspace"]);
+  expect(order).toEqual(["forget", "invalidate w/acme"]);
+  await Promise.resolve();
+  expect(streams).toHaveLength(2);
 });
 
 it("another subject's event keeps them", () => {

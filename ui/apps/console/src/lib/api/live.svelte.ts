@@ -65,6 +65,12 @@ export class Live {
         onEvent: (e) => {
           // Before the queries below ask again: a rename frees the old name for another workspace.
           if (e.subject?.type === "workspace") workspaceIds.forget();
+          if (e.type === "workspace.renamed") {
+            // Everything held under this root, and the open stream, belong to the workspace that had the name.
+            void this.#client.invalidateQueries({ queryKey: [...this.#keyRoot] });
+            this.#reopen();
+            return;
+          }
           for (const filter of refreshedBy(e, this.#keyRoot)) void this.#client.invalidateQueries(filter);
         },
         onReload: () => {
