@@ -18,6 +18,10 @@
 //! 3. A database error rolls back that query's savepoint only: its due rows stay, with one more in `tries` and the
 //!    same `due_at`, so the others go first.
 //!
+//! After a pass in which no workspace read a full batch, the task takes one step of each active workspace's
+//! first pass (`diagnoses/first_pass.rs`) over the failures written before the queue existed (and those an old copy of `platformd` writes
+//! during an upgrade).
+//!
 //! The workspace's transaction is outside the loop's fence; the `ON CONFLICT DO NOTHING` and the deletes keyed by the
 //! exact row are the guard, as for the alert evaluator (design section 5).
 //!
@@ -28,9 +32,11 @@
 //!
 //! [`RecordsCounts::diagnoses_stored`]: krishiv_platform_store::records::counters::RecordsCounts::diagnoses_stored
 
+mod first_pass;
+
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
@@ -97,6 +103,8 @@ pub struct Diagnoses {
     memory_of: MemoryOfSize,
     counters: Arc<RecordsCounters>,
     on_failure: DiagnosesHook,
+    /// The last workspace the first pass visited in this pass of the loop, when more may follow.
+    first_pass_after: Mutex<Option<(Uuid, Uuid)>>,
 }
 
 impl fmt::Debug for Diagnoses {
@@ -120,6 +128,7 @@ impl Diagnoses {
             memory_of,
             counters,
             on_failure,
+            first_pass_after: Mutex::new(None),
         }
     }
 }
@@ -152,7 +161,32 @@ impl Work for Diagnoses {
                     }),
                 }
             }
-            Ok(if more { Step::More } else { Step::Done })
+            if more {
+                return Ok(Step::More);
+            }
+            // The first pass only after a pass that took fewer than a full batch anywhere, so new failures wait
+            // behind one first-pass step at most.
+            let after = *self
+                .first_pass_after
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let visited = first_pass::workspaces(tx, after).await?;
+            for &(org_id, workspace_id) in &visited {
+                if let Err(error) = self.first_pass_step(org_id, workspace_id).await {
+                    (self.on_failure)(&DiagnosesFailure::Workspace {
+                        org_id,
+                        workspace_id,
+                        error: &error,
+                    });
+                }
+            }
+            let full = i64::try_from(visited.len()).unwrap_or(i64::MAX) >= first_pass::WORKSPACES;
+            *self
+                .first_pass_after
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) =
+                if full { visited.last().copied() } else { None };
+            Ok(if full { Step::More } else { Step::Done })
         })
     }
 }

@@ -16,7 +16,7 @@ use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_testkit::TestDb;
 use serde_json::Value;
-use sqlx::{Connection, PgConnection};
+use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -237,6 +237,107 @@ impl Fixture {
             .get(cause)
             .copied()
             .unwrap_or(0)
+    }
+    /// Makes `holder` active, so the first pass visits it (the fixture's workspaces are `creating`).
+    async fn activate(&mut self, (org, ws): (Uuid, Uuid)) -> TestResult {
+        sqlx::query("UPDATE workspaces SET state = 'active' WHERE org_id = $1 AND id = $2")
+            .bind(org)
+            .bind(ws)
+            .execute(&mut self.admin)
+            .await?;
+        Ok(())
+    }
+
+    /// A partition of `query_history` for the day `days` ago, and the `query_diagnoses` partitions of every history
+    /// day, as the migration owner.
+    async fn old_day(&mut self, days: i32) -> TestResult {
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "SET ROLE krishiv_platform_owner; DO $$ DECLARE d date := (now() AT TIME ZONE 'UTC')::date - {days}; \
+             BEGIN EXECUTE format('CREATE TABLE IF NOT EXISTS %I PARTITION OF query_history FOR VALUES FROM (%L) TO (%L)', \
+               'query_history_p' || to_char(d, 'YYYYMMDD'), d::timestamp AT TIME ZONE 'UTC', \
+               (d + 1)::timestamp AT TIME ZONE 'UTC'); END $$; \
+             SELECT query_diagnoses_partitions_backfill(); RESET ROLE"
+        )))
+        .execute(&mut self.admin)
+        .await?;
+        Ok(())
+    }
+
+    /// `n` history rows of queries `<prefix><i>` (i from 1), ended `i` seconds before `ago`, with `state`.
+    async fn many(
+        &mut self,
+        (org, ws): (Uuid, Uuid),
+        prefix: &str,
+        n: i32,
+        ago: &str,
+        state: &str,
+    ) -> TestResult {
+        sqlx::query(
+            "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+             state, error_class, seq, ended_by) \
+             SELECT $1, $2, 'c', 's', $3 || i, date_trunc('second', now()) - $4::interval - i * interval '1 second', \
+             'm', $5, CASE WHEN $5 = 'failed' THEN 'DIVIDE_BY_ZERO' END, 1, 'engine' FROM generate_series(1, $6) i",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(prefix)
+        .bind(ago)
+        .bind(state)
+        .bind(n)
+        .execute(&mut self.admin)
+        .await?;
+        Ok(())
+    }
+
+    /// The pass row of `holder`: whether the first walk, the second walk and the pass are done; `None` without one.
+    async fn pass(
+        &mut self,
+        (org, ws): (Uuid, Uuid),
+    ) -> Result<Option<(bool, bool, bool)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT first_done_at IS NOT NULL, second_done_at IS NOT NULL, done_at IS NOT NULL \
+             FROM query_diagnoses_first_pass WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(org)
+        .bind(ws)
+        .fetch_optional(&mut self.admin)
+        .await
+    }
+
+    /// Moves `holder`'s `began_at` back past the hour, so the second walk may start.
+    async fn hour_passed(&mut self, (org, ws): (Uuid, Uuid)) -> TestResult {
+        sqlx::query(
+            "UPDATE query_diagnoses_first_pass SET began_at = began_at - interval '61 minutes' \
+             WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(org)
+        .bind(ws)
+        .execute(&mut self.admin)
+        .await?;
+        Ok(())
+    }
+
+    /// Rows of `table` in `holder`.
+    async fn count(&mut self, table: &str, (org, ws): (Uuid, Uuid)) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar(AssertSqlSafe(format!(
+            "SELECT count(*) FROM {table} WHERE org_id = $1 AND workspace_id = $2"
+        )))
+        .bind(org)
+        .bind(ws)
+        .fetch_one(&mut self.admin)
+        .await
+    }
+
+    /// Steps until a step answers `Done` with no due row left, at most `max` steps; answers the steps taken.
+    async fn settle(&mut self, holder: (Uuid, Uuid), max: usize) -> Result<usize, Box<dyn Error>> {
+        for taken in 1..=max {
+            if self.step().await? == Step::Done
+                && self.count("query_diagnoses_due", holder).await? == 0
+            {
+                return Ok(taken);
+            }
+        }
+        Err(format!("not settled after {max} steps").into())
     }
 }
 
@@ -482,6 +583,183 @@ async fn a_database_error_on_one_query_leaves_the_others_stored() -> TestResult 
     f.step().await?;
     assert_eq!(f.diagnoses(a, "bad").await?.len(), 1);
     assert_eq!(f.due_tries(a, "bad").await?, Vec::<i32>::new());
+    f.admin.close().await?;
+    Ok(())
+}
+
+/// Failures written before the queue (no due row), one of them 20 days old, all get a stored diagnosis; a finished
+/// row gets none. The first walk ends at the oldest partition, the second (after the hour) at one hour before
+/// `began_at`, and `done_at` is set.
+#[tokio::test]
+async fn the_first_pass_diagnoses_the_failures_from_before_the_queue() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let a = f.a;
+    f.activate(a).await?;
+    f.old_day(20).await?;
+    f.history(
+        a,
+        "old",
+        "20 days",
+        "failed",
+        Some("DIVIDE_BY_ZERO"),
+        "engine",
+    )
+    .await?;
+    f.history(a, "recent", "2 hours", "cancelled", None, "engine")
+        .await?;
+    f.history(a, "fine", "1 hour", "finished", None, "engine")
+        .await?;
+    f.settle(a, 5).await?;
+    assert_eq!(f.diagnoses(a, "old").await?.len(), 1);
+    assert_eq!(f.diagnoses(a, "recent").await?.len(), 1);
+    assert_eq!(f.diagnoses(a, "fine").await?, Vec::new());
+    assert_eq!(
+        f.pass(a).await?,
+        Some((true, false, false)),
+        "the second walk waits for its hour"
+    );
+    // The other workspace is not active: no pass.
+    assert_eq!(f.pass(f.b).await?, None);
+
+    f.hour_passed(a).await?;
+    f.settle(a, 5).await?;
+    assert_eq!(f.pass(a).await?, Some((true, true, true)));
+    assert_eq!(f.count("query_diagnoses", a).await?, 2);
+    f.admin.close().await?;
+    Ok(())
+}
+
+/// A step queues at most 500 rows and moves its mark; the next step goes on from the mark, so a pass stopped halfway
+/// goes on where it stopped. A step over 10,000 finished rows queues nothing and moves the mark.
+#[tokio::test]
+async fn a_first_pass_step_stops_at_500_queued_or_10000_looked_and_goes_on_from_its_mark()
+-> TestResult {
+    let mut f = Fixture::new().await?;
+    let a = f.a;
+    f.activate(a).await?;
+    f.many(a, "f", 600, "1 minute", "failed").await?;
+    assert_eq!(f.step().await?, Step::Done);
+    assert_eq!(f.count("query_diagnoses_due", a).await?, 500);
+    assert_eq!(f.pass(a).await?, Some((false, false, false)));
+    f.settle(a, 10).await?;
+    assert_eq!(f.count("query_diagnoses", a).await?, 600);
+    assert_eq!(f.pass(a).await?.map(|p| p.0), Some(true));
+
+    let b = f.b;
+    f.activate(b).await?;
+    f.many(b, "ok", 10_001, "1 minute", "finished").await?;
+    f.history(
+        b,
+        "older",
+        "4 hours",
+        "failed",
+        Some("DIVIDE_BY_ZERO"),
+        "engine",
+    )
+    .await?;
+    f.step().await?;
+    assert_eq!(
+        f.count("query_diagnoses_due", b).await?,
+        0,
+        "10,000 finished rows looked at"
+    );
+    assert_eq!(f.pass(b).await?, Some((false, false, false)));
+    f.settle(b, 5).await?;
+    assert_eq!(f.diagnoses(b, "older").await?.len(), 1);
+    f.admin.close().await?;
+    Ok(())
+}
+
+/// A failed row put in without a due row after the pass's first step (an old copy's end) is diagnosed by the second
+/// walk, in a workspace whose history was empty; an older one below the second walk's bound is left alone. Deleting
+/// the pass row runs the pass again, which queues only what has neither a diagnosis nor a due row.
+#[tokio::test]
+async fn the_second_walk_finds_an_old_copys_failure_and_deleting_the_row_runs_the_pass_again()
+-> TestResult {
+    let mut f = Fixture::new().await?;
+    let a = f.a;
+    f.activate(a).await?;
+    f.settle(a, 3).await?;
+    assert_eq!(
+        f.pass(a).await?,
+        Some((true, false, false)),
+        "an empty history ends the first walk"
+    );
+    f.history(
+        a,
+        "late",
+        "10 seconds",
+        "failed",
+        Some("DIVIDE_BY_ZERO"),
+        "engine",
+    )
+    .await?;
+    f.history(
+        a,
+        "below",
+        "3 hours",
+        "failed",
+        Some("DIVIDE_BY_ZERO"),
+        "engine",
+    )
+    .await?;
+    f.settle(a, 3).await?;
+    assert_eq!(f.diagnoses(a, "late").await?, Vec::new(), "before the hour");
+
+    f.hour_passed(a).await?;
+    f.settle(a, 5).await?;
+    assert_eq!(f.diagnoses(a, "late").await?.len(), 1);
+    assert_eq!(
+        f.diagnoses(a, "below").await?,
+        Vec::new(),
+        "below the second walk's bound"
+    );
+    assert_eq!(f.pass(a).await?, Some((true, true, true)));
+
+    sqlx::query("DELETE FROM query_diagnoses_first_pass WHERE org_id = $1 AND workspace_id = $2")
+        .bind(a.0)
+        .bind(a.1)
+        .execute(&mut f.admin)
+        .await?;
+    f.settle(a, 5).await?;
+    assert_eq!(f.diagnoses(a, "below").await?.len(), 1);
+    assert_eq!(f.count("query_diagnoses", a).await?, 2, "nothing twice");
+    let total: u64 = f.counters.snapshot().diagnoses_stored.values().sum();
+    assert_eq!(total, 2);
+    f.admin.close().await?;
+    Ok(())
+}
+
+/// A workspace whose only rows are 40 days old: the first walk crosses the empty 31-day window, queues them on the
+/// next step and ends at the oldest partition.
+#[tokio::test]
+async fn the_first_walk_crosses_an_empty_window_to_rows_40_days_old() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let a = f.a;
+    f.activate(a).await?;
+    f.old_day(40).await?;
+    f.history(
+        a,
+        "ancient",
+        "40 days",
+        "failed",
+        Some("DIVIDE_BY_ZERO"),
+        "engine",
+    )
+    .await?;
+    f.step().await?;
+    assert_eq!(
+        f.count("query_diagnoses_due", a).await?,
+        0,
+        "the first window is empty"
+    );
+    assert_eq!(f.pass(a).await?, Some((false, false, false)));
+    f.settle(a, 5).await?;
+    assert_eq!(f.diagnoses(a, "ancient").await?.len(), 1);
+    assert_eq!(f.pass(a).await?.map(|p| p.0), Some(true));
+    f.hour_passed(a).await?;
+    f.settle(a, 5).await?;
+    assert_eq!(f.pass(a).await?, Some((true, true, true)));
     f.admin.close().await?;
     Ok(())
 }

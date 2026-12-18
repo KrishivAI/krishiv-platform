@@ -5,3 +5,6 @@
 - Internal: the housekeeping task `records.diagnoses` takes the queue every 30 seconds and stores, for each failed or
   cancelled query, its cause, the rule and the facts the rule read; the count of stored causes is ready for the
   metric `krishiv_platform_diagnoses_total{cause}`.
+- Internal: each workspace gets one first pass that queues the failed and cancelled queries ended before the upgrade.
+  Upgrade: stop every copy of the old version within an hour of the upgrade; a failure an old copy writes later has no
+  stored diagnosis until the workspace's row in `query_diagnoses_first_pass` is deleted, which runs the pass again.
