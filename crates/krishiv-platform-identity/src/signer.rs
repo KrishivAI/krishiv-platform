@@ -28,7 +28,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use krishiv_platform_api::internal::{Audience, COMPUTE_INTERNAL_AUDIENCE, InternalClaims};
 use p256::ecdsa::signature::Signer as _;
-use p256::ecdsa::{Signature, SigningKey};
+use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -87,17 +87,35 @@ fn unix_secs(time: SystemTime) -> u64 {
 }
 
 /// The public key's two coordinates, base64url.
-fn coordinates(key: &SigningKey) -> Result<(String, String), AuthorityError> {
-    let point = key.verifying_key().to_sec1_point(false);
+fn coordinates(key: &VerifyingKey) -> Result<(String, String), AuthorityError> {
+    let point = key.to_sec1_point(false);
     let (Some(x), Some(y)) = (point.x(), point.y()) else {
         return Err(build_err("the public key has no coordinates"));
     };
     Ok((URL_SAFE_NO_PAD.encode(x), URL_SAFE_NO_PAD.encode(y)))
 }
 
+/// The JWK (RFC 7517) of the verification key `kid`, its SEC1 public key given: `use` `sig`, `alg` `ES256`.
+///
+/// # Errors
+/// [`AuthorityError::Build`] when `public_key` is no P-256 public key.
+pub fn jwk(kid: &str, public_key: &[u8]) -> Result<Value, AuthorityError> {
+    let key = VerifyingKey::from_sec1_bytes(public_key).map_err(build_err)?;
+    let (x, y) = coordinates(&key)?;
+    Ok(json!({
+        "kty": "EC",
+        "crv": "P-256",
+        "x": x,
+        "y": y,
+        "kid": kid,
+        "use": "sig",
+        "alg": "ES256",
+    }))
+}
+
 /// RFC 7638's thumbprint of the key: SHA-256 of its required members in lexical order, base64url.
 fn thumbprint(key: &SigningKey) -> Result<String, AuthorityError> {
-    let (x, y) = coordinates(key)?;
+    let (x, y) = coordinates(key.verifying_key())?;
     let canonical = format!(r#"{{"crv":"P-256","kty":"EC","x":"{x}","y":"{y}"}}"#);
     Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes())))
 }
@@ -239,19 +257,7 @@ impl Signer {
     /// # Errors
     /// [`AuthorityError::Build`] when the key cannot be encoded.
     pub fn jwks(&self) -> Result<String, AuthorityError> {
-        let (x, y) = coordinates(&self.key)?;
-        Ok(json!({
-            "keys": [{
-                "kty": "EC",
-                "crv": "P-256",
-                "x": x,
-                "y": y,
-                "kid": self.kid,
-                "use": "sig",
-                "alg": "ES256",
-            }]
-        })
-        .to_string())
+        Ok(json!({ "keys": [jwk(&self.kid, &self.public_key())?] }).to_string())
     }
 
     /// A compact JWS of `claims` under this key.

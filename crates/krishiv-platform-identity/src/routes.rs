@@ -4,7 +4,8 @@
 //! ([`auth::SETUP_LINK`]), `POST /api/v1/auth/setup` ([`auth::SETUP`]) and `POST /api/v1/auth/password`
 //! ([`auth::PASSWORD`]); `GET /api/v1/auth/methods` ([`auth::METHODS`]) and `POST
 //! /api/v1/auth/oidc/{provider}:begin` ([`auth::OIDC_BEGIN`]) are [`crate::oidc_sign_in`]'s, `GET
-//! /api/v1/auth/oidc/{provider}/callback` ([`auth::OIDC_CALLBACK`]) [`crate::oidc_callback`]'s.
+//! /api/v1/auth/oidc/{provider}/callback` ([`auth::OIDC_CALLBACK`]) [`crate::oidc_callback`]'s. `GET
+//! /api/v1/auth/keys` ([`auth::KEYS`]) answers the `platform` key set to anyone: public keys, and no limit of its own.
 //!
 //! Each runs as the application role in the open edition's one organization (`tenancy.md` section 4 rule 7: the
 //! id `platformd init` wrote to `install_settings`). A redemption or a sign-in writes its audit record in its own
@@ -39,7 +40,7 @@ use krishiv_platform_types::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::auth::{self, PasswordSignIn, Setup, SetupLink, SignIn, SignInState};
+use crate::auth::{self, KeySet, PasswordSignIn, Setup, SetupLink, SignIn, SignInState};
 use crate::credential::passkey::Party as PasskeyParty;
 use crate::credential::password as pw;
 use crate::oidc_callback;
@@ -47,6 +48,7 @@ use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
 use crate::session::{self, Origin, Stage};
 use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
+use crate::signer::{self, PLATFORM_ISSUER};
 use crate::throttle::{DeviceLimits, SignInLimits};
 
 /// The sentence of every failed password sign-in (section 2 item 5): an unknown address, a person with no
@@ -202,6 +204,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::SETUP,
         &auth::PASSWORD,
         &auth::METHODS,
+        &auth::KEYS,
         &auth::OIDC_BEGIN,
         &auth::OIDC_CALLBACK,
         &auth::DEVICE,
@@ -223,6 +226,7 @@ where
         .mount(&auth::SETUP, setup)?
         .mount(&auth::PASSWORD, password)?
         .mount(&auth::METHODS, oidc_sign_in::methods)?
+        .mount(&auth::KEYS, keys)?
         .mount(&auth::OIDC_BEGIN, oidc_sign_in::begin)?
         .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)
         .and_then(crate::device_routes::mount_auth)
@@ -255,6 +259,24 @@ pub(crate) fn action(entry: &'static RouteEntry) -> &'static str {
         Audit::Action(action) => action,
         _ => "",
     }
+}
+
+/// `GET /api/v1/auth/keys`: the keys of the issuer `platform` that still verify (`next`, `current` and `previous`), by
+/// `kid`, and of no other issuer. Read from the database each time, so every `platformd` of an install answers the
+/// same set and a new key is in it at once. A row that is no P-256 key fails the read: a set without it would look as
+/// if that key had been retired.
+async fn keys(State(api): State<AuthApi>) -> Result<ApiJson<KeySet>, HttpError> {
+    let rows = api
+        .store()
+        .verification_keys(PLATFORM_ISSUER)
+        .await
+        .map_err(|e| store_failure(&e))?;
+    let keys = rows
+        .iter()
+        .map(|(kid, public_key)| signer::jwk(kid, public_key))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| internal("a `platform` row of signing_keys is no P-256 public key"))?;
+    Ok(ApiJson(KeySet { keys }))
 }
 
 /// `GET /api/v1/auth/setup/{code}`.

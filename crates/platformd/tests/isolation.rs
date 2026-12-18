@@ -137,7 +137,8 @@ const CLASSES: &[(&str, Class)] = &[
         "/api/v1/auth/invitations/{code}",
         Class::NotServed("invitations, ID1-5"),
     ),
-    ("/api/v1/auth/keys", Class::NotServed("signing keys, ID1-8")),
+    // The install's verification keys: the same public set for every organization.
+    ("/api/v1/auth/keys", Class::PreAuth),
     ("/api/v1/me", Class::Me),
     ("/api/v1/me/tokens", Class::Me),
     ("/api/v1/me/sessions", Class::Me),
