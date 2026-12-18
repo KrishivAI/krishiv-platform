@@ -5,14 +5,14 @@
 //! name from the API server** (never the watch cache, D1 a), writes the status, then makes the call.
 //!
 //! The rules it keeps:
-//! - **At most one Pod per object, ever** (F5): [`next`] asks for [`Action::MarkPodCreated`]: the loop writes the
+//! - **At most one Pod per object, ever**: [`next`] asks for [`Action::MarkPodCreated`]: the loop writes the
 //!   status that sets `PodCreated` and, only when that write succeeded, creates the Pod in the same pass. Once
 //!   `PodCreated` is set no pass asks for a create again, so a crash between the write and the create costs a start
 //!   (`PodCreateLost`), never a second Pod.
 //! - **"No Pod" ends the member**, and the same pass deletes the Pod by name, so a create that lands late is
 //!   removed; on an `Exited` or `Refused` object any Pod of ours is deleted on sight (D1 a).
 //! - **A create's outcome** maps by D1 b's table in [`after_create`]: a lost answer is never retried.
-//! - **Kueue** is read from the Pod alone (D6): its admission gate means `Queued`; a queued Pod that came back
+//! - **Kueue** is read from the Pod alone: its admission gate means `Queued`; a queued Pod that came back
 //!   without the gate was not taken by Kueue and is deleted (`QueueNotManaged`).
 //! - **Stop** (F12, D2): once `spec.suspend` is set the Pod is deleted with `spec.drainGraceSeconds` as the grace.
 
@@ -203,7 +203,7 @@ pub fn next(
 
 /// The step after the Pod create answered `outcome` (D1 b). `obj` is the object **as written** by the
 /// [`Action::MarkPodCreated`] pass, with `PodCreated` set: given an older one, this answers nothing rather than
-/// ask for a create again (review d755a152 nit 1).
+/// ask for a create again.
 #[must_use]
 pub fn after_create(
     obj: &KrishivCompute,
@@ -376,7 +376,7 @@ fn observed(obj: &KrishivCompute, pod: &PodView, mut s: Status, now: &Time) -> S
 }
 
 /// The create's answer named a Pod: `unknown` when it was read by name after a lost answer. A Pod that is not
-/// ours is never read into the status nor deleted (review d755a152 F4).
+/// ours is never read into the status nor deleted.
 fn created(obj: &KrishivCompute, f: &PodFacts, unknown: bool, mut s: Status, now: &Time) -> Step {
     if !ours(obj, f) {
         s.refuse(reason::POD_NAME_TAKEN, NAME_TAKEN, now);
@@ -508,7 +508,7 @@ impl Status {
 
     /// Reads a Pod of ours into phase, reason, `Admitted`, `Ready` and the times.
     ///
-    /// Once the engine has ended, the reason is decided in this order (review d755a152 F2), so that only an
+    /// Once the engine has ended, the reason is decided in this order, so that only an
     /// engine's own exit is `EngineExited`, the one reason that counts toward 6.5's crash loop:
     /// 1. `spec.suspend`: `Suspended` (`platformd`'s own stop; the engine drained on `SIGTERM`);
     /// 2. a true `DisruptionTarget`: Kueue's reason is `QueueEviction`, any other (`EvictionByEvictionAPI`,
@@ -1383,7 +1383,7 @@ engine_min_version = "0.4.0"
         );
     }
 
-    /// Review 92643b700 finding 3: a Pod that is over while the engine never ran is `Exited` with its cause, and
+    /// A Pod that is over while the engine never ran is `Exited` with its cause, and
     /// none of those causes is `EngineExited`.
     #[test]
     fn a_failed_pod_whose_engine_never_ran_is_exited_with_its_cause() {
@@ -1473,7 +1473,7 @@ engine_min_version = "0.4.0"
         assert_eq!(f.fetch_failed, None);
     }
 
-    /// Review 92643b700 finding 4: a member refused after it ran is not left `Ready`, and it gets its end time.
+    /// A member refused after it ran is not left `Ready`, and it gets its end time.
     #[test]
     fn a_running_member_refused_later_is_not_ready_and_has_ended() {
         let mut obj = started(None);
@@ -1517,7 +1517,7 @@ engine_min_version = "0.4.0"
         assert_eq!(obj.status.and_then(|s| s.finished_at), None);
     }
 
-    /// Review 92643b700 nit 4: a suspended object without `PodCreated` that finds a Pod of ours deletes it now.
+    /// A suspended object without `PodCreated` that finds a Pod of ours deletes it now.
     #[test]
     fn a_suspended_object_deletes_a_pod_of_ours_found_before_pod_created() {
         let mut obj = object(None);

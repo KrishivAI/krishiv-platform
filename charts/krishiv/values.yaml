@@ -4,7 +4,7 @@
 # Skeleton values. Images are pinned by digest in a release; the tags here are placeholders.
 
 # This install's id (TA4.11). The operator watches only KrishivCompute objects labelled
-# `krishiv.ai/install=<installId>`, so two installs in one namespace never reconcile each other's objects (F11).
+# `krishiv.ai/install=<installId>`, so two installs in one namespace never reconcile each other's objects.
 # Required: the chart refuses an empty value.
 installId: ""
 
@@ -32,7 +32,7 @@ platformd:
 
 operator:
   image: ghcr.io/krishiv-ai/krishiv-operator:0.1.0-dev
-  # Registry prefixes a KrishivCompute's `spec.image` must start with (F11). An object naming another image gets
+  # Registry prefixes a KrishivCompute's `spec.image` must start with. An object naming another image gets
   # `SpecAccepted=False`, phase `Refused`, and no Pod.
   imagePrefixes:
     - ghcr.io/krishiv-ai/

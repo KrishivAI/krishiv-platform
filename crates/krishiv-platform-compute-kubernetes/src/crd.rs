@@ -269,7 +269,7 @@ pub mod reason {
     pub const POD_CREATE_LOST: &str = "PodCreateLost";
     /// A Pod with a queue label came back without Kueue's admission gate.
     pub const QUEUE_NOT_MANAGED: &str = "QueueNotManaged";
-    /// `spec.suspend` was set and the Pod is gone: the stop `platformd` asked for (F12).
+    /// `spec.suspend` was set and the Pod is gone: the stop `platformd` asked for.
     pub const SUSPENDED: &str = "Suspended";
     /// The fetched environment archive did not match `archiveSha256`.
     pub const ENVIRONMENT_MISMATCH: &str = "EnvironmentMismatch";
@@ -283,7 +283,7 @@ pub mod reason {
     pub const SIZE_TOO_SMALL: &str = "SizeTooSmall";
     /// The environment leaves less than half of `ephemeralStorageBytes` for spill.
     pub const ENVIRONMENT_TOO_LARGE: &str = "EnvironmentTooLarge";
-    /// The `krishiv.ai/member` label is missing or differs from `spec.memberId` (review d755a152 F3).
+    /// The `krishiv.ai/member` label is missing or differs from `spec.memberId`.
     pub const MEMBER_LABEL_MISMATCH: &str = "MemberLabelMismatch";
     /// The `engineConfigRef` ConfigMap is missing or cannot be read.
     pub const ENGINE_CONFIG_MISSING: &str = "EngineConfigMissing";
@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(spec["drainGraceSeconds"]["minimum"], 1.0);
         assert_eq!(spec["drainGraceSeconds"]["maximum"], 86_400.0);
         // Every integer the operator reads as u32 is bounded at u32's maximum or below, so the API server refuses
-        // a value no operator could read (review d755a152 F5).
+        // a value no operator could read.
         let size = &spec["size"]["properties"];
         assert_eq!(size["cpuMillis"]["maximum"], f64::from(u32::MAX));
         assert_eq!(size["cpuMillis"]["minimum"], 1.0);

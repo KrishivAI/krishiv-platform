@@ -40,7 +40,7 @@ fn text() -> Result<String, String> {
     );
     let body = serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?;
     Ok(format!(
-        "# SPDX-License-Identifier: AGPL-3.0-only\n# Copyright 2026 Krishiv authors\n\
+        "# SPDX-License-Identifier: AGPL-3.0-only\n# Copyright 2026 Krishiv AI\n\
          # Generated from crates/krishiv-platform-compute-kubernetes/src/crd.rs; do not edit (tests/crd.rs).\n{body}\n"
     ))
 }

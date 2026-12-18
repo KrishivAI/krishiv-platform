@@ -14,7 +14,7 @@ Role is checked by `krishiv-platform-compute-kubernetes/tests/chart.rs`).
 - `src/settings.rs` the member's `engineConfigRef` ConfigMap as `--conf` arguments, fail closed (`EngineTooOld`,
   `EngineConfigMissing`, `EngineConfigInvalid`); the image's version is its tag (`repo:<version>@sha256:<digest>`).
 - `src/pod.rs` the one Pod (restart `Never`) and one Service of an object; pure.
-- `src/reconcile.rs` one pass of one object, pure: the new `status` and the one call (D1); `after_create` maps the
+- `src/reconcile.rs` one pass of one object, pure: the new `status` and the one call; `after_create` maps the
   create's answer. Only an engine's own exit is `EngineExited`.
 - `examples/render_member.rs` the sample object, Pod and Service the kind smoke test (`.github/scripts/k8s-smoke.sh`)
   dry-runs.

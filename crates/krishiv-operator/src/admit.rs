@@ -10,7 +10,7 @@
 //! - An image off the allow-list is refused: `SpecAccepted=False` with reason `ImageNotAllowed`, phase
 //!   `Refused`, and no Pod, ever, for that object.
 //! - A `krishiv.ai/member` label that is missing or differs from `spec.memberId` is refused
-//!   (`MemberLabelMismatch`, review d755a152 F3): the label selects the member's Pod for its Service, so a wrong
+//!   (`MemberLabelMismatch`): the label selects the member's Pod for its Service, so a wrong
 //!   one would point clients at another member's Pod, or at every Pod of the install.
 
 use krishiv_platform_compute_kubernetes::crd::{self, KrishivCompute};

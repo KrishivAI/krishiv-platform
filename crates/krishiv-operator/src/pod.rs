@@ -7,26 +7,26 @@
 //! (nit 4): the restart policy, the security context, the service account token, the volumes, the mount paths,
 //! the ports and the probe.
 //!
-//! - **One process lifetime** (F5): `restartPolicy: Never`, owned by the object (controller reference).
-//! - **Grace** (D2): `terminationGracePeriodSeconds = spec.drainGraceSeconds`, so a drain, an eviction or Kueue's
+//! - **One process lifetime**: `restartPolicy: Never`, owned by the object (controller reference).
+//! - **Grace**: `terminationGracePeriodSeconds = spec.drainGraceSeconds`, so a drain, an eviction or Kueue's
 //!   preemption gives the engine the same drain as the operator's own delete.
-//! - **Sizes** (D3): requests equal limits per container and the Pod's sum is the size exactly. The collector
+//! - **Sizes**: requests equal limits per container and the Pod's sum is the size exactly. The collector
 //!   (a native sidecar: an init container with `restartPolicy: Always`) takes [`COLLECTOR`]; the engine takes the
 //!   rest. The fetch init container takes [`COLLECTOR`] too and moves no sum (an init container counts as
 //!   `max(init, sum of the others)`).
-//! - **Ephemeral volumes** (D3): `env` is `unpackedBytes` plus 10%, rounded up; `spill` is `ephemeralStorageBytes`
+//! - **Ephemeral volumes**: `env` is `unpackedBytes` plus 10%, rounded up; `spill` is `ephemeralStorageBytes`
 //!   less `env` and the collector's share.
 //! - **Secrets** (F3, D4 b): mounted as whole directories (never `subPath`, so 6.8's rewrites reach the Pod):
 //!   `materialRef` and `memberTokenRef` in the engine, `collectorTokenRef` in the collector only, `memberTokenRef`
 //!   in the fetch only.
-//! - **Kueue** (D6): `spec.queueName` becomes the Pod's `kueue.x-k8s.io/queue-name` label; the admission gate is
+//! - **Kueue**: `spec.queueName` becomes the Pod's `kueue.x-k8s.io/queue-name` label; the admission gate is
 //!   Kueue's to add.
 //! - **Ready** (nit 4): the kubelet's `httpGet` on the engine's admin port, [`READY_PATH`], over HTTPS: with the
 //!   TLS files set both of the engine's listeners speak TLS, and the kubelet does not check the certificate of a
-//!   probe *(memory)* (review d755a152 F1).
+//!   probe *(memory)*.
 //! - **Settings**: the engine gets the operator's own `--conf` arguments (TLS files, spill
 //!   directory), then the member's, which [`crate::settings::conf_args`] made from `engineConfigRef`.
-//! - **Member label** (review d755a152 F3): `krishiv.ai/member` on the Pod and Service, and so the Service's
+//! - **Member label**: `krishiv.ai/member` on the Pod and Service, and so the Service's
 //!   selector, is `spec.memberId`, never copied from the object's labels.
 //! - **Fetch**: the init container runs the operator's own image as
 //!   `krishiv-operator fetch`, given the archive hash, `unpackedBytes` and `fetch_max_entries` as its hard counts.
@@ -54,7 +54,7 @@ pub const ADMIN_PORT: u16 = 4040;
 /// The readiness endpoint: `200` only once the server can plan a query (K4). To be confirmed against the engine
 /// before the operator lands (engine needs).
 pub const READY_PATH: &str = "/readyz";
-/// The Kueue queue label (D6).
+/// The Kueue queue label.
 pub const QUEUE_LABEL: &str = "kueue.x-k8s.io/queue-name";
 /// The labels (TA2.14) copied from the object to its Pod and Service; the member label also selects the Pod.
 pub const COPIED_LABELS: [&str; 5] = [
@@ -114,7 +114,7 @@ pub struct Share {
     pub ephemeral_bytes: u64,
 }
 
-/// The collector's share, also the fetch init container's (D3).
+/// The collector's share, also the fetch init container's.
 pub const COLLECTOR: Share = Share {
     cpu_millis: 100,
     memory_bytes: 128 << 20,
@@ -156,7 +156,7 @@ pub struct Member {
     pub service: Service,
 }
 
-/// The `env` volume's size limit: `unpacked` plus 10%, rounded up (D3).
+/// The `env` volume's size limit: `unpacked` plus 10%, rounded up.
 #[must_use]
 pub fn env_limit(unpacked: u64) -> u64 {
     unpacked.saturating_add(unpacked.div_ceil(10))
@@ -342,7 +342,7 @@ pub fn build(
     Ok(Member { pod, service })
 }
 
-/// The engine's share, the `spill` limit and the `env` limit (D3).
+/// The engine's share, the `spill` limit and the `env` limit.
 fn shares(spec: &KrishivComputeSpec) -> Result<(Share, u64, Option<u64>), BuildError> {
     let s = &spec.size;
     if s.cpu_millis < 2 * COLLECTOR.cpu_millis {
@@ -404,7 +404,7 @@ fn collector(config: &OperatorConfig, spec: &KrishivComputeSpec) -> Container {
     Container {
         name: "collector".to_owned(),
         image: Some(config.collector_image().to_owned()),
-        // A native sidecar: it may restart; the engine container never does (F5).
+        // A native sidecar: it may restart; the engine container never does.
         restart_policy: Some("Always".to_owned()),
         env: Some(vec![
             env_var("KRISHIV_MEMBER_ID", &spec.member_id),
