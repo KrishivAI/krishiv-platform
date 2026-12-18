@@ -17,6 +17,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { isManaged } from "#lib/jobs/managed.ts";
   import {
     definitionText,
     lastRun,
@@ -188,6 +189,7 @@
         <h1>{j.name}</h1>
         <p class="sub qy-head-line">
           {#if j.paused}<span class="k-badge">{m.paused()}</span>{/if}
+          {#if isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}
           {#if last}
             {@const v = runStateView(last.state)}
             <span class={badgeClass(v.tone)}>{v.word}</span>

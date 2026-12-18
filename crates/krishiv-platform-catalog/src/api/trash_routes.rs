@@ -22,15 +22,14 @@ use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::audited::{Changed, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation_routes::{no_fields, signed_in, workspace_of};
 use krishiv_platform_api::{
-    ApiJson, ApiRouter, Audit, Caller, HttpError, MountError, RouteEntry, Sent, store_cause,
+    ApiJson, ApiRouter, Audit, Caller, HttpError, MountError, RouteEntry, store_cause,
 };
 use krishiv_platform_store::outbox::{self, NewEvent};
-use krishiv_platform_store::records::audit::{
-    AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
-};
+use krishiv_platform_store::records::audit::{Object, PrincipalKind, RecordTable};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
@@ -178,7 +177,7 @@ enum Change {
 /// One request, read.
 struct Request {
     caller: Caller,
-    sent: Sent,
+    recorder: Recorder,
     workspace: Uuid,
     level: Level,
     id: Uuid,
@@ -277,7 +276,7 @@ impl TrashRoutes {
         if version != row.version + 1 {
             return Err(busy().into());
         }
-        record(&mut tx, request, rights.as_ref(), kind, &row, &body).await?;
+        record(&mut tx, request, kind, &row, &body).await?;
         event(&mut tx, request, &row, version, &body).await?;
         let answer = StoredAnswer::new(status, body);
         idempotency::commit(tx, reservation, &answer).await?;
@@ -362,7 +361,7 @@ impl TrashRoutes {
             party,
             kind,
             id: request.id,
-            sent: &request.sent,
+            recorder: &request.recorder,
         }
         .record(&self.store, self.clock.now())
         .await
@@ -542,12 +541,10 @@ async fn version(tx: &mut TenantTx, level: Level, id: Uuid) -> Result<i64, Stop>
 async fn record(
     tx: &mut TenantTx,
     request: &Request,
-    rights: &dyn TrashRights,
     kind: SecurableKind,
     row: &Dropped,
     answer: &serde_json::Value,
 ) -> Result<(), Stop> {
-    let (party, principal) = rights.party();
     let (id, name) = (request.id.to_string(), dotted(&row.names));
     let counts: Vec<(&str, String)> = [
         "restored_children",
@@ -566,25 +563,25 @@ async fn record(
     )
     .collect();
     let details: Vec<(&str, &str)> = counts.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let mut record = AuditRecord::new(
-        Uuid::new_v4(),
-        RecordTable::Workspace,
-        action(request.entry),
-        Outcome::Allowed,
-    );
-    record.principal = Some(Party {
-        id: party,
-        name: None,
-        kind: principal,
-    });
-    record.object = Some(Object {
-        kind: kind.word(),
-        id: Some(&id),
-        name: Some(&name),
-    });
-    record.details = &details;
-    request.sent.stamp(&mut record);
-    write_record(tx, &record).await?;
+    request
+        .recorder
+        .record(
+            tx,
+            request.entry,
+            &Changed {
+                table: RecordTable::Workspace,
+                object: Object {
+                    kind: kind.word(),
+                    id: Some(&id),
+                    name: Some(&name),
+                },
+                changes: &[],
+                details: &details,
+                compute_id: None,
+            },
+        )
+        .await
+        .map_err(|e| e.0)?;
     Ok(())
 }
 
@@ -732,13 +729,13 @@ where
         router = router.mount(
             entry,
             move |caller: Option<Extension<Caller>>,
-                  sent: Sent,
+                  recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   ApiJson(body): ApiJson<UndropRequest>| async move {
                 let request = Request {
                     caller: signed_in(caller).map_err(HttpError)?,
-                    sent,
+                    recorder,
                     workspace: workspace_of(&ws).map_err(HttpError)?,
                     level,
                     id: id_of(&id).map_err(HttpError)?,
@@ -754,14 +751,14 @@ where
         router = router.mount(
             entry,
             move |caller: Option<Extension<Caller>>,
-                  sent: Sent,
+                  recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
                 no_fields(&body).map_err(HttpError)?;
                 let request = Request {
                     caller: signed_in(caller).map_err(HttpError)?,
-                    sent,
+                    recorder,
                     workspace: workspace_of(&ws).map_err(HttpError)?,
                     level,
                     id: id_of(&id).map_err(HttpError)?,

@@ -26,15 +26,14 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::{Path, RawQuery};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Changed, Recorder};
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
-    ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError, RouteEntry, Sent,
-    page, time_text,
+    ApiJson, ApiQuery, ApiRouter, Caller, ETag, HttpError, IfMatch, MountError, RouteEntry, page,
+    time_text,
 };
 use krishiv_platform_store::outbox::{self, NewEvent};
-use krishiv_platform_store::records::audit::{
-    AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
-};
+use krishiv_platform_store::records::audit::{Object, PrincipalKind, RecordTable};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
@@ -702,7 +701,7 @@ impl BrowseRoutes {
         id: Uuid,
         patch: ObjectPatch,
         if_match: &IfMatch,
-        sent: &Sent,
+        recorder: &Recorder,
     ) -> Result<ObjectItem, Stop> {
         let comment = patch.comment;
         if let Some(Some(text)) = &comment
@@ -761,16 +760,7 @@ impl BrowseRoutes {
             row.comment = comment;
             row.version = version;
             row.updated_at = updated_at;
-            altered(
-                &mut tx,
-                caller,
-                workspace,
-                &row,
-                kind,
-                rights.as_ref(),
-                sent,
-            )
-            .await?;
+            altered(&mut tx, caller, workspace, &row, kind, recorder).await?;
         }
         self.item(tx, caller, row, rights.as_ref()).await
     }
@@ -782,7 +772,7 @@ impl BrowseRoutes {
         caller: &Caller,
         workspace: Uuid,
         id: Uuid,
-        sent: &Sent,
+        recorder: &Recorder,
     ) -> Result<T, HttpError> {
         match result {
             Ok(answer) => Ok(answer),
@@ -802,7 +792,7 @@ impl BrowseRoutes {
                     party: &party,
                     kind,
                     id,
-                    sent,
+                    recorder,
                 }
                 .record(&self.store, self.clock.now())
                 .await
@@ -823,30 +813,27 @@ async fn altered(
     workspace: Uuid,
     row: &Row,
     kind: SecurableKind,
-    rights: &dyn TrashRights,
-    sent: &Sent,
+    recorder: &Recorder,
 ) -> Result<(), Stop> {
-    let (party, principal) = rights.party();
     let (id, name) = (row.id.to_string(), row.full_name());
-    let mut record = AuditRecord::new(
-        Uuid::new_v4(),
-        RecordTable::Workspace,
-        "object.update",
-        Outcome::Allowed,
-    );
-    record.principal = Some(Party {
-        id: party,
-        name: None,
-        kind: principal,
-    });
-    record.object = Some(Object {
-        kind: kind.word(),
-        id: Some(&id),
-        name: Some(&name),
-    });
-    record.details = &[("changed", "comment")];
-    sent.stamp(&mut record);
-    write_record(tx, &record).await?;
+    recorder
+        .record(
+            tx,
+            &routes::OBJECT_PATCH,
+            &Changed {
+                table: RecordTable::Workspace,
+                object: Object {
+                    kind: kind.word(),
+                    id: Some(&id),
+                    name: Some(&name),
+                },
+                changes: &[],
+                details: &[("changed", "comment")],
+                compute_id: None,
+            },
+        )
+        .await
+        .map_err(|e| e.0)?;
     let data = serde_json::json!({
         "id": id, "kind": kind.word(), "full_name": name, "changed": ["comment"],
     });
@@ -1247,7 +1234,7 @@ where
         .mount(
             &routes::TABLE_COMMITS,
             move |caller: Who,
-                  sent: Sent,
+                  recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
                   RawQuery(raw): RawQuery,
                   ApiQuery(q): ApiQuery<PageQuery>| async move {
@@ -1258,7 +1245,7 @@ where
                     .commits(&caller, workspace, id, raw.as_deref(), q)
                     .await;
                 commits
-                    .answered(page, &caller, workspace, id, &sent)
+                    .answered(page, &caller, workspace, id, &recorder)
                     .await
                     .map(axum::Json)
             },
@@ -1313,7 +1300,7 @@ where
         .mount(
             &routes::OBJECT_PATCH,
             move |caller: Who,
-                  sent: Sent,
+                  recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
                   if_match: IfMatch,
                   ApiJson(body): ApiJson<ObjectPatch>| async move {
@@ -1321,10 +1308,10 @@ where
                 let workspace = workspace_of(&ws).map_err(HttpError)?;
                 let id = id_of(&id).map_err(HttpError)?;
                 let item = patch
-                    .patch(&caller, workspace, id, body, &if_match, &sent)
+                    .patch(&caller, workspace, id, body, &if_match, &recorder)
                     .await;
                 let item = patch
-                    .answered(item, &caller, workspace, id, &sent)
+                    .answered(item, &caller, workspace, id, &recorder)
                     .await?;
                 Ok::<_, HttpError>(tagged(item.version, item))
             },

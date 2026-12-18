@@ -4,7 +4,7 @@
 //! lacks the right the route needs.
 
 use jiff::Timestamp;
-use krishiv_platform_api::Sent;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
 };
@@ -27,7 +27,7 @@ pub(super) struct Refusal<'a> {
     pub(super) party: &'a (String, PrincipalKind),
     pub(super) kind: SecurableKind,
     pub(super) id: Uuid,
-    pub(super) sent: &'a Sent,
+    pub(super) recorder: &'a Recorder,
 }
 
 impl Refusal<'_> {
@@ -56,7 +56,7 @@ impl Refusal<'_> {
             name: None,
         });
         record.privilege = Some(self.privilege);
-        self.sent.stamp(&mut record);
+        self.recorder.fill(&mut record);
         let denial = Denial::Data {
             principal_id: &self.party.0,
             action: record.action,
