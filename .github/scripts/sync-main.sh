@@ -82,7 +82,7 @@ if [ -f generated.toml ]; then
   done < <(sed -n 's/^generate = "\(.*\)"$/\1/p' generated.toml)
 fi
 if [ "$ui" = 1 ]; then
-  command -v pnpm >/dev/null || die "the console changed on both sides and pnpm is not here: run 'pnpm gen:api' and 'pnpm gen:messages' in ui/apps/console, 'git add' the results and run this script again"
+  command -v pnpm >/dev/null || die "the console changed on both sides and pnpm is not here: run 'pnpm gen:api' and 'pnpm gen:messages' in ui/apps/console, then 'git add' the results, 'git add -u' for the rest and finish with 'git commit -s --no-edit'"
   (cd ui/apps/console && pnpm gen:api && pnpm gen:messages)
 fi
 
