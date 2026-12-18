@@ -3,7 +3,8 @@
 <!-- Grants of one object, of everyone or of one principal (and its teams): where each row comes from; a direct grant is
      removed here (asks first), an inherited or role row is not. Grant gives a member one verb on the object. `fixed`:
      the page names the object (a catalog page), so there is no object field; `manage` false hides grant and revoke
-     (a person without MANAGE; the server refuses them anyway). -->
+     (a person without MANAGE; the server refuses them anyway). A grant may have an end, given with it or changed on
+     its row; never one of MANAGE. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
@@ -15,8 +16,11 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import EndField from "./EndField.svelte";
+  import { ended, endText } from "./ends.ts";
   import {
     type Grant,
+    type ObjectGrants,
     grantsQuery,
     membersQuery,
     nameOf,
@@ -72,22 +76,38 @@
   let kindError = $state("");
   let whoSelect: HTMLSelectElement | undefined = $state();
   let kindInput: HTMLInputElement | undefined = $state();
+  let grantEnd: EndField | undefined = $state();
   type Change = { grantee: string; name: string; verb: string; kind: string };
+  /** An end to set with a change; `null` takes it away, none leaves the row's as it is. */
+  type Ending = Change & { end?: string | null };
   const change = ({ grantee, verb, kind }: Change) => ({
     object,
     grantee,
     verbs: [verb],
     ...(verb === "CREATE" ? { kind } : {}),
   });
+  const add = async ({ end, ...c }: Ending) =>
+    body(
+      await api.POST("/api/v1/w/{ws}/grants", {
+        params: { path: { ws } },
+        body: { ...change(c), ...(end === undefined ? {} : { expires_at: end }) },
+      }),
+    );
   const give = createMutation(() => ({
-    mutationFn: async (c: Change) =>
-      body(await api.POST("/api/v1/w/{ws}/grants", { params: { path: { ws } }, body: change(c) })),
+    mutationFn: add,
     onMutate: () => {
       done = "";
     },
-    onSuccess: (_: unknown, c: Change) => {
-      done = m.granted({ verb: verbWord(c.verb, c.kind), name: c.name });
+    onSuccess: (there: ObjectGrants, c: Ending) => {
+      // The end the row has now, as the server answers it: a grant that was there keeps its own when none was given.
+      const row = there.items.find(
+        (g) => g.source === "direct" && g.grantee.id === c.grantee && g.verb === c.verb && g.kind === c.kind,
+      );
+      const until = row ? row.expires_at : c.end;
+      const what = { verb: verbWord(c.verb, c.kind), name: c.name };
+      done = until ? m.grantedUntil({ ...what, when: endText(until) }) : m.granted(what);
       createKind = "";
+      grantEnd?.clear();
     },
     onSettled: refresh,
   }));
@@ -98,13 +118,18 @@
     kindError = verb === "CREATE" && kind === "" ? m.createKindRequired() : "";
     if (whoError) whoSelect?.focus();
     else if (kindError) kindInput?.focus();
-    else
+    else {
+      // MANAGE has no end field: nothing is read and none is sent.
+      const end = grantEnd ? grantEnd.read() : null;
+      if (end === undefined) return;
       give.mutate({
         grantee: who,
         name: members.data?.find((mb) => mb.id === who)?.name ?? who,
         verb,
         kind,
+        ...(end === null ? {} : { end }),
       });
+    }
   }
 
   let revoking = $state<Change | undefined>();
@@ -124,10 +149,53 @@
       return refresh();
     },
   }));
+  const changeOf = (g: Grant): Change => ({
+    grantee: g.grantee.id,
+    name: nameOf(g.grantee),
+    verb: g.verb,
+    kind: g.kind,
+  });
   function askRevoke(g: Grant) {
-    revoking = { grantee: g.grantee.id, name: nameOf(g.grantee), verb: g.verb, kind: g.kind };
+    revoking = changeOf(g);
     revokeOpen = true;
   }
+
+  let ending = $state<{ change: Change; end: string | undefined } | undefined>();
+  let endOpen = $state(false);
+  let rowEnd: EndField | undefined = $state();
+  const setEnd = createMutation(() => ({
+    mutationFn: add,
+    onMutate: () => {
+      done = "";
+    },
+    onSuccess: (_: ObjectGrants, c: Ending) => {
+      const what = { verb: verbWord(c.verb, c.kind), name: c.name };
+      done = c.end ? m.endSet({ ...what, when: endText(c.end) }) : m.endRemoved(what);
+    },
+    onSettled: () => {
+      endOpen = false;
+      return refresh();
+    },
+  }));
+  function askEnd(g: Grant) {
+    ending = { change: changeOf(g), end: g.expires_at };
+    endOpen = true;
+  }
+  function submitEnd(c: Change) {
+    const end = rowEnd?.read();
+    if (end !== undefined) setEnd.mutate({ ...c, end });
+  }
+
+  // A minute tick: a grant that ends while the page is open says so, and the rows are read again; the server decides
+  // what is still there.
+  let now = $state(Date.now());
+  $effect(() => {
+    const tick = setInterval(() => {
+      now = Date.now();
+      if (grants.data?.items.some((g) => ended(g.expires_at, now))) void grants.refetch();
+    }, 60_000);
+    return () => clearInterval(tick);
+  });
   const sourceKey = (g: Grant) => `${g.grantee.id} ${g.verb} ${g.kind} ${JSON.stringify(g.source)}`;
 </script>
 
@@ -176,6 +244,16 @@
     })}
   />
 {/if}
+{#if setEnd.isError && setEnd.variables}
+  <ErrorState
+    error={setEnd.error}
+    title={m.endFailed({
+      verb: verbWord(setEnd.variables.verb, setEnd.variables.kind),
+      name: setEnd.variables.name,
+      reason: reason(setEnd.error),
+    })}
+  />
+{/if}
 
 {#if object === ""}
   <Empty title={m.grantsEmptyTitle()} body={m.grantsEmptyBody()} icon="shield" />
@@ -201,19 +279,40 @@
             <th>{m.colGrantee()}</th>
             <th>{m.colVerb()}</th>
             <th>{m.colSource()}</th>
+            <th>{m.colEnds()}</th>
             {#if manage}<th><span class="sr-only">{m.colActions()}</span></th>{/if}
           </tr>
         </thead>
         <tbody>
           {#each grants.data.items as g (sourceKey(g))}
             {@const word = verbWord(g.verb, g.kind)}
+            {@const over = ended(g.expires_at, now)}
             <tr>
               <td class="lead" data-label={m.colGrantee()}>{nameOf(g.grantee)}</td>
               <td data-label={m.colVerb()}>{word}</td>
               <td data-label={m.colSource()}>{sourceWord(g.source)}</td>
+              <td data-label={m.colEnds()}>
+                {#if g.expires_at}
+                  <time datetime={g.expires_at}>
+                    {over ? m.endPassed({ when: endText(g.expires_at) }) : endText(g.expires_at)}
+                  </time>
+                {:else}
+                  {m.endNone()}
+                {/if}
+              </td>
               {#if manage}
                 <td data-label={m.colActions()}>
                   {#if g.source === "direct"}
+                    {#if g.verb !== "MANAGE" && !over}
+                      <button
+                        class="k-btn k-btn--sm"
+                        aria-label={m.endChangeName({ verb: word, name: nameOf(g.grantee) })}
+                        disabled={setEnd.isPending}
+                        onclick={() => askEnd(g)}
+                      >
+                        {m.endChange()}
+                      </button>
+                    {/if}
                     <button
                       class="k-btn k-btn--sm"
                       aria-label={m.revokeName({ verb: word, name: nameOf(g.grantee) })}
@@ -288,6 +387,7 @@
             {#if kindError}<p class="k-field-msg" id="{id}-k-e">{kindError}</p>{/if}
           </div>
         {/if}
+        {#if verb !== "MANAGE"}<EndField bind:this={grantEnd} help={m.endHelpGrant} />{/if}
       </div>
       <div class="a-actions">
         <button class="k-btn k-btn--primary" disabled={give.isPending}>
@@ -310,5 +410,20 @@
     onconfirm={() => revoke.mutate(r)}
   >
     <p>{m.revokeBody({ name: r.name, verb: word, object })}</p>
+  </Confirm>
+{/if}
+
+{#if ending}
+  {@const { change: c, end } = ending}
+  {@const word = verbWord(c.verb, c.kind)}
+  <Confirm
+    bind:open={endOpen}
+    title={m.endChangeTitle({ verb: word, name: c.name })}
+    action={m.endSave()}
+    busy={setEnd.isPending}
+    onconfirm={() => submitEnd(c)}
+  >
+    <p>{m.endChangeBody({ name: c.name, verb: word, object })}</p>
+    {#key ending}<EndField bind:this={rowEnd} initial={end} help={m.endHelp} />{/key}
   </Confirm>
 {/if}

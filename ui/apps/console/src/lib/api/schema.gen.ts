@@ -2342,6 +2342,11 @@ export interface components {
     };
     /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
     ChainLink: {
+      /**
+       * Format: date-time
+       * @description When the grant ends by itself, if it has an end.
+       */
+      expires_at?: string;
       /** @description How it is held: `direct`, `team`, `role`, `owner`; or `missing`. */
       held_by: string;
       /** @description The object the grant or the missing `USE` sits on, `<kind>/<id>`. */
@@ -2433,6 +2438,11 @@ export interface components {
     };
     /** @description One row of an object's grants. */
     Grant: {
+      /**
+       * Format: date-time
+       * @description When the grant ends by itself; absent for one without an end. An inherited row shows its parent's end.
+       */
+      expires_at?: string;
       /** @description The grantee. */
       grantee: components["schemas"]["PrincipalRef"];
       /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
@@ -2447,6 +2457,12 @@ export interface components {
      *     not are no change; a call that changes nothing writes nothing.
      */
     GrantChange: {
+      /**
+       * Format: date-time
+       * @description For `POST`: when the grant ends, a time in the future. Absent leaves an existing row's end as it is (a new
+       *     row has none), `null` removes it. Not for `MANAGE`.
+       */
+      expires_at?: string | null;
       /** @description The grantee's id. */
       grantee: string;
       /** @description For `CREATE`, the object kind it creates. */

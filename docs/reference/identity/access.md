@@ -34,11 +34,18 @@ not give `RUN CODE`.
 
 When you grant something that gives nothing, the answer warns you. `parent_not_visible` means that the grantee
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
+
+A grant can have an end. Set `expires_at` to a time in the future when you make it, or choose the end in the
+console. From that time on the grant gives nothing: new requests are refused, and statements that are already
+running finish. To change the end, grant the same verb again with another `expires_at`; `null` removes the end, and
+leaving `expires_at` out keeps it. What an object inherits from its parent ends when the parent's grant ends. A
+grant of `MANAGE` cannot have an end.
+
 In SQL on a compute, `GRANT` and `REVOKE` are refused in 0.1 ([what a statement may do](#what-a-statement-may-do)).
 
 ## Roles
 
-A role is a named set of grants.
+A role is a named set of grants. A role has no end: it holds until someone changes or removes it.
 
 | Role | Where | What it is |
 |---|---|---|

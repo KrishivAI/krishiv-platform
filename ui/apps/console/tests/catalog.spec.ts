@@ -750,11 +750,21 @@ test.describe("Catalog explorer and object pages", () => {
     const stubs = await open(page, `${ORDER_PAGE}?tab=grants`, { ...LOOKUP, [`GET ${GRANTS_API}`]: { json: GRANTS } });
     const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
     await expect(rows).toHaveCount(4);
-    await expect(rows.nth(1).getByRole("cell")).toHaveText(["data-eng", "WRITE", "This object"]);
-    await expect(rows.nth(2).getByRole("cell")).toHaveText(["analytics", "READ", "Inherited from schema/main.ops"]);
+    await expect(rows.nth(1).getByRole("cell")).toHaveText([
+      "data-eng",
+      "WRITE",
+      "This object",
+      /Dec 31, 2026, 5:00\sPM/,
+    ]);
+    await expect(rows.nth(2).getByRole("cell")).toHaveText([
+      "analytics",
+      "READ",
+      "Inherited from schema/main.ops",
+      "No end",
+    ]);
     await expect(page.getByText("Owned by Asha Rao.")).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Object" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Remove|Grant/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Remove|Grant|Change the end/ })).toHaveCount(0);
     const grants = sentAt(stubs, "GET", GRANTS_API);
     expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["table/tbl_order"]);
     // MANAGE is asked about the caller itself: no principal, so nothing is recorded.
@@ -771,7 +781,7 @@ test.describe("Catalog explorer and object pages", () => {
       [`POST ${EXPLAIN_API}`]: { status: 500, json: { error: { code: "internal", message: "x", support_id: "s" } } },
     });
     await expect(page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row")).toHaveCount(4);
-    await expect(page.getByRole("button", { name: /Remove|Grant/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Remove|Grant|Change the end/ })).toHaveCount(0);
   });
 
   test("Grants: grant READ to a team, then remove a direct grant after asking", async ({ page }) => {
@@ -794,6 +804,35 @@ test.describe("Catalog explorer and object pages", () => {
     ]);
     // Inherited and role rows are not removed here.
     await expect(page.getByRole("button", { name: /^Remove (READ|MANAGE)/ })).toHaveCount(0);
+  });
+
+  test("a time-bound grant: the Grants tab shows its end and drops it after", async ({ page }) => {
+    const ends = new Date(Date.parse(NOW) + 5 * 60_000).toISOString();
+    const [first, ...rest] = GRANTS.items;
+    const overrides: Overrides = {
+      ...LOOKUP,
+      ...MANAGER,
+      [`GET ${GRANTS_API}`]: { json: { ...GRANTS, items: [{ ...first, expires_at: ends }, ...rest] } },
+    };
+    await page.clock.install({ time: new Date(NOW) });
+    const stubs = await stubApi(page, overrides);
+    await page.goto(`${ORDER_PAGE}?tab=grants`);
+    await stubs.settled();
+    const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
+    const change = page.getByRole("button", { name: "Change the end of WRITE for data-eng" });
+    await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Nov 28, 2026, 5:46\sPM$/);
+    await expect(change).toBeVisible();
+
+    // Past its end by this clock: the row says so and the server is asked; the row stays while the server has it.
+    const before = sentAt(stubs, "GET", GRANTS_API).length;
+    await page.clock.runFor(6 * 60_000);
+    await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Ended Nov 28, 2026, 5:46\sPM$/);
+    await expect(change).toHaveCount(0);
+    await expect.poll(() => sentAt(stubs, "GET", GRANTS_API).length).toBeGreaterThan(before);
+    overrides[`GET ${GRANTS_API}`] = { json: { ...GRANTS, items: rest } };
+    await page.clock.runFor(60_000);
+    await expect(rows).toHaveCount(3);
+    await expect(rows.filter({ hasText: "data-eng" })).toHaveCount(0);
   });
 
   test("a schema page lists its grants below its objects, by the schema's id", async ({ page }) => {
@@ -1286,7 +1325,6 @@ test.describe("Home and Usage", () => {
 test.describe("governed access", () => {
   test.fixme("tag a column PII from the table page's Columns tab", () => {});
   test.fixme("a tag-based mask and a row filter: create, then the Columns tab says 'masked for you'", () => {});
-  test.fixme("a time-bound grant: the Grants tab shows its end and drops it after", () => {});
   test.fixme("hidden means absent: an object without USE is not in the tree, the search or a 404 page", () => {});
 });
 
