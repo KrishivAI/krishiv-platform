@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the reads of projects, targets and deployments answer, and who sees it.
 //!
 //! A shared target is its owner's. On a per-person target each has a row of their own. An admin of the workspace

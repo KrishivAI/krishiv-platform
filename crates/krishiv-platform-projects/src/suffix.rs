@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! A person's suffix: what the names of their objects end in on a target with a row for each person. It is made at
 //! the first request, is the same in every project of the workspace and never changes, so nobody can take another's.
 

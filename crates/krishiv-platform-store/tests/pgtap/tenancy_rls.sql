@@ -50,7 +50,7 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
         -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `vo_<w>`, `vos_<w>`
         -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
-        -- The project deployments' rows (AG-1): `pj_<w>` a project, `tn_<w>` its shared target name, `pt_<w>` the target
+        -- The project deployments' rows: `pj_<w>` a project, `tn_<w>` its shared target name, `pt_<w>` the target
         -- and `pd_<w>` its deployment.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
@@ -301,7 +301,7 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, ''installing'', gen_random_uuid(), gen_random_uuid()) '
          'ON CONFLICT (org_id, workspace_id) DO UPDATE SET operation_id = excluded.operation_id',
          'updated_at = now()', false, NULL, false, NULL),
-        -- The project deployments (AG-1). `project_storage` has one row a workspace, which the fixture fills, so its
+        -- The project deployments. `project_storage` has one row a workspace, which the fixture fills, so its
         -- own-scope insert takes the key's row; a target name has one shared target, so a target's makes its name too.
         ('project_storage', 'org_id', 'workspace',
          'INSERT INTO project_storage (org_id, workspace_id) VALUES ({org}, {ws}) ON CONFLICT (org_id, '
@@ -641,7 +641,7 @@ BEGIN
     INSERT INTO sample_installs (org_id, workspace_id, state, operation_id, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'installing', gen_random_uuid(), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
-    -- The project deployments (AG-1): per workspace a project with a shared target, its plan and its deployment of one
+    -- The project deployments: per workspace a project with a shared target, its plan and its deployment of one
     -- resource. For the counted deletes also what nothing references: the blob of 4 bytes, the project and the target
     -- name `lone`, and the person's own target.
     INSERT INTO project_storage (org_id, workspace_id)

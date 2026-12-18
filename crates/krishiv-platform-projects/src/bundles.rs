@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Storing an uploaded bundle: the tar of a project's files, kept as bytes and never unpacked.
 //!
 //! An upload belongs to its uploader. Nothing here tells one person that another uploaded the same files: each has a

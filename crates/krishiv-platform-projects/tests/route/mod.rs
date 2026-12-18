@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! `PUT .../projects/{project}/bundles/{version}`: who may upload, what is refused, and what is stored.
 
 use std::sync::Arc;

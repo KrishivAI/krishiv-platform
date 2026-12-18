@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What a workspace stores, between the database and [`crate::room`]: [`lock`], then [`read`], then [`write`], in
 //! one transaction.
 //!

@@ -383,7 +383,7 @@ const COMPUTE_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_agent_settings (org_id, workspace_id, default_mcp_compute_id) \
     SELECT {org}, {ws}, id FROM computes WHERE org_id = {org} AND workspace_id = {ws} LIMIT 1";
 
-/// One row of every table of the project deployments (AG-1), deployed by `{p}`: a shared target with a plan, and a
+/// One row of every table of the project deployments, deployed by `{p}`: a shared target with a plan, and a
 /// deployment of one resource.
 const PROJECT_WORKSPACE_ROWS: &str = "\
     INSERT INTO project_storage (org_id, workspace_id) VALUES ({org}, {ws}); \

@@ -1,6 +1,6 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
--- Project deployments (AG-1): what `krishiv plan`, `deploy` and `rollback` keep. A project has target names, a
+-- Copyright 2026 Krishiv AI
+-- Project deployments: what `krishiv plan`, `deploy` and `rollback` keep. A project has target names, a
 -- target name has one shared row or one row for each person, and a row has plans and deployments.
 --
 -- Lock order, everywhere: the project's row, the name's row, the target's row, then `project_storage`'s.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The routes of project deployments, under `/api/v1/w/{ws}/projects`.
 //!
 //! A project is no object of the access model: its targets have owners and the right to make one is a grant on the

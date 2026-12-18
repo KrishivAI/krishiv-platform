@@ -2245,7 +2245,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-platform-projects"
-version = "0.1.0-rc.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "jiff 0.2.46",

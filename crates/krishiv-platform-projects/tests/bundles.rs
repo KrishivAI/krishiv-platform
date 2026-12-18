@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Storing bundles against a test database: who holds what, what goes at each limit, and the workspace's lock.
 
 use std::error::Error;

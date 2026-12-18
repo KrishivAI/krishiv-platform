@@ -302,7 +302,7 @@ ids! {
     StatementId => "stmt", "statement";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
-    /// A deployment of a project to a target (`platform-ag1-project-deployments.md`; the prefix is ours, AG-1).
+    /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
 }
 

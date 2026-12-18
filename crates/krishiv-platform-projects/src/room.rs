@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Who loses stored bytes when a workspace or a principal is at its limit.
 //!
 //! Pure: the caller reads a [`Storage`] under the lock of `project_storage`, asks for room and writes the
@@ -1105,7 +1105,7 @@ mod tests {
     }
 
     /// Room is made under the workspace's lock: what is looked at may grow with the number of things, not with its
-    /// square. The sizes are those the limits of the design note allow.
+    /// square. The sizes are those the limits of a workspace allow.
     #[test]
     fn the_work_grows_with_the_things_and_not_with_their_square() -> Result<(), Full> {
         const DEPLOYMENTS: u64 = 24_000;

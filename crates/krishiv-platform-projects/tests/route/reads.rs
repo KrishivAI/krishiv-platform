@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The reads: who sees which target, and what a target and its deployments answer.
 
 use krishiv_platform_api::page;
