@@ -8,10 +8,10 @@
   audit record (`schema.create`, `schema.update`, `schema.drop`, `object.drop`, `object.rename`) and an event; a call
   refused for a missing privilege writes a `denied` record.
 - Internal: catalog API (0.2, draft): the shapes of the catalog browse routes (not mounted yet).
-- Upgrade: the migrations `20261212110000_catalog_dropped_by` to `20261212110400` add the nullable columns `deleted_by`
+- Upgrade: the migrations `20261218093000_catalog_dropped_by` to `20261218093400` add the nullable columns `deleted_by`
   to `catalogs`, `schemas` and `objects` and `purge_requested_at` to `objects`, with an index of dropped rows on each
-  table, built while the previous version reads and writes; `20261212110500_catalog_trash_parent_locks` lets the purge
-  lock the rows of `schemas` and `catalogs`; `20261212110600` and `20261212110700` add an index by object to `grants`
+  table, built while the previous version reads and writes; `20261218093500_catalog_trash_parent_locks` lets the purge
+  lock the rows of `schemas` and `catalogs`; `20261218093600` and `20261218093700` add an index by object to `grants`
   and `grant_versions`, built the same way. Nothing to do.
 - Fixed: drops, undrops, grants and the purge of the trash take their locks in one order, so none of them deadlocks
   with another; an undrop can no longer restore an object under a schema, or a schema under a catalog, that is being

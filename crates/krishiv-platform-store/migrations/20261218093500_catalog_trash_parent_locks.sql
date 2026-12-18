@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- The trash's purge (`krishiv_platform_catalog::trash`) locks a schema's or catalog's row before it deletes the
 -- row's grants, as it does an object's (`SELECT ... FOR UPDATE SKIP LOCKED`). `FOR UPDATE` needs an `UPDATE`
 -- privilege, so the cross-organization role gets one on `updated_at`, a column it never writes (catalog section 10).

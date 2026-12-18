@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- "Recently deleted" (`GET /api/v1/w/{ws}/dropped`) and the engine's `SHOW ... DROPPED` show who dropped each row,
 -- newest drop first. A drop stamps `deleted_by` with `deleted_at` (one value for a whole `CASCADE` tree, as
 -- `deleted_at`); an `UNDROP` clears both. Rows dropped before this migration keep `deleted_by` null (the list answers
@@ -10,8 +10,8 @@
 -- workspace's purge never holds the timed run of every other.
 --
 -- The checks are added NOT VALID, so this lock is held only for the catalog change: existing rows have null in the
--- new columns and are validated by 20261212110100 under a lock that lets reads and writes go on. New writes are
--- checked from here on. The indexes of the list are built CONCURRENTLY by 20261212110200 to 20261212110400.
+-- new columns and are validated by 20261218093100 under a lock that lets reads and writes go on. New writes are
+-- checked from here on. The indexes of the list are built CONCURRENTLY by 20261218093200 to 20261218093400.
 SET lock_timeout = '5s';
 
 ALTER TABLE catalogs

@@ -1,6 +1,6 @@
 -- no-transaction
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv authors
+-- Copyright 2026 Krishiv AI
 -- The rows of `grant_versions` on one securable and on the paths under it (`<id>/...`), whatever their `object_type`: the
 -- delete that goes with a purged securable (`krishiv_platform_access::purge`). In byte order (`COLLATE "C"`), so the
 -- paths under an id are one range.
