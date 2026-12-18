@@ -2,7 +2,9 @@
 // Copyright 2026 Krishiv AI
 //! `platformd serve`: the store checks, the public and ops listeners and the housekeeping loop of one process.
 //!
-//! **Start order** ([`start`]): [`Store::verify`] (each pool's role, never a superuser or `BYPASSRLS` one), then
+//! **Start order** ([`start`]): the OIDC client ([`oidc_client`]: a set
+//! [`krishiv_platform_identity::secret_ref::SECRETS_DIR`] must be a directory), then
+//! [`Store::verify`] (each pool's role, never a superuser or `BYPASSRLS` one), then
 //! the schema's compatibility row ([`migrate::schema_compat`]: this binary's [`RELEASE`] must be one the schema
 //! admits), then [`partitions::ensure`] on the housekeeping role's connection, then the install authority is
 //! read or made ([`AUTHORITY_DIR`], optional; [`crate::install_authority`]), then both routers are built, then
@@ -107,6 +109,8 @@ use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
 use crate::object_store::ObjectStoreConfig;
+use krishiv_platform_catalog::api::browse::mount_browse;
+use krishiv_platform_catalog::api::trash_routes::mount_trash;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
 use krishiv_platform_catalog::samples::route::{Samples, mount_samples};
@@ -592,6 +596,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(audit_entries());
@@ -690,8 +695,8 @@ pub fn oidc_client(
         .map_err(|e| ServeError::Config(format!("the OIDC client: {e}")))
 }
 
-/// Checks the store, ensures the records partitions, builds both routers and binds both addresses, in that
-/// order (see the module documentation). It binds the addresses as given: the listener rule is checked in
+/// Builds the OIDC client, checks the store, ensures the records partitions, builds both routers and binds both
+/// addresses, in that order (see the module documentation). It binds the addresses as given: the listener rule is checked in
 /// [`ServeConfig::from_vars`], not here.
 ///
 /// # Errors
@@ -701,6 +706,9 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     if let Some(addr) = config.compute_internal {
         check_compute_internal(addr)?;
     }
+    // Before the store is written to: a wrong secrets directory stops the start with nothing changed.
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let oidc = Arc::new(oidc_client(config, Arc::clone(&clock))?);
     let store = Store::connect_lazy(&StoreConfig {
         app: config.app.clone(),
         cross_org: config.cross_org.clone(),
@@ -760,7 +768,6 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         },
     )?;
     let public_table = RouteTable::new(public_entries()).map_err(ServeError::Table)?;
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     // No operation kind is registered: the only operation the public table makes today is `workspace.create`,
     // which the housekeeping loop's runner ends (see `Started::run`).
     let operations = Operations::new(store.clone()).listen().await;
@@ -796,7 +803,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             auth
         }
     };
-    let auth = auth.with_oidc(Arc::new(oidc_client(config, Arc::clone(&clock))?));
+    let auth = auth.with_oidc(oidc);
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -887,6 +894,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
                 (Arc::new(mounts::NoCommits), Arc::new(mounts::NoBundle))
             }
         };
+    let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     // An install a stopped `platformd` left `installing` ends `failed` before the route is served (one process in
     // phase 1, so no run of another process is cut short).
@@ -903,6 +911,8 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let samples = Samples::new(iceberg_state.clone(), bundle);
     let router = mount_samples(router, &samples)?;
+    let router = mount_trash(router, &crate::trash::trash_routes(store.clone()))?;
+    let router = mount_browse(router, &browse)?;
     let iceberg = Protocol::new(
         ICEBERG_ROOT,
         mounts::iceberg(iceberg_state.clone()),
@@ -1116,6 +1126,9 @@ impl Started {
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])
+            .chain([Arc::new(crate::trash::trash_purge(|held| {
+                log("trash_purge_held", held)
+            })) as _])
             .chain(self.authority.as_ref().map(|a| a.renewal_work()))
             .chain(self.extra_work)
         {
@@ -1932,6 +1945,13 @@ mod tests {
             matches!(&refused, Err(ServeError::Config(text)) if text.contains(SECRETS_DIR)),
             "{:?}",
             refused.as_ref().err()
+        );
+        // `start` says so before it reaches the store, which nothing answers for here.
+        let started = start(&missing).await;
+        assert!(
+            matches!(&started, Err(ServeError::Config(text)) if text.contains(SECRETS_DIR)),
+            "{:?}",
+            started.as_ref().err()
         );
         let present = config_with(&[(SECRETS_DIR, "/")])??;
         assert!(oidc_client(&present, Arc::new(SystemClock)).is_ok());
