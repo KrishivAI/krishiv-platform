@@ -121,6 +121,7 @@ const PAGES: {
     longReady: /daily_device_stats/,
     controls: 48,
   },
+  { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 36 },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 const LONG_TEXT_WIDTHS = [390, 1440];
