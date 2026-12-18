@@ -27,10 +27,12 @@ use krishiv_platform_access::role_routes::{LAST_ADMIN, RoleRoutes, mount_roles};
 use krishiv_platform_access::roles;
 use krishiv_platform_access::shared::mount_shared;
 use krishiv_platform_api::denials::Denials;
-use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
+use krishiv_platform_api::{ApiRouter, Caller, CallerToken, FrameConfig, Listener, RouteTable};
 use krishiv_platform_store::Store;
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, TeamId, WorkspaceId};
+use krishiv_platform_types::{
+    PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -114,6 +116,8 @@ struct World {
     stranger: Uuid,
     outsider: Uuid,
     compute: Uuid,
+    /// The bearer token every request is sent with; `None` for a session.
+    token: Option<CallerToken>,
 }
 
 async fn exec(
@@ -215,6 +219,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
         stranger,
         outsider,
         compute,
+        token: None,
     })
 }
 
@@ -264,7 +269,11 @@ impl World {
             router,
             &OrgGrantRoutes::new(self.db.store.clone()).with_clock(denial_clock()),
         )?;
-        Ok(router.finish((), FrameConfig::default())?)
+        let app = router.finish((), FrameConfig::default())?;
+        Ok(match self.token {
+            Some(token) => app.layer(Extension(token)),
+            None => app,
+        })
     }
 
     fn ws_id(&self) -> String {
@@ -2278,6 +2287,73 @@ async fn looped_refusals_of_grant_role_and_org_grant_writes_write_ten_records_a_
             (s("org"), s("principal"), None, 20, 20),
             (s("ws"), s("identical"), Some(s("grant.create")), 12, 10),
             (s("ws"), s("identical"), Some(s("role_binding.set")), 12, 10),
+        ]
+    );
+    Ok(())
+}
+
+/// Rule 9: the record of a change, a refusal or an explained access names the token it
+/// was sent with, and a session's names none.
+#[tokio::test]
+async fn every_record_of_these_routes_names_the_token() -> TestResult {
+    let mut w = world().await?;
+    w.make_org_admin(w.admin).await?;
+    let share = |to: String| json!({"object": w.compute_object(), "grantee": to, "verbs": ["RUN"]});
+    let (to_sp, to_viewer) = (share(sp(w.sp)), share(person(w.viewer)));
+    let explain = json!({"principal": sp(w.sp), "verb": "RUN", "object": w.compute_object()});
+    let team = |to: String| json!({"object": w.team_object(), "grantee": to, "verbs": ["MANAGE"]});
+    let (to_person, to_agent) = (team(person(w.viewer)), team(sp(w.agent)));
+    let binding = |of: Uuid| format!("/api/v1/w/{}/role-bindings/{}", w.ws_id(), sp(of));
+    let (of_sp, of_agent) = (binding(w.sp), binding(w.agent));
+
+    let token = TokenId::from_uuid(Uuid::new_v4());
+    w.token = Some(CallerToken(token));
+    assert_eq!(w.post(w.admin, to_sp.clone()).await?.0, 200);
+    assert_eq!(w.post(w.viewer, to_viewer).await?.0, 403);
+    assert_eq!(w.explain(w.admin, explain.clone()).await?.0, 200);
+    assert_eq!(w.explain(w.viewer, explain).await?.0, 403);
+    let role = |r: &str| Some(json!({ "roles": [r] }));
+    let put = w.send(w.admin, "PUT", &of_sp, role("operator")).await?;
+    assert_eq!(put.0, 200, "{put:?}");
+    let put = w.send(w.admin, "PUT", &of_agent, role("admin")).await?;
+    assert_eq!(put.0, 400, "{put:?}");
+    assert_eq!(w.org_grant(w.admin, "POST", to_person).await?.0, 200);
+    assert_eq!(w.org_grant(w.admin, "POST", to_agent).await?.0, 400);
+    w.token = None;
+    assert_eq!(w.delete(w.admin, to_sp).await?.0, 204);
+
+    let row = |act: &str, named: bool| (act.to_owned(), named.then(|| token.to_string()), true);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT action || ' ' || outcome, token_id, support_id IS NOT NULL FROM audit_records ORDER BY 1",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(
+        records,
+        [
+            row("access.explain allowed", true),
+            row("access.explain denied", true),
+            row("grant.create allowed", true),
+            row("grant.create denied", true),
+            row("grant.delete allowed", false),
+            row("role_binding.set allowed", true),
+            row("role_binding.set denied", true),
+        ]
+    );
+    let mut tx = w.db.store.organization(w.org).await?;
+    let records: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+        "SELECT action || ' ' || outcome, token_id, support_id IS NOT NULL FROM org_audit_records ORDER BY 1",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    assert_eq!(
+        records,
+        [
+            row("org_grant.create allowed", true),
+            row("org_grant.create denied", true),
         ]
     );
     Ok(())
