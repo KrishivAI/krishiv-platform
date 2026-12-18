@@ -20,8 +20,8 @@ use krishiv_platform_computes::statement_api::{
 };
 use krishiv_platform_engine_client::{CERTIFICATE_NAME, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, ENGINE_ROLE, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust, ProgramCertificate,
-    ROLE_STATEMENTS,
+    Authority, CLIENT_CA_PATH, ENGINE_ROLE, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust,
+    ProgramCertificate, ROLE_STATEMENTS,
 };
 use platformd::program_engine::{member_server_name, tls_source};
 use uuid::Uuid;
@@ -359,7 +359,7 @@ async fn a_running_member_takes_renewed_certificates_and_keeps_its_session() -> 
     let keys = std::env::temp_dir().join(format!("krishiv-real-renewal-{}", Uuid::new_v4()));
     let made = now - ISSUER_LIFE + Duration::from_secs(10 * 24 * 3600);
     let (old, _) = Authority::load_or_create(&keys, "install-test", made)?;
-    let server = start(&old, now).await?;
+    let server = start(&old, MEMBER, now).await?;
     let old_leaf = old.issue_program(ROLE_STATEMENTS, now)?;
     let open = engine(&old, &old_leaf);
     let session = submission(&server, "").target;
