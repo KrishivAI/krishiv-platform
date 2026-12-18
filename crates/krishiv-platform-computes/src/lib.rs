@@ -38,6 +38,7 @@ pub mod sizes;
 pub mod start;
 pub mod statement_api;
 mod statement_history;
+pub mod statement_token;
 pub mod statements;
 pub mod wake_route;
 

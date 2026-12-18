@@ -71,7 +71,7 @@ pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
     Compute, ComputeLimits, ComputeList, ComputePatch, ComputePrincipal, Endpoints, EndpointsNote,
-    FloorReplace, LastFailure, Privilege, TlsRoot,
+    FloorReplace, LastFailure, Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
 
 /// What the compute routes ask outside the compute manager: the decision function (identity's, a module crate

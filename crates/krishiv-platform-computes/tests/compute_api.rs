@@ -495,6 +495,12 @@ async fn one_compute_by_name_with_its_generation_and_no_cache() -> TestResult {
 async fn a_running_compute_answers_its_serving_member() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("etl", "shared", 'e').await?;
+    // Stopped: no member takes sessions, so the page starts the compute before it sends a statement.
+    let (_, _, c) = w.read(&format!("{}/etl", w.base())).await?;
+    assert_eq!(
+        c["statements"],
+        serde_json::json!({"available": false, "reason": "no_member"})
+    );
     w.running_member(
         id,
         r#"{"spark_connect": "db.example:15002", "flight_sql": "db.example:15003"}"#,
@@ -508,9 +514,14 @@ async fn a_running_compute_answers_its_serving_member() -> TestResult {
     assert_eq!(
         c["endpoints"],
         serde_json::json!({"spark_connect": "db.example:15002", "flight_sql": "db.example:15003",
-                           "port": null, "tls_root": "platform"})
+                           "port": null, "tls_root": "platform", "statements": null})
     );
     assert_eq!(c["endpoints_note"], Value::Null);
+    // No member reports a statement surface yet: the page keeps `platformd`'s statement routes.
+    assert_eq!(
+        c["statements"],
+        serde_json::json!({"available": false, "reason": "engine_has_no_statements"})
+    );
 
     // A loopback member says so; a protocol with no address is `not_published`.
     let lo = w.compute("lo", "shared", 'l').await?;
@@ -544,6 +555,7 @@ async fn a_running_compute_answers_its_serving_member() -> TestResult {
     assert_eq!(c["state"], "running");
     assert_eq!(c["endpoints"], Value::Null);
     assert_eq!(c["wake"], Value::Null);
+    assert_eq!(c["statements"]["reason"], "job_compute");
     Ok(())
 }
 
@@ -610,8 +622,9 @@ async fn a_registered_compute_is_running_only_while_its_check_is_fresh() -> Test
     assert_eq!(
         c["endpoints"],
         serde_json::json!({"spark_connect": "spark.example:15002", "flight_sql": null,
-                           "port": null, "tls_root": "admin"})
+                           "port": null, "tls_root": "admin", "statements": null})
     );
+    assert_eq!(c["statements"]["reason"], "registered");
     assert_eq!(c["endpoints_note"], "not_registered");
 
     w.exec(
@@ -678,6 +691,7 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "privileges",
         "endpoints",
         "endpoints_note",
+        "statements",
         "wake",
         "engine_setting",
         "engine_version",
