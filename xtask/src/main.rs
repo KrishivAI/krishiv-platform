@@ -21,12 +21,13 @@ mod release_cmd;
 mod release_digests;
 mod release_workflow;
 mod review_carry;
+mod sdks;
 mod security_review;
 mod source_hash;
 mod test_scope;
 
 const USAGE: &str = "usage: cargo xtask <layering | workspace-lints | file-size | licence-headers | closed-guard | \
-                     log-calls | metrics-reference [--check] | precheck | generated | compat [--check] | \
+                     log-calls | metrics-reference [--check] | sdks [--check] | precheck | generated | compat [--check] | \
                      release-check [VERSION] | \
                      changelog-fold --version V --date YYYY-MM-DD --out FILE | workflow-lint | deny-ignores | \
                      pr-size --base REF | changes --base REF | changelog --base REF | \
@@ -65,6 +66,7 @@ fn main() -> ExitCode {
         "closed-guard" => licensing::Licensing::load(&root).and_then(|l| l.closed_guard(&root)),
         "log-calls" => logging::log_calls(&root),
         "metrics-reference" => metrics_reference::command(&root, rest),
+        "sdks" => sdks::command(&root, rest),
         "precheck" => metadata(&root)
             .and_then(|md| run_layering(&root, &md).and_then(|()| lints::check(&root, &md)))
             .and_then(|()| policy_cmd::deny_ignores(&root))
