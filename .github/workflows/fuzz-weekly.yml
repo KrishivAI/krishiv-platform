@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# Weekly cargo-fuzz over the parsers that read untrusted input in sign-in and the catalog (`fuzz/fuzz_targets/`),
+# never on a pull request. Access control has no parser of its own beyond the request JSON; the mutation run covers
+# it. A crash fails its job, keeps the input as an artifact and opens one issue per target.
+name: fuzz-weekly
+
+on:
+  schedule:
+    # Saturday 20:13 UTC: inside the 18:00-06:00 UTC window, with room for GitHub starting a schedule late.
+    - cron: "13 20 * * 6"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: fuzz-weekly
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  SQLX_OFFLINE: "true"
+  NIGHTLY: nightly-2026-08-12
+
+jobs:
+  fuzz:
+    if: github.repository == 'KrishivAI/krishiv-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [identity_jose, identity_text, catalog_text, catalog_avro, catalog_update]
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal
+          cargo install cargo-fuzz --version 0.13.2 --locked
+      - name: fuzz for an hour
+        run: cargo "+$NIGHTLY" fuzz run "$TARGET" -- -max_total_time=3600 -max_len=65536 -rss_limit_mb=4096
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: open or update the issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="fuzzing failed: $TARGET"
+          body="The weekly fuzz run of $TARGET failed at $(git rev-parse HEAD): $RUN_URL (a crashing input is in the run's artifact)."
+          n=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body"
+          fi
