@@ -163,7 +163,13 @@ The compose form names three images, every one by digest (`cargo xtask install-b
   `<version>-arm64` and the index `<version>`, and `sign` signs and attests the index digest as it does platformd's
   (a new, private GHCR package, made public by the owner with platformd's). The draft's notes name it and the engine
   image it was made from. Engine users get the same fixes in the engine's own image with its next release.
-- **postgres** and **MinIO**: the digests in `deploy/images/third-party.toml`, the ones CI's suites run against.
+- **postgres**: our own image, `ghcr.io/krishivai/postgres:<postgres version>-<version>`, amd64 and arm64
+  (`deploy/images/postgres-image.sh`): the official image cut down to the packages of
+  `deploy/images/postgres-packages.txt`, with the updates of `postgres-fixes.txt` when its base lacks any. The server's
+  files are the official image's, so volumes move between the two without a dump. CI runs the store suites and
+  `postgres-image-test.sh` against the same build. `sign` signs and attests it as it does platformd's (a new, private
+  GHCR package, made public by the owner with platformd's).
+- **MinIO**: the digest in `deploy/images/third-party.toml`, the one CI's suites run against.
 
 `render` then writes the release file (the three images, each archive's address and SHA-256) and renders
 `compose.yml` and `install.sh`; `sign` signs both with the other files. Verify the platformd image with
@@ -172,9 +178,9 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 --certificate-oidc-issuer https://token.actions.githubusercontent.com` (the draft notes carry the line with the
 digest).
 
-**Image scans.** The `images` job scans the images we build (platformd, compute) strictly, for amd64 and arm64: any
+**Image scans.** The `images` job scans the images we build (platformd, compute, postgres) strictly, for amd64 and arm64: any
 HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
-references (`deploy/images/third-party.toml`: postgres, minio) are scanned for both architectures too. The release
+references (`deploy/images/third-party.toml`: minio) are scanned for both architectures too. The release
 fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has
 (move the pin first), and on any secret except the one key file `<name>_packaged_key` names (a key the publisher's
 packages generate while the image is built, such as Debian's ssl-cert "snakeoil" key, which the compose form does
