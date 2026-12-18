@@ -61,6 +61,7 @@ use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::console::{Console, ConsoleError};
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
@@ -277,6 +278,19 @@ pub enum ServeError {
     /// The install authority could not be made or read ([`AUTHORITY_DIR`]); the start stops (never a new one).
     #[error("{0}")]
     Authority(#[from] AuthorityError),
+    /// The install authority is due for a renewal and this machine's clock is too far from the database's to sign it;
+    /// nothing was written.
+    #[error(
+        "this machine's clock is {} s from the database's; correct the one that is wrong",
+        .off.as_secs()
+    )]
+    AuthorityClock {
+        /// How far apart the two are.
+        off: Duration,
+    },
+    /// The install authority was renewed, but the renewal's record could not be written.
+    #[error("the certificates are renewed, their record is not written: {0}")]
+    AuthorityRecord(Box<ServeError>),
     /// The directory holds another authority than the install recorded.
     #[error("{}: {}: root {found}, recorded {recorded}", crate::install_authority::MISMATCH, dir.display())]
     AuthorityMismatch {
@@ -569,6 +583,10 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
+    entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
+    entries.extend(krishiv_platform_identity::service_principal_routes::entries());
+    entries.extend(krishiv_platform_identity::team_routes::entries());
+    entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
@@ -700,19 +718,31 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     }
     let made = step("the records partition ensure", partitions::ensure(&store)).await?;
     log("records_partitions", &format!("made {made}"));
-    let authority = config
-        .authority_dir
-        .as_ref()
-        .map(|dir| Arc::new(InstallAuthority::new(store.clone(), dir.clone())));
+    // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
+    let metrics = Arc::new(Metrics::new());
+    let authority = config.authority_dir.as_ref().map(|dir| {
+        Arc::new(InstallAuthority::new(
+            store.clone(),
+            dir.clone(),
+            Arc::clone(&metrics),
+        ))
+    });
     if let Some(authority) = &authority {
         // Tried once here: an error stops the start when an install exists; before `init` it is `None`.
-        let _ = authority.program_certificate().await?;
+        match authority.program_certificate().await {
+            Ok(_) => {}
+            // Only a running `serve` renews, so this one starts and renews the certificates (ended, or signed by a
+            // clock that was ahead) as it begins to serve; the compute loop reads the authority after that.
+            Err(ServeError::Authority(e)) if e.is_renewable_issuer() => {
+                log("install_authority", &format!("{e}; it is renewed now"));
+                authority.ask_renewal();
+            }
+            Err(e) => return Err(e),
+        }
     }
     // The statement routes' and the housekeeping's engine: the program certificate once it exists, else no call.
     let engine: Arc<dyn StatementEngine> = Arc::new(ProgramEngine::new(authority.clone()));
 
-    // One registry: the public, ops and program-internal frames count into it, `/metrics` renders it.
-    let metrics = Arc::new(Metrics::new());
     let ready = Arc::new(Ready {
         serving: AtomicBool::new(false),
         store: store.clone(),
@@ -747,7 +777,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
-    .with_origin(config.console_url.as_str());
+    .with_origin(config.console_url.as_str())
+    // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
+    .with_owned_kinds(
+        krishiv_platform_catalog::OWNED_KINDS
+            .iter()
+            .chain(krishiv_platform_computes::OWNED_KINDS)
+            .copied(),
+    );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
@@ -771,11 +808,22 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             authenticate,
         ))
         .access(Arc::new(RoleCheck::new(store.clone())))
+        .denials(
+            Denials::new(store.clone(), Arc::clone(&clock)).settings(
+                krishiv_platform_tenancy::settings::KEYS
+                    .iter()
+                    .map(|(key, ..)| *key),
+            ),
+        )
         .idempotency(Idempotency::new(store.clone(), clock))
         .mount_version()?
         .mount_audit_actions()?;
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
+    let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
+    let router = krishiv_platform_identity::team_routes::mount(router)?;
+    let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_tenancy::mount(router)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
@@ -1063,6 +1111,7 @@ impl Started {
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])
+            .chain(self.authority.as_ref().map(|a| a.renewal_work()))
             .chain(self.extra_work)
         {
             loop_.register(work)?;
@@ -1153,6 +1202,17 @@ impl Started {
                         }
                     })
                     .await;
+            }
+        });
+        // The install authority's renewals, asked for by the housekeeping work, stop with it.
+        let mut renewals = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let authority = self.authority.clone();
+            async move {
+                match authority {
+                    Some(authority) => authority.keep(stop).await,
+                    None => stop.await,
+                }
             }
         });
         // Members of this machine reach the listener at its bound (loopback) address.
@@ -1254,6 +1314,9 @@ impl Started {
         // The compute loop is not one of the early ends: without settings it only waits for the stage.
         if let Err(e) = (&mut computes).await {
             log("compute_loop_failed", &e.to_string());
+        }
+        if let Err(e) = (&mut renewals).await {
+            log("install_authority_renewal_failed", &e.to_string());
         }
 
         // The first real error, else the early end itself.

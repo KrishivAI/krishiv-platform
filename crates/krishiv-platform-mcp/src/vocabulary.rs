@@ -189,6 +189,54 @@ mod tests {
     }
 
     #[test]
+    fn the_draft_tools_pass_rule_1_and_none_is_served() -> Result<(), VocabularyError> {
+        let draft: Vocabulary =
+            serde_json::from_str(krishiv_platform_mcp_vocabulary::VOCABULARY_DRAFT_JSON)?;
+        draft.check()?;
+        let served = Vocabulary::load()?;
+        for tool in &draft.tools {
+            assert!(served.tool(&tool.name).is_none(), "{} is served", tool.name);
+            assert_eq!(tool.stability, "preview", "{}", tool.name);
+            assert_eq!(
+                tool.annotations.get("readOnlyHint"),
+                Some(&Value::Bool(tool.class == "read")),
+                "{}",
+                tool.name
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn every_context_item_in_a_draft_answer_names_its_id_version_and_source()
+    -> Result<(), VocabularyError> {
+        let draft: Vocabulary =
+            serde_json::from_str(krishiv_platform_mcp_vocabulary::VOCABULARY_DRAFT_JSON)?;
+        for (tool, list) in [
+            ("get_table_context", "relationships"),
+            ("get_table_context", "terms"),
+            ("search_terms", "terms"),
+            ("list_verified_queries", "verified_queries"),
+        ] {
+            let required = draft
+                .tool(tool)
+                .map(|t| &t.result["properties"][list]["items"]["required"]);
+            assert_eq!(
+                required,
+                Some(&serde_json::json!(["id", "version", "source"])),
+                "{tool} {list}"
+            );
+            assert!(
+                draft
+                    .tool(tool)
+                    .is_some_and(|t| t.description.contains(DATA_FRAMING)),
+                "{tool}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_note_whose_sentence_repeats_is_refused() {
         let mut vocabulary = Vocabulary::load().unwrap_or_else(|_| unreachable!("checked above"));
         if let Some(tool) = vocabulary.tools.iter_mut().find(|t| t.name == "run_query") {
