@@ -12,9 +12,9 @@ use std::sync::Mutex;
 
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
-    AccessMode, Caller, HASH_RANGE, HttpResponse, KeyRequest, ObjectStat, Prefix, S3Store,
-    S3Transport, StaticBackend, StorageBackend, StorageError, StoredPart, StsBackend, VendedKey,
-    WRITE_TIMEOUT,
+    AccessMode, Caller, HASH_RANGE, HttpResponse, KeyCut, KeyRecorder, KeyRequest, ObjectStat,
+    Prefix, RecordError, S3Store, S3Transport, StaticBackend, StorageBackend, StorageError,
+    StoredPart, StsBackend, VendedKey, WRITE_TIMEOUT,
 };
 
 /// Answers in order and records every request; with no answer left it never answers.
@@ -85,12 +85,23 @@ fn t0() -> jiff::Timestamp {
     "2026-12-01T10:00:00Z".parse().unwrap()
 }
 
-fn sts(script: &Script) -> StsBackend<&Script> {
-    StsBackend::new(
+/// Takes every record and keeps none (the records are `s3_backends.rs`'s).
+#[derive(Debug)]
+struct Unkept;
+
+impl KeyRecorder for Unkept {
+    async fn record(&self, _: KeyCut) -> Result<(), RecordError> {
+        Ok(())
+    }
+}
+
+fn sts(script: &Script) -> StsBackend<&Script, Unkept> {
+    StsBackend::with_recorder(
         store(script),
         "http://sts:1",
         None,
         jiff::SignedDuration::from_secs(900),
+        Unkept,
     )
     .unwrap()
 }
@@ -305,13 +316,14 @@ async fn a_lost_connection_is_unknown_only_under_the_put() {
     }
     for (answers, unknown) in [(vec![vended()], true), (vec![], false)] {
         let lost = Lost(Mutex::new(answers.into()));
-        let backend = StsBackend::new(
+        let backend = StsBackend::with_recorder(
             S3Store::new(&lost, "http://s3:1", "r", "lake", "", key())
                 .unwrap()
                 .with_clock(t0),
             "http://sts:1",
             None,
             jiff::SignedDuration::from_secs(900),
+            Unkept,
         )
         .unwrap();
         let got = backend.put_new(&commit(), &file(), vec![1]).await;

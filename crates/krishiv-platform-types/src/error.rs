@@ -8,6 +8,7 @@
 
 use crate::log::Cause;
 use std::fmt;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -126,6 +127,8 @@ struct Parts {
     chain: Option<serde_json::Value>,
     /// What went wrong inside, for the log line the support id finds: never written to the answer.
     cause: Option<Cause>,
+    /// The `Retry-After` header, in seconds; not in the body.
+    retry_after: Option<u64>,
 }
 
 /// The fixed message of `not_found`, the same whether the object is missing or hidden.
@@ -146,6 +149,7 @@ impl ApiError {
             details: None,
             chain: None,
             cause: None,
+            retry_after: None,
         }))
     }
 
@@ -253,6 +257,20 @@ impl ApiError {
     pub fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.0.hint = Some(hint.into());
         self
+    }
+
+    /// Sets the answer's `Retry-After` header: `wait` in whole seconds, rounded up, at least 1.
+    #[must_use]
+    pub fn with_retry_after(mut self, wait: Duration) -> Self {
+        let up = u64::from(wait.subsec_nanos() > 0);
+        self.0.retry_after = Some(wait.as_secs().saturating_add(up).max(1));
+        self
+    }
+
+    /// The seconds of the `Retry-After` header, if [`ApiError::with_retry_after`] set them.
+    #[must_use]
+    pub fn retry_after(&self) -> Option<u64> {
+        self.0.retry_after
     }
 
     /// The HTTP status to answer with.

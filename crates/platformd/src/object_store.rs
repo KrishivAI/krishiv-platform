@@ -16,6 +16,11 @@
 //! then makes the bucket. Everywhere else the bucket and its rules are the administrator's, and a missing one is an
 //! error to see, not to repair.
 //!
+//! `KRISHIV_OBJECT_STORE_KEY_MODE` says which keys uploads and downloads are signed with: `static`,
+//! the default, the one key of the credentials file; `sts`, a key for each place, cut by the store's STS and recorded
+//! before it is used. `KRISHIV_OBJECT_STORE_STS_DIALECT` is `aws`, the default, which needs `_STS_URL` and `_STS_ROLE_ARN`
+//! too, or `minio`, which needs neither (MinIO answers STS at the store's own address). The three stop the start without `sts`.
+//!
 //! The settings are read and checked at start, so a missing or malformed one stops `serve` before any bind. With
 //! none of the three set there is no object store (the folder form). The volumes' files
 //! live in it ([`crate::volume_files`]); the managed tables stay on the storage root.
@@ -23,6 +28,8 @@
 use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
+
+use krishiv_platform_ext::storage::policy::PolicyDialect;
 
 use crate::serve::ServeError;
 
@@ -39,8 +46,36 @@ pub const MAKE_BUCKET: &str = "KRISHIV_OBJECT_STORE_MAKE_BUCKET";
 pub const CREDENTIALS_FILE: &str = "KRISHIV_OBJECT_STORE_CREDENTIALS_FILE";
 /// The optional signing region's variable.
 pub const REGION: &str = "KRISHIV_OBJECT_STORE_REGION";
+/// The variable of the key mode: `static` (the default) or `sts`.
+pub const KEY_MODE: &str = "KRISHIV_OBJECT_STORE_KEY_MODE";
+/// The variable of the STS's address; with the dialect `minio` the store's own ([`URL`]) unless set.
+pub const STS_URL: &str = "KRISHIV_OBJECT_STORE_STS_URL";
+/// The variable of the role keys are cut for; the dialect `minio` needs none.
+pub const STS_ROLE_ARN: &str = "KRISHIV_OBJECT_STORE_STS_ROLE_ARN";
+/// The variable of the session policies' dialect: `aws` (the default) or `minio`.
+pub const STS_DIALECT: &str = "KRISHIV_OBJECT_STORE_STS_DIALECT";
 /// The region used when [`REGION`] is not set.
 pub const DEFAULT_REGION: &str = "us-east-1";
+
+/// Which keys uploads and downloads are signed with ([`KEY_MODE`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoreKeys {
+    /// The one key of the credentials file.
+    Static,
+    /// Keys the store's STS cuts, each for one place.
+    Sts(StsSettings),
+}
+
+/// Where and how keys are cut.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StsSettings {
+    /// `http(s)://host[:port]`, without a final `/`.
+    pub endpoint: String,
+    /// The role; `None` on MinIO.
+    pub role_arn: Option<String>,
+    /// How the session policies are written.
+    pub dialect: PolicyDialect,
+}
 
 /// An S3-compatible store: endpoint, bucket, signing region and the static key from the credentials file.
 #[derive(Clone, PartialEq, Eq)]
@@ -55,6 +90,8 @@ pub struct ObjectStoreConfig {
     pub make_bucket: bool,
     /// The region requests are signed for.
     pub region: String,
+    /// What uploads and downloads are signed with.
+    pub keys: StoreKeys,
     /// The key's id.
     pub access_key_id: String,
     /// The key's secret; never shown.
@@ -70,22 +107,28 @@ impl fmt::Debug for ObjectStoreConfig {
             .field("bucket", &self.bucket)
             .field("make_bucket", &self.make_bucket)
             .field("region", &self.region)
+            .field("keys", &self.keys)
             .finish_non_exhaustive()
     }
 }
 
 impl ObjectStoreConfig {
     /// Reads the store's settings through `var`: `None` when none of [`URL`], [`BUCKET`] and
-    /// [`CREDENTIALS_FILE`] is set.
+    /// [`CREDENTIALS_FILE`] is set (then no key mode but `static` can be).
     ///
     /// # Errors
     /// [`ServeError::Config`] naming the variable when one of the three is set and another is not, the endpoint,
-    /// bucket or [`MAKE_BUCKET`] is malformed, or the credentials file is unreadable or not the expected JSON object. The message
+    /// bucket, [`MAKE_BUCKET`] or a key setting is malformed, an `STS` variable is set without the key mode `sts`, or the credentials file is unreadable or not the expected JSON object. The message
     /// never quotes the file's content.
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ServeError> {
         let (url, bucket, file) = (var(URL), var(BUCKET), var(CREDENTIALS_FILE));
         if url.is_none() && bucket.is_none() && file.is_none() {
-            return Ok(None);
+            if var(KEY_MODE).as_deref() == Some("sts") {
+                return Err(ServeError::Config(format!(
+                    "{KEY_MODE} is sts, but there is no object store ({URL} is not set)"
+                )));
+            }
+            return keys(&var, "").map(|_| None);
         }
         let config = |e: String| ServeError::Config(e);
         let set = |value: Option<String>, name: &str| {
@@ -100,10 +143,6 @@ impl ObjectStoreConfig {
             set(bucket, BUCKET)?,
             set(file, CREDENTIALS_FILE)?,
         );
-        let address = |name: &str, url: &str| {
-            endpoint(url)
-                .ok_or_else(|| config(format!("{name}: `{url}` is not http(s)://host[:port]")))
-        };
         let endpoint = address(URL, &url)?;
         let public_endpoint = match var(PUBLIC_URL) {
             Some(public) => Some(address(PUBLIC_URL, &public)?),
@@ -132,6 +171,7 @@ impl ObjectStoreConfig {
             Some(r) => r,
             None => DEFAULT_REGION.to_owned(),
         };
+        let keys = keys(&var, &endpoint)?;
         let (access_key_id, secret_access_key) = credentials(&file)?;
         Ok(Some(Self {
             endpoint,
@@ -139,6 +179,7 @@ impl ObjectStoreConfig {
             bucket,
             make_bucket,
             region,
+            keys,
             access_key_id,
             secret_access_key,
         }))
@@ -157,6 +198,82 @@ impl ObjectStoreConfig {
         };
         (!is_loopback(host(address)) || is_loopback(host(console_url))).then_some(address)
     }
+}
+
+/// The key settings of a store at `store`.
+fn keys(var: &impl Fn(&str) -> Option<String>, store: &str) -> Result<StoreKeys, ServeError> {
+    let refused = |e: String| Err(ServeError::Config(e));
+    match var(KEY_MODE).as_deref() {
+        None | Some("static") => {
+            // Ignoring them would leave one key for everything where the administrator asked for more.
+            let unused = [STS_URL, STS_ROLE_ARN, STS_DIALECT]
+                .into_iter()
+                .find(|name| var(name).is_some());
+            return match unused {
+                Some(name) => refused(format!("{name} is set, but {KEY_MODE} is not sts")),
+                None => Ok(StoreKeys::Static),
+            };
+        }
+        Some("sts") => {}
+        Some(other) => return refused(format!("{KEY_MODE}: `{other}` is not static or sts")),
+    }
+    let role_arn = var(STS_ROLE_ARN);
+    if let Some(arn) = &role_arn
+        && !is_role_arn(arn)
+    {
+        return refused(format!(
+            "{STS_ROLE_ARN}: `{arn}` is not arn:aws:iam::<account>:role/<name>"
+        ));
+    }
+    let dialect = match var(STS_DIALECT).as_deref() {
+        None | Some("aws") => PolicyDialect::Aws,
+        Some("minio") => PolicyDialect::Minio,
+        Some(other) => return refused(format!("{STS_DIALECT}: `{other}` is not aws or minio")),
+    };
+    // No default is right for AWS: its stores answer no STS, and AssumeRole takes no request without a role.
+    let needed = |name: &str| {
+        refused(format!(
+            "{name} is not set (with {KEY_MODE} sts, the dialect aws needs {STS_URL} and {STS_ROLE_ARN}; \
+             for MinIO set {STS_DIALECT} to minio)"
+        ))
+    };
+    let endpoint = match var(STS_URL) {
+        Some(url) => address(STS_URL, &url)?,
+        None if dialect == PolicyDialect::Minio => store.to_owned(),
+        None => return needed(STS_URL),
+    };
+    if role_arn.is_none() && dialect == PolicyDialect::Aws {
+        return needed(STS_ROLE_ARN);
+    }
+    Ok(StoreKeys::Sts(StsSettings {
+        endpoint,
+        role_arn,
+        dialect,
+    }))
+}
+
+/// Whether `arn` has the form of a role's ARN; whether the role exists is the STS's to say. Only the `aws` partition:
+/// the session policies name `arn:aws:s3:::`, so keys cut from a role of another partition would allow nothing.
+fn is_role_arn(arn: &str) -> bool {
+    let parts: Vec<&str> = arn.splitn(6, ':').collect();
+    let [scheme, partition, service, region, account, resource] = parts[..] else {
+        return false;
+    };
+    scheme == "arn"
+        && partition == "aws"
+        && service == "iam"
+        && region.is_empty()
+        && !account.is_empty()
+        && resource
+            .strip_prefix("role/")
+            .is_some_and(|name| !name.is_empty())
+        && arn.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// The address `url` that the variable `name` holds.
+fn address(name: &str, url: &str) -> Result<String, ServeError> {
+    endpoint(url)
+        .ok_or_else(|| ServeError::Config(format!("{name}: `{url}` is not http(s)://host[:port]")))
 }
 
 /// The host of `http(s)://host[:port]`, without an IPv6 address's brackets.

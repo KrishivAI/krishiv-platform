@@ -49,6 +49,8 @@ use crate::volumes::handles::HandleError;
 use crate::volumes::route::{Files, entry, failed, path_refusal, refused, writers};
 use crate::volumes::uploads::{self, Asker, PlanError, Start, UploadError, Uploader};
 
+/// The error class of an upload or a download while the store's STS has not passed its start probe.
+pub const KEYS_NOT_READY_CLASS: &str = "KRISHIV_STORAGE_KEYS_NOT_READY";
 /// The error class of an upload to a store that gives no part URLs (a folder).
 pub const UPLOAD_UNAVAILABLE_CLASS: &str = "KRISHIV_UPLOAD_UNAVAILABLE";
 
@@ -530,6 +532,21 @@ pub(crate) fn storage_refusal(error: &StorageError) -> ApiError {
         StorageError::Io { source, .. } => {
             unavailable(Cause::new("the object store: ").io_kind(source.kind()))
         }
+        StorageError::NotProbed => ApiError::new(
+            ErrorCode::Unavailable,
+            "This install's object store does not give keys yet. Try again.",
+        )
+        .with_class(KEYS_NOT_READY_CLASS, None)
+        .with_hint("If it lasts, ask the person who runs the install to look for `volume_keys_not_ready` in the server's log.")
+        .with_cause(Cause::new("the store's STS has not passed its start probe")),
+        StorageError::TooManyCuts { retry_after } => ApiError::new(
+            ErrorCode::RateLimited,
+            "Too many files were asked for at once. Wait, then try again.",
+        )
+        .with_retry_after(*retry_after),
+        StorageError::NotRecorded { .. } => {
+            unavailable(Cause::new("a key's record could not be written"))
+        }
         _ => internal(Cause::new("the object store's call was not one it takes")),
     }
 }
@@ -656,6 +673,28 @@ mod tests {
             (store_said(503, "SlowDown"), ErrorCode::Unavailable, None),
             (io.into(), ErrorCode::Unavailable, None),
             (
+                StorageError::NotRecorded {
+                    prefix: "o/secret-name".to_owned(),
+                    source: "o/secret-name".into(),
+                }
+                .into(),
+                ErrorCode::Unavailable,
+                None,
+            ),
+            (
+                StorageError::NotProbed.into(),
+                ErrorCode::Unavailable,
+                Some("KRISHIV_STORAGE_KEYS_NOT_READY"),
+            ),
+            (
+                StorageError::TooManyCuts {
+                    retry_after: std::time::Duration::from_millis(1_200),
+                }
+                .into(),
+                ErrorCode::RateLimited,
+                None,
+            ),
+            (
                 StorageError::SourceGone {
                     key: "o/secret-name".to_owned(),
                 }
@@ -702,6 +741,8 @@ mod tests {
         for (error, code, class) in cases {
             let answer = refusal(error);
             assert_eq!((answer.code(), answer.class()), (code, class));
+            let wait = (code == ErrorCode::RateLimited).then_some(2);
+            assert_eq!(answer.retry_after(), wait);
             assert!(!format!("{answer:?}").contains("secret-name"), "{answer:?}");
         }
     }
