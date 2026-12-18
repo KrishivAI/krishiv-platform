@@ -31,6 +31,7 @@ use krishiv_platform_computes::statement_api::{
 use krishiv_platform_computes::statements::{
     MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, RESUBMIT_WINDOW, RESULT_LIFE, ROW_TOO_LARGE, Sqlstate,
 };
+use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId, WorkspaceId};
@@ -61,6 +62,11 @@ struct Script {
     hold_first: Option<Arc<tokio::sync::Notify>>,
     /// Every submit gets no answer.
     silent_submits: bool,
+    /// Whether the member takes sessions that may write; the first `silent_modes` calls get no answer.
+    takes_writes: bool,
+    silent_modes: u32,
+    /// How often it was asked.
+    modes_asked: u32,
     submitted: Vec<Submission>,
     cancelled: Vec<Target>,
     released: Vec<Target>,
@@ -81,6 +87,18 @@ impl Engine {
 }
 
 impl StatementEngine for Engine {
+    fn takes_writes<'a>(&'a self, _target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
+        Box::pin(async move {
+            let mut script = self.script();
+            script.modes_asked += 1;
+            if script.silent_modes > 0 {
+                script.silent_modes -= 1;
+                return Err(NoAnswer("no answer".into()));
+            }
+            Ok(script.takes_writes)
+        })
+    }
+
     fn submit<'a>(&'a self, s: &'a Submission) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async move {
             let (answer, hold) = {
@@ -212,7 +230,7 @@ impl StatementAccess for Access {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&compute_id)
                 .cloned()
-                .unwrap_or(RunDecision::Allowed))
+                .unwrap_or(RunDecision::Allowed { may_write: false }))
         })
     }
 
@@ -641,6 +659,51 @@ async fn run_submits_to_the_serving_member_and_follows_to_the_end() -> TestResul
         (state.as_str(), member, class),
         ("succeeded", Some(member_id), None)
     );
+    Ok(())
+}
+
+/// The session may write only for a caller whose statements may, on a member that takes such sessions; every other
+/// statement reads, and a caller who may not write is never asked about. A member that gives no answer is asked again
+/// before anything is recorded or sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_writes_only_where_its_caller_and_its_member_allow_it() -> TestResult {
+    for (n, (may_write, takes_writes, silent, mode, asked)) in [
+        (true, true, 0, SessionMode::Write, 1),
+        (true, true, 2, SessionMode::Write, 3),
+        (true, false, 0, SessionMode::Read, 1),
+        (false, true, 0, SessionMode::Read, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = World::new(&format!("stmtmode{n}")).await?;
+        serving(&w).await?;
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, RunDecision::Allowed { may_write });
+        {
+            let mut script = w.engine.script();
+            script.progress = Some(Progress::Succeeded { row_count: None });
+            script.takes_writes = takes_writes;
+            script.silent_modes = silent;
+        }
+        let (status, body) = w
+            .run(
+                json!({"text": "INSERT INTO t VALUES (1)", "compute": "ETL", "wait_timeout": SETTLE_WAIT}),
+                None,
+            )
+            .await?;
+        assert_eq!(
+            (status, &body["state"]),
+            (StatusCode::OK, &json!("succeeded")),
+            "{n}: {body}"
+        );
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!((modes, script.modes_asked), (vec![mode], asked), "{n}");
+    }
     Ok(())
 }
 

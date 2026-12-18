@@ -200,6 +200,7 @@ fn submission(server: &Server, text: &str) -> Submission {
             principal: Uuid::now_v7(),
             session_id: Uuid::now_v7(),
             operation_id: Uuid::now_v7(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         },
         text: text.to_owned(),

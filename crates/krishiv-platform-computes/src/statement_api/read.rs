@@ -35,7 +35,7 @@ use crate::statements::{
 };
 
 /// A progress call's bound beyond its own wait.
-const PROGRESS_SLACK: Duration = Duration::from_secs(2);
+pub(super) const PROGRESS_SLACK: Duration = Duration::from_secs(2);
 
 /// The class the result route answers for a statement still `pending`.
 pub const NOT_FINISHED: &str = "KRISHIV_STATEMENT_NOT_FINISHED";
@@ -105,6 +105,7 @@ async fn place(
             principal: owner.principal,
             session_id: s.session_id,
             operation_id: s.operation_id,
+            mode: s.mode,
             engine_handle: s.engine_handle.clone(),
         });
     Ok((placement.compute_name, target))
@@ -739,6 +740,7 @@ mod tests {
             principal: Uuid::nil(),
             session_id: Uuid::nil(),
             operation_id: Uuid::nil(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         };
         let out = Buffer::default();

@@ -65,8 +65,9 @@ use uuid::Uuid;
 
 pub use connect::{
     ConnectEngine, ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, KEEP_EVERY,
-    PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, READ_ONLY, READ_ONLY_MESSAGE,
-    READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, TlsSource,
+    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, PAGE_RESPONSE_BUDGET, PAGE_WAIT, POLL, READ_ONLY,
+    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, STATEMENT_GROUPS, TlsSource, WRITE_GROUPS,
+    groups,
 };
 pub use engine::{
     CANCEL_CALL, CONSOLE_PAGE, CancelAnswer, Column, EngineFailure, NoAnswer, PAGE_CALL, Page,
@@ -112,7 +113,10 @@ pub const MAX_PAGE_TOKEN: usize = 1024;
 #[derive(Debug, Clone, PartialEq)]
 pub enum RunDecision {
     /// The caller holds `RUN` on the compute.
-    Allowed,
+    Allowed {
+        /// The caller's statements may write, under its own grants: a workspace operator or admin, never an agent.
+        may_write: bool,
+    },
     /// The caller does not see the compute (or its workspace): answered as absent.
     Hidden,
     /// The caller sees the compute but lacks `RUN`: the checker's chain.
@@ -389,6 +393,7 @@ fn fixed_message(class: &str, error: Option<&Value>) -> String {
             "{READ_ONLY_MESSAGE} If the request had a `catalog` or a `schema`, that may be the cause. \
              {READ_ONLY_POSITION_MESSAGE}"
         ),
+        NOT_BY_NAME => NOT_BY_NAME_MESSAGE.to_owned(),
         ENGINE_NOT_READ_ONLY => ENGINE_NOT_READ_ONLY_MESSAGE.to_owned(),
         MEMBER_LOST => "The compute member that ran the statement is gone.".to_owned(),
         ROW_TOO_LARGE => {
@@ -469,13 +474,16 @@ mod tests {
     fn a_stored_read_only_refusal_names_both_causes() {
         assert_eq!(
             fixed_message(READ_ONLY, None),
-            "In this release a statement only reads, and it reads tables by name. Reading a file path, writing, \
-             creating or dropping objects, SET and temporary views are refused. Each statement runs in a session of \
-             its own, so a setting or a temporary view would not last to the next statement. If the request had a \
+            "This statement ran in a session that only reads tables by name. Reading a file path, writing, creating \
+             or dropping objects, SET and temporary views are refused. Writing needs the role operator or admin in \
+             the workspace, and a compute whose engine takes writes: restart a compute that was started before the \
+             last upgrade. Each statement runs in a session of its own, so a setting or a temporary view would not \
+             last to the next statement. If the request had a \
              `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
              `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
         );
         let kept = serde_json::json!({ "message": "kept" });
         assert_eq!(fixed_message(READ_ONLY, Some(&kept)), "kept");
+        assert_eq!(fixed_message(NOT_BY_NAME, None), NOT_BY_NAME_MESSAGE);
     }
 }

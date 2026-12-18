@@ -53,12 +53,21 @@ exist. A grant on a child does not make its parent visible.
 
 ## What a statement may do
 
-In 0.1 a statement on a compute (from the console or `/statements`) only reads, and it reads tables by name.
+A statement on a compute (from the console or `/statements`) reads and writes tables by name, never a file path. Who may
+write:
 
-- Reading a file path (`` SELECT * FROM parquet.`/…` ``), writing, creating or dropping objects, `GRANT`, `REVOKE`, `SET` and temporary
-  views are refused with the class `KRISHIV_STATEMENT_READ_ONLY`. Each statement runs in a session of its own, so a
-  setting or a temporary view would not last to the next statement.
-- Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one, also with
+| Caller | Its statements |
+|---|---|
+| Workspace `operator` or `admin`, person or service principal | read, and write what the caller's grants allow |
+| Everybody else: `viewer`, a member without a role, an organization admin without one, an agent | read only |
+
+- **A session that only reads** refuses writing, creating and dropping objects, `GRANT` and `REVOKE` with the class
+  `KRISHIV_STATEMENT_READ_ONLY`. An operator gets one too on a compute whose engine takes no writes: one before 0.4.0, or
+  one started before the platform was upgraded. Restart such a compute.
+- **Either session** refuses a file path (`` SELECT * FROM parquet.`/…` ``), `SET` and temporary views. Where writing is
+  allowed the class is `KRISHIV_STATEMENT_NOT_ALLOWED`, and client code (a Python function) is refused with it. Each
+  statement runs in a session of its own, so a setting or a temporary view would not last to the next statement.
+- Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one with
   `KRISHIV_STATEMENT_READ_ONLY`. Name each table in full (`catalog.schema.table`).
 - The compute's `system.queries` and `system.sessions` show you your own statements only.
 - The compute's engine must support read-only sessions. On one that does not, every statement is refused with

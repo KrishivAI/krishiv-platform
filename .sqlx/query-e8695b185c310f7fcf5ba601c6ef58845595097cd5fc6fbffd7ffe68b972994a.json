@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, m.address AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.engine_handle FROM console_statements s LEFT JOIN compute_members m ON m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed') WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.updated_at <= to_timestamp($3::bigint / 1000000.0) AND (s.state = 'running' OR s.state = 'succeeded' AND s.expires_at > to_timestamp($5::bigint / 1000000.0)) ORDER BY s.updated_at, s.id LIMIT $4",
+  "query": "DELETE FROM console_statements s WHERE (s.org_id, s.workspace_id, s.id) IN ( SELECT org_id, workspace_id, id FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND finished_at IS NOT NULL AND expires_at <= to_timestamp($3::bigint / 1000000.0) LIMIT $4) RETURNING s.org_id, s.workspace_id, s.id, s.origin = 'mcp' AS \"mcp!\", s.compute_id, s.member_id, (SELECT m.address FROM compute_members m WHERE m.org_id = s.org_id AND m.workspace_id = s.workspace_id AND m.compute_id = s.compute_id AND m.id = s.member_id AND m.state NOT IN ('stopped', 'failed')) AS \"address?\", s.owner_principal, s.session_id, s.operation_id, s.writes, s.engine_handle",
   "describe": {
     "columns": [
       {
@@ -68,12 +68,7 @@
         "ordinal": 6,
         "name": "address?",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "compute_members",
-            "name": "address"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 7,
@@ -110,6 +105,17 @@
       },
       {
         "ordinal": 10,
+        "name": "writes",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "console_statements",
+            "name": "writes"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "engine_handle",
         "type_info": "Text",
         "origin": {
@@ -125,7 +131,6 @@
         "Uuid",
         "Uuid",
         "Int8",
-        "Int8",
         "Int8"
       ]
     },
@@ -136,12 +141,13 @@
       null,
       false,
       true,
-      true,
+      null,
+      false,
       false,
       false,
       false,
       true
     ]
   },
-  "hash": "1ade016173257d9fd8695591567d26a7ba81a4d4bec965df1d0001f54c941623"
+  "hash": "e8695b185c310f7fcf5ba601c6ef58845595097cd5fc6fbffd7ffe68b972994a"
 }
