@@ -63,10 +63,10 @@ const ALLOWED: &[(&str, &str)] = &[
     // rows, before any organization holds a session. It reads `organizations` with no holder set and writes no
     // tenant row.
     ("crates/platformd/src/init.rs", ".cross_organization()"),
-    // `platformd serve`'s compute loop publishes the `platform` signer's public key through the definer function
-    // `signing_key_publish_current` (J6-A2); install-wide, it reads no tenant row.
+    // `platformd serve` puts the `platform` signer's set of public keys through the definer function
+    // `signing_keys_put_set` (J6-A2, ID1-g); install-wide, it reads no tenant row.
     (
-        "crates/platformd/src/compute_loop.rs",
+        "crates/platformd/src/signer_keys.rs",
         ".cross_organization()",
     ),
     // The day partitions' calls run as the housekeeping role, which may execute the three partition functions
@@ -473,11 +473,17 @@ fn access_tables_have_their_listed_writers_only() -> Result<(), Box<dyn Error>> 
 }
 
 /// The functions of the platform's signer that make a token.
-const MINTS: [&str; 2] = ["compute_internal_token", "compute_token"];
+const MINTS: [&str; 4] = [
+    "compute_internal_token",
+    "compute_token",
+    "git_sandbox_token",
+    "sandbox_token",
+];
 
 /// The library code that asks the signer for a token, as `(file, mint, uses)`. A token cannot be recalled,
 /// so each entry must decide that its subject may have one before it mints: the compute loop for its own member, the
-/// route after `RUN` on the compute.
+/// route after `RUN` on the compute. Nothing asks for a sandbox's tokens yet; whoever does decides, at each renewal
+/// too, that the sandbox's principal may still run there.
 const MINT_CALLERS: &[(&str, &str, usize)] = &[
     (
         "crates/krishiv-platform-identity/src/compute_token.rs",
@@ -525,6 +531,7 @@ fn mint_uses_sees_calls_and_function_values_only() {
         ("        Signer::compute_token,", 1),
         ("let f = <Signer>::compute_token;", 1),
         ("a.compute_token(x); b.compute_token(y);", 2),
+        ("signer.git_compute_token(org)", 0),
         ("pub fn compute_token(", 0),
         ("    .mount(&workspace::COMPUTE_TOKEN, compute_token)?", 0),
         ("use crate::compute_token::{ComputeRun, SignerSlot};", 0),

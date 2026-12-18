@@ -892,6 +892,10 @@ pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
         "signing_key_publish_current(text,text,bytea,timestamp with time zone)",
         XORG,
     ),
+    (
+        "signing_keys_put_set(text,text,bytea,timestamp with time zone,text,bytea,timestamp with time zone,text[])",
+        XORG,
+    ),
     ("records_partition_ensure()", HOUSEKEEPING),
     ("install_denial_count(jsonb,uuid)", APP),
     ("install_authority_fingerprint_set(text)", APP),
