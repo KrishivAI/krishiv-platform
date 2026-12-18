@@ -161,6 +161,8 @@ const fn starting(
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("catalog.purge", &["purge_catalog"]),
+    action("catalog.undrop", &["undrop_catalog"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
@@ -202,6 +204,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "notebook_session.switch_compute",
         &["switch_notebook_compute"],
     ),
+    action("object.purge", &["purge_object"]),
+    action("object.undrop", &["undrop_object"]),
+    action("object.update", &["patch_object"]),
     action("oidc_provider.create", &["create_oidc_provider"]),
     action("oidc_provider.delete", &["delete_oidc_provider"]),
     action("oidc_provider.test", &["test_oidc_provider"]),
@@ -236,6 +241,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    action("schema.purge", &["purge_schema"]),
+    action("schema.undrop", &["undrop_schema"]),
     action("service_principal.create", &["create_service_principal"]),
     action(
         "service_principal.deactivate",

@@ -2023,6 +2023,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-normalization",
+ "utoipa",
  "uuid",
 ]
 
@@ -2896,6 +2897,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tonic",
  "tower",
  "uuid",
 ]

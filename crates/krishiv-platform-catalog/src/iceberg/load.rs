@@ -26,7 +26,8 @@ use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{defect, stored};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Object, Verb};
-use crate::iceberg::routes::{Call, Caught, IcebergState, caller, open, path};
+use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, caller, open, path};
+use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::LoadTableResponse;
 use crate::iceberg::{EtagInputs, not_modified, table_etag};
 
@@ -104,8 +105,9 @@ pub(crate) async fn load_table(
     raw: Result<Params, QueryRejection>,
     headers: HeaderMap,
 ) -> Response {
-    let result = load(&state, caught, names, raw, &headers).await;
-    state.answer_as(&support_id.to_string(), result)
+    let support_id = support_id.to_string();
+    let result = load(&state, caught, names, raw, &headers, &support_id).await;
+    state.answer_as(&support_id, result)
 }
 
 async fn load(
@@ -114,6 +116,7 @@ async fn load(
     names: Result<Path<(String, String, String)>, PathRejection>,
     raw: Result<Params, QueryRejection>,
     headers: &HeaderMap,
+    support_id: &str,
 ) -> Result<Response, IcebergError> {
     let (caller, cap) = caller(caught)?;
     let (prefix, namespace, name) = path(names)?;
@@ -124,7 +127,7 @@ async fn load(
     let mut scope = open(state, caller, &cap, &prefix).await?;
     let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
     let table = scope.table(&schema, &name).await?;
-    scope.require(
+    if let Err(no) = scope.require(
         Verb::Read,
         Object::Table {
             catalog: &scope.catalog,
@@ -132,7 +135,14 @@ async fn load(
             table: &table,
         },
         "loading this table",
-    )?;
+    ) {
+        let asked = Asked {
+            act: Act::LoadTable,
+            verb: Verb::Read,
+            subject: Subject::table(&scope.catalog, &schema, &table),
+        };
+        return Err(scope.refused(state, support_id, &asked, no).await);
+    }
     let permission_version = scope.permission_version();
     scope.tx.rollback().await?;
     let absent = || IcebergError::NoSuchTable(format!("{}.{name}", schema.name));
