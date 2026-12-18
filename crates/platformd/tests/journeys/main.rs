@@ -5,5 +5,9 @@
 //! the steps and how to run them.
 
 mod common;
+mod j14_scheduled_job;
 mod j17_recover_and_branch;
+mod j19_dashboards;
+mod j20_kubernetes;
 mod j23_automation;
+mod jdev_projects_as_code;

@@ -11,16 +11,21 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
+use axum::extract::FromRequestParts as _;
 use axum::http::{Request, StatusCode};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
 use krishiv_platform_api::operation::{self, CancelRule, Outcome, ResourceRef, Scope};
-use krishiv_platform_api::operation_routes::{Operations, mount_operations, operation_entries};
-use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable};
+use krishiv_platform_api::operation_routes::{
+    CANCEL_WORKSPACE_OPERATION, Operations, mount_operations, operation_entries,
+};
+use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, HttpError, Listener, RouteTable};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{OperationId, OrgId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{ApiError, ErrorCode, OperationId, OrgId, PlatformId, WorkspaceId};
 use serde_json::Value;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -963,5 +968,183 @@ async fn a_refusal_comes_before_a_replay_and_only_the_starter_cancels() -> TestR
     .finish((), FrameConfig::default())
     .map(|_| ());
     assert!(matches!(late, Err(MountError::KeysAfterMount)), "{late:?}");
+    Ok(())
+}
+
+/// Every audit record of the workspace or the organization's own, oldest first.
+async fn audit(f: &Fixture, scope: Scope) -> Result<Vec<serde_json::Value>, Box<dyn Error>> {
+    let (mut tx, table) = match scope {
+        Scope::Workspace(ws) => (
+            f.db.store.workspace(f.caller.org_id, ws).await?,
+            "audit_records",
+        ),
+        Scope::Organization => (
+            f.db.store.organization(f.caller.org_id).await?,
+            "org_audit_records",
+        ),
+    };
+    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT jsonb_build_object('record', jsonb_build_array(action, outcome, reason_class), \
+                'principal', principal_id, 'object', jsonb_build_array(object_kind, object_id), \
+                'changes', changes, 'details', details)::text FROM {table} ORDER BY at"
+    )))
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+}
+
+#[tokio::test]
+async fn a_cancel_leaves_its_record_and_the_one_of_the_operation_s_end() -> TestResult {
+    let f = fixture().await?;
+    let ops =
+        Operations::new(f.db.store.clone()).kind("test.cancellable", CancelRule::WhilePending);
+    let app = build(Some(f.caller), &ops, FrameConfig::default())?;
+    for (scope, action) in [
+        (Scope::Workspace(f.workspace), "operation.cancel"),
+        (Scope::Organization, "org_operation.cancel"),
+    ] {
+        let path = |id: OperationId| match scope {
+            Scope::Workspace(ws) => ws_path(ws, id, ":cancel"),
+            Scope::Organization => format!("/api/v1/org/operations/{id}:cancel"),
+        };
+        let id = make(&f.db.store, f.caller, scope, "test.cancellable").await?;
+        // The second finds it cancelled and changes nothing.
+        for _ in 0..2 {
+            let (status, body) = send(&app, "POST", &path(id)).await?;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        // Refused ones: running, and a kind that is never cancelled.
+        let running = make(&f.db.store, f.caller, scope, "test.cancellable").await?;
+        moved(&f.db.store, f.caller, scope, running, None).await?;
+        let never = make(&f.db.store, f.caller, scope, "test.never").await?;
+        for refused in [running, never] {
+            let (status, _) = send(&app, "POST", &path(refused)).await?;
+            assert_eq!(status, StatusCode::CONFLICT);
+        }
+
+        let all = audit(&f, scope).await?;
+        let records: Vec<_> = all.iter().map(|r| r["record"].clone()).collect();
+        assert_eq!(
+            records,
+            [
+                serde_json::json!([action, "allowed", null]),
+                serde_json::json!(["test.cancellable", "failed", "cancelled"]),
+                serde_json::json!([action, "failed", "not_ready"]),
+                serde_json::json!([action, "failed", "conflict"]),
+            ],
+            "{all:#?}"
+        );
+        assert_eq!(
+            [&all[2]["object"], &all[3]["object"]],
+            [running, never]
+                .map(|id| serde_json::json!(["operation", id.to_string()]))
+                .each_ref()
+        );
+        let id = id.to_string();
+        assert_eq!(
+            all[0]["object"],
+            serde_json::json!(["operation", id]),
+            "{all:#?}"
+        );
+        let change = &all[0]["changes"][0];
+        assert_eq!(
+            (&change["field"], &change["before"], &change["after"]),
+            (&"state".into(), &"pending".into(), &"cancelled".into())
+        );
+        assert_eq!(all[1]["details"]["operation"], id.as_str());
+        assert_eq!(all[1]["details"]["state"], "cancelled");
+        assert_eq!(all[1]["object"][0], "organization", "the target");
+        for r in &all {
+            let by = krishiv_platform_types::PersonId::from_uuid(f.caller.principal_id);
+            assert_eq!(r["principal"], by.to_string(), "{r}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_attempt_takes_its_change_back_and_keeps_its_record() -> TestResult {
+    let f = fixture().await?;
+    let scope = Scope::Workspace(f.workspace);
+    let (mut parts, ()) = Request::builder().body(())?.into_parts();
+    parts.extensions.insert(f.caller);
+    let recorder = Recorder::from_request_parts(&mut parts, &()).await?;
+    let on = Changed {
+        table: RecordTable::Workspace,
+        object: Object {
+            kind: "operation",
+            id: Some("op_x"),
+            name: None,
+        },
+        changes: &[],
+        details: &[],
+        compute_id: None,
+    };
+    // `broken` leaves the transaction aborted by the database, as a constraint's refusal does.
+    for (code, broken) in [
+        (ErrorCode::Conflict, false),
+        (ErrorCode::Conflict, true),
+        (ErrorCode::Internal, false),
+        (ErrorCode::PermissionDenied, false),
+        (ErrorCode::NotFound, false),
+    ] {
+        let tx = f.db.store.workspace(f.caller.org_id, f.workspace).await?;
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let target = ResourceRef::of(WorkspaceId::from_uuid(f.workspace));
+        operation::create(
+            attempt.tx(),
+            f.caller.org_id,
+            scope,
+            "test.cancellable",
+            target,
+            f.caller.principal_id,
+        )
+        .await?;
+        if broken {
+            let refused = sqlx::query("SELECT 1 / 0")
+                .execute(&mut **attempt.tx())
+                .await;
+            assert!(refused.is_err());
+        }
+        let made: Result<(), HttpError> = Err(HttpError(ApiError::new(code, "no")));
+        let answer = attempt
+            .end(&recorder, &CANCEL_WORKSPACE_OPERATION, &on, made)
+            .await;
+        assert_eq!(answer.map_err(|e| e.0.code()), Err(code));
+    }
+    let records: Vec<_> = audit(&f, scope)
+        .await?
+        .iter()
+        .map(|r| r["record"].clone())
+        .collect();
+    assert_eq!(
+        records,
+        ["conflict", "conflict", "internal"].map(|reason| serde_json::json!([
+            "operation.cancel",
+            "failed",
+            reason
+        ]))
+    );
+    let mut tx = f.db.store.workspace(f.caller.org_id, f.workspace).await?;
+    let operations: i64 = sqlx::query_scalar("SELECT count(*) FROM operations")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    assert_eq!(operations, 0, "each change was taken back");
+
+    // With no caller the record cannot be written: the refusal does not go out as if it were recorded.
+    let tx = f.db.store.workspace(f.caller.org_id, f.workspace).await?;
+    let attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+    let error = HttpError(ApiError::new(ErrorCode::Conflict, "no"));
+    let answer = attempt
+        .failed(
+            &Recorder::default(),
+            &CANCEL_WORKSPACE_OPERATION,
+            &on,
+            error,
+        )
+        .await;
+    assert_eq!(answer.0.code(), ErrorCode::Internal);
     Ok(())
 }
