@@ -211,6 +211,29 @@ pub(crate) fn changelog_fragment(paths: &[&str]) -> Result<(), String> {
     }
 }
 
+/// The store's migrations, which sqlx applies in order.
+const MIGRATIONS: &str = "crates/krishiv-platform-store/migrations/";
+
+/// The migration rule: a migration that is on the base branch never changes, not even in a comment. sqlx keeps a
+/// checksum of the whole file, so a database that applied it refuses to migrate afterwards. Tests do not notice:
+/// they migrate empty databases. `paths` are the PR's paths other than added ones (a rename counts as deleted).
+pub(crate) fn frozen_migrations(paths: &[&str]) -> Result<(), Vec<String>> {
+    let errors: Vec<String> = paths
+        .iter()
+        .filter(|p| p.starts_with(MIGRATIONS))
+        .map(|p| {
+            format!(
+                "{p}: a migration on the base branch is frozen (sqlx checksum): restore it and add a new migration"
+            )
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// Triggers a fork or anyone with an account can start: never on `vps2`.
 const STRANGER_TRIGGERS: &[&str] = &[
     "pull_request_target",

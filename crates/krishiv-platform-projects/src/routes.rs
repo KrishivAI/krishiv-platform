@@ -15,19 +15,25 @@ use axum::http::StatusCode;
 use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::operation_routes::no_fields;
+use krishiv_platform_api::project_kind::ProjectKind;
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, CallerToken, Credential, HttpError, Method,
     MountError, RouteEntry, not_a_workspace_id, store_error,
 };
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, Page, PageToken, PlatformId, SupportId, WorkspaceId,
+    ApiError, ErrorCode, FieldProblem, Page, PageToken, PlatformId, ProjectDeploymentId,
+    ProjectPlanId, SupportId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use uuid::Uuid;
 
 use crate::bundles::{self, BUNDLE_BYTES, Bundle, NotStored};
+use crate::compare::compare;
 use crate::download::{self, By, Files};
+use crate::plan::{self, BUNDLE_GONE, Kinds, PLAN_BYTES, PlanRequest, ProjectPlan};
+use crate::planned::{self, Maker, NewPlan};
 use crate::reads::{
     self, Found, Paging, ProjectDeployment, ProjectDeploymentDetail, ProjectTarget,
     ProjectTargetItem, Sees,
@@ -199,6 +205,28 @@ pub static GET_BUNDLE: RouteEntry = RouteEntry::new(
     answers: &[Answer::bytes(200, "The files.", download::TAR)],
 });
 
+/// `POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan`. A plan leaves an audit record only when
+/// it makes a target or a per-person target name; the plan itself changes nothing anyone else sees.
+pub static PLAN: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan",
+    Credential::Needs {
+        verb: "use",
+        resource_kind: "workspace",
+    },
+    Audit::Action(planned::TARGET_CREATE),
+)
+.phase(2)
+.body_limit(PLAN_BYTES)
+.doc(Doc {
+    operation_id: "plan_project_deployment",
+    summary: "Compares the resolved resources of an uploaded bundle with what the target manages and what is there, \
+              checks every resource and the caller's rights, and stores the plan for a deployment. The first plan \
+              makes the project and the target. A plan with any problem is not stored: `400` lists them all.",
+    request: Some(schema::<PlanRequest>),
+    answers: &[Answer::json(200, "The plan.", schema::<ProjectPlan>)],
+});
+
 /// The entries of this module.
 #[must_use]
 pub fn project_entries() -> Vec<&'static RouteEntry> {
@@ -210,6 +238,7 @@ pub fn project_entries() -> Vec<&'static RouteEntry> {
         &LIST_DEPLOYMENTS,
         &GET_DEPLOYMENT,
         &GET_BUNDLE,
+        &PLAN,
     ]
 }
 
@@ -219,6 +248,7 @@ pub struct Projects {
     store: Store,
     holds: Arc<dyn HoldsCheck>,
     limits: Limits,
+    kinds: Kinds,
 }
 
 impl std::fmt::Debug for Projects {
@@ -235,7 +265,15 @@ impl Projects {
             store,
             holds,
             limits,
+            kinds: Kinds::new(),
         }
+    }
+
+    /// With the kinds of object that a project may manage. Without one, a plan that declares a resource is refused.
+    #[must_use]
+    pub fn with_kinds(mut self, kinds: impl IntoIterator<Item = Arc<dyn ProjectKind>>) -> Self {
+        self.kinds = kinds.into_iter().map(|kind| (kind.kind(), kind)).collect();
+        self
     }
 
     /// Refuses with `404` whoever may not upload to `project`: those who may are a holder of `CREATE PROJECT`, the
@@ -339,8 +377,9 @@ impl Projects {
                 NotStored::Full(full) => self.full(full),
                 NotStored::Store(e) => store_error(e),
             })?;
-        // Each deployment that lost its files needs an audit record in this transaction. No route makes a deployment
-        // yet; the one that does brings the records.
+        // piece 3: each deployment that lost its files needs an audit record in this transaction. No route makes a
+        // deployment yet; the deploy route (piece 3) replaces this check, a no-op in a release build, with the
+        // records.
         debug_assert!(
             removed.lost.is_empty(),
             "an upload took a deployment's files and wrote no record"
@@ -462,6 +501,160 @@ impl Projects {
         Ok(files)
     }
 
+    /// A plan of `at` for the caller: see [`crate::plan`] and [`crate::planned`].
+    async fn plan(
+        &self,
+        caller: &Caller,
+        at: &TargetPath,
+        request: PlanRequest,
+    ) -> Result<ProjectPlan, ApiError> {
+        let workspace = workspace_of(&at.ws)?.as_uuid();
+        if !(is_name(&at.project) && is_name(&at.target)) {
+            return Err(ApiError::not_found());
+        }
+        let sees = self.sees(caller, &at.ws).await?;
+        let mut tx = self.workspace(caller, &at.ws).await?;
+        let suffix: Option<String> =
+            sqlx::query_scalar("SELECT suffix FROM project_suffixes WHERE person_id = $1")
+                .bind(caller.principal_id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| store_error(e.into()))?;
+        let maker = Maker {
+            sees,
+            org: caller.org_id,
+            workspace,
+            project: &at.project,
+            target: &at.target,
+        };
+        let wanted = match plan::read(request, caller.principal_id, suffix.as_deref(), &self.kinds)
+        {
+            Ok(wanted) => wanted,
+            Err(refused) => return Err(self.all_problems(&mut tx, maker, refused).await),
+        };
+        if !planned::uploaded(&mut tx, &at.project, caller.principal_id, &wanted.bundle).await? {
+            return Err(
+                ApiError::gone("You have no upload of this bundle to this project.")
+                    .with_class(BUNDLE_GONE, None)
+                    .with_hint("Upload it again, then ask for the plan again."),
+            );
+        }
+        let target = planned::target(&mut tx, maker, wanted.per_person).await?;
+        let held = planned::held(&mut tx, &self.kinds, target.id).await?;
+        let occupied = planned::occupied(&mut tx, &self.kinds, &wanted.declared, &held).await?;
+        let compared = compare(&wanted.declared, &held, &occupied, false);
+        if !compared.occupied.is_empty() {
+            return Err(problems_answer(occupied_problems(&compared.occupied)));
+        }
+        self.may_change(caller, &at.ws, &compared).await?;
+        let base = planned::base(&mut tx, target.current).await?;
+        let resolved = bundles::hash(&wanted.resolved);
+        let unchanged = base.as_ref().is_some_and(|base| {
+            base.done
+                && base.bundle == wanted.bundle
+                && base.resolved == resolved
+                && base.run_as == wanted.run_as
+                && base.by == caller.principal_id
+                && compared.unchanged()
+        });
+        let id = Uuid::now_v7();
+        let new = NewPlan {
+            id,
+            target: &target,
+            maker: caller.principal_id,
+            bundle: wanted.bundle,
+            resolved: &wanted.resolved,
+            run_as: wanted.run_as,
+            changes: plan::stored_changes(&compared),
+            drift: serde_json::to_value(&compared.drift)
+                .map_err(|_| store_error(plan::odd("a drift list that is not JSON")))?,
+        };
+        let expires_at = planned::store(&mut tx, (caller.org_id, workspace), new, self.limits)
+            .await
+            .map_err(|e| match e {
+                planned::NotStored::Full(full) => self.full(full),
+                planned::NotStored::Refused(e) => e,
+            })?;
+        tx.commit().await.map_err(store_error)?;
+        let (changes, drift) = plan::answer_lists(&compared);
+        Ok(ProjectPlan {
+            id: ProjectPlanId::from_uuid(id).to_string(),
+            target: at.target.clone(),
+            base: base.as_ref().map(|b| reads::version_text(&b.bundle)),
+            base_deployment: base.map(|b| ProjectDeploymentId::from_uuid(b.id).to_string()),
+            version: reads::version_text(&wanted.bundle),
+            rollback_to: None,
+            changes,
+            drift,
+            identities: Vec::new(),
+            kept: compared.kept,
+            unchanged,
+            expires_at,
+        })
+    }
+
+    /// The `400` of a request with problems, with the names among its checked resources that another object holds
+    /// added, so that one answer lists every problem. Finding those needs the target; a refusal of that (`404`,
+    /// `403`, `409`) gives the problems found so far, as before, and a store failure is answered as one.
+    async fn all_problems(
+        &self,
+        tx: &mut TenantTx,
+        maker: Maker<'_>,
+        refused: plan::Refused,
+    ) -> ApiError {
+        let mut problems = refused.problems;
+        if !refused.declared.is_empty() {
+            let more = async {
+                let target = planned::target(tx, maker, refused.per_person).await?;
+                let held = planned::held(tx, &self.kinds, target.id).await?;
+                let occupied = planned::occupied(tx, &self.kinds, &refused.declared, &held).await?;
+                Ok::<_, ApiError>(compare(&refused.declared, &held, &occupied, false).occupied)
+            };
+            match more.await {
+                Ok(occupied) => problems.extend(occupied_problems(&occupied)),
+                Err(e) if e.status() >= 500 => return e,
+                Err(_) => {}
+            }
+        }
+        problems_answer(problems)
+    }
+
+    /// Refuses with `403` a plan with a change the caller has not every right for, and names each such change.
+    async fn may_change(
+        &self,
+        caller: &Caller,
+        ws: &str,
+        compared: &crate::compare::Compared,
+    ) -> Result<(), ApiError> {
+        let mut missing = Vec::new();
+        for change in &compared.changes {
+            let Some(kind) = self.kinds.get(change.kind.as_str()) else {
+                continue;
+            };
+            let name = change.address.split_once('/').map_or("", |(_, name)| name);
+            for right in kind.rights(ws, plan::kind_action(change.action), name) {
+                if !self
+                    .holds
+                    .holds(caller, right.verb, right.resource_kind, &right.params)
+                    .await?
+                {
+                    missing.push(serde_json::json!({
+                        "address": change.address,
+                        "verb": right.verb,
+                        "resource_kind": right.resource_kind,
+                    }));
+                }
+            }
+        }
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(ApiError::permission_denied(
+            "You may not make every change of this plan; nothing was stored.",
+            Value::Array(missing),
+        ))
+    }
+
     /// The refusal at a limit. It says whose limit it is, and nothing of what others store.
     fn full(&self, full: Full) -> ApiError {
         let (quota, limit, message, hint) = match full {
@@ -486,6 +679,24 @@ impl Projects {
             .with_facts(facts)
             .with_hint(hint)
     }
+}
+
+/// The `400` of a plan with problems.
+fn problems_answer(problems: Vec<FieldProblem>) -> ApiError {
+    ApiError::invalid_fields("The plan has problems; nothing was stored.", problems)
+}
+
+/// The problems of declared names that another object holds. Whether the caller may see that object or not, the
+/// answer says only that the name is not available.
+fn occupied_problems(occupied: &[String]) -> Vec<FieldProblem> {
+    occupied
+        .iter()
+        .map(|address| FieldProblem {
+            field: format!("resources.{address}"),
+            problem: "the name is not available; a project cannot take over an object yet"
+                .to_owned(),
+        })
+        .collect()
 }
 
 /// The path of a target.
@@ -547,7 +758,7 @@ pub(crate) fn is_name(text: &str) -> bool {
 
 /// The hash that `text` writes as `sha256:` and lower case hexadecimal digits: one spelling for each version, the
 /// one [`reads::version_text`] writes.
-fn version_of(text: &str) -> Option<Hash> {
+pub(crate) fn version_of(text: &str) -> Option<Hash> {
     let digit = |b: u8| match b {
         b'0'..=b'9' => Some(b - b'0'),
         b'a'..=b'f' => Some(b - b'a' + 10),
@@ -589,6 +800,19 @@ where
         },
     )?;
     let router = mount_reads(router, projects)?;
+    let planner = projects.clone();
+    let router = router.mount(
+        &PLAN,
+        move |caller: Option<Extension<Caller>>,
+              Path(at): Path<TargetPath>,
+              ApiJson(request): ApiJson<PlanRequest>| async move {
+            planner
+                .plan(&signed_in(caller)?, &at, request)
+                .await
+                .map(ApiJson)
+                .map_err(HttpError)
+        },
+    )?;
     let projects = projects.clone();
     router.mount(
         &MAKE_SUFFIX,
