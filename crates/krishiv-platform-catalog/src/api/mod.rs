@@ -7,12 +7,14 @@
 //! [`wire`] holds the bodies and [`routes`] the paths, verbs, audit actions and documents. [`trash_routes`] answers
 //! `GET /dropped`, `:undrop` and `:purge`, asking [`trash_gate`] about the caller, and [`securable`] reads the paths the grants
 //! routes decide on. [`browse`] answers the reads of live securables, the lookup, a table's commits and `PATCH`.
+//! [`secrets`] holds the secrets' bodies and entries, not mounted yet (CR1-T).
 //! `crates/platformd/tests/trash_routes.rs` says where each step of J17's recover half is tested.
 
 pub mod browse;
 mod columns;
 mod refusal;
 pub mod routes;
+pub mod secrets;
 pub mod securable;
 pub mod trash_gate;
 pub mod trash_routes;
