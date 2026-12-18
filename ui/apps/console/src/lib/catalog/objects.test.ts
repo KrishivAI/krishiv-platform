@@ -93,12 +93,12 @@ describe("Recently deleted", () => {
     expect(undropRefusal({ status: 403, code: "quota_exceeded" })).toBe("other");
     expect(undropRefusal({ status: 500, code: "internal" })).toBe("other");
   });
-  it("tells a purge past the safety stop from another 409", () => {
-    expect(purgeRefusal({ status: 409, code: "KRISHIV_PURGE_TOO_LARGE" })).toBe("too_large");
-    expect(purgeRefusal({ status: 409, code: "conflict" })).toBe("other");
-    expect(purgeRefusal({ status: 404, code: "not_found" })).toBe("gone");
-    expect(purgeRefusal({ status: 403, code: "permission_denied" })).toBe("forbidden");
-    expect(purgeRefusal({ status: 500, code: "internal" })).toBe("other");
+  it("tells a purge past the safety stop from another 409 by its class", () => {
+    expect(purgeRefusal({ status: 409, errorClass: "KRISHIV_PURGE_TOO_LARGE" })).toBe("too_large");
+    expect(purgeRefusal({ status: 409, errorClass: "conflict" })).toBe("other");
+    expect(purgeRefusal({ status: 404, errorClass: "not_found" })).toBe("gone");
+    expect(purgeRefusal({ status: 403, errorClass: "permission_denied" })).toBe("forbidden");
+    expect(purgeRefusal({ status: 500, errorClass: "internal" })).toBe("other");
   });
 });
 

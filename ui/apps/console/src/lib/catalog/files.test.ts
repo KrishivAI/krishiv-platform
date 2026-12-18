@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "#lib/api/client.ts";
+import { api, ApiError } from "#lib/api/client.ts";
 import {
   cleanPrefix,
   crumbs,
@@ -92,6 +92,28 @@ describe("a page's own protocol", () => {
     await expect(downloadUrl("acme", "vol_1", "a")).rejects.toEqual(new DownloadFailed("bad_url"));
     linkTo("https://store.example/a");
     expect(await downloadUrl("acme", "vol_1", "a")).toBe("https://store.example/a");
+  });
+  it("knows a store without download links by the refusal's class, not its code", async () => {
+    const refuse = (error: object) => vi.spyOn(api, "GET").mockRejectedValue(new ApiError(409, error as never));
+    const base = { code: "not_ready", message: "No links.", support_id: "s" };
+    refuse({ ...base, class: "KRISHIV_FILE_URL_UNAVAILABLE" });
+    await expect(downloadUrl("acme", "vol_1", "a")).rejects.toMatchObject({ reason: "folder_store" });
+    refuse(base);
+    await expect(downloadUrl("acme", "vol_1", "a")).rejects.toMatchObject({ reason: "request" });
+  });
+  it("keeps a part the store holds although its answer was lost", async () => {
+    const answer = (data: unknown) => ({ data, response: new Response() }) as never;
+    const post = vi
+      .spyOn(api, "POST")
+      .mockResolvedValueOnce(
+        answer({ handle: "fwh_1", parts: [{ number: 1, url: "https://store.example/a", headers: [] }] }),
+      )
+      .mockResolvedValueOnce(answer(file("a")));
+    vi.spyOn(api, "GET").mockResolvedValue(answer({ stored: [{ number: 1, etag: '"e1"' }], missing: [] }));
+    const fetchPart = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch"));
+    expect(await uploadFile("acme", "vol_1", "a", new Blob(["abc"]), { fetchPart })).toEqual(file("a"));
+    expect(fetchPart).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[1]?.[1]).toMatchObject({ body: { handle: "fwh_1", parts: [{ number: 1, etag: '"e1"' }] } });
   });
   it("says an upload needs a secure connection, and sends nothing", async () => {
     const post = vi.spyOn(api, "POST");

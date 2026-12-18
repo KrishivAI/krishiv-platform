@@ -140,3 +140,26 @@ test("a discard by someone else is refused, and the branch stays", async ({ page
   await expect(page.getByRole("alert")).toContainText("Only the person who created dev or an admin");
   await expect(rows(page)).toHaveCount(1);
 });
+
+test("a failed Show more keeps the branches, and Retry reads only the next page", async ({ page }) => {
+  await open(page, "/w/acme/catalog/__branches", { [`GET ${B}`]: { json: { items: [] } } });
+  // The first load ends before the reads are counted.
+  await expect(page.getByText("No branches yet")).toBeVisible();
+  const tokens: (string | null)[] = [];
+  await page.route(`**${B}?*`, (route) => {
+    const token = new URL(route.request().url()).searchParams.get("page_token");
+    tokens.push(token);
+    if (token === null) return route.fulfill({ json: { items: [DEV], next_page_token: "p2" } });
+    // A 4xx: the client does not retry it by itself.
+    if (tokens.filter((t) => t === "p2").length === 1) return route.fulfill(refusal(410, "gone"));
+    return route.fulfill({ json: { items: [FIX] } });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole("alert").getByRole("button", { name: "Try again" }).click();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(tokens).toEqual([null, "p2", "p2"]);
+});

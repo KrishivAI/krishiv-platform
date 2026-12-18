@@ -12,6 +12,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
   import {
     branchesQuery,
     branchRefusal,
@@ -156,9 +157,9 @@
 
 {#if list.isPending}
   <Loading />
-{:else if list.isError}
+{:else if list.isError && !list.isFetchNextPageError}
   <ErrorState read error={list.error} onRetry={() => list.refetch()} />
-{:else if items.length === 0}
+{:else if items.length === 0 && !list.hasNextPage}
   <Empty title={b.none()} body="" icon="db" />
 {:else}
   <ul class="b-list" aria-label={b.title()}>
@@ -187,9 +188,7 @@
       </li>
     {/each}
   </ul>
-  {#if list.hasNextPage}
-    <button class="k-btn k-btn--ghost" type="button" onclick={() => list.fetchNextPage()}>{b.more()}</button>
-  {/if}
+  <More {list} label={b.more()} />
 {/if}
 
 {#if discarding}

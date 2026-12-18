@@ -19,6 +19,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -89,9 +90,9 @@
   <h2>{m.explorerCatalogs()}</h2>
   {#if catalogs.isPending}
     <Loading />
-  {:else if catalogs.isError}
+  {:else if catalogs.isError && !catalogs.isFetchNextPageError}
     <ErrorState read error={catalogs.error} onRetry={() => catalogs.refetch()} />
-  {:else if items.length === 0}
+  {:else if items.length === 0 && !catalogs.hasNextPage}
     <Empty title={m.explorerNone()} body={m.folderEmptyBody()} icon="db" />
   {:else}
     <ul class="e-list" aria-label={m.explorerCatalogs()}>
@@ -107,11 +108,7 @@
         </li>
       {/each}
     </ul>
-    {#if catalogs.hasNextPage}
-      <button class="k-btn k-btn--ghost" type="button" onclick={() => catalogs.fetchNextPage()}>
-        {m.folderMore()}
-      </button>
-    {/if}
+    <More list={catalogs} label={m.folderMore()} />
   {/if}
 
   {#if linked.length > 0}
@@ -123,11 +120,7 @@
         </li>
       {/each}
     </ul>
-    {#if connections.hasNextPage}
-      <button class="k-btn k-btn--ghost" type="button" onclick={() => connections.fetchNextPage()}>
-        {m.folderMore()}
-      </button>
-    {/if}
+    <More list={connections} label={m.folderMore()} />
   {/if}
 </div>
 

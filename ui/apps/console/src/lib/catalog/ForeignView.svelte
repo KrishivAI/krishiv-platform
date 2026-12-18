@@ -13,6 +13,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import More from "#lib/states/More.svelte";
   import {
     foreignSchemasQuery,
     foreignTableQuery,
@@ -99,14 +100,14 @@
   <h2>{tbl !== "" ? m.dbColumns() : sch !== "" ? m.dbTables() : m.dbSchemas()}</h2>
   {#if shown.isPending}
     <Loading />
-  {:else if shown.isError && needsCompute(shown.error)}
+  {:else if shown.isError && !list.isFetchNextPageError && needsCompute(shown.error)}
     <Empty title={m.dbNoCompute({ name: parts[0] ?? "" })} body={m.dbNoComputeBody()} icon="cpu">
       {#snippet actions()}
         <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/computes", { ws })}>{m.dbComputes()}</a>
         <button class="k-btn" type="button" onclick={() => shown.refetch()}>{m.dbRetry()}</button>
       {/snippet}
     </Empty>
-  {:else if shown.isError}
+  {:else if shown.isError && !list.isFetchNextPageError}
     <ErrorState read error={shown.error} onRetry={() => shown.refetch()} />
   {:else if tbl !== "" && table.data}
     {@const t = table.data}
@@ -135,7 +136,7 @@
         </tbody>
       </table>
     </div>
-  {:else if children.length === 0}
+  {:else if children.length === 0 && !list.hasNextPage}
     <Empty title={m.dbNothing()} body={m.dbNothingBody()} icon="db" />
   {:else}
     <ul class="x-list" aria-label={sch === "" ? m.dbSchemas() : m.dbTables()}>
@@ -150,9 +151,7 @@
         </li>
       {/each}
     </ul>
-    {#if list.hasNextPage}
-      <button class="k-btn k-btn--ghost" type="button" onclick={() => list.fetchNextPage()}>{m.dbMore()}</button>
-    {/if}
+    <More {list} label={m.dbMore()} />
   {/if}
 {/if}
 

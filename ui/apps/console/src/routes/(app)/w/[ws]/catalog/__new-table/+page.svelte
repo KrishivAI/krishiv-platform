@@ -195,12 +195,14 @@
   let plans = $state<ColumnPlan[]>([]);
   const shownRows = $derived(Array.from({ length: Math.min(SHOWN_ROWS, rows.length) }, (_, r) => r));
 
-  // Every page up to 1,000 rows, then one plan per column from the rows read.
+  // Every page up to 1,000 rows, then one plan per column from the rows read. A page that fails stops the reading: the
+  // error below offers the retry.
+  const readMore = $derived(result.hasNextPage && rows.length < PREVIEW_ROWS);
   $effect(() => {
-    if (result.hasNextPage && !result.isFetchingNextPage && rows.length < PREVIEW_ROWS) void result.fetchNextPage();
+    if (readMore && !result.isFetchingNextPage && !result.isFetchNextPageError) void result.fetchNextPage();
   });
   $effect(() => {
-    if (!readDone || result.isPending || result.hasNextPage || plans.length > 0 || rows.length === 0) return;
+    if (!readDone || result.isPending || readMore || plans.length > 0 || rows.length === 0) return;
     plans = resultColumns.map((c, i) => {
       const type = suggestType(values[i] ?? [], c.type, options.dates);
       return { name: c.name, read: c.type, type };
@@ -474,7 +476,11 @@
         {#if result.isPending}
           <Loading />
         {:else if result.isError}
-          <ErrorState read error={result.error} onRetry={() => result.refetch()} />
+          <ErrorState
+            read
+            error={result.error}
+            onRetry={() => (result.isFetchNextPageError ? result.fetchNextPage() : result.refetch())}
+          />
         {:else if rows.length === 0}
           <Empty title={m.noRows()} body={m.noRowsBody()} icon="db" />
         {:else if plans.length > 0}
