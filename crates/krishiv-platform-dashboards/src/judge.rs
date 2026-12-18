@@ -178,6 +178,20 @@ impl State {
             Self::Error => "error",
         }
     }
+
+    /// The state of a column's word.
+    #[must_use]
+    pub fn of_word(word: &str) -> Option<Self> {
+        [
+            Self::Pending,
+            Self::Ok,
+            Self::Triggered,
+            Self::NoData,
+            Self::Error,
+        ]
+        .into_iter()
+        .find(|state| state.word() == word)
+    }
 }
 
 /// Where an alert stands. Times are microseconds since the epoch.
@@ -199,7 +213,7 @@ impl Standing {
     #[must_use]
     pub fn after(self, alert: &Alert, found: Result<Finding, Unreadable>, now: i64) -> Self {
         let Ok(finding) = found else {
-            return self.to(State::Error, now);
+            return self.failed(now);
         };
         let holds = match (finding, alert.on_no_data) {
             (Finding::Holds { .. }, _) | (Finding::NoData, OnNoData::Triggered) => true,
@@ -232,6 +246,12 @@ impl Standing {
             firing: triggered,
             ..self.to(state, now)
         }
+    }
+
+    /// Where the alert stands after an evaluation that failed at `now`: an error says nothing about the condition.
+    #[must_use]
+    pub fn failed(self, now: i64) -> Self {
+        self.to(State::Error, now)
     }
 
     fn to(self, state: State, now: i64) -> Self {
