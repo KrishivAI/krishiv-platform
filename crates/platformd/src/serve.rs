@@ -584,6 +584,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::own::entries());
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
+    entries.extend(krishiv_platform_identity::agent_routes::entries());
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
@@ -814,6 +815,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
+    let router = krishiv_platform_identity::agent_routes::mount(router)?;
     let router = krishiv_platform_identity::team_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;

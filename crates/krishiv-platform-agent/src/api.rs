@@ -2,13 +2,14 @@
 // Copyright 2026 Krishiv AI
 //! The routes of the module and their bodies.
 //!
-//! **Draft:** [`ROUTES`] is the list the handlers will mount. They are not entries of the API frame's table yet,
-//! because `serve` refuses an entry with no handler.
+//! [`ROUTES`] is the list of the whole module. An entry joins the API frame's table together with its handler, because
+//! `serve` refuses an entry with no handler: the agents, their credentials and their admission to a workspace are
+//! mounted by the identity crate (`agent_routes`); the rest is a **draft** until its handlers land.
 
 use jiff::Timestamp;
 use krishiv_platform_types::{
-    AgentCredentialId, ComputeId, ContextItemId, PrincipalRef, ProposalId, ServicePrincipalId,
-    TableId,
+    AgentCredentialId, ComputeId, ContextItemId, PrincipalRef, ProposalId, Secret,
+    ServicePrincipalId, TableId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -182,7 +183,7 @@ pub const ROUTES: &[Route] = &[
 ];
 
 /// Where an agent stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentState {
     /// It may sign in.
@@ -192,7 +193,7 @@ pub enum AgentState {
 }
 
 /// `POST /org/agents`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateAgent {
     /// Unique among the organization's live agents; fixed.
@@ -203,21 +204,24 @@ pub struct CreateAgent {
     pub purpose: String,
     /// What runs it, as stated.
     #[serde(default)]
+    #[schema(nullable = false)]
     pub software: Option<String>,
 }
 
 /// `PATCH /org/agents/{agent}`, with `If-Match`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields, default)]
 pub struct ChangeAgent {
     /// The new purpose.
+    #[schema(nullable = false)]
     pub purpose: Option<String>,
     /// The new software; an empty string clears it.
+    #[schema(nullable = false)]
     pub software: Option<String>,
 }
 
 /// `POST /org/agents/{agent}:transfer`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TransferAgent {
     /// The new owner.
@@ -233,7 +237,7 @@ pub struct SuspendAgent {
 }
 
 /// An agent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct Agent {
     /// `sp_...`: an agent is a service principal of kind `agent`.
     pub id: ServicePrincipalId,
@@ -244,51 +248,63 @@ pub struct Agent {
     /// What it is for.
     pub purpose: String,
     /// What runs it, as its owner states it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub software: Option<String>,
     /// Where it stands.
     pub state: AgentState,
     /// Of a suspended agent: whose suspension it is. An organization admin's is ended by an organization admin only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
     pub suspended_as: Option<Standing>,
     /// Of a suspended agent: when the last token it holds ends. Until then a compute may still take it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = String, format = DateTime, nullable = false)]
     pub tokens_end_at: Option<Timestamp>,
     /// When it was made.
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
     /// For `If-Match`.
     pub version: i64,
 }
 
 /// `POST /org/agents/{agent}/credentials`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateCredential {
     /// When it ends; at most the organization's longest life, which is also the default.
     #[serde(default)]
+    #[schema(value_type = String, format = DateTime, nullable = false)]
     pub expires_at: Option<Timestamp>,
 }
 
 /// A credential, without its secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct AgentCredential {
     /// `agc_...`.
     pub id: AgentCredentialId,
     /// The client id the agent signs in with.
     pub client_id: String,
     /// When it was made.
+    #[schema(value_type = String, format = DateTime)]
     pub created_at: Timestamp,
     /// When it ends.
+    #[schema(value_type = String, format = DateTime)]
     pub expires_at: Timestamp,
     /// When it was last exchanged for a token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = String, format = DateTime, nullable = false)]
     pub last_used_at: Option<Timestamp>,
 }
 
 /// The answer to a new credential: the only place its secret is ever shown.
-#[derive(Serialize)]
+#[derive(Serialize, utoipa::ToSchema)]
 pub struct NewCredential {
     /// The credential.
     #[serde(flatten)]
     pub credential: AgentCredential,
     /// The secret.
-    pub client_secret: String,
+    pub client_secret: Secret,
 }
 
 /// Without the secret, so it reaches no log.
@@ -301,7 +317,7 @@ impl std::fmt::Debug for NewCredential {
 }
 
 /// `POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AdmitAgent {
     /// The agent.

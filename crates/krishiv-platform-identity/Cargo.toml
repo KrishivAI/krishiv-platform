@@ -20,6 +20,7 @@ getrandom = { workspace = true }
 hmac = { workspace = true }
 jiff = { workspace = true }
 p256 = { workspace = true, features = ["pem"] }
+krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-store = { workspace = true }

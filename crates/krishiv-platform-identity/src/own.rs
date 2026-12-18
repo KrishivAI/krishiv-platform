@@ -181,13 +181,33 @@ impl Context {
         object: Object<'_>,
         details: &[(&str, &str)],
     ) -> Result<(), HttpError> {
+        self.write(tx, RecordTable::Organization, entry, object, details)
+            .await
+    }
+
+    /// [`Context::record`] in the audit table of the workspace `tx` is in.
+    pub(crate) async fn record_in_workspace(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+    ) -> Result<(), HttpError> {
+        self.write(tx, RecordTable::Workspace, entry, object, details)
+            .await
+    }
+
+    async fn write(
+        &self,
+        tx: &mut TenantTx,
+        table: RecordTable,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+    ) -> Result<(), HttpError> {
         let principal = self.principal();
-        let mut record = AuditRecord::new(
-            Uuid::new_v4(),
-            RecordTable::Organization,
-            action(entry),
-            RecordOutcome::Allowed,
-        );
+        let mut record =
+            AuditRecord::new(Uuid::new_v4(), table, action(entry), RecordOutcome::Allowed);
         record.principal = Some(Party {
             id: &principal,
             name: None,

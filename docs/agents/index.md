@@ -4,9 +4,9 @@ description: "Agents in the Krishiv Platform: an agent is a principal with an ow
 
 # Agents
 
-> **Draft.** On `main` only the principal kind `agent` is merged. The platform MCP that agents call is in review.
-> The agent records, credentials, routes and suspend switch below are the design: none is served yet. Values marked
-> *(design)* are not fixed yet.
+> **Draft.** An organization admin can make, change, transfer and delete agents, give them credentials and admit them to
+> workspaces. An agent cannot sign in yet: exchanging a credential for a token, suspending, limits and the platform MCP
+> follow. Parts marked *(design)* are not served yet.
 
 An agent is a program, such as a coding assistant or an analyst bot, that works with Krishiv through the
 [platform MCP](connect-an-agent.md). Krishiv treats it as a principal of its own, with kind `agent`, next to
@@ -18,7 +18,7 @@ A person who connects an assistant such as Claude Code to the platform MCP signs
 assistant is not an agent principal and runs with the person's rights. An agent principal is for a program that
 runs with no person signed in.
 
-## What an agent has *(design)*
+## What an agent has
 
 | Field | What it is |
 |---|---|
@@ -72,22 +72,27 @@ its owner leaves, an admin transfers the agent to someone else or removes it.
 Two wider switches exist too: a workspace setting turns the platform MCP off for every caller (`mcp_enabled`),
 and another limits what its data tools return ([Tools](tools.md#data-tools-setting)).
 
-Removing an agent suspends it and revokes its credentials first. Its name can be used again at once; a new agent
-with that name gets a new id.
+Removing an agent suspends it, revokes its credentials and takes it out of every workspace. Its name can be used
+again at once; a new agent with that name gets a new id.
 
-## Routes *(design)*
+## Routes
 
 | Routes | What they do |
 |---|---|
-| `GET`, `POST /api/v1/org/agents` | List and create agents (organization admins). |
+| `GET`, `POST /api/v1/org/agents` | List the agents you answer for (an admin: all) and, as an organization admin, create one. |
 | `GET`, `PATCH`, `DELETE /api/v1/org/agents/{a}` | Read, change and remove an agent. |
-| `POST /api/v1/org/agents/{a}:suspend`, `:resume`, `:transfer` | Suspend, resume, or give it a new owner. |
+| `POST /api/v1/org/agents/{a}:transfer` | Give it a new owner (organization admins). |
+| `POST /api/v1/org/agents/{a}:suspend`, `:resume` *(design)* | Suspend or resume it. |
 | `GET`, `POST /api/v1/org/agents/{a}/credentials`, `DELETE .../credentials/{id}` | List, make and revoke credentials. |
 | `GET`, `POST /api/v1/w/{ws}/agents`, `DELETE /api/v1/w/{ws}/agents/{a}` | Admit an agent to a workspace and take it out. |
-| `GET /api/v1/w/{ws}/agents/{a}/sessions` | The agent's open MCP sessions. |
+| `GET /api/v1/w/{ws}/agents/{a}/sessions` *(design)* | The agent's open MCP sessions. |
 
-The [limits](limits.md) and the workspace's agent settings have routes of their own. Every change above is an
-audit record, such as `agent.create`, `agent.suspend` or `agent_credential.create`.
+A person or a team member who does not answer for an agent gets `404` for it. A third live credential is refused with
+`KRISHIV_AGENT_CREDENTIAL_LIMIT`, a name in use with `KRISHIV_AGENT_NAME_TAKEN`. A team that owns an agent cannot be
+deleted: transfer its agents first.
+
+The [limits](limits.md) and the workspace's agent settings get routes of their own *(design)*. Every change above is an
+audit record, such as `agent.create`, `agent_credential.create` or `agent_membership.create`.
 
 The `krishiv` CLI will have `krishiv agent create`, `list`, `show`, `credential new`, `admit`, `limits set`,
 `suspend` and `resume` *(design)*. For now the console has no Agents page; agents are listed on the service

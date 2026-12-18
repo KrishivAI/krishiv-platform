@@ -364,8 +364,22 @@ pub async fn delete(
     .bind(team_id)
     .fetch_one(&mut **tx)
     .await?;
-    if admin > 0 {
-        return Ok(Err(Refused::InUse(vec!["org_role_bindings"])));
+    let owns: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE org_id = $1 AND owner_id = $2)",
+    )
+    .bind(org_id)
+    .bind(team_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let held: Vec<&'static str> = [
+        (admin > 0).then_some("org_role_bindings"),
+        owns.then_some("agents"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !held.is_empty() {
+        return Ok(Err(Refused::InUse(held)));
     }
     let members: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM team_members WHERE org_id = $1 AND team_id = $2 RETURNING principal_id",
@@ -390,22 +404,7 @@ pub async fn delete(
     let saved = workspace_setting(tx).await?;
     for workspace in workspaces(tx, org_id).await? {
         set_workspace(tx, &workspace.to_string()).await?;
-        // The deleted grants' objects get their version raised in the same statement.
-        let (grants,): (i64,) = sqlx::query_as(
-            "WITH gone AS (DELETE FROM grants WHERE org_id = $1 AND grantee_id = $2 \
-                           RETURNING workspace_id, object_type, object_id), \
-                  raised AS (UPDATE grant_versions v SET version = v.version + 1 \
-                             FROM (SELECT DISTINCT workspace_id, object_type, object_id FROM gone) g \
-                             WHERE v.org_id = $1 AND v.workspace_id = g.workspace_id \
-                               AND v.object_type = g.object_type AND v.object_id = g.object_id \
-                             RETURNING 1) \
-             SELECT count(*) FROM gone",
-        )
-        .bind(org_id)
-        .bind(team_id)
-        .fetch_one(&mut **tx)
-        .await?;
-        removed.grants += grants.unsigned_abs();
+        removed.grants += principal_state::drop_grants(tx, org_id, workspace, team_id).await?;
         for (&statement, count) in [
             "DELETE FROM role_bindings WHERE org_id = $1 AND principal_id = $2",
             "DELETE FROM workspace_members WHERE org_id = $1 AND principal_id = $2",

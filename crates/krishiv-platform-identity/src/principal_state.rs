@@ -147,6 +147,35 @@ pub(crate) async fn org_event(
     appended
 }
 
+/// Deletes every grant `principal` holds in `workspace` (the transaction's, see [`set_workspace`]) and raises the
+/// version of each object that had one, in one statement. Returns how many went.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn drop_grants(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    workspace: Uuid,
+    principal: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let gone: i64 = sqlx::query_scalar(
+        "WITH gone AS (DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 AND grantee_id = $3 \
+                       RETURNING object_type, object_id), \
+              raised AS (UPDATE grant_versions v SET version = v.version + 1 \
+                         FROM (SELECT DISTINCT object_type, object_id FROM gone) g \
+                         WHERE v.org_id = $1 AND v.workspace_id = $2 \
+                           AND v.object_type = g.object_type AND v.object_id = g.object_id \
+                         RETURNING 1) \
+         SELECT count(*) FROM gone",
+    )
+    .bind(org_id)
+    .bind(workspace)
+    .bind(principal)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(gone.unsigned_abs())
+}
+
 /// The organization's workspaces, in id order (the lock order).
 ///
 /// # Errors

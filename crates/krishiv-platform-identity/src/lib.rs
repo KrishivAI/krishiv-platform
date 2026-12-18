@@ -8,6 +8,8 @@
 
 mod common;
 
+pub mod agent;
+pub mod agent_routes;
 pub mod auth;
 pub mod authn;
 pub mod authority;

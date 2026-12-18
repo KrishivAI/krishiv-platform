@@ -34,6 +34,7 @@ admin cannot be deactivated or lose the role (`409 last_admin`).
 | `POST /api/v1/org/people/{person}/sessions:revoke-all` | Sign a person out everywhere. |
 | `/api/v1/org/teams`, `/api/v1/org/teams/{team}/members` | Teams and their members. |
 | `/api/v1/org/service-principals`, `.../{service_principal}/tokens` | Service principals and their tokens. |
+| `/api/v1/org/agents`, `/api/v1/w/{ws}/agents` | [Agents](../../agents/index.md), and their admission to a workspace. |
 | `/api/v1/w/{ws}/members` | The members of a workspace. |
 
 ## The first sign-in: the setup link

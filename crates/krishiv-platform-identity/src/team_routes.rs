@@ -169,7 +169,11 @@ fn refusal(refused: Refused) -> HttpError {
                 format!("This team still has access that must be removed first: {named}."),
             )
             .with_class(PRINCIPAL_IN_USE, None)
-            .with_hint("Remove the team's organization role on the Organization page, then delete the team.")
+            .with_hint(if tables.contains(&"agents") {
+                "Give the team's agents another owner and remove its organization role, then delete the team."
+            } else {
+                "Remove the team's organization role on the Organization page, then delete the team."
+            })
             .with_facts(facts)
         }
     })
