@@ -112,6 +112,8 @@
 {/if}
 <button class="k-btn" onclick={() => show("replay")}>{m.replayRun()}</button>
 
+<!-- A closed dialog keeps its children, so each one draws its own only while open: a hidden skeleton would count its
+     seconds from the page load. -->
 <Confirm
   bind:open={() => open === "repair", (on) => (open = on ? "repair" : undefined)}
   title={m.repairTitle({ run: run.id })}
@@ -119,53 +121,55 @@
   busy={repair.isPending || !repairs || repairs.length === 0}
   onconfirm={() => repair.mutate()}
 >
-  <p>{m.repairBody()}</p>
-  {#if job.isError}
-    <ErrorState error={job.error} onRetry={() => job.refetch()} />
-  {:else if !current || !attempts}
-    <Loading lines={3} />
-  {:else}
-    {#if choice}
-      <fieldset class="k-field jb-pick">
-        <legend class="k-label">{m.repairVersionLegend()}</legend>
-        <div class="c-radios">
-          <label class="k-check">
-            <input type="radio" name="{id}-version" value="current" bind:group={version} />
-            {m.repairVersionCurrent({ n: current.current_version })}
-          </label>
-          <label class="k-check">
-            <input type="radio" name="{id}-version" value="original" bind:group={version} />
-            {m.repairVersionOriginal({ n: run.job_version ?? 0 })}
-          </label>
-        </div>
-      </fieldset>
-    {/if}
-    {#if wantsOriginal && original.isError}
-      <ErrorState error={original.error} onRetry={() => original.refetch()} />
-    {:else if wantsOriginal && original.data === null}
-      <p>{m.repairVersionGone({ n: run.job_version ?? 0 })}</p>
-    {:else if !repairs}
-      <Loading lines={2} />
-    {:else if repairs.length === 0}
-      <p>{m.repairNothing()}</p>
+  {#if open === "repair"}
+    <p>{m.repairBody()}</p>
+    {#if job.isError}
+      <ErrorState error={job.error} onRetry={() => job.refetch()} />
+    {:else if !current || !attempts}
+      <Loading lines={3} />
     {:else}
-      <div>
-        <p class="k-label" id="{id}-tasks">{m.repairTasksLabel()}</p>
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="jb-rerun" tabindex="0" role="region" aria-labelledby="{id}-tasks">
-          <ul>
-            {#each repairs as t (t.key)}
-              <li>
-                <code>{t.key}</code>
-                <span class="jb-quiet">{t.state ? attemptStateView(t.state).word : m.repairNeverRan()}</span>
-              </li>
-            {/each}
-          </ul>
+      {#if choice}
+        <fieldset class="k-field jb-pick">
+          <legend class="k-label">{m.repairVersionLegend()}</legend>
+          <div class="c-radios">
+            <label class="k-check">
+              <input type="radio" name="{id}-version" value="current" bind:group={version} />
+              {m.repairVersionCurrent({ n: current.current_version })}
+            </label>
+            <label class="k-check">
+              <input type="radio" name="{id}-version" value="original" bind:group={version} />
+              {m.repairVersionOriginal({ n: run.job_version ?? 0 })}
+            </label>
+          </div>
+        </fieldset>
+      {/if}
+      {#if wantsOriginal && original.isError}
+        <ErrorState error={original.error} onRetry={() => original.refetch()} />
+      {:else if wantsOriginal && original.data === null}
+        <p>{m.repairVersionGone({ n: run.job_version ?? 0 })}</p>
+      {:else if !repairs}
+        <Loading lines={2} />
+      {:else if repairs.length === 0}
+        <p>{m.repairNothing()}</p>
+      {:else}
+        <div>
+          <p class="k-label" id="{id}-tasks">{m.repairTasksLabel()}</p>
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div class="jb-rerun" tabindex="0" role="region" aria-labelledby="{id}-tasks">
+            <ul>
+              {#each repairs as t (t.key)}
+                <li>
+                  <code>{t.key}</code>
+                  <span class="jb-quiet">{t.state ? attemptStateView(t.state).word : m.repairNeverRan()}</span>
+                </li>
+              {/each}
+            </ul>
+          </div>
         </div>
-      </div>
+      {/if}
     {/if}
+    {#if repair.isError}<ErrorState error={repair.error} title={m.repairFailed()} />{/if}
   {/if}
-  {#if repair.isError}<ErrorState error={repair.error} title={m.repairFailed()} />{/if}
 </Confirm>
 
 <Confirm
@@ -175,31 +179,33 @@
   busy={replay.isPending || !current || split.runs.length === 0}
   onconfirm={() => replay.mutate()}
 >
-  {#if job.isError}
-    <ErrorState error={job.error} onRetry={() => job.refetch()} />
-  {:else if !current || !attempts}
-    <Loading lines={3} />
-  {:else}
-    <p>{m.replayBody({ n: current.current_version })}</p>
-    <div class="k-field">
-      <label for="{id}-from">{m.replayFrom()}</label>
-      <span class="k-select-wrap">
-        <select id="{id}-from" class="k-select" bind:value={() => from, (key) => (picked = key)}>
-          {#each tasks as t (t.key)}<option value={t.key}>{t.key}</option>{/each}
-        </select>
-        <Icon name="cd" />
-      </span>
-    </div>
-    <dl class="jb-params" aria-live="polite">
-      {#each [[m.replayRuns(), split.runs], [m.replayKeeps(), split.keeps], [m.replayRest(), split.rest]] as const as [word, list] (word)}
-        {#if list.length > 0}
-          <dt>{word}</dt>
-          <dd>
-            {#each list as key, i (key)}{i > 0 ? ", " : ""}<code>{key}</code>{/each}
-          </dd>
-        {/if}
-      {/each}
-    </dl>
+  {#if open === "replay"}
+    {#if job.isError}
+      <ErrorState error={job.error} onRetry={() => job.refetch()} />
+    {:else if !current || !attempts}
+      <Loading lines={3} />
+    {:else}
+      <p>{m.replayBody({ n: current.current_version })}</p>
+      <div class="k-field">
+        <label for="{id}-from">{m.replayFrom()}</label>
+        <span class="k-select-wrap">
+          <select id="{id}-from" class="k-select" bind:value={() => from, (key) => (picked = key)}>
+            {#each tasks as t (t.key)}<option value={t.key}>{t.key}</option>{/each}
+          </select>
+          <Icon name="cd" />
+        </span>
+      </div>
+      <dl class="jb-params" aria-live="polite">
+        {#each [[m.replayRuns(), split.runs], [m.replayKeeps(), split.keeps], [m.replayRest(), split.rest]] as const as [word, list] (word)}
+          {#if list.length > 0}
+            <dt>{word}</dt>
+            <dd>
+              {#each list as key, i (key)}{i > 0 ? ", " : ""}<code>{key}</code>{/each}
+            </dd>
+          {/if}
+        {/each}
+      </dl>
+    {/if}
+    {#if replay.isError}<ErrorState error={replay.error} title={m.replayFailed()} />{/if}
   {/if}
-  {#if replay.isError}<ErrorState error={replay.error} title={m.replayFailed()} />{/if}
 </Confirm>
