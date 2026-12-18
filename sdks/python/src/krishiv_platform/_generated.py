@@ -67,6 +67,7 @@ class Compute(TypedDict):
     spark_version: Required[str]
     start_refusal: NotRequired[Union[str, None]]
     state: Required[str]
+    statements: Required["StatementsCapability"]
     trust_stale: NotRequired[Union[bool, None]]
     trusts_install_root: NotRequired[Union[bool, None]]
     wake: NotRequired[Union[str, None]]
@@ -215,6 +216,7 @@ class Endpoints(TypedDict):
     flight_sql: NotRequired[Union[str, None]]
     port: NotRequired[Union[int, None]]
     spark_connect: NotRequired[Union[str, None]]
+    statements: NotRequired[Union[str, None]]
     tls_root: NotRequired[Union["TlsRoot", None]]
 
 
@@ -646,7 +648,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -789,6 +791,13 @@ class StatementPosition(TypedDict):
 
     start: Required[int]
     stop: Required[int]
+
+
+class StatementsCapability(TypedDict):
+    """`statements`: the compute's statement surface, as a page reads it before it mints a statement token."""
+
+    available: Required[bool]
+    reason: NotRequired[Union["StatementsUnavailable", None]]
 
 
 class Team(TypedDict):
@@ -934,6 +943,8 @@ SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
 
+StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_statements", "engine_lacks_compute_audience", "job_compute", "registered"], str]
+
 SupportId: TypeAlias = str
 
 TeamId: TypeAlias = str
@@ -1066,6 +1077,8 @@ __all__ = [
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
+    "StatementsCapability",
+    "StatementsUnavailable",
     "SupportId",
     "Team",
     "TeamId",

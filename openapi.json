@@ -134,6 +134,34 @@
         "pattern": "^agc_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
+      "AgentOwner": {
+        "additionalProperties": false,
+        "description": "The owner a request names: an agent owns nothing, so only a person or a team.",
+        "properties": {
+          "id": {
+            "description": "Its id, with the kind's prefix.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AgentOwnerKind",
+            "description": "Its kind."
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
+      "AgentOwnerKind": {
+        "description": "What an agent's owner may be.",
+        "enum": [
+          "person",
+          "team"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "AgentState": {
         "anyOf": [
           {
@@ -233,12 +261,10 @@
         "description": "`PATCH /org/agents/{agent}`, with `If-Match`.",
         "properties": {
           "purpose": {
-            "default": null,
             "description": "The new purpose.",
             "type": "string"
           },
           "software": {
-            "default": null,
             "description": "The new software; an empty string clears it.",
             "type": "string"
           }
@@ -782,7 +808,7 @@
             "type": "string"
           },
           "owner": {
-            "$ref": "#/components/schemas/PrincipalRef",
+            "$ref": "#/components/schemas/AgentOwner",
             "description": "A person or a team."
           },
           "purpose": {
@@ -3371,7 +3397,8 @@
                   "statement",
                   "compute",
                   "sandbox",
-                  "project deployment"
+                  "project deployment",
+                  "project plan"
                 ],
                 "type": "string"
               },
@@ -4247,7 +4274,7 @@
         "description": "`POST /org/agents/{agent}:transfer`.",
         "properties": {
           "owner": {
-            "$ref": "#/components/schemas/PrincipalRef",
+            "$ref": "#/components/schemas/AgentOwner",
             "description": "The new owner."
           }
         },
