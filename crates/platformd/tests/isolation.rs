@@ -127,6 +127,84 @@ const CLASSES: &[(&str, Class)] = &[
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
         ),
     ),
+    (
+        "/api/v1/w/{ws}/saved-queries",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/versions",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/diff",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/versions",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/diff",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts/{alert}",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts/{alert}/evaluations",
+        Class::NotServed("dashboards, alerts: a shape only, until the evaluator is there"),
+    ),
+    (
+        "/api/v1/w/{ws}/objects/{object}/history",
+        Class::NotServed(
+            "records, an object's history: a shape only, until every change leaves its record",
+        ),
+    ),
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),

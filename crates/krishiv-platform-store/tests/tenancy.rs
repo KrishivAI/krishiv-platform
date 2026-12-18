@@ -308,7 +308,13 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     INSERT INTO dashboards (org_id, workspace_id, id, name, document, created_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
-    VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p})";
+    VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p}); \
+    WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
+                                   created_by) \
+               VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}, gen_random_uuid(), '{}', {p}) RETURNING id), \
+         s AS (INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a) \
+    INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) \
+    SELECT {org}, {ws}, id, gen_random_uuid(), 1, 'ok', now(), now() FROM a";
 
 /// The catalog's organization table (CT-T1): an old name of the workspace `{ws}`, held 90 days.
 const CATALOG_ORG_ROWS: &str = "\
@@ -457,6 +463,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
     ("object_versions", "org_id", "note = 'renamed'"),
+    ("alerts", "org_id", "version = 2"),
+    ("alert_states", "org_id", "state = 'ok'"),
+    ("alert_evaluations", "org_id", "observed = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),

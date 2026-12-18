@@ -27,7 +27,7 @@ pub const MAX_VARIABLES: usize = 16;
 pub const GRID_ROWS: u32 = 1_000;
 
 /// A dashboard definition.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Dashboard {
     /// The document version ([`DOCUMENT_VERSION`] when written by this crate).
@@ -52,7 +52,7 @@ pub struct Dashboard {
 }
 
 /// How often an open dashboard re-runs its panels.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Refresh {
     /// Only on open and on a filter change.
@@ -69,7 +69,7 @@ pub enum Refresh {
 }
 
 /// A dashboard variable: a named value the panels' queries take as a parameter.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Variable {
     /// The parameter name, `[a-z][a-z0-9_]*`; a query reads it as `:name`.
@@ -83,12 +83,13 @@ pub struct Variable {
     pub default: Option<String>,
 }
 
-/// The values a variable takes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// The values a variable takes. A variant without fields has braces here and in the enums below: serde ignores
+/// unknown fields of a unit variant, and a typo must be refused.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VariableKind {
     /// Free text.
-    Text,
+    Text {},
     /// One of a fixed list.
     List {
         /// The values, in order.
@@ -102,7 +103,7 @@ pub enum VariableKind {
 }
 
 /// One panel: one query and one visualisation, at a place on the grid.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
     /// Unique in the dashboard, `[a-z][a-z0-9_]*`; history diffs and alerts name a panel by it.
@@ -118,7 +119,7 @@ pub struct Panel {
 }
 
 /// A panel's place on the grid, in grid columns and rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GridPos {
     /// Left column, from 0.
@@ -132,7 +133,7 @@ pub struct GridPos {
 }
 
 /// Where a panel's rows come from.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PanelSource {
     /// A saved query, by name (it has its own versions).
@@ -146,11 +147,11 @@ pub enum PanelSource {
         sql: String,
     },
     /// No rows: a text panel.
-    None,
+    None {},
 }
 
 /// How a panel draws its rows.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Viz {
     /// One number, with its change against the previous period when the query returns two rows.
@@ -173,7 +174,7 @@ pub enum Viz {
         y: Vec<String>,
     },
     /// The rows as a table.
-    Table,
+    Table {},
     /// Text in Markdown (for a panel whose source is `none`).
     Text {
         /// The Markdown.
@@ -230,6 +231,9 @@ pub enum DocumentError {
     /// A parameter's default is not a literal of its type.
     #[error("parameter '{0}': the default is not a value of its type")]
     Default(String),
+    /// An alert's condition, times or destinations break a rule.
+    #[error("the alert: {0}")]
+    Alert(&'static str),
 }
 
 impl Dashboard {
@@ -262,7 +266,7 @@ impl Dashboard {
                 }
                 // The shape of the reference only; whether the saved query exists is checked on save.
                 VariableKind::Query { saved_query } => check_name(saved_query)?,
-                VariableKind::Text => {}
+                VariableKind::Text {} => {}
             }
         }
         let mut ids = HashSet::new();
@@ -280,7 +284,7 @@ impl Dashboard {
                 return Err(DocumentError::Grid(p.id.clone()));
             }
             let text = matches!(p.viz, Viz::Text { .. });
-            let no_rows = matches!(p.source, PanelSource::None);
+            let no_rows = matches!(p.source, PanelSource::None {});
             if text != no_rows {
                 return Err(DocumentError::SourceViz(p.id.clone()));
             }
@@ -291,7 +295,7 @@ impl Dashboard {
                 {
                     return Err(DocumentError::PanelSql(p.id.clone()));
                 }
-                PanelSource::Sql { .. } | PanelSource::None => {}
+                PanelSource::Sql { .. } | PanelSource::None {} => {}
             }
             if !columns_named(&p.viz) {
                 return Err(DocumentError::Columns(p.id.clone()));
@@ -311,11 +315,11 @@ impl Dashboard {
     pub fn saved_query_names(&self) -> Vec<&str> {
         let panels = self.panels.iter().filter_map(|p| match &p.source {
             PanelSource::SavedQuery { name } => Some(name.as_str()),
-            PanelSource::Sql { .. } | PanelSource::None => None,
+            PanelSource::Sql { .. } | PanelSource::None {} => None,
         });
         let variables = self.variables.iter().filter_map(|v| match &v.kind {
             VariableKind::Query { saved_query } => Some(saved_query.as_str()),
-            VariableKind::Text | VariableKind::List { .. } => None,
+            VariableKind::Text {} | VariableKind::List { .. } => None,
         });
         panels.chain(variables).collect()
     }
@@ -341,7 +345,7 @@ fn columns_named(viz: &Viz) -> bool {
         Viz::Line { x, y } | Viz::Bar { x, y } => {
             !x.trim().is_empty() && !y.is_empty() && y.iter().all(|c| !c.trim().is_empty())
         }
-        Viz::Table | Viz::Text { .. } => true,
+        Viz::Table {} | Viz::Text { .. } => true,
     }
 }
 
