@@ -770,7 +770,7 @@ test.describe("Catalog explorer and object pages", () => {
     ]);
     await expect(page.getByText("Owned by Asha Rao.")).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Object" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Remove|Grant|Change the end/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Remove|Grant|Change end/ })).toHaveCount(0);
     const grants = sentAt(stubs, "GET", GRANTS_API);
     expect(grants.map((s) => new URL(s.request.url()).searchParams.get("object"))).toEqual(["table/tbl_order"]);
     // MANAGE is asked about the caller itself: no principal, so nothing is recorded.
@@ -787,7 +787,7 @@ test.describe("Catalog explorer and object pages", () => {
       [`POST ${EXPLAIN_API}`]: { status: 500, json: { error: { code: "internal", message: "x", support_id: "s" } } },
     });
     await expect(page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row")).toHaveCount(4);
-    await expect(page.getByRole("button", { name: /Remove|Grant|Change the end/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /Remove|Grant|Change end/ })).toHaveCount(0);
   });
 
   test("Grants: grant READ to a team, then remove a direct grant after asking", async ({ page }) => {
@@ -825,14 +825,14 @@ test.describe("Catalog explorer and object pages", () => {
     await page.goto(`${ORDER_PAGE}?tab=grants`);
     await stubs.settled();
     const rows = page.getByRole("region", { name: "Grants on table/tbl_order" }).getByRole("row");
-    const change = page.getByRole("button", { name: "Change the end of WRITE for data-eng" });
-    await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Nov 28, 2026, 5:46\sPM$/);
+    const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
+    await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Nov 28, 2026, 5:46\sPM\s*Change end$/);
     await expect(change).toBeVisible();
 
     // Past its end by this clock: the row says so and the server is asked; the row stays while the server has it.
     const before = sentAt(stubs, "GET", GRANTS_API).length;
     await page.clock.runFor(6 * 60_000);
-    await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Ended Nov 28, 2026, 5:46\sPM$/);
+    await expect(rows.nth(1).getByRole("cell").nth(3)).toHaveText(/^Ended Nov 28, 2026, 5:46\sPM\s*$/);
     await expect(change).toHaveCount(0);
     await expect.poll(() => sentAt(stubs, "GET", GRANTS_API).length).toBeGreaterThan(before);
     overrides[`GET ${GRANTS_API}`] = { json: { ...GRANTS, items: rest } };

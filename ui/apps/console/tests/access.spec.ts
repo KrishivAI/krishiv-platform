@@ -240,7 +240,7 @@ test("Grants shows an object's rows with their source, the owner and the warning
     "WRITE",
     "This object",
     /Dec 31, 2026, 5:00\sPM/,
-    /Change end\s*Remove/,
+    "Remove",
   ]);
   await expect(rows.nth(2).getByRole("cell")).toHaveText([
     "analytics",
@@ -340,10 +340,10 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   const dialog = page.getByRole("dialog");
   const end = dialog.getByLabel("Ends (optional)");
   const save = dialog.getByRole("button", { name: "Save" });
-  const ask = () => page.getByRole("button", { name: "Change the end of WRITE for data-eng" }).click();
+  const ask = () => page.getByRole("button", { name: "Change end of WRITE for data-eng" }).click();
   const sent = () => sentTo(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON().expires_at);
   // Only the direct row has one to change.
-  await expect(page.getByRole("button", { name: /^Change the end/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^Change end/ })).toHaveCount(1);
 
   await ask();
   await expect(dialog).toContainText("When does WRITE for data-eng end?");

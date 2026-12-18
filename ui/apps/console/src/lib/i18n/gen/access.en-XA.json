@@ -108,7 +108,7 @@
   "revoked": "[Rémövéd {verb} fröm {name}. ·········]",
   "revokeFailed": "[{verb} wáš ñöt rémövéd fröm {name}: {reason} ················]",
   "endChange": "[Çháñgé éñd ··]",
-  "endChangeName": "[Çháñgé thé éñd öf {verb} för {name} ············]",
+  "endChangeName": "[Çháñgé éñd öf {verb} för {name} ···········]",
   "endChangeTitle": "[Whéñ döéš {verb} för {name} éñd? ···········]",
   "endChangeBody": "[Åt thát tîmé {name} löšéš {verb} öñ {object}, üñléšš á téám, á rölé ör á páréñt štîll gîvéš ît. Štátéméñtš álréádý rüññîñg fîñîšh. ··················································]",
   "endSave": "[Šávé ·]",

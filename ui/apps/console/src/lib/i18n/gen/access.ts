@@ -115,7 +115,7 @@ export const revokeBody = (values: { name: string | number; verb: string | numbe
 export const revoked = (values: { verb: string | number; name: string | number }): string => msg("access", "revoked", "Removed {verb} from {name}.", values);
 export const revokeFailed = (values: { verb: string | number; name: string | number; reason: string | number }): string => msg("access", "revokeFailed", "{verb} was not removed from {name}: {reason}", values);
 export const endChange = (): string => msg("access", "endChange", "Change end");
-export const endChangeName = (values: { verb: string | number; name: string | number }): string => msg("access", "endChangeName", "Change the end of {verb} for {name}", values);
+export const endChangeName = (values: { verb: string | number; name: string | number }): string => msg("access", "endChangeName", "Change end of {verb} for {name}", values);
 export const endChangeTitle = (values: { verb: string | number; name: string | number }): string => msg("access", "endChangeTitle", "When does {verb} for {name} end?", values);
 export const endChangeBody = (values: { name: string | number; verb: string | number; object: string | number }): string => msg("access", "endChangeBody", "At that time {name} loses {verb} on {object}, unless a team, a role or a parent still gives it. Statements already running finish.", values);
 export const endSave = (): string => msg("access", "endSave", "Save");

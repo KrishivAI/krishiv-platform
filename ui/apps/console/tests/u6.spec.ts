@@ -84,7 +84,7 @@ const PAGES: {
   },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
   { path: "/w/acme/access", ready: "Access", controls: 31 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 24 },
+  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
   { path: "/w/acme/settings", ready: "Settings", controls: 20 },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
@@ -108,7 +108,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
     longReady: "main.sales",
-    controls: 25,
+    controls: 27,
     part: "form h2",
     overrides: SCHEMA_PAGE,
   },
@@ -172,7 +172,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 23,
+    controls: 25,
     part: "[role=tabpanel] form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -366,6 +366,18 @@ for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
         return el ? (window as unknown as RingWindow).__ring(el) : [];
       }, String(i));
       await page.keyboard.press("Tab");
+      // A date field is one control with a stop for each of its parts (month, day, ...): go on to the next control.
+      for (let part = 0; part < 8 && i > 0; part++) {
+        const inside = await page.evaluate(
+          (at) => {
+            const el = document.activeElement;
+            return el instanceof HTMLInputElement && el.type === "datetime-local" && el.dataset.kbIndex === at;
+          },
+          String(i - 1),
+        );
+        if (!inside) break;
+        await page.keyboard.press("Tab");
+      }
       seen.push(
         await page.evaluate((prior) => {
           const el = document.activeElement as HTMLElement | null;

@@ -292,27 +292,29 @@
               <td data-label={m.colVerb()}>{word}</td>
               <td data-label={m.colSource()}>{sourceWord(g.source)}</td>
               <td data-label={m.colEnds()}>
-                {#if g.expires_at}
-                  <time datetime={g.expires_at}>
-                    {over ? m.endPassed({ when: endText(g.expires_at) }) : endText(g.expires_at)}
-                  </time>
-                {:else}
-                  {m.endNone()}
-                {/if}
+                <div class="a-ends">
+                  {#if g.expires_at}
+                    <time datetime={g.expires_at}>
+                      {over ? m.endPassed({ when: endText(g.expires_at) }) : endText(g.expires_at)}
+                    </time>
+                  {:else}
+                    {m.endNone()}
+                  {/if}
+                  {#if manage && g.source === "direct" && g.verb !== "MANAGE" && !over}
+                    <button
+                      class="k-btn k-btn--sm"
+                      aria-label={m.endChangeName({ verb: word, name: nameOf(g.grantee) })}
+                      disabled={setEnd.isPending}
+                      onclick={() => askEnd(g)}
+                    >
+                      {m.endChange()}
+                    </button>
+                  {/if}
+                </div>
               </td>
               {#if manage}
                 <td data-label={m.colActions()}>
                   {#if g.source === "direct"}
-                    {#if g.verb !== "MANAGE" && !over}
-                      <button
-                        class="k-btn k-btn--sm"
-                        aria-label={m.endChangeName({ verb: word, name: nameOf(g.grantee) })}
-                        disabled={setEnd.isPending}
-                        onclick={() => askEnd(g)}
-                      >
-                        {m.endChange()}
-                      </button>
-                    {/if}
                     <button
                       class="k-btn k-btn--sm"
                       aria-label={m.revokeName({ verb: word, name: nameOf(g.grantee) })}

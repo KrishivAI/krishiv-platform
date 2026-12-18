@@ -108,7 +108,7 @@
   "revoked": "Removed {verb} from {name}.",
   "revokeFailed": "{verb} was not removed from {name}: {reason}",
   "endChange": "Change end",
-  "endChangeName": "Change the end of {verb} for {name}",
+  "endChangeName": "Change end of {verb} for {name}",
   "endChangeTitle": "When does {verb} for {name} end?",
   "endChangeBody": "At that time {name} loses {verb} on {object}, unless a team, a role or a parent still gives it. Statements already running finish.",
   "endSave": "Save",
