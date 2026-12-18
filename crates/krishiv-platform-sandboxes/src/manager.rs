@@ -379,7 +379,7 @@ impl Inner {
             id: request.id,
             org: request.org,
             workspace: request.workspace,
-            install: config.install.clone(),
+            install: config.install,
             profile: request.profile,
             image: request.image.clone().unwrap_or(Image::Host),
             size: request.size,
