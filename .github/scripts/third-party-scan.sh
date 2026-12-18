@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# Scans the third-party images the release only references (deploy/images/third-party.toml: postgres, minio), for
-# linux/amd64 and linux/arm64, and writes the findings that remain as a Markdown section for the release notes.
-# Images we build (platformd, compute) are not scanned here: release.yml scans them strictly (any HIGH or CRITICAL
+# Scans the third-party images the release only references (every `<name> = ` line of
+# deploy/images/third-party.toml), for linux/amd64 and linux/arm64, and writes the findings that remain as a Markdown section for the release notes.
+# Images we build (platformd, compute, postgres) are not scanned here: release.yml scans them strictly (any HIGH or CRITICAL
 # with a fix fails, no exception list).
 # For each image and architecture, the release fails on:
 #   - a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has: the
@@ -50,7 +50,10 @@ findings() {
 
 failed=0
 : > "$work/known"
-for name in postgres minio; do
+# An image's line is its name alone; `<name>_track` and `<name>_packaged_key` say more about it.
+mapfile -t names < <(sed -n 's/^\([a-z0-9-]*\) = .*/\1/p' "$toml")
+[ "${#names[@]}" -gt 0 ] || { echo "::error::$toml names no image"; exit 1; }
+for name in "${names[@]}"; do
   pin=$(value "$name")
   track=$(value "${name}_track")
   key=$(value "${name}_packaged_key")
@@ -100,8 +103,7 @@ if [ -s "$work/known" ]; then
     echo
     echo "The compose form references these images as their publishers ship them. At release time, the newest image"
     echo "of each followed tag still has the issues below: some are fixed in the named package versions, which the"
-    echo "publishers have not shipped in an image yet, and some have no fix yet. For production, use an external"
-    echo "managed Postgres."
+    echo "publishers have not shipped in an image yet, and some have no fix yet."
     echo
     echo "| Image | Severity | Package | Installed | Fixed in | Advisory | Architectures |"
     echo "|---|---|---|---|---|---|---|"

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# Debian security updates postgres-image.sh lays over the packages of its base, until the official image has them. One
+# line per package and architecture, as in base-fixes.txt:
+#   arch package base-version fixed-version sha256 pool-path
+# postgres-image.sh refuses to run when the base has another version than base-version: drop the lines a new base
+# already covers. sha256 is the digest in Debian's signed Packages index for that file. Empty: the pinned base has
+# every update its kept packages need (2026-12-18).
