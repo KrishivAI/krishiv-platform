@@ -7,6 +7,9 @@
 # on install and upgrade, and nothing under `helm template`, where the check is skipped.
 {{- $text := .Files.Get "files/krishivcomputes.yaml" }}
 {{- $crd := fromYaml $text }}
+{{- if not (hasKey $crd.metadata.annotations "krishiv.ai/crd-revision") }}
+{{- fail "files/krishivcomputes.yaml has no krishiv.ai/crd-revision annotation" }}
+{{- end }}
 {{- $new := index $crd.metadata.annotations "krishiv.ai/crd-revision" | int }}
 {{- $old := lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" $crd.metadata.name }}
 {{- if $old }}

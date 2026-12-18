@@ -38,6 +38,7 @@ fn verbs_of(kind: Kind) -> &'static [Verb] {
         Kind::MaterializedView | Kind::App => &[Read, Run],
         Kind::Function | Kind::Compute => &[Run],
         Kind::Job | Kind::Pipeline => &[Read, Write, Run],
+        Kind::Project => &[],
     }
 }
 
@@ -296,11 +297,12 @@ const DATA_LEAVES: [Kind; 8] = [
     Kind::Secret,
     Kind::MetricView,
 ];
-const RESOURCES: [Kind; 10] = [
+const RESOURCES: [Kind; 11] = [
     Kind::Compute,
     Kind::Job,
     Kind::Pipeline,
     Kind::App,
+    Kind::Project,
     Kind::Alert,
     Kind::Deployment,
     Kind::Connection,

@@ -285,6 +285,8 @@ pub mod reason {
     pub const ENVIRONMENT_TOO_LARGE: &str = "EnvironmentTooLarge";
     /// The `krishiv.ai/member` label is missing or differs from `spec.memberId`.
     pub const MEMBER_LABEL_MISMATCH: &str = "MemberLabelMismatch";
+    /// An `engineConfigRef` or `trust` reference is not the object's name with its suffix.
+    pub const MEMBER_REF_MISMATCH: &str = "MemberRefMismatch";
     /// The `engineConfigRef` ConfigMap is missing or cannot be read.
     pub const ENGINE_CONFIG_MISSING: &str = "EngineConfigMissing";
     /// A setting cannot be passed to the engine, or a trust setting is absent.

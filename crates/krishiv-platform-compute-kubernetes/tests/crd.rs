@@ -49,7 +49,7 @@ fn text() -> Result<String, String> {
 fn the_committed_crd_is_current() -> Result<(), String> {
     let text = text()?;
     let path = root().join(FILE);
-    if std::env::var_os(BLESS).is_some() {
+    if std::env::var_os(BLESS).is_some_and(|v| v == "1") {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }

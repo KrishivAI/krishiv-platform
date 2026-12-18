@@ -316,6 +316,20 @@ impl Store {
         )
     }
 
+    /// The database server's clock (`clock_timestamp()`), read as the application role: a second opinion on this
+    /// machine's clock when the two run on different machines.
+    ///
+    /// # Errors
+    /// The database refused the connection or the query.
+    pub async fn database_now(&self) -> Result<jiff::Timestamp, StoreError> {
+        let micros: i64 =
+            sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")
+                .fetch_one(&self.app)
+                .await?;
+        jiff::Timestamp::from_microsecond(micros)
+            .map_err(|e| StoreError::Database(sqlx::Error::Decode(Box::new(e))))
+    }
+
     /// Sets the install authority's root fingerprint (once: a value already there is kept) and writes `record`
     /// (an install record) in **one transaction** of the application role. Returns the fingerprint the install
     /// keeps; when it is not `fingerprint` (another authority was set first) nothing is written.
@@ -339,6 +353,40 @@ impl Store {
         }
         crate::records::audit::write_install(tx, record).await?;
         Ok(kept)
+    }
+
+    /// Writes `record`, an install record whose `details.program_ca_sha256` is `program_ca_sha256`, unless a record of
+    /// its action names that certificate already. Returns whether it was written. Two callers at once (two processes
+    /// of one install) write one: the check and the insert are under one advisory lock, held to the commit.
+    ///
+    /// # Errors
+    /// The record's checks refused it, or the database refused the lock, the read, the insert or the commit (nothing
+    /// is kept).
+    pub async fn record_install_renewal(
+        &self,
+        program_ca_sha256: &str,
+        record: &crate::records::audit::AuditRecord<'_>,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.app.begin().await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('install_authority.renew', 0))")
+            .execute(&mut *tx)
+            .await?;
+        // The application role inserts install records and reads none; the cross-organization role reads them. Each
+        // statement sees what committed before it, so a record of the lock's last holder is seen here.
+        let there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM install_audit_records \
+             WHERE action = $1 AND details->>'program_ca_sha256' = $2)",
+        )
+        .bind(record.action)
+        .bind(program_ca_sha256)
+        .fetch_one(&self.cross_org)
+        .await?;
+        if there {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        crate::records::audit::write_install(tx, record).await?;
+        Ok(true)
     }
 
     /// The `details.root_sha256` of the newest `install_audit_records` row with action `action` (the install

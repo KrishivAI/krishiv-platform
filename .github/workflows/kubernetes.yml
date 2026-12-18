@@ -58,6 +58,12 @@ jobs:
           (cd "$RUNNER_TEMP/bin" && printf '%s  kind\n%s  kubectl\n' "$KIND_SHA256" "$KUBECTL_SHA256" | sha256sum -c -)
           chmod +x "$RUNNER_TEMP/bin/kind" "$RUNNER_TEMP/bin/kubectl"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Charts render
+        run: |
+          helm template crds charts/krishiv-crds >/dev/null
+          helm template ci charts/krishiv --set installId=ci \
+            --set platformd.consoleUrl=https://console.example \
+            --set platformd.allowPlainHttpInCluster=true >/dev/null
       - name: Cluster
         run: kind create cluster --image "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5" --name krishiv-smoke --wait 5m
       - name: Smoke test

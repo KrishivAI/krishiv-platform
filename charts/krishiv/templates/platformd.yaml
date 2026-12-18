@@ -85,8 +85,11 @@ spec:
           image: {{ .Values.platformd.image | quote }}
           args: ["serve"]
           env:
-            # Open point: platformd binds non-loopback only on the compose form's flag; a pod needs its
-            # own form (the pod IP is not published on a host loopback).
+            # platformd has no listen form for a pod yet: these listeners are plain HTTP on the pod's address,
+            # through the compose form's flag, and only when the installer says so.
+            {{- if not .Values.platformd.allowPlainHttpInCluster }}
+            {{- fail "platformd.allowPlainHttpInCluster=true is required: platformd serves plain HTTP on its pod address, so restrict who can reach ports 8470 and 8471 (member Pods run user code)" }}
+            {{- end }}
             - name: KRISHIV_PLATFORMD_CONTAINER_PUBLISHED_ON_LOOPBACK
               value: "1"
             - name: KRISHIV_LISTEN_PUBLIC

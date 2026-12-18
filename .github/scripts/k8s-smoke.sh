@@ -12,6 +12,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$root"
 ns="krishiv-smoke-$$"
 tmp="$(mktemp -d)"
 trap 'kubectl delete namespace "$ns" --wait=false >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT

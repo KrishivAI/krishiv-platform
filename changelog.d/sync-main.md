@@ -1,0 +1,1 @@
+- Internal: `.github/scripts/sync-main.sh` merges main into a branch and writes the generated files again, so a conflict in them needs no hand work.

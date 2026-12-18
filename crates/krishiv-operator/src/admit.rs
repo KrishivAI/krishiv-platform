@@ -12,6 +12,8 @@
 //! - A `krishiv.ai/member` label that is missing or differs from `spec.memberId` is refused
 //!   (`MemberLabelMismatch`): the label selects the member's Pod for its Service, so a wrong
 //!   one would point clients at another member's Pod, or at every Pod of the install.
+//! - A `engineConfigRef` or `trust` reference that is not the object's name with its suffix is refused
+//!   (`MemberRefMismatch`): the Pod mounts what they name, which must not be another member's.
 
 use krishiv_platform_compute_kubernetes::crd::{self, KrishivCompute};
 
@@ -70,6 +72,26 @@ pub fn decide(object: &KrishivCompute, config: &OperatorConfig) -> Decision {
             ),
         };
     }
+    // The Pod mounts what these name, so they must be this object's own.
+    let spec = &object.spec;
+    let name = object.metadata.name.as_deref().unwrap_or_default();
+    for (field, value, suffix) in [
+        ("engineConfigRef", &spec.engine_config_ref, "cfg"),
+        ("trust.materialRef", &spec.trust.material_ref, "trust"),
+        ("trust.memberTokenRef", &spec.trust.member_token_ref, "tok"),
+        (
+            "trust.collectorTokenRef",
+            &spec.trust.collector_token_ref,
+            "coltok",
+        ),
+    ] {
+        if *value != format!("{name}-{suffix}") {
+            return Decision::Refuse {
+                reason: crd::reason::MEMBER_REF_MISMATCH,
+                message: format!("{field} is {value:?}, not {name}-{suffix}"),
+            };
+        }
+    }
     Decision::Accept
 }
 
@@ -119,6 +141,18 @@ mod tests {
             &config()?,
         );
         assert_eq!(d, Decision::Accept);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reference_to_another_objects_secret_is_refused() -> Result<(), String> {
+        let mut obj = object(Some("inst-1"), "registry.example/krishiv@sha256:00")?;
+        obj.spec.trust.member_token_ref = "m-other-tok".to_owned();
+        let d = decide(&obj, &config()?);
+        assert!(
+            matches!(&d, Decision::Refuse { reason, .. } if *reason == crd::reason::MEMBER_REF_MISMATCH),
+            "{d:?}"
+        );
         Ok(())
     }
 

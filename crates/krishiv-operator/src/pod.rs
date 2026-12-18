@@ -69,6 +69,9 @@ pub const COPIED_LABELS: [&str; 5] = [
 ];
 /// The member label, the Service's selector with the install label; its value is `spec.memberId`.
 pub const MEMBER_LABEL: &str = "krishiv.ai/member";
+/// The object's own name on its Pod: in the Service's selector, so that two objects naming one member never
+/// share Pods.
+pub const COMPUTE_LABEL: &str = "krishiv.ai/compute";
 /// The uid and gid every container runs as (`restricted`: never root).
 pub const RUN_AS: i64 = 65_532;
 
@@ -223,9 +226,10 @@ pub fn build(
         })
         .collect();
     labels.insert(MEMBER_LABEL.to_owned(), spec.member_id.clone());
+    labels.insert(COMPUTE_LABEL.to_owned(), name.clone());
     let selector: BTreeMap<String, String> = labels
         .iter()
-        .filter(|(k, _)| k.as_str() == INSTALL_LABEL || k.as_str() == MEMBER_LABEL)
+        .filter(|(k, _)| [INSTALL_LABEL, MEMBER_LABEL, COMPUTE_LABEL].contains(&k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     let service_labels = labels.clone();
@@ -422,7 +426,8 @@ fn engine_args(conf: &[String]) -> Vec<String> {
         args.push("--conf".to_owned());
         args.push(conf);
     }
-    args.extend(conf.iter().cloned());
+    // Kubernetes expands `$(NAME)` in args from the container's environment; `$$` is a literal `$`.
+    args.extend(conf.iter().map(|c| c.replace('$', "$$")));
     args
 }
 
@@ -732,6 +737,25 @@ fetch_max_entries = 1000
                     .map(|c| quantity(c.resources.as_ref(), "limits", key))
                     .sum();
                 assert_eq!(sum, want, "{key} with environment {env:?}");
+                // While fetch runs the sidecars before it run too: that peak stays within the size.
+                if env.is_some() {
+                    let peak: u64 = spec
+                        .init_containers
+                        .iter()
+                        .flatten()
+                        .map(|c| quantity(c.resources.as_ref(), "limits", key))
+                        .sum();
+                    let fetch = spec
+                        .init_containers
+                        .iter()
+                        .flatten()
+                        .find(|c| c.name == "fetch")
+                        .map(|c| quantity(c.resources.as_ref(), "limits", key));
+                    assert!(
+                        fetch.is_some_and(|f| f > 0) && peak <= want,
+                        "{key} at fetch"
+                    );
+                }
                 for c in spec
                     .containers
                     .iter()
@@ -897,7 +921,11 @@ fetch_max_entries = 1000
         assert!(!svc_labels.contains_key(QUEUE_LABEL));
         let svc = m.service.spec.clone().unwrap_or_default();
         let selector = svc.selector.unwrap_or_default();
-        assert_eq!(selector.len(), 2);
+        assert_eq!(selector.len(), 3);
+        assert_eq!(
+            selector.get(COMPUTE_LABEL).map(String::as_str),
+            Some("m-abc")
+        );
         assert_eq!(
             selector.get(MEMBER_LABEL).map(String::as_str),
             Some("mem_1")
