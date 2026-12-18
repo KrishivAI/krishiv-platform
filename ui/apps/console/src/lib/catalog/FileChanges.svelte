@@ -6,7 +6,7 @@
 <script lang="ts">
   import { useQueryClient } from "@tanstack/svelte-query";
   import Confirm from "#lib/computes/Confirm.svelte";
-  import * as m from "#lib/i18n/gen/catalog.ts";
+  import * as m from "#lib/i18n/gen/files.ts";
   import { keys } from "#lib/query.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import DeletedFiles from "./DeletedFiles.svelte";

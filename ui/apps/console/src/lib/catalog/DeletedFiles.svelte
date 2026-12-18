@@ -5,7 +5,7 @@
 <script lang="ts">
   import { createInfiniteQuery } from "@tanstack/svelte-query";
   import { dataBytes } from "#lib/format.ts";
-  import * as m from "#lib/i18n/gen/catalog.ts";
+  import * as m from "#lib/i18n/gen/files.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
