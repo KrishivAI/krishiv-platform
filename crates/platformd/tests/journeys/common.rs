@@ -9,13 +9,15 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
+use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PlatformId as _, WorkspaceId};
+use krishiv_platform_types::{PlatformId as _, VolumeId, WorkspaceId};
+use platformd::object_store::ObjectStoreConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -54,6 +56,9 @@ pub(crate) struct Install {
     db: TestDb,
     org: Uuid,
     workspace: Uuid,
+    person: Uuid,
+    /// The console's address: the `Origin` of the console session's requests.
+    origin: &'static str,
     /// The admin's console session cookie, `name=value`.
     session: String,
     /// The admin's token.
@@ -68,6 +73,19 @@ pub(crate) struct Install {
 impl Install {
     /// Sets up the install and starts `serve` on a free port.
     pub(crate) async fn start() -> Result<Self, Box<dyn Error>> {
+        Self::start_with(None).await
+    }
+
+    /// [`Install::start`] with an object store. The test's store is on loopback, which serves a console opened on this
+    /// machine only.
+    pub(crate) async fn start_with(
+        object_store: Option<ObjectStoreConfig>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let origin = if object_store.is_some() {
+            "http://localhost:8470"
+        } else {
+            "https://console.krishiv.test"
+        };
         let db = TestDb::new().await?;
         let mut tx = db.store.cross_organization().await?;
         let identity = init_identity(&mut tx, Uuid::new_v4(), None, None).await?;
@@ -113,10 +131,10 @@ impl Install {
             housekeeping: db.options(Role::Housekeeping),
             public: any,
             ops: any,
-            object_store: None,
+            object_store,
             console_dir: None,
             forwarded: None,
-            console_url: "https://console.krishiv.test".to_owned(),
+            console_url: origin.to_owned(),
             programs_socket: None,
             compute_internal: None,
             authority_dir: None,
@@ -134,6 +152,8 @@ impl Install {
             db,
             org,
             workspace: ws,
+            person,
+            origin,
             session: String::new(),
             admin: created.text.expose().to_owned(),
             ws: WorkspaceId::from_uuid(ws).to_string(),
@@ -146,7 +166,7 @@ impl Install {
                 Method::POST,
                 "/api/v1/auth/password",
                 Some(&json!({ "email": "asha@example.com", "password": "a long enough password" })),
-                &[(header::ORIGIN, "https://console.krishiv.test")],
+                &[(header::ORIGIN, origin)],
             )
             .await?;
         let cookie = signed_in
@@ -172,6 +192,58 @@ impl Install {
             .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Makes a managed volume of the admin's, as rows (no route creates one yet); answers the path of its files.
+    pub(crate) async fn volume(&self) -> Result<String, Box<dyn Error>> {
+        let (org, ws, person) = (self.org, self.workspace, self.person);
+        let mut tx = self.db.store.workspace(org, ws).await?;
+        let writer = Writer {
+            org_id: org,
+            workspace_id: ws,
+            principal: person,
+        };
+        let catalog = create_managed_catalog(&mut tx, writer, "main").await?;
+        let (schema, volume) = (Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 's', 's', $5, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(schema)
+        .bind(catalog.id)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, 'volume', 'volume', 'v', 'v', $5, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(volume)
+        .bind(schema)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+             VALUES ($1, $2, $3, 'managed', $4, true, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(volume)
+        .bind(format!("o/{org}/w/{ws}/v/{volume}/"))
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(format!(
+            "/api/v1/w/{}/volumes/{}/files",
+            self.ws,
+            VolumeId::from_uuid(volume)
+        ))
     }
 
     /// Stops `serve`.
@@ -208,7 +280,7 @@ impl Install {
     ) -> Result<Answer, Box<dyn Error>> {
         let mut with = vec![
             (header::COOKIE, self.session.as_str()),
-            (header::ORIGIN, "https://console.krishiv.test"),
+            (header::ORIGIN, self.origin),
             (HeaderName::from_static("x-krishiv-csrf"), "1"),
         ];
         if let Some(tag) = if_match {
