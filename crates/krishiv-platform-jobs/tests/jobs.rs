@@ -669,6 +669,16 @@ async fn a_manual_run_is_queued_with_its_parameters_and_its_first_event()
     assert_eq!(ran.body["parameters"], json!({"day": "2026-12-01"}));
     let me = PersonId::from_uuid(f.owner.principal_id).to_string();
     assert_eq!(ran.body["actor"]["id"], me.as_str());
+    // The same key asking for other values is refused.
+    let other = send_with(
+        &owner,
+        "POST",
+        &format!("{jobs}/{job_id}:run"),
+        Some(json!({"parameters": {"day": "2026-12-02"}})),
+        &headers,
+    )
+    .await?;
+    assert_ne!(other.status, StatusCode::ACCEPTED, "{}", other.body);
     // The same key answers the run it made, not a second one.
     let again = send_with(
         &owner,
@@ -1169,6 +1179,9 @@ async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Bo
     // a: failed, then a run still in progress (still failing). b: failed, then succeeded. c: timed out. d: none.
     let a1 = run("a").await?;
     end_run(&f, &a1, "failed", "now() - interval '1 hour'").await?;
+    // A fire skipped while the next run is in progress does not clear the failure.
+    let skipped = run("a").await?;
+    end_run(&f, &skipped, "skipped", "now()").await?;
     run("a").await?;
     let b1 = run("b").await?;
     end_run(&f, &b1, "failed", "now() - interval '2 hours'").await?;

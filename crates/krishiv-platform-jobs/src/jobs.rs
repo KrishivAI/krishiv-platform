@@ -295,9 +295,10 @@ struct StoredBrief {
 }
 
 /// Whether job `j`'s latest ended run ended `failed` or `timed_out`: a run still in
-/// progress after a failed one does not clear it; a repaired run counts by its latest pass's end.
+/// progress after a failed one does not clear it, nor does a skipped fire; a repaired run counts by its latest pass's
+/// end.
 const FAILING: &str = "(SELECT r.state IN ('failed', 'timed_out') FROM runs r \
-     WHERE r.job_id = j.id AND r.ended_at IS NOT NULL ORDER BY r.ended_at DESC, r.id DESC LIMIT 1)";
+     WHERE r.job_id = j.id AND r.ended_at IS NOT NULL AND r.state <> 'skipped' ORDER BY r.ended_at DESC, r.id DESC LIMIT 1)";
 
 /// The columns [`Row`] reads, over `jobs j` joined to its current version `v` and the principals. Who reads a job reads
 /// its runs, so its last 10 come with it (one read of the index `runs_job` per job).

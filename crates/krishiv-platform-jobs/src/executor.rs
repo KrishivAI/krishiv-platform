@@ -172,6 +172,7 @@ impl Executor<'_> {
         .bind(STATEMENT_ENDED)
         .fetch_one(&mut *tx)
         .await?;
+        tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
         let (statements, timeout) =

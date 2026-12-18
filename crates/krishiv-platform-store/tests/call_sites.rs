@@ -67,7 +67,7 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/scheduler.rs",
         ".cross_organization()",
     ),
-    // The jobs metric of waiting runs: one number per wait reason over every organization, no tenant's row or id It writes nothing.
+    // The jobs metric of waiting runs: one number per wait reason over every organization, no tenant's row or id. It writes nothing.
     (
         "crates/krishiv-platform-jobs/src/metrics.rs",
         ".cross_organization()",
