@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! `run_query`'s runner against a migrated Postgres and a scripted engine: each bound, each refusal, and that every
+//! end leaves a closed row, no running operation and no session.
+
+use std::collections::VecDeque;
+use std::error::Error;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use jiff::Timestamp;
+use krishiv_platform_computes::claims::ComputeKey;
+use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::statement_api::{
+    CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, McpRefused, McpRows, McpStatement,
+    NoAnswer, Page, PageLimits, PageRead, Progress, READ_ONLY, ResultTypes, RunDecision,
+    StatementAccess, StatementApi, StatementEngine, Submission, Submitted, Target, run_read_only,
+};
+use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, Sqlstate};
+use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::ApiError;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const CLEAR: Outside = Outside {
+    plan: false,
+    spending_cap: false,
+    quota: false,
+    org_certificate_issued: true,
+    in_operations_workspace: false,
+};
+
+/// Long enough for a statement that ends by itself, on a loaded host too.
+const AMPLE: Duration = Duration::from_secs(20);
+
+#[derive(Default)]
+struct Script {
+    /// The submit's answer; `None` is no answer.
+    submit: Option<Submitted>,
+    /// The submit waits for this before it answers.
+    hold: Option<Arc<tokio::sync::Notify>>,
+    /// Page reads in order; past the last one a read never answers.
+    pages: VecDeque<PageRead>,
+    progress: Option<Progress>,
+    cancel: Option<CancelAnswer>,
+    submitted: Vec<Submission>,
+    limits: Vec<PageLimits>,
+    cancelled: Vec<Target>,
+    released: Vec<Target>,
+}
+
+struct Engine(Mutex<Script>);
+
+impl Engine {
+    fn script(&self) -> std::sync::MutexGuard<'_, Script> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+impl StatementEngine for Engine {
+    fn submit<'a>(&'a self, s: &'a Submission) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async move {
+            let (answer, hold) = {
+                let mut script = self.script();
+                script.submitted.push(s.clone());
+                (script.submit.clone(), script.hold.clone())
+            };
+            if let Some(hold) = hold {
+                hold.notified().await;
+            }
+            answer.ok_or_else(|| NoAnswer("down".into()))
+        })
+    }
+
+    fn progress<'a>(
+        &'a self,
+        _target: &'a Target,
+        _wait: Duration,
+    ) -> BoxFuture<'a, Result<Progress, NoAnswer>> {
+        Box::pin(async move {
+            self.script()
+                .progress
+                .clone()
+                .ok_or_else(|| NoAnswer("down".into()))
+        })
+    }
+
+    fn page<'a>(
+        &'a self,
+        _target: &'a Target,
+        _cursor: Option<&'a str>,
+        _types: Option<&'a ResultTypes>,
+        limits: PageLimits,
+    ) -> BoxFuture<'a, Result<PageRead, NoAnswer>> {
+        Box::pin(async move {
+            let next = {
+                let mut script = self.script();
+                script.limits.push(limits);
+                script.pages.pop_front()
+            };
+            match next {
+                Some(page) => Ok(page),
+                None => std::future::pending().await,
+            }
+        })
+    }
+
+    fn release<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, ()> {
+        Box::pin(async move { self.script().released.push(target.clone()) })
+    }
+
+    fn cancel<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>> {
+        Box::pin(async move {
+            let mut script = self.script();
+            script.cancelled.push(target.clone());
+            script.cancel.ok_or_else(|| NoAnswer("down".into()))
+        })
+    }
+}
+
+/// The runner is given a decided statement: it asks nothing here.
+struct Unasked;
+
+impl StatementAccess for Unasked {
+    fn name_key(&self, name: &str) -> String {
+        name.to_owned()
+    }
+
+    fn run<'a>(
+        &'a self,
+        _caller: &'a krishiv_platform_api::Caller,
+        _support: Option<&'a str>,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(async { Err(ApiError::not_found()) })
+    }
+
+    fn outside<'a>(
+        &'a self,
+        _caller: &'a krishiv_platform_api::Caller,
+    ) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(async { Err(ApiError::not_found()) })
+    }
+}
+
+struct World {
+    db: TestDb,
+    key: ComputeKey,
+    api: StatementApi,
+    engine: Arc<Engine>,
+}
+
+/// A row as its end left it.
+type Row = (String, Option<String>, Option<Uuid>);
+
+impl World {
+    /// A stopped compute and an engine that takes every statement and every cancel.
+    async fn new(label: &str) -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let key = compute(&db, label).await?;
+        let engine = Arc::new(Engine(Mutex::new(Script {
+            submit: Some(Submitted::Accepted {
+                engine_handle: Some("h1".to_owned()),
+            }),
+            cancel: Some(CancelAnswer::Cancelled),
+            ..Script::default()
+        })));
+        let clock = Arc::new(ManualClock::at(Timestamp::from_microsecond(
+            Timestamp::now().as_microsecond(),
+        )?));
+        let mut api = StatementApi::new(db.store.clone(), Arc::new(Unasked), engine.clone(), clock);
+        api.start_poll = Duration::from_millis(20);
+        Ok(Self {
+            db,
+            key,
+            api,
+            engine,
+        })
+    }
+
+    /// With a member that takes sessions.
+    async fn serving(label: &str, pages: Vec<PageRead>) -> Result<Self, Box<dyn Error>> {
+        let w = Self::new(label).await?;
+        w.member().await?;
+        w.engine.script().pages = pages.into();
+        Ok(w)
+    }
+
+    async fn member(&self) -> TestResult {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        sqlx::query(
+            "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+                                          accepts_new, address) \
+             VALUES ($1, $2, $3, $4, 'small', 'running', 'start', true, '127.0.0.1:15003')",
+        )
+        .bind(self.key.org_id)
+        .bind(self.key.workspace_id)
+        .bind(Uuid::now_v7())
+        .bind(self.key.compute_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    fn statement(&self, max_rows: u32, max_bytes: u64, time: Duration) -> McpStatement {
+        McpStatement {
+            org_id: self.key.org_id,
+            workspace_id: self.key.workspace_id,
+            principal: Uuid::new_v4(),
+            jti: "j1".to_owned(),
+            compute_id: self.key.compute_id,
+            text: "SELECT n FROM t".to_owned(),
+            outside: CLEAR,
+            max_rows,
+            max_bytes,
+            time,
+        }
+    }
+
+    async fn run(&self, statement: McpStatement) -> Result<McpRows, McpRefused> {
+        run_read_only(&self.api, statement).await
+    }
+
+    async fn row(&self) -> Result<Option<Row>, Box<dyn Error>> {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        Ok(sqlx::query_as(
+            "SELECT state, error_class, member_id FROM console_statements WHERE origin = 'mcp'",
+        )
+        .fetch_optional(&mut *tx)
+        .await?)
+    }
+
+    /// Waits until the work behind the answer is done: the one row has ended and, when a statement was submitted,
+    /// its session is released.
+    async fn closed(&self) -> Result<Row, Box<dyn Error>> {
+        for _ in 0..500 {
+            let released = {
+                let script = self.engine.script();
+                script.released.len() == script.submitted.len()
+            };
+            if released
+                && let Some(row) = self.row().await?
+                && row.0 != "pending"
+                && row.0 != "running"
+            {
+                return Ok(row);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err(format!("not closed: {:?}", self.row().await?).into())
+    }
+
+    /// Waits until the engine was asked `count` times for rows.
+    async fn reading(&self, count: usize) -> TestResult {
+        for _ in 0..500 {
+            if self.engine.script().limits.len() >= count {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("the rows were never asked for".into())
+    }
+
+    fn cancels(&self) -> usize {
+        self.engine.script().cancelled.len()
+    }
+}
+
+/// An organization with one workspace and one stopped compute named `etl` with its claim row.
+async fn compute(db: &TestDb, label: &str) -> Result<ComputeKey, Box<dyn Error>> {
+    let (org, ws, id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(label)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'w', 'w', $3, 'local')",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(label)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, backend, \
+         spark_version, owner_principal, created_by) \
+         VALUES ($1, $2, $3, 'ETL', 'etl', 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', '4.1', \
+         $4, $4)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(id)
+    .bind(Uuid::new_v4())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO compute_claims (org_id, workspace_id, compute_id) VALUES ($1, $2, $3)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(ComputeKey {
+        org_id: org,
+        workspace_id: ws,
+        compute_id: id,
+    })
+}
+
+fn failure(class: &str) -> EngineFailure {
+    EngineFailure {
+        class: class.to_owned(),
+        sqlstate: Sqlstate::new("42703"),
+        start: None,
+        stop: None,
+        message: "refused".to_owned(),
+    }
+}
+
+/// Rows `from..to` of one column `n`.
+fn page(from: usize, to: usize, next: Option<&str>) -> Page {
+    Page {
+        columns: vec![Column {
+            name: "n".to_owned(),
+            type_name: "bigint".to_owned(),
+            nullable: true,
+        }],
+        rows: (from..to).map(|i| vec![json!(i.to_string())]).collect(),
+        next_cursor: next.map(str::to_owned),
+        oversized_row: false,
+        types: None,
+    }
+}
+
+fn texts(rows: &McpRows) -> Vec<Option<&str>> {
+    rows.rows.iter().flatten().map(Option::as_deref).collect()
+}
+
+#[tokio::test]
+async fn a_result_is_read_to_its_end_and_its_session_released() -> TestResult {
+    let last = Page {
+        rows: vec![vec![json!("2")], vec![Value::Null], vec![json!(true)]],
+        ..page(0, 0, None)
+    };
+    let w = World::serving(
+        "mcp1",
+        vec![PageRead::Page(page(0, 2, Some("c1"))), PageRead::Page(last)],
+    )
+    .await?;
+    let rows = w
+        .run(w.statement(10, 1_000, AMPLE))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(rows.columns, ["n"]);
+    assert_eq!(
+        texts(&rows),
+        [Some("0"), Some("1"), Some("2"), None, Some("true")]
+    );
+    assert!(!rows.more && !rows.bytes_cut && !rows.timed_out);
+
+    let (state, class, member) = w.closed().await?;
+    assert_eq!((state.as_str(), class), ("succeeded", None));
+    assert!(member.is_some());
+    assert_eq!(w.cancels(), 0, "an ended statement needs no cancel");
+    let script = w.engine.script();
+    let target = &script.submitted.first().ok_or("not submitted")?.target;
+    let released = script.released.first().ok_or("not released")?;
+    assert_eq!(
+        (released.session_id, released.operation_id),
+        (target.session_id, target.operation_id)
+    );
+    // The second read is asked for what is left of both bounds.
+    let asked: Vec<_> = script.limits.iter().map(|l| (l.rows, l.bytes)).collect();
+    assert_eq!(asked, [(11, 1_000), (9, 1_000 - 2 * 5)]);
+    drop(script);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_row_cap_cuts_the_result_and_stops_the_statement() -> TestResult {
+    let w = World::serving("mcp2", vec![PageRead::Page(page(0, 3, Some("c1")))]).await?;
+    let rows = w
+        .run(w.statement(2, 1_000, AMPLE))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(texts(&rows), [Some("0"), Some("1")]);
+    assert!(rows.more && !rows.timed_out);
+    assert_eq!(w.closed().await?.0, "cancelled");
+    assert_eq!(w.cancels(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cut_result_of_a_statement_that_had_ended_is_recorded_as_succeeded() -> TestResult {
+    let w = World::serving("mcp3", vec![PageRead::Page(page(0, 2, None))]).await?;
+    w.engine.script().cancel = Some(CancelAnswer::AlreadyEnded);
+    let rows = w
+        .run(w.statement(1, 1_000, AMPLE))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(rows.more);
+    assert_eq!(w.closed().await?.0, "succeeded");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_byte_cap_keeps_the_rows_before_it() -> TestResult {
+    let oversized = Page {
+        oversized_row: true,
+        ..page(0, 1, Some("c1"))
+    };
+    for (label, pages, read) in [
+        ("mcp4a", vec![PageRead::Page(oversized)], 1),
+        (
+            "mcp4b",
+            vec![
+                PageRead::Page(page(0, 2, Some("c1"))),
+                PageRead::RowTooLarge { bytes: 900 },
+            ],
+            2,
+        ),
+    ] {
+        let w = World::serving(label, pages).await?;
+        let rows = w
+            .run(w.statement(10, 100, AMPLE))
+            .await
+            .map_err(|e| format!("{e:?}"))?;
+        assert_eq!(rows.rows.len(), read);
+        assert!(rows.bytes_cut && !rows.more && !rows.timed_out);
+        assert_eq!(w.closed().await?.0, "cancelled");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_time_cap_answers_the_rows_read_so_far() -> TestResult {
+    let w = World::serving("mcp5", vec![PageRead::Page(page(0, 2, Some("c1")))]).await?;
+    let time = Duration::from_secs(2);
+    let began = Instant::now();
+    let rows = w
+        .run(w.statement(10, 1_000, time))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(began.elapsed() >= time);
+    assert!(rows.timed_out && !rows.more);
+    assert_eq!(texts(&rows), [Some("0"), Some("1")]);
+    assert_eq!(w.closed().await?.0, "cancelled");
+    assert_eq!(w.cancels(), 1);
+    // The engine is told the time that is left, so it answers with what it has.
+    assert!(w.engine.script().limits.iter().all(|l| l.wait <= time));
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_refusal_of_the_engine_is_told_apart_and_closes_the_row() -> TestResult {
+    for (label, class) in [
+        ("mcp6a", ENGINE_NOT_READ_ONLY),
+        ("mcp6b", READ_ONLY),
+        ("mcp6c", "UNRESOLVED_COLUMN"),
+    ] {
+        let w = World::serving(label, Vec::new()).await?;
+        w.engine.script().submit = Some(Submitted::Refused(failure(class)));
+        let refused = w
+            .run(w.statement(10, 1_000, AMPLE))
+            .await
+            .err()
+            .ok_or("it ran")?;
+        let told = match &refused {
+            McpRefused::NotReadOnly => ENGINE_NOT_READ_ONLY,
+            McpRefused::NotAllowed(f) if f.class == READ_ONLY => READ_ONLY,
+            McpRefused::Engine(f) => f.class.as_str(),
+            other => return Err(format!("{class}: {other:?}").into()),
+        };
+        assert_eq!(told, class);
+        let (state, stored, _) = w.closed().await?;
+        assert_eq!((state.as_str(), stored.as_deref()), ("failed", Some(class)));
+        assert!(
+            w.engine.script().limits.is_empty(),
+            "no rows were asked for"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_that_fails_while_it_is_read_answers_its_own_failure() -> TestResult {
+    let w = World::serving(
+        "mcp7",
+        vec![
+            PageRead::Page(page(0, 2, Some("c1"))),
+            PageRead::Ended("DIVIDE_BY_ZERO".to_owned()),
+        ],
+    )
+    .await?;
+    w.engine.script().progress = Some(Progress::Failed(failure("DIVIDE_BY_ZERO")));
+    let refused = w.run(w.statement(10, 1_000, AMPLE)).await;
+    assert!(
+        matches!(&refused, Err(McpRefused::Engine(f)) if f.class == "DIVIDE_BY_ZERO"),
+        "{refused:?}"
+    );
+    let (state, class, _) = w.closed().await?;
+    assert_eq!(
+        (state.as_str(), class.as_deref()),
+        ("failed", Some("DIVIDE_BY_ZERO"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_answer_to_the_submit_is_an_unknown_outcome_and_is_cancelled() -> TestResult {
+    let w = World::serving("mcp8", Vec::new()).await?;
+    w.engine.script().submit = None;
+    let refused = w.run(w.statement(10, 1_000, AMPLE)).await;
+    assert!(
+        matches!(refused, Err(McpRefused::NoAnswer(_))),
+        "{refused:?}"
+    );
+    let (state, class, _) = w.closed().await?;
+    assert_eq!(
+        (state.as_str(), class.as_deref()),
+        ("failed", Some(OUTCOME_UNKNOWN))
+    );
+    assert_eq!(w.cancels(), 1, "it may have reached the engine");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_that_hangs_up_stops_its_statement() -> TestResult {
+    let w = World::serving("mcp9", Vec::new()).await?;
+    tokio::select! {
+        answered = w.run(w.statement(10, 1_000, Duration::from_mins(5))) => {
+            return Err(format!("answered: {answered:?}").into());
+        }
+        reading = w.reading(1) => reading?,
+    }
+    // The call is dropped here; its time is far from over.
+    assert_eq!(w.closed().await?.0, "cancelled");
+    assert_eq!(w.cancels(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_submit_slower_than_the_time_is_followed_to_its_end_and_cleaned_up() -> TestResult {
+    let w = World::serving("mcp10", Vec::new()).await?;
+    let hold = Arc::new(tokio::sync::Notify::new());
+    w.engine.script().hold = Some(hold.clone());
+    let rows = w
+        .run(w.statement(10, 1_000, Duration::from_secs(2)))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert!(rows.timed_out && rows.rows.is_empty());
+    assert_eq!(w.engine.script().submitted.len(), 1);
+    // The engine has no session to free before its submit is over.
+    assert!(w.engine.script().released.is_empty());
+    hold.notify_one();
+    assert_eq!(w.closed().await?.0, "cancelled");
+    assert_eq!(w.cancels(), 1);
+    assert!(w.engine.script().limits.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_slower_than_the_time_never_submits_the_statement() -> TestResult {
+    let w = World::new("mcp11").await?;
+    let refused = w
+        .run(w.statement(10, 1_000, Duration::from_millis(300)))
+        .await;
+    assert!(matches!(refused, Err(McpRefused::Starting)), "{refused:?}");
+    let (state, _, member) = w.closed().await?;
+    assert_eq!((state.as_str(), member), ("not_started", None));
+
+    // The start goes on, and the compute that comes up gets nothing.
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let desired: String = sqlx::query_scalar("SELECT desired_state FROM computes WHERE id = $1")
+        .bind(w.key.compute_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    drop(tx);
+    assert_eq!(desired, "running");
+    w.member().await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_that_hangs_up_during_the_start_leaves_nothing_to_run() -> TestResult {
+    let w = World::new("mcp12").await?;
+    let pending = async {
+        for _ in 0..500 {
+            if w.row().await?.is_some() {
+                return Ok::<_, Box<dyn Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("no row".into())
+    };
+    tokio::select! {
+        answered = w.run(w.statement(10, 1_000, Duration::from_mins(5))) => {
+            return Err(format!("answered: {answered:?}").into());
+        }
+        pending = pending => pending?,
+    }
+    assert_eq!(w.closed().await?.0, "not_started");
+    w.member().await?;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_start_gates_refusal_ends_the_row_and_runs_nothing() -> TestResult {
+    let w = World::new("mcp13").await?;
+    let mut statement = w.statement(10, 1_000, AMPLE);
+    statement.outside.spending_cap = true;
+    let refused = w.run(statement).await;
+    assert!(matches!(refused, Err(McpRefused::Api(_))), "{refused:?}");
+    let (state, class, member) = w.closed().await?;
+    assert_eq!((state.as_str(), member), ("failed", None));
+    assert!(class.is_some());
+    assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}

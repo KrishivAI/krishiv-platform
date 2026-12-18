@@ -73,6 +73,7 @@ struct Fake {
     may_run: bool,
     run_error: Option<ApiError>,
     rows: usize,
+    bytes_cut: bool,
     calls: Mutex<Vec<String>>,
     caps: Mutex<Option<StatementCaps>>,
     records: Mutex<Vec<StatementRecord>>,
@@ -125,7 +126,7 @@ impl StatementComputes for Fake {
 
     fn may_run<'a>(
         &'a self,
-        _principal: &'a PrincipalRef,
+        _request: &'a StatementRequest,
         compute: &'a ComputeRef,
     ) -> BackendFuture<'a, ()> {
         self.note(&format!("may_run {}", compute.id));
@@ -135,7 +136,7 @@ impl StatementComputes for Fake {
             } else {
                 Err(ApiError::permission_denied(
                     "No RUN on the compute.",
-                    json!([]),
+                    json!([{"check": "grant"}]),
                 ))
             }
         })
@@ -160,6 +161,7 @@ impl StatementComputes for Fake {
                 columns: vec!["n".to_owned()],
                 rows: (0..self.rows).map(|i| vec![Some(i.to_string())]).collect(),
                 more: false,
+                bytes_cut: self.bytes_cut,
                 timed_out: false,
             })
         })
@@ -224,6 +226,25 @@ fn class(answer: &Value) -> Option<&str> {
 
 fn outcomes(fake: &Fake) -> Vec<StatementOutcome> {
     fake.records().iter().map(|r| r.outcome).collect()
+}
+
+/// The backend stopped at the byte limit: the answer says so, for a cut table must not read as a whole one.
+#[tokio::test]
+async fn rows_cut_at_the_byte_limit_are_named() -> TestResult {
+    let fake = Arc::new(Fake {
+        bytes_cut: true,
+        ..Fake::ok()
+    });
+    let (status, answer) = call(router(&fake, mcp())?, &body("SELECT n FROM t")).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let text: StatementText = serde_json::from_value(answer)?;
+    assert!(
+        text.text
+            .contains("Cut at 2 rows: the table reached max_bytes"),
+        "{}",
+        text.text
+    );
+    Ok(())
 }
 
 #[tokio::test]
@@ -320,6 +341,7 @@ async fn no_compute_and_no_run_are_refusals_on_the_record() -> TestResult {
     assert_eq!(fake.calls(), ["live jti-1", "resolve"]);
     assert_eq!(outcomes(&fake), [StatementOutcome::Refused]);
     assert_eq!(fake.records()[0].compute_id, None);
+    assert_eq!(fake.records()[0].chain, None);
 
     let fake = Arc::new(Fake {
         may_run: false,
@@ -330,6 +352,8 @@ async fn no_compute_and_no_run_are_refusals_on_the_record() -> TestResult {
     assert_eq!(fake.calls(), ["live jti-1", "resolve", "may_run cmp_1"]);
     assert_eq!(outcomes(&fake), [StatementOutcome::Refused]);
     assert_eq!(fake.records()[0].compute_id.as_deref(), Some("cmp_1"));
+    // The decision's chain is in the record of a missing grant, and in no other.
+    assert_eq!(fake.records()[0].chain, Some(json!([{"check": "grant"}])));
     Ok(())
 }
 
@@ -426,10 +450,10 @@ async fn a_dropped_call_is_recorded_cancelled() -> TestResult {
 
         fn may_run<'a>(
             &'a self,
-            principal: &'a PrincipalRef,
+            request: &'a StatementRequest,
             compute: &'a ComputeRef,
         ) -> BackendFuture<'a, ()> {
-            self.0.may_run(principal, compute)
+            self.0.may_run(request, compute)
         }
 
         fn run<'a>(

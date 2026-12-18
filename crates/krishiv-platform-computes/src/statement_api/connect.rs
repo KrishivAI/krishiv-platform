@@ -653,6 +653,7 @@ impl ConnectEngine {
             },
         };
         let client = self.client(target)?;
+        let page_wait = self.0.page_wait.min(limits.wait);
         // A read is a use: the result's life counts from it.
         self.keep(target);
         let owned = OwnedIds::of(target);
@@ -682,7 +683,7 @@ impl ConnectEngine {
                 attach.await
             } else {
                 // A later one takes from the page's wait, so a slow engine cannot hold back the rows it has sent.
-                let patience = filling.patience(limits, self.0.page_wait.saturating_sub(waited));
+                let patience = filling.patience(limits, page_wait.saturating_sub(waited));
                 let asked = Instant::now();
                 let attached = tokio::time::timeout(patience, attach).await;
                 waited += asked.elapsed();
@@ -706,7 +707,7 @@ impl ConnectEngine {
             loop {
                 // A full page waits for nothing more: it takes only a response the stream already has (the end of
                 // the result, so a last page names no next one).
-                let patience = filling.patience(limits, self.0.page_wait.saturating_sub(waited));
+                let patience = filling.patience(limits, page_wait.saturating_sub(waited));
                 let asked = Instant::now();
                 let message = tokio::time::timeout(patience, stream.message()).await;
                 waited += asked.elapsed();
@@ -1006,6 +1007,8 @@ mod tests {
     use krishiv_platform_engine_client::{CallError, EngineClient, TlsMaterial};
     use uuid::Uuid;
 
+    use crate::statement_api::PAGE_WAIT;
+
     use super::{
         CLIENT_IDLE, ConnectEngine, Filling, Instant, Kept, Mutex, NoAnswer, PageCursor,
         PageLimits, PageRead, Position, Progress, ResultTypes, RowError, StatementEngine, Stop,
@@ -1277,6 +1280,7 @@ mod tests {
         rows: 2,
         bytes: 1 << 20,
         row_bytes: 2 << 20,
+        wait: PAGE_WAIT,
     };
 
     fn ids(read: &PageRead) -> (Vec<String>, Option<String>) {
@@ -1407,6 +1411,7 @@ mod tests {
             rows: 10,
             bytes: 100,
             row_bytes: 100,
+            wait: PAGE_WAIT,
         };
         assert!(!page(95).full(limits));
         assert!(page(96).full(limits));
@@ -1442,6 +1447,7 @@ mod tests {
             rows: 100,
             bytes: 100,
             row_bytes: 1000,
+            wait: PAGE_WAIT,
         };
         let (_fake, engine, target) =
             result(&[(0, 1, 10), (1, 1, 500), (2, 1, 10), (3, 1, 2000)]).await?;
@@ -1506,6 +1512,7 @@ mod tests {
             rows: 10_000,
             bytes: 64 << 20,
             row_bytes: 2 << 20,
+            wait: PAGE_WAIT,
         };
         let (rows, next) = ids(&engine.page(&target, None, None, limits).await?);
         assert_eq!(
@@ -1574,6 +1581,7 @@ mod tests {
             rows: 10_000,
             bytes: 64 << 20,
             row_bytes: 2 << 20,
+            wait: PAGE_WAIT,
         };
         let started = Instant::now();
         let (rows, next) = ids(&engine.page(&target, None, None, limits).await?);

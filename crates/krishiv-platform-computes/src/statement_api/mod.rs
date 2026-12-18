@@ -38,6 +38,7 @@
 mod connect;
 mod engine;
 mod housekeeping;
+mod mcp;
 mod read;
 mod refusals;
 mod rows;
@@ -74,6 +75,7 @@ pub use engine::{
     Submitted, Target,
 };
 pub use housekeeping::EngineReattach;
+pub use mcp::{McpRefused, McpRows, McpStatement, run_read_only};
 pub use read::{CANCELLED, NOT_FINISHED, PAGE_GONE, TYPE_NOT_SHOWN};
 #[cfg(feature = "bench")]
 #[doc(hidden)]

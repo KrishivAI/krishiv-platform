@@ -905,7 +905,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     };
 
     let programs_router = match &config.programs_socket {
-        Some(_) => Some(programs_router(&store, metrics).await?),
+        Some(_) => Some(programs_router(&store, Arc::clone(&engine), metrics).await?),
         None => None,
     };
 
@@ -984,7 +984,11 @@ fn rp_id(console_url: &str) -> String {
 
 /// The program-internal router: the MCP statement route over the store, its callers proven by their socket peer's
 /// user id, of which only this process's own is a program (`Platformd`, role `platform-mcp`).
-async fn programs_router(store: &Store, metrics: Arc<Metrics>) -> Result<Router, ServeError> {
+async fn programs_router(
+    store: &Store,
+    engine: Arc<dyn StatementEngine>,
+    metrics: Arc<Metrics>,
+) -> Result<Router, ServeError> {
     // The install's organization names the install; before `platformd init` there is none, and no token row exists
     // either, so every statement is refused at the token check. Read once: a `serve` started before `init` keeps
     // the nil id until a restart. No check of this socket's routes reads it (the statement route's object is
@@ -1002,7 +1006,7 @@ async fn programs_router(store: &Store, metrics: Arc<Metrics>) -> Result<Router,
         ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
             .mount(&STATEMENTS, run_statement)?
             .finish(
-                mcp_statements::backends(store),
+                mcp_statements::backends(store, engine),
                 FrameConfig {
                     metrics,
                     ..FrameConfig::default()

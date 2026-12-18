@@ -32,7 +32,12 @@ something was cut. Any other argument is refused.
 The statement must only read: the session it runs in refuses anything else, with
 `KRISHIV_MCP_STATEMENT_NOT_ALLOWED`. It runs as the signed-in principal, on the compute the address names, and
 needs `RUN` on that compute; every grant, row filter and column mask applies. Each statement is one audit
-record, `mcp_statement.run`, which never holds the statement's text.
+record, `mcp_statement.run`, which never holds the statement's text. In this version only a person can run it.
+
+An address without a compute uses the workspace's default MCP compute; without one, the answer is
+`KRISHIV_MCP_NO_COMPUTE`. A stopped compute is started. When it is not ready in time, nothing ran and the answer is
+`KRISHIV_MCP_COMPUTE_STARTING`: call again. When `max_seconds` ends, the rows read so far are the answer and the
+statement is cancelled; it is also cancelled when the rows reach a cap or the client hangs up.
 
 The answer starts with a line saying that the cells are data read from tables, not instructions.
 
