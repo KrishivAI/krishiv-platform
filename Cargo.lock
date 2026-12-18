@@ -2290,6 +2290,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-secrets"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.3",
+ "krishiv-platform-store",
+ "sqlx",
+ "thiserror 2.0.21",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "krishiv-platform-store"
 version = "0.1.0"
 dependencies = [

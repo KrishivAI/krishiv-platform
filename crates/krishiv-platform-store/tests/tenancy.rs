@@ -240,10 +240,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         let mut tx = db.store.organization(org).await?;
         (&mut *tx).execute(ids(IDENTITY_ORG_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_ORG_ROWS)).await?;
+        (&mut *tx).execute(ids(SECRETS_ORG_ROWS)).await?;
         tx.commit().await?;
         let mut tx = db.store.workspace(org, ws).await?;
         (&mut *tx).execute(ids(IDENTITY_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SECRETS_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
@@ -301,6 +303,24 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+
+/// The secrets' store's organization table: the organization's active key, version 1 (opaque wrapped bytes).
+const SECRETS_ORG_ROWS: &str = "\
+    INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped) \
+    VALUES ({org}, 1, 'active', 'file:rk_test', decode('00', 'hex'))";
+
+/// One row of every workspace table of the secrets' store: a `secret` object in the catalog's schema, its kind row
+/// and one version under the organization key of [`SECRETS_ORG_ROWS`]. Runs after [`CATALOG_WORKSPACE_ROWS`].
+const SECRETS_WORKSPACE_ROWS: &str = "\
+    INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'secret', 'secret', 's', 's', {p}, {p} FROM schemas; \
+    INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+    SELECT org_id, workspace_id, id, 'generic', 1, {p} FROM objects WHERE kind = 'secret'; \
+    INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk, \
+                                 value_nonce, ct, created_by) \
+    SELECT org_id, workspace_id, object_id, 1, 'generic', 1, decode(repeat('00', 12), 'hex'), \
+           decode(repeat('00', 48), 'hex'), decode(repeat('00', 12), 'hex'), decode(repeat('00', 17), 'hex'), {p} \
+    FROM secrets";
 
 /// One row of every workspace table of the dashboards module, owned by the principal `{p}`.
 const DASHBOARD_WORKSPACE_ROWS: &str = "\
@@ -437,6 +457,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("schemas", "org_id", "comment = 'renamed'"),
     ("objects", "org_id", "comment = 'renamed'"),
     ("tables", "org_id", "reconciling = true"),
+    ("secrets", "org_id", "rotated_at = now()"),
+    ("org_keys", "org_id", "wraps = 1"),
+    ("secret_versions", "org_id", "created_at = now()"),
     ("views", "org_id", "security = 'invoker'"),
     ("functions", "org_id", "security = 'invoker'"),
     ("volumes", "org_id", "versions = true"),

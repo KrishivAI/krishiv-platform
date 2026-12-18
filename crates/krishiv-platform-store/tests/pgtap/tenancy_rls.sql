@@ -50,13 +50,15 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- `tb_<w>`, `vw_<w>`, `fn_<w>` a table, a view and a function with their kind rows, and `tbs_<w>`,
         -- `vws_<w>`, `fns_<w>` one object of each kind with no kind row yet (the own insert's); `vo_<w>`, `vos_<w>`
         -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
+        -- The secrets' store's rows: `se_<w>` a secret with its kind row and version 1, `ses_<w>` a secret object
+        -- with no kind row yet (the own insert's).
         -- The project deployments' rows: `pj_<w>` a project, `tn_<w>` its shared target name, `pt_<w>` the target
         -- and `pd_<w>` its deployment.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
-                           ('pt', '10'), ('pd', '11')) AS k (p, n),
+                           ('pt', '10'), ('pd', '11'), ('se', '12'), ('ses', '13')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -105,6 +107,20 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000004a1'', ''iceberg'', ''s3://x/t'', true, '
          'gen_random_uuid())', 'reconciling = true', false, NULL, false, NULL),
+        ('secrets', 'org_id', 'workspace',
+         'INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000013a1'', ''generic'', 1, gen_random_uuid())',
+         'rotated_at = now()', false, NULL, false, NULL),
+        ('org_keys', 'org_id', 'organization',
+         'INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped, retiring_at) '
+         'VALUES ({org}, 2 + floor(random() * 1000000)::int, ''retiring'', ''file:rk_t'', decode(''00'', ''hex''), now())',
+         'wraps = 1', false, 'version <> 1', false, NULL),
+        ('secret_versions', 'org_id', 'workspace',
+         'INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk, '
+         'value_nonce, ct, created_by) VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000012a1'', '
+         '2 + floor(random() * 1000000)::bigint, ''generic'', 1, decode(repeat(''00'', 12), ''hex''), '
+         'decode(repeat(''00'', 48), ''hex''), decode(repeat(''00'', 12), ''hex''), decode(repeat(''00'', 17), ''hex''), '
+         'gen_random_uuid())', 'created_at = now()', false, NULL, false, NULL),
         ('views', 'org_id', 'workspace',
          'INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000006a1'', ''{"spark": "SELECT 1"}'', '
@@ -460,7 +476,8 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w),
          (VALUES ('tb', 'table', 'relation'), ('tbs', 'table', 'relation'), ('vw', 'view', 'relation'),
                  ('vws', 'view', 'relation'), ('fn', 'function', 'function'), ('fns', 'function', 'function'),
-                 ('vo', 'volume', 'volume'), ('vos', 'volume', 'volume'))
+                 ('vo', 'volume', 'volume'), ('vos', 'volume', 'volume'), ('se', 'secret', 'secret'),
+                 ('ses', 'secret', 'secret'))
              AS k (p, kind, ns);
     INSERT INTO tables (org_id, workspace_id, object_id, format, location, managed, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('tb_' || w), 'iceberg', 's3://x/' || w, true,
@@ -468,6 +485,18 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO views (org_id, workspace_id, object_id, dialects, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vw_' || w), '{"spark": "SELECT 1"}', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The secrets' store: each organization's key version 1, and a secret with version 1 per workspace.
+    INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped)
+    SELECT tap_tests.id(o), 1, 'active', 'file:rk_t', decode('00', 'hex') FROM (VALUES ('a'), ('b')) AS f (o);
+    INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('se_' || w), 'generic', 1, gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk,
+                                 value_nonce, ct, created_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('se_' || w), 1, 'generic', 1,
+           decode(repeat('00', 12), 'hex'), decode(repeat('00', 48), 'hex'), decode(repeat('00', 12), 'hex'),
+           decode(repeat('00', 17), 'hex'), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO functions (org_id, workspace_id, object_id, language, signature, body, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('fn_' || w), 'sql', '{}', '1', gen_random_uuid()
