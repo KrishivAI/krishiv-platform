@@ -83,7 +83,9 @@
   let messageBox = $state<HTMLTextAreaElement>();
   let branchBox = $state<HTMLInputElement>();
 
-  const unsettled = $derived(copy ? copy.conflicts.filter((c) => c.state === "unsettled").map((c) => c.path) : []);
+  /** Any other state, also one this console does not know, still has to be settled. */
+  const settled = (state: string) => state === "mine" || state === "theirs" || state === "edited";
+  const unsettled = $derived(copy ? copy.conflicts.filter((c) => !settled(c.state)).map((c) => c.path) : []);
   const told = $derived(problem ? problemText(problem) : undefined);
   const allChosen = $derived(!!copy && copy.changes.length > 0 && chosen.length === copy.changes.length);
 
@@ -104,6 +106,8 @@
         show(c);
         // Started before the panel was open, or in another tab.
         if (c.operation && running(c.operation)) void attend(c.id, c.operation);
+        // The list is as the last check left it, or empty before the first one.
+        else void refresh();
       } else copy = undefined;
     } catch (e) {
       error = e;
@@ -188,7 +192,8 @@
     } finally {
       busy = undefined;
       if (other) void attend(id, other);
-      void keepFocus();
+      // A check was asked for by opening the panel, or by a button that stays: the focus is where the person left it.
+      if (kind !== "status") void keepFocus();
     }
   }
 
@@ -429,9 +434,12 @@
             {/if}
             {#if problem.recovered.length > 0}
               <ul class="nb-git-paths" aria-label={m.gitPaths()}>
-                {#each problem.recovered as r, i (i)}
+                {#each problem.recovered.slice(0, SHOWN_PATHS) as r, i (i)}
                   <li>{m.gitRecovered({ path: r.path, kept: r.recovered_path })}</li>
                 {/each}
+                {#if problem.recovered.length > SHOWN_PATHS}
+                  <li>{m.gitMorePaths({ count: problem.recovered.length - SHOWN_PATHS })}</li>
+                {/if}
               </ul>
             {/if}
           </div>
@@ -452,7 +460,7 @@
               <li>
                 <div class="nb-git-file">
                   <span class="mono">{c.path}</span>
-                  <span class="k-badge {c.state === 'unsettled' ? 'k-badge--warn' : 'k-badge--ok'}">
+                  <span class="k-badge {settled(c.state) ? 'k-badge--ok' : 'k-badge--warn'}">
                     {settledText(c.state)}
                   </span>
                 </div>

@@ -122,10 +122,17 @@ async function open(page: Page, copy = copyOf(), path = `git/shop/${NB}`): Promi
 }
 
 const panel = (page: Page) => page.getByRole("region", { name: "Git", exact: true });
-async function openPanel(page: Page): Promise<void> {
+async function showPanel(page: Page): Promise<void> {
   await page.getByRole("button", { name: "More notebook actions" }).click();
   await page.getByRole("menuitem", { name: "Git" }).click();
   await expect(panel(page).getByText("Branch main")).toBeVisible();
+}
+/** Opens the panel and waits for the check that opening starts; `asked` then holds only what the test asks for. */
+async function openPanel(page: Page, git: Git): Promise<void> {
+  await showPanel(page);
+  await expect.poll(() => git.asked.map((a) => a.action)).toEqual(["status"]);
+  await expect(panel(page).getByRole("status")).toHaveText("");
+  git.asked.length = 0;
 }
 const press = (page: Page, name: string) => panel(page).getByRole("button", { name, exact: true }).click();
 async function axeProblems(page: Page) {
@@ -142,9 +149,39 @@ test("only a notebook in a working copy offers Git", async ({ page }) => {
   await expect(page.getByRole("menuitem", { name: "Git" })).toHaveCount(0);
 });
 
+test("opening the panel checks the files once: what changed is listed and the open notebook chosen", async ({
+  page,
+}) => {
+  const git = await open(page, copyOf({ changes: [], changes_total: 0, status_at: undefined }));
+  git.hold = true;
+  await showPanel(page);
+  const p = panel(page);
+  await expect(p.getByRole("status")).toHaveText("Reading the changes…");
+  await expect(p.getByRole("checkbox", { name: NB })).toHaveCount(0);
+  git.ends.status = { copy: copyOf() };
+  git.hold = false;
+  await expect(p.getByRole("checkbox", { name: NB })).toBeChecked();
+  await expect(p.getByRole("checkbox", { name: "lib/clean.py" })).not.toBeChecked();
+  await expect(p.getByRole("status")).toHaveText("");
+  expect(git.asked.map((a) => a.action)).toEqual(["status"]);
+});
+
+test("opening the panel during an operation follows it and starts no check", async ({ page }) => {
+  const operation = { id: "gop_7", kind: "push", state: "running", started_at: "2026-12-18T09:00:00Z" };
+  const git = await open(page, copyOf({ ahead: 1, operation }));
+  git.hold = true;
+  await showPanel(page);
+  await expect(panel(page).getByRole("status")).toHaveText("Pushing…");
+  git.copy = copyOf();
+  git.hold = false;
+  await expect(panel(page).getByRole("status")).toHaveText("");
+  await expect(panel(page).getByText("Level with the remote")).toBeVisible();
+  expect(git.asked).toEqual([]);
+});
+
 test("a commit names the chosen files, says outputs stay out, and a push follows", async ({ page }) => {
   const git = await open(page);
-  await openPanel(page);
+  await openPanel(page, git);
   const p = panel(page);
   await expect(p.getByText("Notebooks are committed without their outputs.")).toBeVisible();
   // The open notebook is chosen already, the other file is not.
@@ -176,7 +213,7 @@ test("a commit names the chosen files, says outputs stay out, and a push follows
 
 test("a second operation during a push says that another one is running", async ({ page }) => {
   const git = await open(page, copyOf({ ahead: 1 }));
-  await openPanel(page);
+  await openPanel(page, git);
   git.hold = true;
   await press(page, "Push");
   await expect(panel(page).getByRole("status")).toHaveText("Pushing…");
@@ -194,7 +231,7 @@ test("a second operation during a push says that another one is running", async 
 
 test("a pull's conflict is opened, settled with theirs and committed whole", async ({ page }) => {
   const git = await open(page);
-  await openPanel(page);
+  await openPanel(page, git);
   const p = panel(page);
   const merge = copyOf({ merging: true, behind: 2, changes: [{ path: NB, change: "changed" }], changes_total: 1 });
   git.ends.pull = { copy: { ...merge, conflicts: [conflictOf("unsettled")] } };
@@ -228,9 +265,19 @@ test("a pull's conflict is opened, settled with theirs and committed whole", asy
   ]);
 });
 
+test("a conflict in a state the console does not know still has to be settled", async ({ page }) => {
+  const git = await open(page, copyOf({ merging: true, conflicts: [conflictOf("renamed")] }));
+  await openPanel(page, git);
+  await expect(panel(page).getByText("Not settled")).toBeVisible();
+  await panel(page).getByLabel("Commit message").fill("Merge main");
+  await press(page, "Commit the merge");
+  await expect(panel(page).getByRole("alert")).toContainText("Settle 1 file first");
+  expect(git.asked).toEqual([]);
+});
+
 test("a merge is aborted after a confirmation", async ({ page }) => {
   const git = await open(page, copyOf({ merging: true, conflicts: [conflictOf("unsettled")] }));
-  await openPanel(page);
+  await openPanel(page, git);
   await press(page, "Abort merge");
   const dialog = page.getByRole("dialog", { name: "Abort the merge?" });
   await expect(dialog).toBeVisible();
@@ -243,7 +290,7 @@ test("a merge is aborted after a confirmation", async ({ page }) => {
 
 test("edits are written before a pull, and the notebook it rewrote is read again", async ({ page }) => {
   const git = await open(page);
-  await openPanel(page);
+  await openPanel(page, git);
   await page.getByRole("textbox", { name: "Cell 1 text" }).click();
   await page.keyboard.press("End");
   await page.keyboard.insertText(" this week");
@@ -260,7 +307,7 @@ test("edits are written before a pull, and the notebook it rewrote is read again
 
 test("a branch without the notebook is said, and its cells stay", async ({ page }) => {
   const git = await open(page);
-  await openPanel(page);
+  await openPanel(page, git);
   await press(page, "Switch branch");
   await panel(page).getByLabel("Branch name").fill("empty");
   await panel(page).getByRole("checkbox", { name: "Create it from the current commit" }).check();
@@ -276,12 +323,20 @@ test("a branch without the notebook is said, and its cells stay", async ({ page 
 
 test("a failed pull lists its files, and the remote's words are text", async ({ page }) => {
   const git = await open(page, copyOf({ ahead: 1 }));
-  await openPanel(page);
+  await openPanel(page, git);
   const paths = Array.from({ length: 23 }, (_, i) => `data/f${i}.csv`);
   git.ends.pull = { error: { code: "KRISHIV_GIT_LOCAL_CHANGES", message: "x", paths } };
   await press(page, "Pull");
   const alert = panel(page).getByRole("alert");
   await expect(alert).toContainText("These files have changes that would be lost.");
+  await expect(alert.getByRole("listitem")).toHaveCount(21);
+  await expect(alert.getByRole("listitem").last()).toHaveText("and 3 more files");
+
+  // A helper that was lost kept the files it was writing: that list is cut in the same way.
+  const recovered = paths.map((path) => ({ path, recovered_path: `${path}.recovered` }));
+  git.ends.pull = { error: { code: "KRISHIV_GIT_OPERATION_LOST", message: "x", recovered } };
+  await press(page, "Pull");
+  await expect(alert).toContainText("data/f0.csv.recovered");
   await expect(alert.getByRole("listitem")).toHaveCount(21);
   await expect(alert.getByRole("listitem").last()).toHaveText("and 3 more files");
 
@@ -292,7 +347,7 @@ test("a failed pull lists its files, and the remote's words are text", async ({ 
 
 test("discard asks first and sends the chosen files", async ({ page }) => {
   const git = await open(page);
-  await openPanel(page);
+  await openPanel(page, git);
   await panel(page).getByRole("checkbox", { name: "Choose all listed" }).check();
   await press(page, "Discard changes");
   const dialog = page.getByRole("dialog");
@@ -305,8 +360,8 @@ test("discard asks first and sends the chosen files", async ({ page }) => {
 
 test("the panel fits a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
-  await open(page, copyOf({ merging: true, conflicts: [conflictOf("unsettled")] }));
-  await openPanel(page);
+  const git = await open(page, copyOf({ merging: true, conflicts: [conflictOf("unsettled")] }));
+  await openPanel(page, git);
   await press(page, `Open both versions of ${NB}`);
   await expect(panel(page).getByRole("region", { name: "Theirs" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

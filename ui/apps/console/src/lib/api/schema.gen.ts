@@ -9867,7 +9867,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description The conflict. */
+      /** @description The conflict as it is now. Not yet in notebooks section 15, which names no status for this answer: 200 is the console's proposal. */
       200: {
         headers: {
           [name: string]: unknown;
