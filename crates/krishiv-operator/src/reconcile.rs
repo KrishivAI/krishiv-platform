@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! One reconcile pass of one object, pure: the object and what the API server
 //! answered about its Pod in, the new `status` and the one call to make out. The loop around it reads the Pod **by
-//! name from the API server** (never the watch cache, D1 a), writes the status, then makes the call.
+//! name from the API server** (never the watch cache), writes the status, then makes the call.
 //!
 //! The rules it keeps:
 //! - **At most one Pod per object, ever**: [`next`] asks for [`Action::MarkPodCreated`]: the loop writes the
@@ -10,11 +10,11 @@
 //!   `PodCreated` is set no pass asks for a create again, so a crash between the write and the create costs a start
 //!   (`PodCreateLost`), never a second Pod.
 //! - **"No Pod" ends the member**, and the same pass deletes the Pod by name, so a create that lands late is
-//!   removed; on an `Exited` or `Refused` object any Pod of ours is deleted on sight (D1 a).
-//! - **A create's outcome** maps by D1 b's table in [`after_create`]: a lost answer is never retried.
+//!   removed; on an `Exited` or `Refused` object any Pod of ours is deleted on sight.
+//! - **A create's outcome** maps by the table in [`after_create`]: a lost answer is never retried.
 //! - **Kueue** is read from the Pod alone: its admission gate means `Queued`; a queued Pod that came back
 //!   without the gate was not taken by Kueue and is deleted (`QueueNotManaged`).
-//! - **Stop** (F12, D2): once `spec.suspend` is set the Pod is deleted with `spec.drainGraceSeconds` as the grace.
+//! - **Stop**: once `spec.suspend` is set the Pod is deleted with `spec.drainGraceSeconds` as the grace.
 
 use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
@@ -29,7 +29,7 @@ use crate::config::OperatorConfig;
 use crate::pod::{self, BuildError};
 use crate::settings::{self, Refusal, Settings};
 
-/// Kueue's admission scheduling gate on a Pod it manages *(memory; checked by the SK8 Kueue case)*.
+/// Kueue's admission scheduling gate on a Pod it manages *(memory; checked by the Kueue cluster test)*.
 pub const KUEUE_GATE: &str = "kueue.x-k8s.io/admission";
 /// The engine container's name in the Pod [`pod::build`] makes.
 pub const ENGINE_CONTAINER: &str = "engine";
@@ -201,7 +201,7 @@ pub fn next(
     observed(obj, pod, s, now)
 }
 
-/// The step after the Pod create answered `outcome` (D1 b). `obj` is the object **as written** by the
+/// The step after the Pod create answered `outcome`. `obj` is the object **as written** by the
 /// [`Action::MarkPodCreated`] pass, with `PodCreated` set: given an older one, this answers nothing rather than
 /// ask for a create again.
 #[must_use]
@@ -283,7 +283,7 @@ fn settled(
         }
         Decision::Accept => {}
     }
-    // An ended member stays ended; any Pod of ours is removed on sight (D1 a).
+    // An ended member stays ended; any Pod of ours is removed on sight.
     if matches!(s.phase(), Phase::Exited | Phase::Refused) {
         return Some(remove(pod));
     }
@@ -382,7 +382,7 @@ fn created(obj: &KrishivCompute, f: &PodFacts, unknown: bool, mut s: Status, now
         s.refuse(reason::POD_NAME_TAKEN, NAME_TAKEN, now);
         return s.step(Action::None);
     }
-    // Kueue may have admitted the Pod (gate removed, node set) before a GET after a lost answer (nit 2).
+    // Kueue may have admitted the Pod (gate removed, node set) before a GET after a lost answer.
     let admitted = unknown && f.scheduled;
     if obj.spec.queue_name.is_some() && !f.gated && !admitted {
         s.refuse(

@@ -4,7 +4,7 @@
 //! the two objects out; the reconcile loop creates them.
 //!
 //! Everything about the Pod that is not a projection of `spec` is the operator's own and never comes from `spec`
-//! (nit 4): the restart policy, the security context, the service account token, the volumes, the mount paths,
+//! : the restart policy, the security context, the service account token, the volumes, the mount paths,
 //! the ports and the probe.
 //!
 //! - **One process lifetime**: `restartPolicy: Never`, owned by the object (controller reference).
@@ -16,12 +16,12 @@
 //!   `max(init, sum of the others)`).
 //! - **Ephemeral volumes**: `env` is `unpackedBytes` plus 10%, rounded up; `spill` is `ephemeralStorageBytes`
 //!   less `env` and the collector's share.
-//! - **Secrets** (F3, D4 b): mounted as whole directories (never `subPath`, so 6.8's rewrites reach the Pod):
+//! - **Secrets**: mounted as whole directories (never `subPath`, so 6.8's rewrites reach the Pod):
 //!   `materialRef` and `memberTokenRef` in the engine, `collectorTokenRef` in the collector only, `memberTokenRef`
 //!   in the fetch only.
 //! - **Kueue**: `spec.queueName` becomes the Pod's `kueue.x-k8s.io/queue-name` label; the admission gate is
 //!   Kueue's to add.
-//! - **Ready** (nit 4): the kubelet's `httpGet` on the engine's admin port, [`READY_PATH`], over HTTPS: with the
+//! - **Ready**: the kubelet's `httpGet` on the engine's admin port, [`READY_PATH`], over HTTPS: with the
 //!   TLS files set both of the engine's listeners speak TLS, and the kubelet does not check the certificate of a
 //!   probe *(memory)*.
 //! - **Settings**: the engine gets the operator's own `--conf` arguments (TLS files, spill
@@ -51,7 +51,7 @@ use crate::config::OperatorConfig;
 pub const CONNECT_PORT: u16 = 15002;
 /// The engine's admin port: `/readyz`, `/metrics` and the identity report `platformd`'s probe reads.
 pub const ADMIN_PORT: u16 = 4040;
-/// The readiness endpoint: `200` only once the server can plan a query (K4). To be confirmed against the engine
+/// The readiness endpoint: `200` only once the server can plan a query. To be confirmed against the engine
 /// before the operator lands (engine needs).
 pub const READY_PATH: &str = "/readyz";
 /// The Kueue queue label.
@@ -121,7 +121,7 @@ pub const COLLECTOR: Share = Share {
     ephemeral_bytes: 256 << 20,
 };
 
-/// Why no Pod is built for an object. `platformd`'s create refuses both before an object is written (D3:
+/// Why no Pod is built for an object. `platformd`'s create refuses both before an object is written (
 /// `KRISHIV_COMPUTE_SIZE_INVALID`, `KRISHIV_COMPUTE_ENVIRONMENT_TOO_LARGE`), so here they mean a hand-written or
 /// stale object; the reconcile loop answers `Refused` and makes no Pod.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -380,7 +380,7 @@ fn shares(spec: &KrishivComputeSpec) -> Result<(Share, u64, Option<u64>), BuildE
 
 /// The engine's arguments: the ports, the TLS files and the spill directory are the operator's; `conf` (the
 /// member's settings from `engineConfigRef`) follows. Once the engine reads a settings directory (engine row
-/// KB-E1) the mounted ConfigMap takes `conf`'s place.
+/// reads a settings directory) the mounted ConfigMap takes `conf`'s place.
 fn engine_args(conf: &[String]) -> Vec<String> {
     let mut args: Vec<String> = ["server", "--host", "0.0.0.0", "--port"]
         .map(str::to_owned)

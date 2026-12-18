@@ -4,14 +4,14 @@
 //! server answered about its `engineConfigRef` ConfigMap and the operator's configuration in, the engine's
 //! `--conf KEY=VALUE` arguments or a refusal out.
 //!
-//! The engine's `server` reads no settings file yet (engine row KB-E1), so the operator reads the ConfigMap (it holds
+//! The engine's `server` reads no settings file yet, so the operator reads the ConfigMap (it holds
 //! no secret: the settings name the paths of the mounted Secrets) and passes each setting as one `--conf` argument.
 //!
 //! **The ConfigMap's shape.** One `data` key, [`ENGINE_CONF_KEY`], whose value is the settings, one `KEY=VALUE` per
 //! line (blank lines and lines starting with `#` are skipped; the first `=` ends the key). A setting is not a
 //! ConfigMap key of its own: the API server allows only letters, digits, `-`, `_` and `.` there, and the trust
-//! settings name `spiffe://` principals (checked on SK8). This is the form the engine's settings file will read
-//! (KB-E1), so mounting the ConfigMap can take over without a second format.
+//! settings name `spiffe://` principals (checked on a cluster). This is the form the engine's settings file will read
+//! , so mounting the ConfigMap can take over without a second format.
 //!
 //! No Pod is made, and the object is `Refused`, when:
 //! - the image's engine version is below `engine_min_version`, or its tag is not a version
@@ -25,7 +25,7 @@
 //!   value here, or a trust key `platformd` always writes is absent or changed ([`reason::ENGINE_CONFIG_INVALID`]).
 //!   Client certificates must be `optional`, not `required`: see
 //!   [`krishiv_platform_compute_kubernetes::settings`] for why, and why the
-//!   authentication settings are then an allowlist (KB-E3).
+//!   authentication settings are then an allowlist.
 //!
 //! An engine started without its trust settings would serve with its defaults behind the member's Service, so each
 //! of these ends the member before a Pod exists.

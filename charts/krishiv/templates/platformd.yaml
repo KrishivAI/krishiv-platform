@@ -4,7 +4,7 @@ Copyright 2026 Krishiv AI
 
 platformd on Kubernetes. It writes each member's KrishivCompute object by server-side apply
 (field manager `platformd`) and the Secrets and ConfigMap the object names (crate krishiv-platform-compute-kubernetes,
-names.rs); it reads no Pod (the member-id report is its own verified probe over `status.address`, F4). Its Role is
+names.rs); it reads no Pod (the member-id report is its own verified probe over `status.address`). Its Role is
 in the compute namespace, where those objects live, bound to its service account in the release namespace.
 */}}
 apiVersion: v1

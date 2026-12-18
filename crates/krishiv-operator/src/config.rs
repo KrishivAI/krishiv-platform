@@ -9,10 +9,10 @@
 //! install_id = "inst-1"                         # the krishiv.ai/install label value it watches
 //! namespace = "krishiv-computes"                # the one namespace of member objects and Pods
 //! image_prefixes = ["ghcr.io/krishiv-ai/"]      # registry prefixes a spec.image must start with
-//! operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.2.0"  # its own image: runs `fetch` (D4, P2 2)
+//! operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.2.0"  # its own image: runs `fetch`
 //! collector_image = "ghcr.io/krishiv-ai/collector:1"  # the member Pod's collector sidecar
-//! engine_min_version = "0.4.0"                  # the first engine whose `server` takes every setting (P2 3)
-//! fetch_max_entries = 500000                    # optional: the fetch's entry count (P2 2; default 500,000)
+//! engine_min_version = "0.4.0"                  # the first engine whose `server` takes every setting
+//! fetch_max_entries = 500000                    # optional: the fetch's entry count (default 500,000)
 //! ```
 
 use std::fmt;

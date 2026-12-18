@@ -57,11 +57,11 @@ pub struct KrishivComputeSpec {
     /// Worker members beside this one: `0` until engine P5.
     #[schemars(range(max = 0), extend("format" = "int64"))]
     pub workers: u32,
-    /// Reserved for K10; never set by this release.
+    /// Reserved; never set by this release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 0))]
     pub managed_by: Option<String>,
-    /// Requests, equal to limits (K3).
+    /// Requests, equal to limits.
     pub size: Size,
     /// The ConfigMap with the engine's settings. It holds one `data` key, `engine.conf`, whose value is the
     /// settings, one `KEY=VALUE` per line: a setting is never a ConfigMap key of its own, since the API server
@@ -76,18 +76,18 @@ pub struct KrishivComputeSpec {
     /// The grace the operator gives the Pod's delete once `suspend` is set.
     #[schemars(range(min = 1, max = 86_400), extend("format" = "int64"))]
     pub drain_grace_seconds: u32,
-    /// The member is to end (K6); never cleared again: the next start is a new object.
+    /// The member is to end; never cleared again: the next start is a new object.
     #[serde(default)]
     pub suspend: bool,
     /// Why `suspend` was set (`Spec`, `IdleStop`, `QueueEviction`, `Quota`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspend_reason: Option<String>,
-    /// The Kueue local queue, when Kueue is present (K1, K9).
+    /// The Kueue local queue, when Kueue is present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_name: Option<String>,
 }
 
-/// A member's size as exact quantities (K3). Requests and limits are both these values.
+/// A member's size as exact quantities. Requests and limits are both these values.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Size {
@@ -139,7 +139,7 @@ pub struct KrishivComputeStatus {
     /// One word of [`Phase`]; read it with [`Phase::parse`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase: Option<String>,
-    /// K7's reason word for the phase.
+    /// The reason word for the phase.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// `SpecAccepted`, `PodCreated`, `Admitted`, `Ready` (see [`condition`]).
@@ -239,11 +239,11 @@ pub mod condition {
     pub const POD_CREATED: &str = "PodCreated";
     /// Kueue admitted the Pod.
     pub const ADMITTED: &str = "Admitted";
-    /// The server can plan a query (K4); never faked.
+    /// The server can plan a query; never faked.
     pub const READY: &str = "Ready";
 }
 
-/// K7's reason words the operator writes in `status.reason` and in its Kubernetes events.
+/// The reason words the operator writes in `status.reason` and in its Kubernetes events.
 pub mod reason {
     /// Waiting for Kueue's admission.
     pub const QUEUED: &str = "Queued";

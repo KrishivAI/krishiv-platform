@@ -4,9 +4,9 @@
 //! rendered-chart tests run on a cluster):
 //!
 //! - the CRD revision the chart's preflight needs is this crate's [`crd::CRD_REVISION`];
-//! - the operator's Role has no right on Secrets (F4: the kubelet mounts the Secrets a Pod names) and no wildcard,
+//! - the operator's Role has no right on Secrets (the kubelet mounts the Secrets a Pod names) and no wildcard,
 //!   quoted or not, names no Kueue kind (TA2.10 "Kueue: no code"), and its only custom kind is
-//!   `compute.krishiv.ai` (OD2);
+//!   `compute.krishiv.ai`;
 //! - the operator's and `platformd`'s Roles and RoleBindings are in the compute namespace, never the release's,
 //!   and bind the service accounts of the release namespace.
 //! - `platformd` runs as its image's user with a read-only root, and its install authority is on a data volume that

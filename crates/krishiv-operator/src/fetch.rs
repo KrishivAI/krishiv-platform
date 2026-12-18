@@ -18,7 +18,7 @@
 //!   work within `unpackedBytes` plus entries times the allowance.
 //! - **Entries:** regular files, directories and relative symbolic links that stay inside the staging directory.
 //!   Hard links, devices, FIFOs, sparse files, absolute paths, `..` and duplicates are [`FetchError::Invalid`].
-//! - **No path goes through a link** (nit 3): every parent of an entry must be a directory this pass made, checked
+//! - **No path goes through a link**: every parent of an entry must be a directory this pass made, checked
 //!   with `symlink_metadata` (which never follows), so a link written by one entry is never followed by a later
 //!   one. Only this process writes the staging directory, so the check is not raced.
 //! - **A link's target** is relative, made of leading `..` components then plain names (no `..` after a name, so
@@ -351,7 +351,7 @@ fn write_entry<R: Read>(
         },
         _ if exists.is_ok() => Err(invalid(format!("{} is written twice", path.display()))),
         EntryType::Regular | EntryType::Continuous => {
-            // `size()` is the PAX size when there is one, which is what tar reads (nit 1).
+            // `size()` is the PAX size when there is one, which is what tar reads.
             let size = entry.size();
             let total = counts.bytes.saturating_add(size);
             if total > counts.limits.unpacked_bytes {

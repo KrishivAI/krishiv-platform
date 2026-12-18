@@ -68,7 +68,7 @@ fn the_committed_crd_is_current() -> Result<(), String> {
 }
 
 /// Kubernetes knows `int32` and `int64` for integers; schemars' `uint32` / `uint64` draw an "unrecognized format"
-/// warning on every apply (seen on the SK8 cluster), so unsigned fields say `int64` and keep their `minimum`.
+/// warning on every apply (seen on a kind cluster), so unsigned fields say `int64` and keep their `minimum`.
 #[test]
 fn the_crd_uses_only_formats_kubernetes_knows() -> Result<(), String> {
     fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
