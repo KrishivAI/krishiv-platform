@@ -6,14 +6,18 @@
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::executor::{Ended, Executor, Lease};
 use krishiv_platform_jobs::outcome::End;
+use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::json;
 use uuid::Uuid;
 
+#[path = "common/clock.rs"]
+mod clock;
 mod common;
 #[path = "common/run.rs"]
 mod run;
 
-use common::{TestResult, db_now, exec, texts};
+use clock::db_now;
+use common::{TestResult, assert_counted, exec, texts};
 use run::{ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
 
 #[tokio::test]
@@ -168,15 +172,23 @@ async fn a_lease_taken_over_stops_every_write_of_the_old_holder() -> TestResult 
         lease_epoch: old.lease_epoch + 1,
         ..old
     };
+    let metrics = Metrics::new();
     let other = Executor {
         store: &db.store,
         copy: Uuid::from_u128(2),
+        metrics: &metrics,
     };
     assert_eq!(other.end(&new, &End::Succeeded).await?, Ended::TakenOver);
     assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 running"]);
-    assert_eq!(
-        executor(&db).end(&new, &End::Succeeded).await?,
-        Ended::Written
+    assert_eq!(metrics.render(), "", "an end that is not written");
+    let holder = Executor {
+        metrics: &metrics,
+        ..executor(&db)
+    };
+    assert_eq!(holder.end(&new, &End::Succeeded).await?, Ended::Written);
+    assert_counted(
+        &metrics,
+        &["krishiv_platform_jobs_runs_total{state=\"succeeded\",trigger=\"manual\"} 1"],
     );
     assert_eq!(texts(&db, w, RUN).await?, ["succeeded t"]);
     Ok(())

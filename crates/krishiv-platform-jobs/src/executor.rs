@@ -9,12 +9,24 @@
 //! **The outcome transaction** ([`Executor::end`]) locks the run, writes the attempt's outcome and then does the
 //! run-level half ([`crate::outcome`]): the retry, the attempts of the tasks that became due, and the run's end.
 
+use std::collections::BTreeMap;
+use std::time::Duration;
+
 use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_telemetry::metrics::Metrics;
+use serde_json::json;
+use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::dispatch::Claim;
-use crate::outcome::{self, End};
-use crate::scheduler::{Actor, LEASE, RUN_READY, stored};
+use crate::model::AttemptState;
+use crate::outcome::{self, End, LockedRun};
+use crate::scheduler::{
+    Actor, AttemptKey, Holder, LEASE, RUN_READY, STATEMENT_ENDED, event, stored,
+};
+
+/// The timeline's actor.
+const ACTOR: Actor = Actor::Loop("jobs.executor");
 
 /// One copy's writes for the attempts it holds.
 #[derive(Debug, Clone, Copy)]
@@ -23,6 +35,8 @@ pub struct Executor<'a> {
     pub store: &'a Store,
     /// This copy, the `lease_owner` its claims were made with.
     pub copy: Uuid,
+    /// Counts the runs that end.
+    pub metrics: &'a Metrics,
 }
 
 /// The answer of a renewal.
@@ -45,6 +59,41 @@ pub enum Ended {
     TakenOver,
 }
 
+/// A statement of a SQL task's attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Statement {
+    /// Its place in the task, from 0.
+    pub(crate) index: usize,
+    /// Its query id.
+    pub(crate) query_id: String,
+    /// Why it failed.
+    pub(crate) error_class: Option<String>,
+}
+
+impl Statement {
+    fn index(&self) -> i32 {
+        i32::try_from(self.index).unwrap_or(i32::MAX)
+    }
+}
+
+/// What a holder of a SQL task's attempt starts from.
+#[derive(Debug)]
+pub(crate) struct Started {
+    /// The job, and its definition with it, is gone: there is nothing to run.
+    pub(crate) deleted: bool,
+    pub(crate) job_id: Uuid,
+    pub(crate) run_as: Uuid,
+    pub(crate) parameters: BTreeMap<String, String>,
+    pub(crate) statements: Vec<String>,
+    pub(crate) timeout: Option<Duration>,
+    /// How long the attempt runs already.
+    pub(crate) running_for: Duration,
+    /// The query ids of the statements started so far, in their order.
+    pub(crate) query_ids: Vec<String>,
+    /// How many statements have a recorded outcome; all of them succeeded, or the attempt would be over.
+    pub(crate) ended: usize,
+}
+
 impl Executor<'_> {
     async fn begin(&self, claim: &Claim) -> Result<TenantTx, StoreError> {
         let holder = &claim.holder;
@@ -58,10 +107,24 @@ impl Executor<'_> {
     /// # Errors
     /// The database.
     pub async fn renew(&self, claim: &Claim) -> Result<Lease, StoreError> {
+        self.hold(claim, None).await
+    }
+
+    /// [`Executor::renew`]; with `statement`, the same write stores that it starts, with its query id. A repeat for a
+    /// statement stored before changes nothing but the lease.
+    pub(crate) async fn hold(
+        &self,
+        claim: &Claim,
+        statement: Option<&Statement>,
+    ) -> Result<Lease, StoreError> {
         let key = &claim.attempt;
         let mut tx = self.begin(claim).await?;
         let cancel: Option<bool> = sqlx::query_scalar(
-            "UPDATE task_attempts a SET lease_expires_at = clock_timestamp() + make_interval(secs => $7) FROM runs r \
+            "UPDATE task_attempts a SET lease_expires_at = clock_timestamp() + make_interval(secs => $7), \
+                    statement_index = coalesce($8, a.statement_index), \
+                    query_ids = CASE WHEN $9 = ANY(a.query_ids) THEN a.query_ids \
+                                     ELSE a.query_ids || array_remove(ARRAY[$9::text], NULL) END \
+             FROM runs r \
              WHERE a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 AND a.attempt = $4 \
                AND a.state = 'running' AND a.lease_owner = $5 AND a.lease_epoch = $6 \
                AND r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
@@ -74,6 +137,8 @@ impl Executor<'_> {
         .bind(self.copy)
         .bind(claim.lease_epoch)
         .bind(LEASE.as_secs_f64())
+        .bind(statement.map(Statement::index))
+        .bind(statement.map(|s| s.query_id.as_str()))
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -84,18 +149,109 @@ impl Executor<'_> {
         })
     }
 
+    /// What the attempt of `claim` runs and how far it came.
+    pub(crate) async fn started(&self, claim: &Claim) -> Result<Started, StoreError> {
+        let key = &claim.attempt;
+        let mut tx = self.begin(claim).await?;
+        let task = outcome::definition(&mut tx, claim.job_version_id)
+            .await?
+            .and_then(|d| d.tasks.into_iter().find(|t| t.key == key.task_key));
+        let row = sqlx::query(
+            "SELECT r.job_id, r.run_as_principal, r.parameters, a.query_ids, \
+                    greatest(extract(epoch FROM clock_timestamp() - a.started_at), 0)::float8 AS running_for, \
+                    (SELECT count(*) FROM job_run_events e WHERE e.run_id = a.run_id AND e.kind = $5 \
+                       AND e.detail->>'task_key' = a.task_key AND (e.detail->>'repair_pass')::int = a.repair_pass \
+                       AND (e.detail->>'attempt')::int = a.attempt) AS ended \
+             FROM task_attempts a JOIN runs r ON r.id = a.run_id \
+             WHERE a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 AND a.attempt = $4",
+        )
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(stored(key.attempt))
+        .bind(STATEMENT_ENDED)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        let ended: i64 = row.try_get("ended")?;
+        let deleted = task.is_none();
+        let (statements, timeout) =
+            task.map_or_else(Default::default, |t| (t.statements, t.timeout_seconds));
+        Ok(Started {
+            deleted,
+            job_id: row.try_get("job_id")?,
+            run_as: row.try_get("run_as_principal")?,
+            parameters: serde_json::from_value(row.try_get("parameters")?).map_err(decode)?,
+            statements,
+            timeout: timeout.map(|s| Duration::from_secs(u64::from(s))),
+            running_for: Duration::try_from_secs_f64(
+                row.try_get::<Option<f64>, _>("running_for")?.unwrap_or(0.0),
+            )
+            .map_err(decode)?,
+            query_ids: row.try_get("query_ids")?,
+            ended: usize::try_from(ended).map_err(decode)?,
+        })
+    }
+
+    /// Records that `statement` ended and another one follows. A repeat writes nothing more.
+    pub(crate) async fn statement_ended(
+        &self,
+        claim: &Claim,
+        statement: &Statement,
+    ) -> Result<Ended, StoreError> {
+        let mut tx = self.begin(claim).await?;
+        if self.fence(&mut tx, claim).await?.is_none() {
+            tx.rollback().await?;
+            return Ok(Ended::TakenOver);
+        }
+        record(&mut tx, claim, statement).await?;
+        tx.commit().await?;
+        Ok(Ended::Written)
+    }
+
     /// The outcome transaction: ends the attempt of `claim` as `end`, and in the same commit inserts its retry or the
     /// attempts that became due, and ends the run when nothing of it is left.
     ///
     /// # Errors
     /// The database, or a stored value this release cannot read. Nothing is written then, and the caller may repeat it.
     pub async fn end(&self, claim: &Claim, end: &End) -> Result<Ended, StoreError> {
+        self.finish(claim, end, None).await
+    }
+
+    /// [`Executor::end`], with the outcome of the attempt's last statement in the same commit.
+    pub(crate) async fn finish(
+        &self,
+        claim: &Claim,
+        end: &End,
+        statement: Option<&Statement>,
+    ) -> Result<Ended, StoreError> {
         let mut tx = self.begin(claim).await?;
-        let Some(run) = outcome::lock_run(&mut tx, claim.attempt.run_id).await? else {
+        let Some(run) = self.fence(&mut tx, claim).await? else {
             tx.rollback().await?;
             return Ok(Ended::TakenOver);
         };
+        if let Some(statement) = statement {
+            record(&mut tx, claim, statement).await?;
+        }
+        let (holder, key) = (&claim.holder, &claim.attempt);
+        let written = outcome::write(&mut tx, holder, ACTOR, &run, key, claim.kind, end).await?;
+        tx.commit().await?;
+        if let Some(end) = written.run_end {
+            end.count(self.metrics);
+        }
+        Ok(Ended::Written)
+    }
+
+    /// Locks the run, then the attempt; `None` when this claim no longer holds it.
+    async fn fence(
+        &self,
+        tx: &mut TenantTx,
+        claim: &Claim,
+    ) -> Result<Option<LockedRun>, StoreError> {
         let key = &claim.attempt;
+        let Some(run) = outcome::lock_run(tx, key.run_id).await? else {
+            return Ok(None);
+        };
         let held = sqlx::query(
             "SELECT 1 FROM task_attempts \
              WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
@@ -107,24 +263,58 @@ impl Executor<'_> {
         .bind(stored(key.attempt))
         .bind(self.copy)
         .bind(claim.lease_epoch)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?;
-        if held.is_none() {
-            tx.rollback().await?;
-            return Ok(Ended::TakenOver);
-        }
-        outcome::write(
-            &mut tx,
-            &claim.holder,
-            Actor::Loop("jobs.executor"),
-            &run,
-            key,
-            claim.kind,
-            end,
+        Ok(held.map(|_| run))
+    }
+
+    /// Gives the lease of an attempt back when this copy stops: it lapses now, so the next Reaper pass of another copy
+    /// takes the attempt over. An attempt this copy no longer holds is left alone.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn give_back(
+        &self,
+        holder: &Holder,
+        key: &AttemptKey,
+        lease_epoch: i64,
+    ) -> Result<(), StoreError> {
+        let mut tx = self
+            .store
+            .workspace(holder.org_id, holder.workspace_id)
+            .await?;
+        sqlx::query(
+            "UPDATE task_attempts SET lease_expires_at = clock_timestamp() \
+             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
+               AND state IN ('running', 'waiting') AND lease_owner = $5 AND lease_epoch = $6",
         )
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(stored(key.attempt))
+        .bind(self.copy)
+        .bind(lease_epoch)
+        .execute(&mut *tx)
         .await?;
-        tx.commit().await?;
-        Ok(Ended::Written)
+        tx.commit().await
+    }
+
+    /// The principal a run acts as; `None` when the run is gone.
+    pub(crate) async fn run_as(
+        &self,
+        holder: &Holder,
+        run_id: Uuid,
+    ) -> Result<Option<Uuid>, StoreError> {
+        let mut tx = self
+            .store
+            .workspace(holder.org_id, holder.workspace_id)
+            .await?;
+        let run_as = sqlx::query_scalar("SELECT run_as_principal FROM runs WHERE id = $1")
+            .bind(run_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        Ok(run_as)
     }
 
     /// Records that the engine confirmed the close of the ended attempt's session, and wakes Dispatch: the attempt's
@@ -155,4 +345,44 @@ impl Executor<'_> {
         }
         tx.commit().await
     }
+}
+
+fn decode(e: impl std::error::Error + Send + Sync + 'static) -> StoreError {
+    StoreError::from(sqlx::Error::Decode(e.into()))
+}
+
+/// The timeline row of a statement's outcome, unless it is there: a commit whose answer was lost is made again.
+async fn record(tx: &mut TenantTx, claim: &Claim, statement: &Statement) -> Result<(), StoreError> {
+    let key = &claim.attempt;
+    let there: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM job_run_events WHERE run_id = $1 AND kind = $2 AND detail->>'query_id' = $3)",
+    )
+    .bind(key.run_id)
+    .bind(STATEMENT_ENDED)
+    .bind(&statement.query_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    if there {
+        return Ok(());
+    }
+    let state = if statement.error_class.is_some() {
+        AttemptState::Failed
+    } else {
+        AttemptState::Succeeded
+    };
+    let mut detail = outcome::attempt_detail(key, state);
+    detail["statement_index"] = json!(statement.index);
+    detail["query_id"] = json!(statement.query_id);
+    if let Some(class) = &statement.error_class {
+        detail["error_class"] = json!(class);
+    }
+    event(
+        tx,
+        &claim.holder,
+        ACTOR,
+        key.run_id,
+        STATEMENT_ENDED,
+        detail,
+    )
+    .await
 }

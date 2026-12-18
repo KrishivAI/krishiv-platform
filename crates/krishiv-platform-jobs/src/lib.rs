@@ -14,10 +14,38 @@ pub mod cron;
 pub mod definition;
 pub mod dispatch;
 pub mod executor;
+pub mod fires;
 pub mod jobs;
+pub mod loops;
+mod metrics;
 pub mod model;
 pub mod outcome;
 pub mod reaper;
 pub mod runs;
 pub mod scheduler;
+pub mod sql_task;
 pub mod trigger;
+
+use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
+
+/// Every route of the module, for the public table.
+#[must_use]
+pub fn entries() -> Vec<&'static RouteEntry> {
+    let mut entries = jobs::job_entries();
+    entries.extend(runs::run_entries());
+    entries.extend(fires::fire_entries());
+    entries
+}
+
+/// Mounts every route of [`entries`].
+///
+/// # Errors
+/// [`MountError`] as [`ApiRouter::mount`].
+pub fn mount<S>(router: ApiRouter<S>, jobs: &jobs::Jobs) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let router = jobs::mount_jobs(router, jobs)?;
+    let router = runs::mount_runs(router, jobs)?;
+    fires::mount_fires(router, jobs)
+}

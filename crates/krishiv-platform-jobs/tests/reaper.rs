@@ -9,15 +9,19 @@ use krishiv_platform_jobs::executor::{Ended, Lease};
 use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::outcome::End;
 use krishiv_platform_jobs::reaper::{Confirm, Confirmed, Gone, Pass, Reaper, Taken};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use serde_json::json;
 use uuid::Uuid;
 
+#[path = "common/clock.rs"]
+mod clock;
 mod common;
 #[path = "common/run.rs"]
 mod run;
 
-use common::{TestResult, Workspace, db_now, exec, texts};
+use clock::db_now;
+use common::{TestResult, Workspace, assert_counted, exec, texts, uncounted};
 use run::{ATTEMPTS, COPY, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
 
 const OTHER: Uuid = Uuid::from_u128(2);
@@ -37,6 +41,7 @@ fn reaper(db: &TestDb, copy: Uuid) -> Reaper<'_> {
         store: &db.store,
         copy,
         kinds: &[TaskKind::Sql],
+        metrics: uncounted(),
     }
 }
 
@@ -271,10 +276,22 @@ async fn an_attempt_with_a_finished_statement_uses_a_retry() -> TestResult {
 async fn a_cancel_ends_a_held_retry_though_the_compute_is_unreachable() -> TestResult {
     let (db, w) = run(json!([sql("a"), after("b", &["a"])])).await?;
     let first = claim_one(&db).await?;
-    let copy = reaper(&db, COPY);
+    let metrics = Metrics::new();
+    let copy = Reaper {
+        metrics: &metrics,
+        ..reaper(&db, COPY)
+    };
     let confirm = held(copy.work_gone(&first, failure(LOST)).await?)?;
+    assert_eq!(metrics.render(), "", "the run goes on");
     exec(&db, w, "UPDATE runs SET cancel_requested_at = now()").await?;
     assert_eq!(copy.confirm(&confirm, false).await?, Confirmed::Cancelled);
+    assert_counted(
+        &metrics,
+        &[
+            "krishiv_platform_jobs_runs_total{state=\"cancelled\",trigger=\"manual\"} 1",
+            "krishiv_platform_jobs_run_duration_seconds_count 1",
+        ],
+    );
     assert_eq!(
         texts(&db, w, ATTEMPTS).await?,
         ["a 1 lost KRISHIV_JOB_LEASE_LOST", "a 2 cancelled"]

@@ -9,7 +9,7 @@
 
 use std::ops::DerefMut;
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use krishiv_platform_types::{PlatformId, RunId};
@@ -162,6 +162,18 @@ pub(crate) async fn event<T: HeldTx>(
 /// A repair pass or attempt number as its column's type.
 pub(crate) fn stored(n: u32) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+/// The database's time in microseconds of the Unix epoch, also within a long transaction.
+pub(crate) const DATABASE_NOW: &str =
+    "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint";
+
+/// The database's time, which a pass decides by: copies agree on what is due, whatever their own
+/// clocks say.
+pub(crate) async fn database_now(store: &Store) -> Result<Timestamp, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let micros: i64 = sqlx::query_scalar(DATABASE_NOW).fetch_one(&mut *tx).await?;
+    Timestamp::from_microsecond(micros).map_err(|e| StoreError::from(sqlx::Error::Decode(e.into())))
 }
 
 /// The wait before retry `n` (1 for the first retry): `first` doubled per retry, at most [`MAX_BACKOFF`].

@@ -12,9 +12,12 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
+use krishiv_platform_api::openapi::{Surface, document_text};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_jobs::fires::{fire_entries, mount_fires};
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PersonId, PlatformId, RunId, WorkspaceId};
 use serde_json::{Value, json};
@@ -23,6 +26,7 @@ use uuid::Uuid;
 
 struct Fixture {
     db: TestDb,
+    metrics: Arc<Metrics>,
     org: Uuid,
     owner: Caller,
     other: Caller,
@@ -53,6 +57,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     tx.commit().await?;
     Ok(Fixture {
         db,
+        metrics: Arc::new(Metrics::new()),
         org,
         owner: Caller {
             org_id: org,
@@ -109,13 +114,25 @@ fn app(
 ) -> Result<Router, Box<dyn Error>> {
     let mut entries = job_entries();
     entries.extend(run_entries());
+    entries.extend(fire_entries());
     let table = RouteTable::new(entries).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
         .access(Arc::new(Allow))
         .authenticate(Extension(*caller));
-    let jobs = Jobs::new(f.db.store.clone(), Arc::new(Holds(holds)));
-    let router = mount_runs(mount_jobs(router, &jobs)?, &jobs)?;
+    let jobs = Jobs::new(
+        f.db.store.clone(),
+        Arc::new(Holds(holds)),
+        Arc::clone(&f.metrics),
+    );
+    let router = mount_fires(mount_runs(mount_jobs(router, &jobs)?, &jobs)?, &jobs)?;
     Ok(router.finish((), FrameConfig::default())?)
+}
+
+fn assert_one_cancelled(f: &Fixture) {
+    let text = f.metrics.render();
+    let want = "krishiv_platform_jobs_runs_total{state=\"cancelled\",trigger=\"manual\"} 1";
+    assert!(text.lines().any(|l| l == want), "{text}");
+    assert!(!text.contains("run_duration"), "{text}");
 }
 
 struct Answer {
@@ -999,6 +1016,8 @@ async fn a_cancel_ends_a_queued_run_and_asks_a_running_one_to_stop() -> Result<(
         assert_eq!(asked.body["ended_at"], Value::Null);
     }
     assert_eq!(states(&f).await?[1], "cancelling f load running f");
+    // Only the one that ended is counted, once, and it never started.
+    assert_one_cancelled(&f);
     let events = walk(&owner, &format!("{runs}/{run}/events"), "detail").await?;
     assert_eq!(events.len(), 2, "{events:?}");
     Ok(())
@@ -1049,6 +1068,64 @@ async fn a_job_with_an_active_run_is_deleted_only_with_its_runs_cancelled()
         "cancelled t load cancelled t",
     ];
     assert_eq!(states(&f).await?, after);
+    assert_one_cancelled(&f);
+    Ok(())
+}
+
+/// Puts the database's clock five days ahead of this process's: `clock_timestamp()` is found in a schema before
+/// `pg_catalog`, on every connection made from now on; those already open are ended, and the pool makes new ones.
+/// Five, as the audit's partitions end eight days ahead.
+async fn database_five_days_ahead(f: &Fixture) -> Result<(), Box<dyn Error>> {
+    let mut admin = f.db.connect_admin().await?;
+    let path = format!(
+        "ALTER DATABASE {} SET search_path = ahead, pg_catalog, public",
+        f.db.name
+    );
+    for text in [
+        "CREATE SCHEMA ahead",
+        "GRANT USAGE ON SCHEMA ahead TO PUBLIC",
+        "CREATE FUNCTION ahead.clock_timestamp() RETURNS timestamptz LANGUAGE sql \
+         AS $$ SELECT pg_catalog.clock_timestamp() + interval '5 days' $$",
+        &path,
+        "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity \
+         WHERE datname = current_database() AND pid <> pg_backend_pid()",
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(text.to_owned()))
+            .execute(&mut admin)
+            .await?;
+    }
+    Ok(())
+}
+
+/// A copy whose own clock is wrong must not move a trigger: a new job and a resumed one take the first fire after the
+/// database's time.
+#[tokio::test]
+async fn the_next_fire_follows_the_databases_clock() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    database_five_days_ahead(&f).await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let by_the_database = || async {
+        let mut tx = f.db.store.workspace(f.org, f.workspace).await?;
+        // `now()` is not moved: it stands for this process's clock.
+        let yes: bool = sqlx::query_scalar(
+            "SELECT bool_and(next_fire_at > clock_timestamp() \
+                             AND next_fire_at <= clock_timestamp() + interval '25 hours' \
+                             AND next_fire_at > now() + interval '4 days') FROM job_triggers",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.rollback().await?;
+        Ok::<_, Box<dyn Error>>(yes)
+    };
+    created(&owner, &jobs, sql_job("Nightly")).await?;
+    assert!(by_the_database().await?);
+    for verb in ["pause", "resume"] {
+        let uri = format!("{jobs}/nightly:{verb}");
+        let answer = send(&owner, "POST", &uri, None, None).await?;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    }
+    assert!(by_the_database().await?);
     Ok(())
 }
 
@@ -1191,15 +1268,251 @@ async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Bo
     Ok(())
 }
 
+/// The URL of the fires from `from` to `to` days from now.
+fn fires_uri(f: &Fixture, from: i64, to: i64, more: &str) -> String {
+    // A fixed day ahead of any clock: the counts do not depend on when the request is served.
+    let day = |n: i64| {
+        jiff::Timestamp::constant(1_930_089_600, 0) + jiff::SignedDuration::from_hours(24 * n)
+    };
+    format!(
+        "/api/v1/w/{}/jobs/fires?from={}&to={}{more}",
+        f.ws,
+        day(from),
+        day(to)
+    )
+}
+
 #[tokio::test]
-async fn neither_the_fires_path_word_nor_an_id_is_a_jobs_name() -> Result<(), Box<dyn Error>> {
+async fn fires_are_listed_in_order_for_the_jobs_the_caller_reads() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let (owner, other) = (app(&f, &f.owner, &[])?, app(&f, &f.other, &[])?);
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let cron = |name: &str, expression: &str| {
+        let mut job = sql_job(name);
+        job["definition"]["triggers"] = json!([
+            {"kind": "cron", "expression": expression, "time_zone": "Asia/Kolkata", "overlap": "queue"}
+        ]);
+        job
+    };
+    let hourly = created(&owner, &jobs, cron("hourly", "0 * * * *")).await?;
+    let noon = created(&owner, &jobs, cron("noon", "0 12 * * *")).await?;
+    created(&other, &jobs, cron("theirs", "0 * * * *")).await?;
+
+    let uri = fires_uri(&f, 0, 2, "");
+    let all = walk(&owner, &uri, "fire_time").await?;
+    assert_eq!(all.len(), 48 + 2);
+    let page = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let first = &page.body["items"][0];
+    assert_eq!(first["job_id"], hourly["id"]);
+    assert_eq!(first["job_name"], "hourly");
+    assert_eq!(first["time_zone"], "Asia/Kolkata");
+    assert_eq!(first["overlap_policy"], "queue");
+    assert_eq!(
+        (&first["paused"], &first["dst"]),
+        (&json!(false), &json!("none"))
+    );
+    assert!(
+        first["trigger_id"]
+            .as_str()
+            .is_some_and(|t| t.starts_with("trg_"))
+    );
+    assert!(
+        first["local_time"]
+            .as_str()
+            .is_some_and(|t| t.ends_with("+05:30"))
+    );
+    // A past `from` is moved to now.
+    let recent = format!(
+        "/api/v1/w/{}/jobs/fires?from={}&to={}",
+        f.ws,
+        jiff::Timestamp::now() - jiff::SignedDuration::from_hours(48),
+        jiff::Timestamp::now() + jiff::SignedDuration::from_hours(48)
+    );
+    let moved = send(&owner, "GET", &recent, None, None).await?;
+    let used: jiff::Timestamp = moved.body["from_used"]
+        .as_str()
+        .ok_or("from_used")?
+        .parse()?;
+    assert!(jiff::Timestamp::now().duration_since(used) < jiff::SignedDuration::from_mins(1));
+
+    // One job's, also while it is paused.
+    let noon_id = noon["id"].as_str().ok_or("id")?;
+    let paused = send(
+        &owner,
+        "POST",
+        &format!("{jobs}/{noon_id}:pause"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(paused.status, StatusCode::OK);
+    let uri = fires_uri(&f, 0, 2, &format!("&job={noon_id}"));
+    let one = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(one.body["items"].as_array().map(Vec::len), Some(2));
+    assert_eq!(one.body["items"][0]["paused"], true);
+    // Someone else's job is absent, not an error; with READ on the workspace every job's fires are there.
+    let hidden = send(&other, "GET", &uri, None, None).await?;
+    assert_eq!(hidden.body["items"], json!([]));
+    let reader = app(&f, &f.other, &["read"])?;
+    let uri = fires_uri(&f, 0, 1, "");
+    let seen = send(&reader, "GET", &uri, None, None).await?;
+    assert_eq!(
+        seen.body["items"].as_array().map(Vec::len),
+        Some(24 + 1 + 24)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bad_fires_query_is_refused_and_the_preview_needs_no_job() -> Result<(), Box<dyn Error>> {
     let f = fixture().await?;
     let owner = app(&f, &f.owner, &[])?;
+    let long = send(&owner, "GET", &fires_uri(&f, 0, 32, ""), None, None).await?;
+    assert_eq!(long.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        long.body["error"]["class"], "KRISHIV_JOB_FIRES_RANGE_INVALID",
+        "{}",
+        long.body
+    );
+    let base = format!("/api/v1/w/{}/jobs/fires", f.ws);
+    for query in [
+        "",
+        "?from=today&to=2027-01-01T00:00:00Z",
+        "?from=2027-01-01T00:00:00Z&to=tomorrow",
+    ] {
+        let bad = send(&owner, "GET", &format!("{base}{query}"), None, None).await?;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    for more in ["&job=noon", "&page_token=00"] {
+        let bad = send(&owner, "GET", &fires_uri(&f, 0, 1, more), None, None).await?;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{more}");
+    }
+
+    let uri =
+        format!("{base}/preview?expression=0%202%20*%20*%20*&time_zone=Europe/Berlin&count=3");
+    let next = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(next.status, StatusCode::OK, "{}", next.body);
+    assert_eq!(next.body["items"].as_array().map(Vec::len), Some(3));
+    let uri = format!("{base}/preview?expression=61%20*%20*%20*%20*&time_zone=UTC");
+    let bad = send(&owner, "GET", &uri, None, None).await?;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(bad.body["error"]["details"][0]["field"], "expression");
+
+    // Neither the path's own word nor an id is a job's name.
     let jobs = format!("/api/v1/w/{}/jobs", f.ws);
     for name in ["Fires", "job_00000000000000000000000000"] {
         let named = send(&owner, "POST", &jobs, Some(sql_job(name)), None).await?;
         assert_eq!(named.status, StatusCode::BAD_REQUEST, "{name}");
         assert_eq!(named.body["error"]["details"][0]["field"], "name");
     }
+    Ok(())
+}
+
+/// Every query parameter but the paging pair, as `openapi.json` will name it once the routes are served.
+#[test]
+fn the_documents_name_every_query_parameter() -> Result<(), Box<dyn Error>> {
+    let table = RouteTable::new(krishiv_platform_jobs::entries()).map_err(|p| format!("{p:?}"))?;
+    let text = document_text(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
+    let document: Value = serde_json::from_str(&text)?;
+    let mut found = Vec::new();
+    for (path, operations) in document["paths"].as_object().ok_or("paths")? {
+        for (method, operation) in operations.as_object().ok_or("operations")? {
+            for p in operation["parameters"].as_array().into_iter().flatten() {
+                let name = p["name"].as_str().unwrap_or_default();
+                if p["in"] == "query" && !name.starts_with("page_") {
+                    let path = path.trim_start_matches("/api/v1/w/{ws}");
+                    let kind = p["schema"]["type"].as_str().unwrap_or_default();
+                    let need = if p["required"] == true { "!" } else { "" };
+                    found.push(format!("{method} {path} {name}{need} {kind}"));
+                }
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "delete /jobs/{job} cancel_runs boolean",
+            "get /jobs failing boolean",
+            "get /jobs owner string",
+            "get /jobs/fires from! string",
+            "get /jobs/fires job string",
+            "get /jobs/fires to! string",
+            "get /jobs/fires/preview count integer",
+            "get /jobs/fires/preview expression! string",
+            "get /jobs/fires/preview time_zone! string",
+            "get /runs job string",
+            "get /runs state string",
+            "get /runs trigger string",
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_job_shows_its_last_ten_runs_and_its_principals_names() -> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'Asha Rao', 'asha rao', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(f.org)
+    .bind(f.owner.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let job = created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, sql_job("b")).await?;
+    assert_eq!(job["recent_runs"], json!([]));
+    assert_eq!(job["owner"]["name"], "Asha Rao");
+    assert_eq!(job["run_as"]["name"], "Asha Rao");
+
+    let mut runs = Vec::new();
+    for _ in 0..11 {
+        runs.push(new_run(&owner, &jobs).await?);
+    }
+    end_run(&f, &runs[10], "failed", "now()").await?;
+    runs.reverse();
+    let list = send(&owner, "GET", &jobs, None, None).await?;
+    assert_eq!(names(&list.body), ["b", "nightly"]);
+    assert_eq!(list.body["items"][0]["recent_runs"], json!([]));
+    let strip = &list.body["items"][1]["recent_runs"];
+    let ids: Vec<_> = strip
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| &r["id"])
+        .collect();
+    assert_eq!(ids, runs[..10].iter().collect::<Vec<_>>(), "{strip}");
+    assert_eq!(strip[0]["state"], "failed");
+    assert_eq!(strip[1]["state"], "queued");
+
+    let run = send(
+        &owner,
+        "GET",
+        &format!("/api/v1/w/{}/runs/{}", f.ws, runs[1]),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(strip[1]["queued_at"], run.body["queued_at"]);
+    assert_eq!(run.body["actor"]["name"], "Asha Rao");
+    let versions = send(
+        &owner,
+        "GET",
+        &format!("{jobs}/nightly/versions"),
+        None,
+        None,
+    )
+    .await?;
+    assert_eq!(versions.body["items"][0]["created_by"]["name"], "Asha Rao");
+    // A principal with no row has no name.
+    let other = app(&f, &f.other, &[])?;
+    let theirs = created(&other, &jobs, sql_job("theirs")).await?;
+    assert_eq!(theirs["owner"].get("name"), None);
     Ok(())
 }

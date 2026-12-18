@@ -10,7 +10,9 @@
   recorded as skipped runs, and the overlap policies `skip`, `queue` and `replace` apply; not yet run by `platformd`.
 - Internal: the scheduler's Dispatch pass: ready tasks are claimed under a 30-second lease, at most 100 running per
   workspace; a run behind an active one, or over the limit, waits with its reason; not yet run by `platformd`.
-- Internal: a job cannot be named `fires`, nor have a name in the form of an id.
+- Internal: `GET /jobs/fires` lists when the jobs' schedules fire in a range of up to 31 days, and
+  `GET /jobs/fires/preview` the next fires of a schedule that is not saved; not yet served by `platformd`. A job cannot be
+  named `fires`, nor have a name in the form of an id.
 - Internal: the jobs executor's outcome step: a task's end starts the tasks that follow it (`run_if`: `all_succeeded`,
   `any_failed`, `all_done`), its retry (backoff at most 15 minutes) or the run's end, in one commit; a copy whose lease
   was taken over writes nothing. Not yet run by `platformd`.
@@ -21,3 +23,11 @@
   `cancel_runs=true`; not yet served by `platformd`.
 - Internal: a job's definition is changed only by the principal its runs execute as; another person with WRITE names
   themselves in `run_as`, and later runs execute as them. Not yet served by `platformd`.
+- Internal: the SQL task: a task's statements run in order in one engine session, each under a query id stored before it is
+  sent; another copy goes on at the first statement with no recorded outcome, and a copy that cannot renew its lease
+  for 30 seconds stops. Not yet run by `platformd`, and no engine is connected to it yet.
+- Internal: `GET /metrics` gains the jobs metrics `krishiv_platform_jobs_*`: runs that ended by state and trigger, their
+  duration, how long tasks waited past their due time, waiting runs by reason, leases lost and taken over. They show once
+  jobs run.
+- Internal: a job carries its last 10 runs (`recent_runs`), a job's and a run's principals carry their `name`, and the API
+  documents name the query parameters of the jobs, runs and fires routes. Not yet served by `platformd`.

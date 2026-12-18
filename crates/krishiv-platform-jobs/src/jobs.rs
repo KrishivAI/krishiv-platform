@@ -36,17 +36,18 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
-use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, RouteEntry, VersionField, store_error, time_text,
 };
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, JobId, Page, PageSize, PageToken, PersonId, PlatformId,
-    ServicePrincipalId, WorkspaceId, has_id_form,
+    RunId, ServicePrincipalId, WorkspaceId, has_id_form,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -54,12 +55,12 @@ use sha2::{Digest, Sha256};
 use sqlx::Row as _;
 use uuid::Uuid;
 
-use crate::api::{CreateJob, Job, JobPrincipal, JobVersion, PatchJob};
+use crate::api::{CreateJob, Job, JobPrincipal, JobVersion, PatchJob, RunBrief, run_state_text};
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
 use crate::outcome;
 use crate::runs::{actor, holder};
-use crate::scheduler::ACTIVE;
+use crate::scheduler::{ACTIVE, DATABASE_NOW};
 
 /// `KRISHIV_JOB_NOT_FOUND`: no job of that id or name the caller may read.
 pub const KRISHIV_JOB_NOT_FOUND: &str = "KRISHIV_JOB_NOT_FOUND";
@@ -101,6 +102,13 @@ pub static LIST_JOBS: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .lists(&["created_at, newest first", "id"])
+.query(&[
+    QueryParam::optional("owner", "Only jobs this principal owns: `usr_…`, `sp_…` or `me`."),
+    QueryParam::boolean(
+        "failing",
+        "`true`: only jobs whose latest ended run failed or timed out; `false`: only the others; absent: both.",
+    ),
+])
 .doc(Doc {
     operation_id: "list_jobs",
     summary: "The workspace's jobs the caller may read, newest first; `owner` takes a principal's id or `me`; \
@@ -171,6 +179,10 @@ pub static DELETE_JOB: RouteEntry = RouteEntry::new(
     Audit::Action("job.delete"),
 )
 .phase(2)
+.query(&[QueryParam::boolean(
+    "cancel_runs",
+    "`true`: cancel the job's active runs; without it the delete is refused while one is active.",
+)])
 .versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "delete_job",
@@ -220,6 +232,7 @@ pub fn job_entries() -> Vec<&'static RouteEntry> {
 pub struct Jobs {
     pub(crate) store: Store,
     holds: Arc<dyn HoldsCheck>,
+    pub(crate) metrics: Arc<Metrics>,
 }
 
 impl std::fmt::Debug for Jobs {
@@ -262,14 +275,25 @@ pub(crate) struct Row {
     pub(crate) managed_by: String,
     pub(crate) owner: Uuid,
     pub(crate) owner_kind: Option<String>,
+    pub(crate) owner_name: Option<String>,
     pub(crate) run_as: Uuid,
     pub(crate) run_as_kind: Option<String>,
+    pub(crate) run_as_name: Option<String>,
     pub(crate) version: i64,
     pub(crate) created_us: i64,
     pub(crate) updated_us: i64,
     pub(crate) number: i32,
     pub(crate) version_id: Uuid,
     pub(crate) definition: String,
+    pub(crate) recent_runs: String,
+}
+
+/// A run of [`Row::recent_runs`], as [`ROW_SELECT`] writes it.
+#[derive(Deserialize)]
+struct StoredBrief {
+    id: Uuid,
+    state: String,
+    queued_us: i64,
 }
 
 /// Whether job `j`'s latest ended run ended `failed` or `timed_out`: a run still in
@@ -278,13 +302,19 @@ pub(crate) struct Row {
 const FAILING: &str = "(SELECT r.state IN ('failed', 'timed_out') FROM runs r \
      WHERE r.job_id = j.id AND r.ended_at IS NOT NULL AND r.state <> 'skipped' ORDER BY r.ended_at DESC, r.id DESC LIMIT 1)";
 
-/// The columns [`Row`] reads, over `jobs j` joined to its current version `v` and the principals.
+/// The columns [`Row`] reads, over `jobs j` joined to its current version `v` and the principals. Who reads a job reads
+/// its runs, so its last 10 come with it (one read of the index `runs_job` per job).
 const ROW_SELECT: &str = "\
-    SELECT j.id, j.name, j.paused, j.managed_by, j.owner_principal, op.kind AS owner_kind, j.run_as_principal, \
-           rp.kind AS run_as_kind, j.version, \
+    SELECT j.id, j.name, j.paused, j.managed_by, j.owner_principal, op.kind AS owner_kind, op.name AS owner_name, \
+           j.run_as_principal, rp.kind AS run_as_kind, rp.name AS run_as_name, j.version, \
            (extract(epoch FROM j.created_at) * 1000000)::bigint AS created_us, \
            (extract(epoch FROM j.updated_at) * 1000000)::bigint AS updated_us, \
-           v.number, v.id AS version_id, v.definition::text AS definition \
+           v.number, v.id AS version_id, v.definition::text AS definition, \
+           (SELECT coalesce(json_agg(json_build_object('id', b.id, 'state', b.state, 'queued_us', \
+                       (extract(epoch FROM b.queued_at) * 1000000)::bigint) ORDER BY b.queued_at DESC, b.id DESC), '[]') \
+            FROM (SELECT r.id, r.state, r.queued_at FROM runs r \
+                  WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
+                  ORDER BY r.queued_at DESC, r.id DESC LIMIT 10) b)::text AS recent_runs \
     FROM jobs j \
     JOIN job_versions v ON v.org_id = j.org_id AND v.workspace_id = j.workspace_id AND v.id = j.current_version_id \
     LEFT JOIN principals op ON op.org_id = j.org_id AND op.id = j.owner_principal \
@@ -298,30 +328,53 @@ pub(crate) fn row_of(r: &sqlx::postgres::PgRow) -> Result<Row, sqlx::Error> {
         managed_by: r.try_get("managed_by")?,
         owner: r.try_get("owner_principal")?,
         owner_kind: r.try_get("owner_kind")?,
+        owner_name: r.try_get("owner_name")?,
         run_as: r.try_get("run_as_principal")?,
         run_as_kind: r.try_get("run_as_kind")?,
+        run_as_name: r.try_get("run_as_name")?,
         version: r.try_get("version")?,
         created_us: r.try_get("created_us")?,
         updated_us: r.try_get("updated_us")?,
         number: r.try_get("number")?,
         version_id: r.try_get("version_id")?,
         definition: r.try_get("definition")?,
+        recent_runs: r.try_get("recent_runs")?,
     })
 }
 
 /// A principal's API form: `sp_…` for a service principal, else `usr_…` (a principal with no row reads as a
-/// person).
-pub(crate) fn principal(id: Uuid, kind: Option<&str>) -> JobPrincipal {
+/// person, without a name).
+pub(crate) fn principal(id: Uuid, kind: Option<&str>, name: Option<String>) -> JobPrincipal {
+    // A reader shows the id for an absent name, so an empty one is left out.
+    let name = name.filter(|name| !name.is_empty());
     match kind {
         Some("service") => JobPrincipal {
             kind: "service".to_owned(),
             id: ServicePrincipalId::from_uuid(id).to_string(),
+            name,
         },
         other => JobPrincipal {
             kind: other.unwrap_or("person").to_owned(),
             id: PersonId::from_uuid(id).to_string(),
+            name,
         },
     }
+}
+
+/// [`Row::recent_runs`] in the API's form.
+fn briefs(text: &str) -> Result<Vec<RunBrief>, ApiError> {
+    let stored: Vec<StoredBrief> =
+        serde_json::from_str(text).map_err(|_| internal("a job's recent runs do not parse"))?;
+    stored
+        .into_iter()
+        .map(|run| {
+            Ok(RunBrief {
+                id: RunId::from_uuid(run.id).to_string(),
+                state: run_state_text(&run.state).to_owned(),
+                queued_at: time_text(run.queued_us)?,
+            })
+        })
+        .collect()
 }
 
 fn run_as_not_allowed(message: &'static str, hint: &'static str) -> ApiError {
@@ -353,11 +406,16 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
             .map_err(|_| internal("a stored number is out of range"))?,
         definition: stored_definition(&row.definition)?,
         paused: row.paused,
-        owner: principal(row.owner, row.owner_kind.as_deref()),
-        run_as: principal(row.run_as, row.run_as_kind.as_deref()),
+        owner: principal(row.owner, row.owner_kind.as_deref(), row.owner_name.clone()),
+        run_as: principal(
+            row.run_as,
+            row.run_as_kind.as_deref(),
+            row.run_as_name.clone(),
+        ),
         managed_by: row.managed_by.clone(),
         created_at: time_text(row.created_us)?,
         updated_at: time_text(row.updated_us)?,
+        recent_runs: briefs(&row.recent_runs)?,
         version: row.version,
     })
 }
@@ -443,11 +501,10 @@ fn name_key(name: &str) -> Result<String, ApiError> {
 /// The database's time: what decides a trigger's next fire. This copy's own clock may be ahead, and
 /// a fire it takes for past would be lost.
 async fn database_now(tx: &mut TenantTx) -> Result<jiff::Timestamp, ApiError> {
-    let micros: i64 =
-        sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(sql_error)?;
+    let micros: i64 = sqlx::query_scalar(DATABASE_NOW)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
     jiff::Timestamp::from_microsecond(micros)
         .map_err(|_| internal("the database's time is out of range"))
 }
@@ -560,10 +617,15 @@ fn principal_uuid(text: &str) -> Option<Uuid> {
 }
 
 impl Jobs {
-    /// Over `store`; `holds` answers whether a caller holds a verb on jobs in a workspace.
+    /// Over `store`; `holds` answers whether a caller holds a verb on jobs in a workspace, and `metrics` counts the
+    /// runs a request ends.
     #[must_use]
-    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>) -> Self {
-        Self { store, holds }
+    pub fn new(store: Store, holds: Arc<dyn HoldsCheck>, metrics: Arc<Metrics>) -> Self {
+        Self {
+            store,
+            holds,
+            metrics,
+        }
     }
 
     /// Whether `caller` holds `verb` on jobs of workspace `ws` beyond their own.
@@ -1093,17 +1155,23 @@ impl Jobs {
                     .with_hint("Wait for it, cancel it, or delete with `cancel_runs=true`."),
             );
         }
+        let mut run_ends = Vec::new();
         for run in active {
-            outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), run)
+            let end = outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), run)
                 .await
                 .map_err(store_error)?;
+            run_ends.extend(end);
         }
         sqlx::query("DELETE FROM jobs WHERE id = $1")
             .bind(row.id)
             .execute(&mut *tx)
             .await
             .map_err(sql_error)?;
-        tx.commit().await.map_err(store_error)
+        tx.commit().await.map_err(store_error)?;
+        for end in run_ends {
+            end.count(&self.metrics);
+        }
+        Ok(())
     }
 
     async fn versions(
@@ -1137,7 +1205,7 @@ impl Jobs {
             .map_err(store_error)?;
         let row = self.readable(&mut tx, &caller, ws, job, false).await?;
         let rows = sqlx::query(
-            "SELECT v.number, v.definition::text AS definition, v.source, v.created_by, p.kind, \
+            "SELECT v.number, v.definition::text AS definition, v.source, v.created_by, p.kind, p.name, \
                     (extract(epoch FROM v.created_at) * 1000000)::bigint AS created_us \
              FROM job_versions v LEFT JOIN principals p ON p.org_id = v.org_id AND p.id = v.created_by \
              WHERE v.job_id = $1 AND v.number < $2 ORDER BY v.number DESC LIMIT $3",
@@ -1160,7 +1228,11 @@ impl Jobs {
                     .map_err(|_| internal("a stored number is out of range"))?,
                 definition: stored_definition(&definition)?,
                 source: r.try_get("source").map_err(sql_error)?,
-                created_by: principal(r.try_get("created_by").map_err(sql_error)?, kind.as_deref()),
+                created_by: principal(
+                    r.try_get("created_by").map_err(sql_error)?,
+                    kind.as_deref(),
+                    r.try_get("name").map_err(sql_error)?,
+                ),
                 created_at: time_text(r.try_get("created_us").map_err(sql_error)?)?,
             });
         }
@@ -1326,9 +1398,10 @@ mod tests {
     #[test]
     fn a_principal_reads_by_its_kind() {
         let id = Uuid::nil();
-        assert!(principal(id, Some("service")).id.starts_with("sp_"));
-        assert!(principal(id, None).id.starts_with("usr_"));
-        assert_eq!(principal(id, Some("agent")).kind, "agent");
+        assert!(principal(id, Some("service"), None).id.starts_with("sp_"));
+        assert!(principal(id, None, None).id.starts_with("usr_"));
+        assert_eq!(principal(id, None, Some(String::new())).name, None);
+        assert_eq!(principal(id, Some("agent"), None).kind, "agent");
         let person = PersonId::from_uuid(id).to_string();
         assert_eq!(principal_uuid(&person), Some(id));
         assert_eq!(principal_uuid("job_x"), None);
