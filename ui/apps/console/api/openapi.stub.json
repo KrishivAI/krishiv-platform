@@ -11776,6 +11776,915 @@
   },
   "components": {
     "schemas": {
+      "ObjectPatch": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "comment": {
+            "type": ["string", "null"],
+            "description": "null clears it."
+          }
+        }
+      },
+      "CommitList": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CommitItem"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          }
+        }
+      },
+      "UndropRequest": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "as_name": {
+            "type": ["string", "null"],
+            "description": "Set only after a 409 conflict: the new last name part (UNDROP ... AS new_name)."
+          }
+        }
+      },
+      "DroppedObject": {
+        "type": "object",
+        "required": ["id", "kind", "name", "dropped_at", "purge_after", "children", "grants", "name_taken"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Open value: an unknown kind is kept as text."
+          },
+          "name": {
+            "type": "string",
+            "description": "The dotted name at the drop."
+          },
+          "dropped_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "dropped_by": {
+            "type": ["string", "null"],
+            "description": "Principal id."
+          },
+          "dropped_by_name": {
+            "type": ["string", "null"]
+          },
+          "purge_after": {
+            "type": "string",
+            "description": "RFC 3339, fixed at the drop; UNDROP answers 404 from then on."
+          },
+          "within": {
+            "type": ["string", "null"],
+            "description": "The id of the dropped schema or catalog this went with (CASCADE), so the page groups it under its parent."
+          },
+          "children": {
+            "type": "integer",
+            "description": "Objects dropped with it (a schema's or catalog's tree)."
+          },
+          "grants": {
+            "type": "integer",
+            "description": "Direct grants that come back with UNDROP."
+          },
+          "name_taken": {
+            "type": "boolean",
+            "description": "A live object holds the name now; UNDROP needs as_name."
+          }
+        }
+      },
+      "DroppedList": {
+        "type": "object",
+        "required": ["items", "retention_days"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DroppedObject"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"]
+          },
+          "retention_days": {
+            "type": "integer",
+            "description": "The workspace's period (7 in the open edition)."
+          }
+        }
+      },
+      "UploadPart": {
+        "type": "object",
+        "description": "One declared part of an upload. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["number", "size", "sha256"],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "description": "1..n, no gap; at most 1,000 parts."
+          },
+          "size": {
+            "type": "integer",
+            "description": "Bytes; every part but the last at least 5 MiB."
+          },
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 of the part, base64."
+          }
+        }
+      },
+      "UploadRequest": {
+        "type": "object",
+        "description": "POST …/files:upload. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["path", "size", "parts"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The file's path in the volume."
+          },
+          "size": {
+            "type": "integer",
+            "description": "Bytes; at most 5 GB; the parts' sizes sum to it."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadPart"
+            }
+          },
+          "if_version": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The version token the upload replaces; absent for a new file."
+          }
+        }
+      },
+      "UploadPartUrl": {
+        "type": "object",
+        "description": "PUT the part's bytes to url with exactly headers (no cookie). Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["number", "url", "headers"],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "url": {
+            "type": "string",
+            "description": "Pre-signed for the store's public address, or the file proxy's; never the console's own origin, so connect-src names that host."
+          },
+          "headers": {
+            "type": "array",
+            "description": "[name, value] pairs signed with the URL (content-length, x-amz-checksum-sha256).",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      },
+      "UploadAnswer": {
+        "type": "object",
+        "description": "The 201 answer to files:upload. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["handle", "file_id", "expires_at", "parts"],
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "The upload's handle (`fwh_...`)."
+          },
+          "file_id": {
+            "type": "string",
+            "description": "The file's id (`fil_...`)."
+          },
+          "expires_at": {
+            "type": "string",
+            "description": "RFC 3339; 24 h after the start, then housekeeping aborts it."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadPartUrl"
+            }
+          }
+        }
+      },
+      "HandleRequest": {
+        "type": "object",
+        "description": "files:abort. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["handle"],
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "The upload's handle (`fwh_...`)."
+          }
+        }
+      },
+      "FileList": {
+        "type": "object",
+        "description": "GET …/files. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["files"],
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileEntry"
+            }
+          },
+          "next_page_token": {
+            "type": ["string", "null"],
+            "description": "Absent on the last page."
+          },
+          "folders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "With delimiter=/: the page's folders, each the path from the volume's root with its final /; absent when there are none. Folders and files page together in byte order."
+          }
+        }
+      },
+      "ErrorCode": {
+        "description": "The error codes (TA4.6's list). Open to clients: a client treats a code it does not know by the HTTP\nstatus. A new code is an addition, never a rename.",
+        "enum": [
+          "invalid_request",
+          "unauthenticated",
+          "permission_denied",
+          "quota_exceeded",
+          "not_found",
+          "conflict",
+          "idempotency_mismatch",
+          "rate_limited",
+          "not_ready",
+          "unavailable",
+          "internal"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "ErrorDetails": {
+        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here).",
+        "oneOf": [
+          {
+            "description": "For `invalid_request`.",
+            "items": {
+              "$ref": "#/components/schemas/FieldProblem"
+            },
+            "type": "array"
+          },
+          {
+            "additionalProperties": {},
+            "description": "For `quota_exceeded` and `rate_limited`.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "FieldProblem": {
+        "description": "One problem with one request field, for `invalid_request`.",
+        "properties": {
+          "field": {
+            "description": "The field, as a path into the request (`spec.size`, or a query parameter's name).",
+            "type": "string"
+          },
+          "problem": {
+            "description": "What is wrong with it, one English phrase.",
+            "type": "string"
+          }
+        },
+        "required": ["field", "problem"],
+        "type": "object"
+      },
+      "FirstStep": {
+        "description": "One first step.",
+        "properties": {
+          "at": {
+            "description": "When it was done (RFC 3339); null while it is not.",
+            "format": "date-time",
+            "type": ["string", "null"]
+          },
+          "step": {
+            "description": "The step's name (`mcp_connected`, `data_connected`, `first_query`).",
+            "type": "string"
+          }
+        },
+        "required": ["step"],
+        "type": "object"
+      },
+      "FirstSteps": {
+        "description": "The first-steps progress (\"first steps 1 of 3\").",
+        "properties": {
+          "done": {
+            "description": "How many steps are done.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "steps": {
+            "description": "The steps, in the page's order.",
+            "items": {
+              "$ref": "#/components/schemas/FirstStep"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "How many steps there are (3).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["done", "total", "steps"],
+        "type": "object"
+      },
+      "HomeBody": {
+        "description": "The answer of `GET /api/v1/w/{ws}/home`.",
+        "properties": {
+          "compute": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HomeCompute",
+                "description": "The `default` compute; null when the workspace has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed_runs": {
+            "description": "The failed runs of jobs the caller owns, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/RecentItem"
+            },
+            "type": "array"
+          },
+          "first_steps": {
+            "$ref": "#/components/schemas/FirstSteps",
+            "description": "The first-steps progress."
+          },
+          "recent": {
+            "description": "The caller's recent queries, notebooks and runs, newest first, at most [`RECENT_LIMIT`].",
+            "items": {
+              "$ref": "#/components/schemas/RecentItem"
+            },
+            "type": "array"
+          },
+          "workspace_id": {
+            "description": "The workspace (`ws_...`).",
+            "type": "string"
+          }
+        },
+        "required": ["workspace_id", "recent", "failed_runs", "first_steps"],
+        "type": "object"
+      },
+      "HomeCompute": {
+        "description": "The `default` compute's summary.",
+        "properties": {
+          "idle_timeout_seconds": {
+            "description": "The idle stop in seconds; null is always on.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "name": {
+            "description": "Its name (`default`).",
+            "type": "string"
+          },
+          "size": {
+            "description": "Its size.",
+            "type": "string"
+          },
+          "state": {
+            "description": "The console's state (`running`, `stopped`, `starting`, ...).",
+            "type": "string"
+          }
+        },
+        "required": ["name", "state", "size"],
+        "type": "object"
+      },
+      "RecentItem": {
+        "description": "One recent item.",
+        "properties": {
+          "at": {
+            "description": "When it last moved (RFC 3339): the end, else when it was asked.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its id, in its own resource's form.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RecentKind",
+            "description": "What it is."
+          },
+          "state": {
+            "description": "Its state, in its own resource's words (`succeeded`, `failed`).",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "id", "state", "at"],
+        "type": "object"
+      },
+      "RecentKind": {
+        "description": "What a recent item is.",
+        "enum": ["query", "notebook", "run"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "SupportId": {
+        "description": "The request's support id: its W3C trace id, also in the `X-Request-Id` header.",
+        "pattern": "^[0-9a-f]{32}$",
+        "type": "string"
+      },
+      "Figures": {
+        "description": "The figures of a group or of the range.",
+        "properties": {
+          "bytes_scanned": {
+            "description": "The bytes they scanned.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "compute_hours": {
+            "description": "Compute-hours: null in phase 1 (no `usage_hours` yet).",
+            "format": "double",
+            "type": ["number", "null"]
+          },
+          "cpu_ns": {
+            "description": "Their CPU time, in nanoseconds.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "queries": {
+            "description": "The queries that ended.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "wall_ns": {
+            "description": "Their wall time, in nanoseconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["queries", "wall_ns", "cpu_ns", "bytes_scanned"],
+        "type": "object"
+      },
+      "Group": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Figures",
+            "description": "Its figures."
+          },
+          {
+            "properties": {
+              "agent": {
+                "description": "The agent's id: the actor when it is an agent, else the principal when it is one.",
+                "type": ["string", "null"]
+              },
+              "agent_name": {
+                "description": "The agent's name.",
+                "type": ["string", "null"]
+              },
+              "compute": {
+                "description": "The compute's id.",
+                "type": ["string", "null"]
+              },
+              "compute_name": {
+                "description": "The compute's name.",
+                "type": ["string", "null"]
+              },
+              "day": {
+                "description": "The UTC day of the queries' end, `YYYY-MM-DD`.",
+                "type": ["string", "null"]
+              },
+              "job": {
+                "description": "The job's id.",
+                "type": ["string", "null"]
+              },
+              "person": {
+                "description": "The principal's id (`usr_...`, `sp_...`).",
+                "type": ["string", "null"]
+              },
+              "person_kind": {
+                "description": "The principal's kind (`person`, `service`, `agent`).",
+                "type": ["string", "null"]
+              },
+              "person_name": {
+                "description": "The principal's name.",
+                "type": ["string", "null"]
+              }
+            },
+            "type": "object"
+          }
+        ],
+        "description": "One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job)."
+      },
+      "UsageBasis": {
+        "description": "What the figures are counted from.",
+        "enum": ["queries"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "UsageBody": {
+        "description": "The answer of `GET /api/v1/w/{ws}/usage`.",
+        "properties": {
+          "basis": {
+            "$ref": "#/components/schemas/UsageBasis",
+            "description": "What the figures count (`queries` in phase 1)."
+          },
+          "compute_hours": {
+            "description": "Compute-hours of the range: null in phase 1.",
+            "format": "double",
+            "type": ["number", "null"]
+          },
+          "from": {
+            "description": "The range's start (RFC 3339), inclusive.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "group_by": {
+            "description": "The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "groups": {
+            "description": "The groups, by day, person, agent, job then compute; empty with no `group_by`.",
+            "items": {
+              "$ref": "#/components/schemas/Group"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/UsageScope",
+            "description": "Whose queries are counted."
+          },
+          "to": {
+            "description": "The range's end (RFC 3339), exclusive.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/Figures",
+            "description": "The sums over every query of the range the caller may see, cut groups included."
+          },
+          "truncated": {
+            "description": "Whether groups past [`GROUP_LIMIT`] were left out (the totals still count them).",
+            "type": "boolean"
+          },
+          "workspace_id": {
+            "description": "The workspace (`ws_...`).",
+            "type": "string"
+          }
+        },
+        "required": ["workspace_id", "from", "to", "group_by", "basis", "scope", "totals", "groups", "truncated"],
+        "type": "object"
+      },
+      "UsageScope": {
+        "description": "Whose queries the answer holds.",
+        "enum": ["workspace", "own"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "CatalogItem": {
+        "type": "object",
+        "description": "GET /catalogs item. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["id", "name", "kind", "owner", "created_at", "version"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "description": "As created (the case kept)."
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["managed", "foreign"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "managed (ours) or foreign (a connection's); open value."
+          },
+          "owner": {
+            "type": "string",
+            "description": "The owner's principal id."
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The row's version (ETag, TA4.5)."
+          }
+        }
+      },
+      "SchemaItem": {
+        "type": "object",
+        "description": "GET /catalogs/{cat}/schemas item. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["id", "catalog_id", "name", "owner", "created_at", "version"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "catalog_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "personal_of": {
+            "type": ["string", "null"],
+            "description": "The principal whose personal schema this is."
+          },
+          "owner": {
+            "type": "string"
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        }
+      },
+      "ObjectItem": {
+        "type": "object",
+        "description": "GET /schemas/{sch}/objects item and GET /objects/{id} answer. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": [
+          "id",
+          "schema_id",
+          "kind",
+          "name",
+          "full_name",
+          "owner",
+          "created_at",
+          "updated_at",
+          "version",
+          "details"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "schema_id": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["table", "view", "function", "volume", "registered_model", "metric_view"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Open value: an unknown kind is kept as text."
+          },
+          "name": {
+            "type": "string"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "catalog.schema.name"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "details": {
+            "type": "object",
+            "description": "The kind's own fields (a table's format, location, managed flag; a volume's kind; a view's dialects)."
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogColumn"
+            },
+            "description": "Tables, views and metric views, in GET /objects/{id} only (absent from lists and other kinds). A draft; the tree and the object page's Columns tab read it."
+          }
+        }
+      },
+      "LookupAnswer": {
+        "type": "object",
+        "description": "GET /lookup?name= answer. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["id", "kind", "full_name"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Open value: an unknown kind is kept as text."
+          },
+          "full_name": {
+            "type": "string",
+            "description": "The dotted name it resolved to (an alias resolved to its target)."
+          }
+        }
+      },
+      "CommitItem": {
+        "type": "object",
+        "description": "GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["id", "committed_at", "committed_by"],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "commit_log.seq: the list's order."
+          },
+          "snapshot_id": {
+            "type": ["string", "null"],
+            "description": "The Iceberg snapshot id as a decimal string (64-bit ids lose digits as JSON numbers past 2^53)."
+          },
+          "committed_at": {
+            "type": "string"
+          },
+          "committed_by": {
+            "type": "string",
+            "description": "Principal id (the platform's service principal for maintenance)."
+          },
+          "operation": {
+            "type": ["string", "null"],
+            "description": "append, overwrite, delete, replace; null without a snapshot."
+          },
+          "restore_statement": {
+            "type": ["string", "null"],
+            "description": "RESTORE TABLE ... TO VERSION AS OF <snapshot_id>; null without a snapshot."
+          }
+        }
+      },
+      "UndropAnswer": {
+        "type": "object",
+        "description": "POST ...:undrop answer: what came back. Draft shapes of the catalog API: not yet in openapi.json.",
+        "required": ["id", "kind", "full_name", "restored_children", "expired_children", "grants", "version"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Open value: an unknown kind is kept as text."
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "restored_children": {
+            "type": "integer"
+          },
+          "expired_children": {
+            "type": "integer",
+            "description": "Left in the trash: their own purge_after had passed (CASCADE)."
+          },
+          "grants": {
+            "type": "integer",
+            "description": "Direct grants restored."
+          },
+          "version": {
+            "type": "integer"
+          }
+        }
+      },
+      "CompletedPart": {
+        "type": "object",
+        "description": "One stored part, as the store answered its PUT. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["number", "etag"],
+        "properties": {
+          "number": {
+            "type": "integer"
+          },
+          "etag": {
+            "type": "string",
+            "description": "The ETag header of the part's PUT, with its quotes."
+          }
+        }
+      },
+      "FileCompleteRequest": {
+        "type": "object",
+        "description": "files:complete. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["handle", "parts"],
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "The upload's handle (`fwh_...`)."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CompletedPart"
+            },
+            "description": "Every declared part, in order."
+          }
+        }
+      },
+      "FileRead": {
+        "type": "object",
+        "description": "The answer to read_file. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["file", "url"],
+        "properties": {
+          "file": {
+            "$ref": "#/components/schemas/FileEntry"
+          },
+          "url": {
+            "type": "string",
+            "description": "GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes."
+          }
+        }
+      },
+      "UploadState": {
+        "description": "An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json.",
+        "properties": {
+          "expires_at": {
+            "description": "When the handle ends, RFC 3339. Reading the upload does not move it.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/UploadPartUrl"
+            },
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/UploadPart"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "The file's path in the volume.",
+            "type": "string"
+          },
+          "stored": {
+            "items": {
+              "$ref": "#/components/schemas/CompletedPart"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["handle", "file_id", "path", "expires_at", "parts", "stored", "missing"],
+        "type": "object"
+      },
       "CreateNotebookSession": {
         "type": "object",
         "required": ["file_id"],
@@ -16090,915 +16999,6 @@
             "type": ["integer", "null"]
           }
         }
-      },
-      "ObjectPatch": {
-        "type": "object",
-        "required": [],
-        "properties": {
-          "comment": {
-            "type": ["string", "null"],
-            "description": "null clears it."
-          }
-        }
-      },
-      "CommitList": {
-        "type": "object",
-        "required": ["items"],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CommitItem"
-            }
-          },
-          "next_page_token": {
-            "type": ["string", "null"]
-          }
-        }
-      },
-      "UndropRequest": {
-        "type": "object",
-        "required": [],
-        "properties": {
-          "as_name": {
-            "type": ["string", "null"],
-            "description": "Set only after a 409 conflict: the new last name part (UNDROP ... AS new_name)."
-          }
-        }
-      },
-      "DroppedObject": {
-        "type": "object",
-        "required": ["id", "kind", "name", "dropped_at", "purge_after", "children", "grants", "name_taken"],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown kind is kept as text."
-          },
-          "name": {
-            "type": "string",
-            "description": "The dotted name at the drop."
-          },
-          "dropped_at": {
-            "type": "string",
-            "description": "RFC 3339."
-          },
-          "dropped_by": {
-            "type": ["string", "null"],
-            "description": "Principal id."
-          },
-          "dropped_by_name": {
-            "type": ["string", "null"]
-          },
-          "purge_after": {
-            "type": "string",
-            "description": "RFC 3339, fixed at the drop; UNDROP answers 404 from then on."
-          },
-          "within": {
-            "type": ["string", "null"],
-            "description": "The id of the dropped schema or catalog this went with (CASCADE), so the page groups it under its parent."
-          },
-          "children": {
-            "type": "integer",
-            "description": "Objects dropped with it (a schema's or catalog's tree)."
-          },
-          "grants": {
-            "type": "integer",
-            "description": "Direct grants that come back with UNDROP."
-          },
-          "name_taken": {
-            "type": "boolean",
-            "description": "A live object holds the name now; UNDROP needs as_name."
-          }
-        }
-      },
-      "DroppedList": {
-        "type": "object",
-        "required": ["items", "retention_days"],
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DroppedObject"
-            }
-          },
-          "next_page_token": {
-            "type": ["string", "null"]
-          },
-          "retention_days": {
-            "type": "integer",
-            "description": "The workspace's period (7 in the open edition)."
-          }
-        }
-      },
-      "UploadPart": {
-        "type": "object",
-        "description": "One declared part of an upload. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["number", "size", "sha256"],
-        "properties": {
-          "number": {
-            "type": "integer",
-            "description": "1..n, no gap; at most 1,000 parts."
-          },
-          "size": {
-            "type": "integer",
-            "description": "Bytes; every part but the last at least 5 MiB."
-          },
-          "sha256": {
-            "type": "string",
-            "description": "SHA-256 of the part, base64."
-          }
-        }
-      },
-      "UploadRequest": {
-        "type": "object",
-        "description": "POST …/files:upload. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["path", "size", "parts"],
-        "properties": {
-          "path": {
-            "type": "string",
-            "description": "The file's path in the volume."
-          },
-          "size": {
-            "type": "integer",
-            "description": "Bytes; at most 5 GB; the parts' sizes sum to it."
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UploadPart"
-            }
-          },
-          "if_version": {
-            "type": "string",
-            "format": "uuid",
-            "description": "The version token the upload replaces; absent for a new file."
-          }
-        }
-      },
-      "UploadPartUrl": {
-        "type": "object",
-        "description": "PUT the part's bytes to url with exactly headers (no cookie). Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["number", "url", "headers"],
-        "properties": {
-          "number": {
-            "type": "integer"
-          },
-          "url": {
-            "type": "string",
-            "description": "Pre-signed for the store's public address, or the file proxy's; never the console's own origin, so connect-src names that host."
-          },
-          "headers": {
-            "type": "array",
-            "description": "[name, value] pairs signed with the URL (content-length, x-amz-checksum-sha256).",
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              },
-              "minItems": 2,
-              "maxItems": 2
-            }
-          }
-        }
-      },
-      "UploadAnswer": {
-        "type": "object",
-        "description": "The 201 answer to files:upload. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["handle", "file_id", "expires_at", "parts"],
-        "properties": {
-          "handle": {
-            "type": "string",
-            "description": "The upload's handle (`fwh_...`)."
-          },
-          "file_id": {
-            "type": "string",
-            "description": "The file's id (`fil_...`)."
-          },
-          "expires_at": {
-            "type": "string",
-            "description": "RFC 3339; 24 h after the start, then housekeeping aborts it."
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UploadPartUrl"
-            }
-          }
-        }
-      },
-      "HandleRequest": {
-        "type": "object",
-        "description": "files:abort. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["handle"],
-        "properties": {
-          "handle": {
-            "type": "string",
-            "description": "The upload's handle (`fwh_...`)."
-          }
-        }
-      },
-      "FileList": {
-        "type": "object",
-        "description": "GET …/files. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["files"],
-        "properties": {
-          "files": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/FileEntry"
-            }
-          },
-          "next_page_token": {
-            "type": ["string", "null"],
-            "description": "Absent on the last page."
-          },
-          "folders": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "With delimiter=/: the page's folders, each the path from the volume's root with its final /; absent when there are none. Folders and files page together in byte order."
-          }
-        }
-      },
-      "ErrorCode": {
-        "description": "The error codes (TA4.6's list). Open to clients: a client treats a code it does not know by the HTTP\nstatus. A new code is an addition, never a rename.",
-        "enum": [
-          "invalid_request",
-          "unauthenticated",
-          "permission_denied",
-          "quota_exceeded",
-          "not_found",
-          "conflict",
-          "idempotency_mismatch",
-          "rate_limited",
-          "not_ready",
-          "unavailable",
-          "internal"
-        ],
-        "type": "string",
-        "x-krishiv-open": true
-      },
-      "ErrorDetails": {
-        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here).",
-        "oneOf": [
-          {
-            "description": "For `invalid_request`.",
-            "items": {
-              "$ref": "#/components/schemas/FieldProblem"
-            },
-            "type": "array"
-          },
-          {
-            "additionalProperties": {},
-            "description": "For `quota_exceeded` and `rate_limited`.",
-            "propertyNames": {
-              "type": "string"
-            },
-            "type": "object"
-          }
-        ]
-      },
-      "FieldProblem": {
-        "description": "One problem with one request field, for `invalid_request`.",
-        "properties": {
-          "field": {
-            "description": "The field, as a path into the request (`spec.size`, or a query parameter's name).",
-            "type": "string"
-          },
-          "problem": {
-            "description": "What is wrong with it, one English phrase.",
-            "type": "string"
-          }
-        },
-        "required": ["field", "problem"],
-        "type": "object"
-      },
-      "FirstStep": {
-        "description": "One first step.",
-        "properties": {
-          "at": {
-            "description": "When it was done (RFC 3339); null while it is not.",
-            "format": "date-time",
-            "type": ["string", "null"]
-          },
-          "step": {
-            "description": "The step's name (`mcp_connected`, `data_connected`, `first_query`).",
-            "type": "string"
-          }
-        },
-        "required": ["step"],
-        "type": "object"
-      },
-      "FirstSteps": {
-        "description": "The first-steps progress (\"first steps 1 of 3\").",
-        "properties": {
-          "done": {
-            "description": "How many steps are done.",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "steps": {
-            "description": "The steps, in the page's order.",
-            "items": {
-              "$ref": "#/components/schemas/FirstStep"
-            },
-            "type": "array"
-          },
-          "total": {
-            "description": "How many steps there are (3).",
-            "format": "int32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["done", "total", "steps"],
-        "type": "object"
-      },
-      "HomeBody": {
-        "description": "The answer of `GET /api/v1/w/{ws}/home`.",
-        "properties": {
-          "compute": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/HomeCompute",
-                "description": "The `default` compute; null when the workspace has none."
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "failed_runs": {
-            "description": "The failed runs of jobs the caller owns, newest first.",
-            "items": {
-              "$ref": "#/components/schemas/RecentItem"
-            },
-            "type": "array"
-          },
-          "first_steps": {
-            "$ref": "#/components/schemas/FirstSteps",
-            "description": "The first-steps progress."
-          },
-          "recent": {
-            "description": "The caller's recent queries, notebooks and runs, newest first, at most [`RECENT_LIMIT`].",
-            "items": {
-              "$ref": "#/components/schemas/RecentItem"
-            },
-            "type": "array"
-          },
-          "workspace_id": {
-            "description": "The workspace (`ws_...`).",
-            "type": "string"
-          }
-        },
-        "required": ["workspace_id", "recent", "failed_runs", "first_steps"],
-        "type": "object"
-      },
-      "HomeCompute": {
-        "description": "The `default` compute's summary.",
-        "properties": {
-          "idle_timeout_seconds": {
-            "description": "The idle stop in seconds; null is always on.",
-            "format": "int32",
-            "minimum": 0,
-            "type": ["integer", "null"]
-          },
-          "name": {
-            "description": "Its name (`default`).",
-            "type": "string"
-          },
-          "size": {
-            "description": "Its size.",
-            "type": "string"
-          },
-          "state": {
-            "description": "The console's state (`running`, `stopped`, `starting`, ...).",
-            "type": "string"
-          }
-        },
-        "required": ["name", "state", "size"],
-        "type": "object"
-      },
-      "RecentItem": {
-        "description": "One recent item.",
-        "properties": {
-          "at": {
-            "description": "When it last moved (RFC 3339): the end, else when it was asked.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "id": {
-            "description": "Its id, in its own resource's form.",
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/RecentKind",
-            "description": "What it is."
-          },
-          "state": {
-            "description": "Its state, in its own resource's words (`succeeded`, `failed`).",
-            "type": "string"
-          }
-        },
-        "required": ["kind", "id", "state", "at"],
-        "type": "object"
-      },
-      "RecentKind": {
-        "description": "What a recent item is.",
-        "enum": ["query", "notebook", "run"],
-        "type": "string",
-        "x-krishiv-open": true
-      },
-      "SupportId": {
-        "description": "The request's support id: its W3C trace id, also in the `X-Request-Id` header.",
-        "pattern": "^[0-9a-f]{32}$",
-        "type": "string"
-      },
-      "Figures": {
-        "description": "The figures of a group or of the range.",
-        "properties": {
-          "bytes_scanned": {
-            "description": "The bytes they scanned.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "compute_hours": {
-            "description": "Compute-hours: null in phase 1 (no `usage_hours` yet).",
-            "format": "double",
-            "type": ["number", "null"]
-          },
-          "cpu_ns": {
-            "description": "Their CPU time, in nanoseconds.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "queries": {
-            "description": "The queries that ended.",
-            "format": "int64",
-            "type": "integer"
-          },
-          "wall_ns": {
-            "description": "Their wall time, in nanoseconds.",
-            "format": "int64",
-            "type": "integer"
-          }
-        },
-        "required": ["queries", "wall_ns", "cpu_ns", "bytes_scanned"],
-        "type": "object"
-      },
-      "Group": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/Figures",
-            "description": "Its figures."
-          },
-          {
-            "properties": {
-              "agent": {
-                "description": "The agent's id: the actor when it is an agent, else the principal when it is one.",
-                "type": ["string", "null"]
-              },
-              "agent_name": {
-                "description": "The agent's name.",
-                "type": ["string", "null"]
-              },
-              "compute": {
-                "description": "The compute's id.",
-                "type": ["string", "null"]
-              },
-              "compute_name": {
-                "description": "The compute's name.",
-                "type": ["string", "null"]
-              },
-              "day": {
-                "description": "The UTC day of the queries' end, `YYYY-MM-DD`.",
-                "type": ["string", "null"]
-              },
-              "job": {
-                "description": "The job's id.",
-                "type": ["string", "null"]
-              },
-              "person": {
-                "description": "The principal's id (`usr_...`, `sp_...`).",
-                "type": ["string", "null"]
-              },
-              "person_kind": {
-                "description": "The principal's kind (`person`, `service`, `agent`).",
-                "type": ["string", "null"]
-              },
-              "person_name": {
-                "description": "The principal's name.",
-                "type": ["string", "null"]
-              }
-            },
-            "type": "object"
-          }
-        ],
-        "description": "One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job)."
-      },
-      "UsageBasis": {
-        "description": "What the figures are counted from.",
-        "enum": ["queries"],
-        "type": "string",
-        "x-krishiv-open": true
-      },
-      "UsageBody": {
-        "description": "The answer of `GET /api/v1/w/{ws}/usage`.",
-        "properties": {
-          "basis": {
-            "$ref": "#/components/schemas/UsageBasis",
-            "description": "What the figures count (`queries` in phase 1)."
-          },
-          "compute_hours": {
-            "description": "Compute-hours of the range: null in phase 1.",
-            "format": "double",
-            "type": ["number", "null"]
-          },
-          "from": {
-            "description": "The range's start (RFC 3339), inclusive.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "group_by": {
-            "description": "The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`).",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "groups": {
-            "description": "The groups, by day, person, agent, job then compute; empty with no `group_by`.",
-            "items": {
-              "$ref": "#/components/schemas/Group"
-            },
-            "type": "array"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/UsageScope",
-            "description": "Whose queries are counted."
-          },
-          "to": {
-            "description": "The range's end (RFC 3339), exclusive.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "totals": {
-            "$ref": "#/components/schemas/Figures",
-            "description": "The sums over every query of the range the caller may see, cut groups included."
-          },
-          "truncated": {
-            "description": "Whether groups past [`GROUP_LIMIT`] were left out (the totals still count them).",
-            "type": "boolean"
-          },
-          "workspace_id": {
-            "description": "The workspace (`ws_...`).",
-            "type": "string"
-          }
-        },
-        "required": ["workspace_id", "from", "to", "group_by", "basis", "scope", "totals", "groups", "truncated"],
-        "type": "object"
-      },
-      "UsageScope": {
-        "description": "Whose queries the answer holds.",
-        "enum": ["workspace", "own"],
-        "type": "string",
-        "x-krishiv-open": true
-      },
-      "CatalogItem": {
-        "type": "object",
-        "description": "GET /catalogs item. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "name", "kind", "owner", "created_at", "version"],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "description": "As created (the case kept)."
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["managed", "foreign"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "managed (ours) or foreign (a connection's); open value."
-          },
-          "owner": {
-            "type": "string",
-            "description": "The owner's principal id."
-          },
-          "comment": {
-            "type": ["string", "null"]
-          },
-          "created_at": {
-            "type": "string",
-            "description": "RFC 3339."
-          },
-          "version": {
-            "type": "integer",
-            "description": "The row's version (ETag, TA4.5)."
-          }
-        }
-      },
-      "SchemaItem": {
-        "type": "object",
-        "description": "GET /catalogs/{cat}/schemas item. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "catalog_id", "name", "owner", "created_at", "version"],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "catalog_id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "personal_of": {
-            "type": ["string", "null"],
-            "description": "The principal whose personal schema this is."
-          },
-          "owner": {
-            "type": "string"
-          },
-          "comment": {
-            "type": ["string", "null"]
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer"
-          }
-        }
-      },
-      "ObjectItem": {
-        "type": "object",
-        "description": "GET /schemas/{sch}/objects item and GET /objects/{id} answer. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": [
-          "id",
-          "schema_id",
-          "kind",
-          "name",
-          "full_name",
-          "owner",
-          "created_at",
-          "updated_at",
-          "version",
-          "details"
-        ],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "schema_id": {
-            "type": "string"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["table", "view", "function", "volume", "registered_model", "metric_view"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown kind is kept as text."
-          },
-          "name": {
-            "type": "string"
-          },
-          "full_name": {
-            "type": "string",
-            "description": "catalog.schema.name"
-          },
-          "owner": {
-            "type": "string"
-          },
-          "comment": {
-            "type": ["string", "null"]
-          },
-          "created_at": {
-            "type": "string"
-          },
-          "updated_at": {
-            "type": "string"
-          },
-          "version": {
-            "type": "integer"
-          },
-          "details": {
-            "type": "object",
-            "description": "The kind's own fields (a table's format, location, managed flag; a volume's kind; a view's dialects)."
-          },
-          "columns": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CatalogColumn"
-            },
-            "description": "Tables, views and metric views, in GET /objects/{id} only (absent from lists and other kinds). A draft; the tree and the object page's Columns tab read it."
-          }
-        }
-      },
-      "LookupAnswer": {
-        "type": "object",
-        "description": "GET /lookup?name= answer. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "kind", "full_name"],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown kind is kept as text."
-          },
-          "full_name": {
-            "type": "string",
-            "description": "The dotted name it resolved to (an alias resolved to its target)."
-          }
-        }
-      },
-      "CommitItem": {
-        "type": "object",
-        "description": "GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "committed_at", "committed_by"],
-        "properties": {
-          "id": {
-            "type": "integer",
-            "description": "commit_log.seq: the list's order."
-          },
-          "snapshot_id": {
-            "type": ["string", "null"],
-            "description": "The Iceberg snapshot id as a decimal string (64-bit ids lose digits as JSON numbers past 2^53)."
-          },
-          "committed_at": {
-            "type": "string"
-          },
-          "committed_by": {
-            "type": "string",
-            "description": "Principal id (the platform's service principal for maintenance)."
-          },
-          "operation": {
-            "type": ["string", "null"],
-            "description": "append, overwrite, delete, replace; null without a snapshot."
-          },
-          "restore_statement": {
-            "type": ["string", "null"],
-            "description": "RESTORE TABLE ... TO VERSION AS OF <snapshot_id>; null without a snapshot."
-          }
-        }
-      },
-      "UndropAnswer": {
-        "type": "object",
-        "description": "POST ...:undrop answer: what came back. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "kind", "full_name", "restored_children", "expired_children", "grants", "version"],
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": ["catalog", "schema", "table", "view", "function", "volume", "registered_model", "metric_view"]
-              },
-              {
-                "type": "string"
-              }
-            ],
-            "description": "Open value: an unknown kind is kept as text."
-          },
-          "full_name": {
-            "type": "string"
-          },
-          "restored_children": {
-            "type": "integer"
-          },
-          "expired_children": {
-            "type": "integer",
-            "description": "Left in the trash: their own purge_after had passed (CASCADE)."
-          },
-          "grants": {
-            "type": "integer",
-            "description": "Direct grants restored."
-          },
-          "version": {
-            "type": "integer"
-          }
-        }
-      },
-      "CompletedPart": {
-        "type": "object",
-        "description": "One stored part, as the store answered its PUT. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["number", "etag"],
-        "properties": {
-          "number": {
-            "type": "integer"
-          },
-          "etag": {
-            "type": "string",
-            "description": "The ETag header of the part's PUT, with its quotes."
-          }
-        }
-      },
-      "FileCompleteRequest": {
-        "type": "object",
-        "description": "files:complete. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["handle", "parts"],
-        "properties": {
-          "handle": {
-            "type": "string",
-            "description": "The upload's handle (`fwh_...`)."
-          },
-          "parts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CompletedPart"
-            },
-            "description": "Every declared part, in order."
-          }
-        }
-      },
-      "FileRead": {
-        "type": "object",
-        "description": "The answer to read_file. Draft shapes of the files API: not yet in openapi.json.",
-        "required": ["file", "url"],
-        "properties": {
-          "file": {
-            "$ref": "#/components/schemas/FileEntry"
-          },
-          "url": {
-            "type": "string",
-            "description": "GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes."
-          }
-        }
-      },
-      "UploadState": {
-        "description": "An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json.",
-        "properties": {
-          "expires_at": {
-            "description": "When the handle ends, RFC 3339. Reading the upload does not move it.",
-            "format": "date-time",
-            "type": "string"
-          },
-          "file_id": {
-            "type": "string"
-          },
-          "handle": {
-            "type": "string"
-          },
-          "missing": {
-            "items": {
-              "$ref": "#/components/schemas/UploadPartUrl"
-            },
-            "type": "array"
-          },
-          "parts": {
-            "items": {
-              "$ref": "#/components/schemas/UploadPart"
-            },
-            "type": "array"
-          },
-          "path": {
-            "description": "The file's path in the volume.",
-            "type": "string"
-          },
-          "stored": {
-            "items": {
-              "$ref": "#/components/schemas/CompletedPart"
-            },
-            "type": "array"
-          }
-        },
-        "required": ["handle", "file_id", "path", "expires_at", "parts", "stored", "missing"],
-        "type": "object"
       }
     }
   }
