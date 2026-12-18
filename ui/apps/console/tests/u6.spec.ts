@@ -96,7 +96,7 @@ const PAGES: {
   },
   { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
   { path: "/w/acme/sql", ready: "SQL editor", controls: 21 },
-  { path: "/w/acme/jobs", ready: "Jobs", controls: 20 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 21 },
   {
     path: "/w/acme/jobs/daily_device_stats",
     ready: "daily_device_stats",
@@ -115,6 +115,7 @@ const PAGES: {
     controls: 26,
   },
   { path: "/w/acme/jobs/new", ready: "New job", controls: 30 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 19 },
   {
     path: "/w/acme/jobs/daily_device_stats/edit",
     ready: "Edit daily_device_stats",
