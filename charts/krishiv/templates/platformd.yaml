@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-only
 Copyright 2026 Krishiv authors
 
-platformd on Kubernetes (#190 K1.3 skeleton). It writes each member's KrishivCompute object by server-side apply
+platformd on Kubernetes. It writes each member's KrishivCompute object by server-side apply
 (field manager `platformd`) and the Secrets and ConfigMap the object names (crate krishiv-platform-compute-kubernetes,
 names.rs); it reads no Pod (the member-id report is its own verified probe over `status.address`, F4). Its Role is
 in the compute namespace, where those objects live, bound to its service account in the release namespace.
@@ -85,7 +85,7 @@ spec:
           image: {{ .Values.platformd.image | quote }}
           args: ["serve"]
           env:
-            # Open point (#190): platformd binds non-loopback only on the compose form's flag; a pod needs its
+            # Open point: platformd binds non-loopback only on the compose form's flag; a pod needs its
             # own form (the pod IP is not published on a host loopback).
             - name: KRISHIV_PLATFORMD_CONTAINER_PUBLISHED_ON_LOOPBACK
               value: "1"
@@ -103,7 +103,7 @@ spec:
               value: /run/secrets/krishiv/database_position_url
             - name: KRISHIV_DATABASE_HOUSEKEEPING_URL_FILE
               value: /run/secrets/krishiv/database_housekeeping_url
-            # The install authority (computes §6.8), on the data volume: a start that finds it missing, or not the one
+            # The install authority, on the data volume: a start that finds it missing, or not the one
             # the database recorded, stops (never a new one), so it lives as long as the database does.
             - name: KRISHIV_AUTHORITY_DIR
               value: /var/lib/krishiv/authority

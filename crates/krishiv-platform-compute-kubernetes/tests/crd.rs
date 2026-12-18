@@ -34,7 +34,7 @@ fn text() -> Result<String, String> {
         serde_json::json!({
             // `helm upgrade` and `helm uninstall` never delete the kind and so every object of it.
             "helm.sh/resource-policy": "keep",
-            // Read by the CRD chart's upgrade check: a CRD is never replaced by a lower revision (#190, F11).
+            // Read by the CRD chart's upgrade check: a CRD is never replaced by a lower revision.
             (crd::CRD_REVISION_ANNOTATION): crd::CRD_REVISION.to_string(),
         }),
     );

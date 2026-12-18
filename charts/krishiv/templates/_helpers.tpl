@@ -16,7 +16,7 @@ The KrishivCompute CRD revision this chart needs (`krishiv.ai/crd-revision`). Ke
 {{- end }}
 
 {{/*
-The namespace of the member objects, Pods, Services, Secrets and ConfigMaps (computes.md, the `kubernetes` row). The
+The namespace of the member objects, Pods, Services, Secrets and ConfigMaps (the `kubernetes` row). The
 operator's and platformd's Roles live there, bound to their service accounts in the release namespace.
 */}}
 {{- define "krishiv.computeNamespace" -}}

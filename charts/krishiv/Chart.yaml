@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv authors
 #
-# The Krishiv platform on Kubernetes (TA2.6, computes §5.2, #190 K1.3): `platformd`, the operator, their RBAC and
+# The Krishiv platform on Kubernetes (TA2.6): `platformd`, the operator, their RBAC and
 # the router. Install the `krishiv-crds` chart first: this chart's preflight refuses a cluster whose KrishivCompute
 # CRD is missing or older than the revision it needs, and passes a newer one.
 apiVersion: v2

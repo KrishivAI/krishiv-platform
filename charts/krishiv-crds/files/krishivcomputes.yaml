@@ -50,18 +50,18 @@
                 "description": "What `platformd` asks for one member. Every field is a projection of Postgres (TA2.4 rule 1).",
                 "properties": {
                   "drainGraceSeconds": {
-                    "description": "The grace the operator gives the Pod's delete once `suspend` is set (review F12).",
+                    "description": "The grace the operator gives the Pod's delete once `suspend` is set.",
                     "format": "int64",
                     "maximum": 86400.0,
                     "minimum": 1.0,
                     "type": "integer"
                   },
                   "engineConfigRef": {
-                    "description": "The ConfigMap with the engine's settings. It holds one `data` key, `engine.conf`, whose value is the\nsettings, one `KEY=VALUE` per line: a setting is never a ConfigMap key of its own, since the API server\nallows only letters, digits, `-`, `_` and `.` there and the trust settings name `spiffe://` principals\n(review 92643b700 finding 2). No secret: settings name the paths of the mounted Secrets.",
+                    "description": "The ConfigMap with the engine's settings. It holds one `data` key, `engine.conf`, whose value is the\nsettings, one `KEY=VALUE` per line: a setting is never a ConfigMap key of its own, since the API server\nallows only letters, digits, `-`, `_` and `.` there and the trust settings name `spiffe://` principals. No\nsecret: settings name the paths of the mounted Secrets.",
                     "type": "string"
                   },
                   "environmentRef": {
-                    "description": "The Python environment (§8.4; review F8, delta D4); absent for none.",
+                    "description": "The Python environment; absent for none.",
                     "nullable": true,
                     "properties": {
                       "archiveSha256": {
@@ -91,7 +91,7 @@
                     "type": "string"
                   },
                   "managedBy": {
-                    "description": "Reserved for K10; never set by this release (review F1).",
+                    "description": "Reserved for K10; never set by this release.",
                     "maxLength": 0,
                     "nullable": true,
                     "type": "string"
@@ -136,21 +136,21 @@
                     "type": "object"
                   },
                   "sparkVersion": {
-                    "description": "The Spark version the member serves (`MemberSpec::spark_version`; review F1).",
+                    "description": "The Spark version the member serves (`MemberSpec::spark_version`).",
                     "type": "string"
                   },
                   "suspend": {
                     "default": false,
-                    "description": "The member is to end (K6); never cleared again: the next start is a new object (§3.1).",
+                    "description": "The member is to end (K6); never cleared again: the next start is a new object.",
                     "type": "boolean"
                   },
                   "suspendReason": {
-                    "description": "Why `suspend` was set (`Spec`, `IdleStop`, `QueueEviction`, `Quota`; §3.1).",
+                    "description": "Why `suspend` was set (`Spec`, `IdleStop`, `QueueEviction`, `Quota`).",
                     "nullable": true,
                     "type": "string"
                   },
                   "trust": {
-                    "description": "The Secrets of the member's trust material, by container (§6.8; review F3).",
+                    "description": "The Secrets of the member's trust material, by container.",
                     "properties": {
                       "collectorTokenRef": {
                         "description": "The collector's token: the collector container only.",
@@ -173,7 +173,7 @@
                     "type": "object"
                   },
                   "workers": {
-                    "description": "Worker members beside this one: `0` until engine P5 (review F1).",
+                    "description": "Worker members beside this one: `0` until engine P5.",
                     "format": "int64",
                     "maximum": 0.0,
                     "minimum": 0.0,
@@ -280,7 +280,7 @@
                     "type": "string"
                   },
                   "observedGeneration": {
-                    "description": "The `metadata.generation` this status was written for; `platformd` reads a status only when it equals the\ngeneration of its own last apply (review F12).",
+                    "description": "The `metadata.generation` this status was written for; `platformd` reads a status only when it equals the\ngeneration of its own last apply.",
                     "format": "int64",
                     "nullable": true,
                     "type": "integer"

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! One reconcile pass of one object, pure (#190 delta review D1, D6, F5, F12): the object and what the API server
+//! One reconcile pass of one object, pure: the object and what the API server
 //! answered about its Pod in, the new `status` and the one call to make out. The loop around it reads the Pod **by
 //! name from the API server** (never the watch cache, D1 a), writes the status, then makes the call.
 //!
@@ -65,7 +65,7 @@ pub struct PodFacts {
     /// A node is assigned (`spec.nodeName`): the scheduler, and so Kueue, let it through.
     pub scheduled: bool,
     /// `status.phase` is `Failed` or `Succeeded`: with restart `Never` the Pod is over, whatever its containers
-    /// show (review 92643b700 finding 3).
+    /// show.
     pub pod_over: bool,
     /// `status.message` (the kubelet's words for a refused or evicted Pod).
     pub pod_message: Option<String>,
@@ -301,8 +301,7 @@ fn start(
 ) -> Step {
     if obj.spec.suspend {
         s.exit(reason::SUSPENDED, None, now);
-        // A Pod of ours here means `PodCreated` was lost: delete it now, not on the next pass (review 92643b700
-        // nit 4).
+        // A Pod of ours here means `PodCreated` was lost: delete it now, not on the next pass.
         let action = match pod {
             PodView::Present(f) if ours(obj, f) => delete_ours(obj, f),
             _ => Action::None,
@@ -487,7 +486,7 @@ impl Status {
     }
 
     /// A refusal can come after the member ran (a narrower allow-list, a changed label): `Ready` is never left
-    /// true and a member that had a Pod gets its `finishedAt` (review 92643b700 finding 4).
+    /// true and a member that had a Pod gets its `finishedAt`.
     fn refuse(&mut self, why: &'static str, message: &str, now: &Time) {
         self.set(condition::SPEC_ACCEPTED, false, why, message, now);
         self.set_phase(Phase::Refused, Some(why));
@@ -517,10 +516,10 @@ impl Status {
     /// 3. a deletion the operator did not ask for (it asks only once `suspend` is set): `PodDeleted`;
     /// 4. otherwise `EngineExited`.
     ///
-    /// A Pod that is over (`Failed` or `Succeeded`) while the engine never ended is `Exited` too (review 92643b700
-    /// finding 3), after 1 and 2: a failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet
-    /// eviction `Evicted`, anything else (`OutOfcpu`, `NodeAffinity`, ...) `PodRejected` with the kubelet's
-    /// words. None of these is `EngineExited`, so none counts toward the crash loop.
+    /// A Pod that is over (`Failed` or `Succeeded`) while the engine never ended is `Exited` too, after 1 and 2: a
+    /// failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet eviction `Evicted`, anything else
+    /// (`OutOfcpu`, `NodeAffinity`, ...) `PodRejected` with the kubelet's words. None of these is `EngineExited`, so
+    /// none counts toward the crash loop.
     fn observe_pod(&mut self, f: &PodFacts, spec: &KrishivComputeSpec, now: &Time) {
         let queued = spec.queue_name.is_some();
         let before = || {

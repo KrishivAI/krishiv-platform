@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The first step of a reconcile (#190, F11): whether the operator looks at an object at all, and whether it takes
+//! The first step of a reconcile: whether the operator looks at an object at all, and whether it takes
 //! its spec. Pure: the object and the configuration in, a [`Decision`] out; the reconcile loop writes `status`.
 //!
 //! - An object without this install's `krishiv.ai/install` label is not this operator's: [`Decision::NotMine`].
 //!   The watch already selects by the label, so this guards a label changed by hand between the watch and the
-//!   reconcile (#190 nit 3: the object leaves every operator's view, its Pod keeps running).
+//!   reconcile (its Pod keeps running).
 //!   An object outside the operator's `namespace` is not its either.
 //! - An image off the allow-list is refused: `SpecAccepted=False` with reason `ImageNotAllowed`, phase
 //!   `Refused`, and no Pod, ever, for that object.

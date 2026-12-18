@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv authors
-# The KrishivCompute smoke test on a kind cluster (#190 K1.2; owner 2026-12-12, SK8): the generated CRD, a sample
+# The KrishivCompute smoke test on a kind cluster: the generated CRD, a sample
 # object and the operator's Pod and Service against a live API server with Pod Security `restricted`
 # (.github/scripts/k8s-smoke.sh, the same script the SK8 cluster on krishiv1 runs). GitHub-hosted only: a cluster
 # never starts on vps2's shared runners, and a fork's pull request runs here like ours.

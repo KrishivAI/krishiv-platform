@@ -2,7 +2,7 @@
 SPDX-License-Identifier: AGPL-3.0-only
 Copyright 2026 Krishiv authors
 
-Preflight (OD4, #190 F11): the KrishivCompute CRD must be in the cluster at this chart's revision or a higher one.
+Preflight (OD4): the KrishivCompute CRD must be in the cluster at this chart's revision or a higher one.
 A higher revision is additive inside v1alpha1 (TA2.6), so an older platform chart runs against a newer CRD. `lookup`
 sees nothing under `helm template` and `--dry-run=client`, where the check is skipped. Emits no object.
 */}}

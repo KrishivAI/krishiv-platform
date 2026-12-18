@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The member's engine settings, fail closed (#190 delta review 03272f025 P2 3). Pure: the object, what the API
+//! The member's engine settings, fail closed. Pure: the object, what the API
 //! server answered about its `engineConfigRef` ConfigMap and the operator's configuration in, the engine's
 //! `--conf KEY=VALUE` arguments or a refusal out.
 //!
@@ -25,7 +25,7 @@
 //!   value here, or a trust key `platformd` always writes is absent or changed ([`reason::ENGINE_CONFIG_INVALID`]).
 //!   Client certificates must be `optional`, not `required`: see
 //!   [`krishiv_platform_compute_kubernetes::settings`] for why, and why the
-//!   authentication settings are then an allowlist (KB-E3, review c14be3708 P3).
+//!   authentication settings are then an allowlist (KB-E3).
 //!
 //! An engine started without its trust settings would serve with its defaults behind the member's Service, so each
 //! of these ends the member before a Pod exists.

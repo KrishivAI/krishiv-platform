@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The unpack of `krishiv-operator fetch` (#190 delta 03272f025 P2 2, review d755a152 nit 3): one pass over a
+//! The unpack of `krishiv-operator fetch`: one pass over a
 //! zstd-compressed tar stream that hashes, decompresses and unpacks it into a staging directory in `env`, and
 //! renames the staging directory into place only when the stream has ended and its sha-256 is `archiveSha256`.
 //!
@@ -10,7 +10,7 @@
 //! - **Hard counts in this code**, never the volume's limit: file content stops at `unpackedBytes` and entries
 //!   (files, directories, links, and the parent directories this code makes) at `fetch_max_entries`. A file that
 //!   would pass the byte count is not written at all: [`FetchError::OverSize`].
-//! - **An allowance on the decompressed stream** (review c14be3708 P2): tar reads a GNU long name, a GNU long link
+//! - **An allowance on the decompressed stream**: tar reads a GNU long name, a GNU long link
 //!   or a PAX header whole into memory, and skips the data of a directory or link entry, outside both counts. So
 //!   every read from the decompressor is charged to an allowance: [`HEADER_ALLOWANCE`] for each step to the next
 //!   entry (its extension headers, its header, the previous entry's padding and skipped data), and a regular
@@ -23,7 +23,7 @@
 //!   one. Only this process writes the staging directory, so the check is not raced.
 //! - **A link's target** is relative, made of leading `..` components then plain names (no `..` after a name, so
 //!   no `l/..` through another link), and its leading `..` never climb above the staging directory.
-//! - **An environment already in place is used as it is** (review c14be3708 nit 2): only a hash match renames
+//! - **An environment already in place is used as it is**: only a hash match renames
 //!   into `env/<lock_hash>` and the engine mounts `env` read-only, so one that exists was verified, and a re-run
 //!   init container takes it without reading the stream again.
 //! - **Only a match is used:** on any failure the staging directory is removed and nothing is renamed, so the

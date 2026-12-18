@@ -10,7 +10,7 @@
 //! namespace = "krishiv-computes"                # the one namespace of member objects and Pods (d755a152 F9)
 //! image_prefixes = ["ghcr.io/krishiv-ai/"]      # registry prefixes a spec.image must start with (F11)
 //! operator_image = "ghcr.io/krishiv-ai/krishiv-operator:0.2.0"  # its own image: runs `fetch` (D4, P2 2)
-//! collector_image = "ghcr.io/krishiv-ai/collector:1"  # the member Pod's collector sidecar (§6.8)
+//! collector_image = "ghcr.io/krishiv-ai/collector:1"  # the member Pod's collector sidecar
 //! engine_min_version = "0.4.0"                  # the first engine whose `server` takes every setting (P2 3)
 //! fetch_max_entries = 500000                    # optional: the fetch's entry count (P2 2; default 500,000)
 //! ```
@@ -20,7 +20,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-/// The fetch's default entry count (delta 03272f025 P2 2): directories and links count too.
+/// The fetch's default entry count: directories and links count too.
 pub const DEFAULT_FETCH_MAX_ENTRIES: u64 = 500_000;
 
 /// Why the configuration is not taken.
@@ -56,7 +56,7 @@ pub struct OperatorConfig {
 
 /// An engine release version `MAJOR.MINOR.PATCH`, with an optional pre-release (`-rc1`), which orders before the
 /// release of the same three numbers. Pre-releases of one release compare their runs of digits as numbers and
-/// the rest as text, so `-rc10` is after `-rc2` (review 92643b700 nit 6).
+/// the rest as text, so `-rc10` is after `-rc2`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct EngineVersion {
     numbers: (u64, u64, u64),

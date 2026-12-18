@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! What the `krishiv` chart promises about this crate's kind, checked against its template text (no `helm` here:
-//! the rendered-chart tests run on a cluster, #190 K1.3):
+//! What the `krishiv` chart promises about this crate's kind, checked against its template text (no `helm` here: the
+//! rendered-chart tests run on a cluster):
 //!
 //! - the CRD revision the chart's preflight needs is this crate's [`crd::CRD_REVISION`];
 //! - the operator's Role has no right on Secrets (F4: the kubelet mounts the Secrets a Pod names) and no wildcard,
@@ -203,7 +203,7 @@ fn platformd_runs_as_the_image_user_and_never_regroups_its_volume_after_the_firs
                 .to_owned(),
         );
     }
-    // Each line inside the block it belongs to (review 92643b700 nit 5): the Pod's `securityContext` (6 spaces
+    // Each line inside the block it belongs to: the Pod's `securityContext` (6 spaces
     // in, under `template.spec`) or the container's (10 spaces in). `fsGroup` under a container's block is refused
     // or ignored by the API server.
     let pod = block(&deployment, "      securityContext:");

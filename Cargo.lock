@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "krishiv-operator"
-version = "0.1.0-dev"
+version = "0.1.0"
 dependencies = [
  "k8s-openapi",
  "krishiv-platform-compute-backend",

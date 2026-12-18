@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! Names of the objects made for one member (review b5dae41f4, nit 1).
+//! Names of the objects made for one member.
 //!
 //! Kubernetes names must be DNS labels and TA4.11's ids hold `_`, so a name is never the id: it is `m-` and the
 //! member UUID's 16 bytes in lower-case base32 (RFC 4648 alphabet, no padding), 28 characters. The Pod and the

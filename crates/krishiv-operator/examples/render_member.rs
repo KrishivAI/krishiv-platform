@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! Prints a sample `KrishivCompute` object, then its settings ConfigMap and the Pod and Service [`krishiv_operator::pod::build`] makes for it,
-//! as one JSON `List`: the cluster smoke test applies the object and server-side dry-runs the other three
-//! (`kubectl apply -f - --dry-run=server`) in a namespace enforcing Pod Security `restricted`.
+//! Prints a sample `KrishivCompute` object, then its settings ConfigMap and the Pod and Service
+//! [`krishiv_operator::pod::build`] makes for it, as one JSON `List`: the cluster smoke test applies the object and
+//! server-side dry-runs the other three (`kubectl apply -f - --dry-run=server`) in a namespace enforcing Pod Security
+//! `restricted`.
 //!
 //! `cargo run -p krishiv-operator --example render_member -- <namespace> [<unpacked env bytes>]`
 
@@ -81,7 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     // The ConfigMap `platformd` writes for every member: its trust settings (`Authority::member_trust`, the
     // `spiffe://` principal keys included) as one `engine.conf`. The smoke test dry-runs it with the Pod, so the
-    // API server checks its key (review 92643b700 finding 2).
+    // API server checks its key.
     let trust = Authority::create("sk8", SystemTime::now())?.member_trust("statements")?;
     let text = krishiv_platform_compute_kubernetes::settings::engine_conf(&trust.settings);
     let data = BTreeMap::from([(ENGINE_CONF_KEY.to_owned(), text)]);

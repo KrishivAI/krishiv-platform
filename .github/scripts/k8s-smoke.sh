@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv authors
 #
-# The KrishivCompute smoke test against a live cluster (#190 K1.2; SK8 kind on krishiv1, and the GitHub-hosted
-# `kubernetes` workflow): the generated CRD applies with no warning, a sample object is accepted by its schema,
-# and the Pod and Service `krishiv-operator::pod::build` makes for it pass the API server's validation and Pod
-# Security `restricted` (a server-side dry run: no image is pulled, nothing runs).
+# The KrishivCompute smoke test against a live cluster (and the GitHub-hosted `kubernetes` workflow): the generated CRD
+# applies with no warning, a sample object is accepted by its schema, and the Pod and Service
+# `krishiv-operator::pod::build` makes for it pass the API server's validation and Pod Security `restricted` (a
+# server-side dry run: no image is pulled, nothing runs).
 #
 # Needs kubectl on PATH, KUBECONFIG naming a cluster this run may write to, and cargo. Uses a namespace of its own
 # (removed at the end); the CRD is cluster-wide and stays.

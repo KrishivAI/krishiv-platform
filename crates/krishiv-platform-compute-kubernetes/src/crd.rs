@@ -3,8 +3,7 @@
 //! The `KrishivCompute` kind, `compute.krishiv.ai/v1alpha1` (TA2.5): one object per member.
 //!
 //! `platformd` writes only `spec` (server-side apply, field manager [`FIELD_MANAGER`]); the operator writes only
-//! `status` (TA2.4 rules 1 and 2). The shape is the one of #190's design note ("Shapes", revised 2026-12-12 for
-//! the design review of b5dae41f4); the finding each field answers is named in its doc.
+//! `status` (TA2.4 rules 1 and 2). Each field's doc says what it is for.
 //!
 //! Inside `v1alpha1` changes are additive only (TA2.6). Values the operator writes that a reader of an older
 //! release may not know (`status.phase`, `status.reason`) are kept as text here and read through [`Phase::parse`],
@@ -22,10 +21,10 @@ pub const VERSION: &str = "v1alpha1";
 /// The field manager of `platformd`'s server-side applies (TA2.4 rule 1).
 pub const FIELD_MANAGER: &str = "platformd";
 /// The label naming the install an object belongs to (TA4.11 id as the value). An operator watches only its own
-/// install's objects, so two installs in one namespace never reconcile each other's (#190, F11).
+/// install's objects, so two installs in one namespace never reconcile each other's.
 pub const INSTALL_LABEL: &str = "krishiv.ai/install";
 /// The CRD's annotation with its [`CRD_REVISION`]; the CRD chart refuses to replace a CRD with one of a lower
-/// revision, so two installs on different releases share the newest (TA2.6 additive rule; #190, F11).
+/// revision, so two installs on different releases share the newest (TA2.6 additive rule).
 pub const CRD_REVISION_ANNOTATION: &str = "krishiv.ai/crd-revision";
 /// The schema's revision: raised by one with every change to the generated CRD (the committed file's diff shows
 /// both). Inside `v1alpha1` every revision only adds to the one before (TA2.6).
@@ -53,12 +52,12 @@ pub struct KrishivComputeSpec {
     /// table, the digest pins the bytes and the tag names the engine version the operator checks. The operator admits
     /// it only from its own allow-list (TA2.4 rule 3).
     pub image: String,
-    /// The Spark version the member serves (`MemberSpec::spark_version`; review F1).
+    /// The Spark version the member serves (`MemberSpec::spark_version`).
     pub spark_version: String,
-    /// Worker members beside this one: `0` until engine P5 (review F1).
+    /// Worker members beside this one: `0` until engine P5.
     #[schemars(range(max = 0), extend("format" = "int64"))]
     pub workers: u32,
-    /// Reserved for K10; never set by this release (review F1).
+    /// Reserved for K10; never set by this release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(max = 0))]
     pub managed_by: Option<String>,
@@ -66,21 +65,21 @@ pub struct KrishivComputeSpec {
     pub size: Size,
     /// The ConfigMap with the engine's settings. It holds one `data` key, `engine.conf`, whose value is the
     /// settings, one `KEY=VALUE` per line: a setting is never a ConfigMap key of its own, since the API server
-    /// allows only letters, digits, `-`, `_` and `.` there and the trust settings name `spiffe://` principals
-    /// (review 92643b700 finding 2). No secret: settings name the paths of the mounted Secrets.
+    /// allows only letters, digits, `-`, `_` and `.` there and the trust settings name `spiffe://` principals. No
+    /// secret: settings name the paths of the mounted Secrets.
     pub engine_config_ref: String,
-    /// The Secrets of the member's trust material, by container (§6.8; review F3).
+    /// The Secrets of the member's trust material, by container.
     pub trust: TrustRefs,
-    /// The Python environment (§8.4; review F8, delta D4); absent for none.
+    /// The Python environment; absent for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment_ref: Option<EnvironmentRef>,
-    /// The grace the operator gives the Pod's delete once `suspend` is set (review F12).
+    /// The grace the operator gives the Pod's delete once `suspend` is set.
     #[schemars(range(min = 1, max = 86_400), extend("format" = "int64"))]
     pub drain_grace_seconds: u32,
-    /// The member is to end (K6); never cleared again: the next start is a new object (§3.1).
+    /// The member is to end (K6); never cleared again: the next start is a new object.
     #[serde(default)]
     pub suspend: bool,
-    /// Why `suspend` was set (`Spec`, `IdleStop`, `QueueEviction`, `Quota`; §3.1).
+    /// Why `suspend` was set (`Spec`, `IdleStop`, `QueueEviction`, `Quota`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suspend_reason: Option<String>,
     /// The Kueue local queue, when Kueue is present (K1, K9).
@@ -88,7 +87,7 @@ pub struct KrishivComputeSpec {
     pub queue_name: Option<String>,
 }
 
-/// A member's size as exact quantities (K3; review F2). Requests and limits are both these values.
+/// A member's size as exact quantities (K3). Requests and limits are both these values.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Size {
@@ -104,7 +103,7 @@ pub struct Size {
     pub ephemeral_storage_bytes: u64,
 }
 
-/// A built Python environment, as `platformd`'s `environments` row records it (delta D4 a, D3).
+/// A built Python environment, as `platformd`'s `environments` row records it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvironmentRef {
@@ -117,7 +116,7 @@ pub struct EnvironmentRef {
     pub unpacked_bytes: u64,
 }
 
-/// The three Secrets of §6.8 on `kubernetes`, named so each container mounts only its own (review F3).
+/// The three trust Secrets on `kubernetes`, named so each container mounts only its own.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustRefs {
@@ -134,7 +133,7 @@ pub struct TrustRefs {
 #[serde(rename_all = "camelCase")]
 pub struct KrishivComputeStatus {
     /// The `metadata.generation` this status was written for; `platformd` reads a status only when it equals the
-    /// generation of its own last apply (review F12).
+    /// generation of its own last apply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observed_generation: Option<i64>,
     /// One word of [`Phase`]; read it with [`Phase::parse`].
@@ -178,7 +177,7 @@ pub struct ClientEndpoints {
     pub flight_sql: Option<String>,
 }
 
-/// The closed list of `status.phase` words (review F6), plus the reader's open value.
+/// The closed list of `status.phase` words, plus the reader's open value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     /// The object is accepted; no Pod yet.
@@ -232,11 +231,11 @@ impl Phase {
     }
 }
 
-/// The condition types of `status.conditions` (review F6).
+/// The condition types of `status.conditions`.
 pub mod condition {
     /// False when the operator refused the object (an image off its list, a field it does not take).
     pub const SPEC_ACCEPTED: &str = "SpecAccepted";
-    /// True once the one Pod of this object was asked for; set before the create (review F5).
+    /// True once the one Pod of this object was asked for; set before the create.
     pub const POD_CREATED: &str = "PodCreated";
     /// Kueue admitted the Pod.
     pub const ADMITTED: &str = "Admitted";
@@ -244,7 +243,7 @@ pub mod condition {
     pub const READY: &str = "Ready";
 }
 
-/// K7's reason words the operator writes in `status.reason` and in its Kubernetes events (review F6).
+/// K7's reason words the operator writes in `status.reason` and in its Kubernetes events.
 pub mod reason {
     /// Waiting for Kueue's admission.
     pub const QUEUED: &str = "Queued";
@@ -262,22 +261,21 @@ pub mod reason {
     pub const ENGINE_EXITED: &str = "EngineExited";
     /// The image is not on the operator's allow-list (TA2.4 rule 3).
     pub const IMAGE_NOT_ALLOWED: &str = "ImageNotAllowed";
-    /// A Pod security level, an admission policy or validation refused the Pod's create (delta D1 b).
+    /// A Pod security level, an admission policy or validation refused the Pod's create.
     pub const POD_REJECTED: &str = "PodRejected";
-    /// A Pod of the object's name with another owner exists (delta D1 b).
+    /// A Pod of the object's name with another owner exists.
     pub const POD_NAME_TAKEN: &str = "PodNameTaken";
-    /// The create's answer was lost and no Pod is there; never created again (delta D1 b).
+    /// The create's answer was lost and no Pod is there; never created again.
     pub const POD_CREATE_LOST: &str = "PodCreateLost";
-    /// A Pod with a queue label came back without Kueue's admission gate (delta D6).
+    /// A Pod with a queue label came back without Kueue's admission gate.
     pub const QUEUE_NOT_MANAGED: &str = "QueueNotManaged";
     /// `spec.suspend` was set and the Pod is gone: the stop `platformd` asked for (F12).
     pub const SUSPENDED: &str = "Suspended";
-    /// The fetched environment archive did not match `archiveSha256` (delta D4).
+    /// The fetched environment archive did not match `archiveSha256`.
     pub const ENVIRONMENT_MISMATCH: &str = "EnvironmentMismatch";
-    /// The environment unpacked past `unpackedBytes` or the fetch's entry count (delta 03272f025 P2 2).
+    /// The environment unpacked past `unpackedBytes` or the fetch's entry count.
     pub const ENVIRONMENT_OVER_SIZE: &str = "EnvironmentOverSize";
-    /// The environment archive holds an entry the fetch refuses (a hard link, a device, a path outside its
-    /// directory; delta 03272f025 P2 2).
+    /// The environment archive holds an entry the fetch refuses (a hard link, a device, a path outside its directory).
     pub const ENVIRONMENT_INVALID: &str = "EnvironmentInvalid";
     /// The fetch init container failed for another cause (the read URL, the network, the volume).
     pub const ENVIRONMENT_FETCH_FAILED: &str = "EnvironmentFetchFailed";
@@ -287,12 +285,11 @@ pub mod reason {
     pub const ENVIRONMENT_TOO_LARGE: &str = "EnvironmentTooLarge";
     /// The `krishiv.ai/member` label is missing or differs from `spec.memberId` (review d755a152 F3).
     pub const MEMBER_LABEL_MISMATCH: &str = "MemberLabelMismatch";
-    /// The `engineConfigRef` ConfigMap is missing or cannot be read (delta 03272f025 P2 3).
+    /// The `engineConfigRef` ConfigMap is missing or cannot be read.
     pub const ENGINE_CONFIG_MISSING: &str = "EngineConfigMissing";
-    /// A setting cannot be passed to the engine, or a trust setting is absent (delta 03272f025 P2 3).
+    /// A setting cannot be passed to the engine, or a trust setting is absent.
     pub const ENGINE_CONFIG_INVALID: &str = "EngineConfigInvalid";
-    /// The image's engine is older than the operator's `engine_min_version`, or its reference has no version tag
-    /// (delta 03272f025 P2 3; review d755a152 F6).
+    /// The image's engine is older than the operator's `engine_min_version`, or its reference has no version tag.
     pub const ENGINE_TOO_OLD: &str = "EngineTooOld";
 }
 

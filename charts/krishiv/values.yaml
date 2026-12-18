@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv authors
 #
-# Skeleton values (#190, K1 step 1). Images are pinned by digest in a release; the tags here are placeholders.
+# Skeleton values. Images are pinned by digest in a release; the tags here are placeholders.
 
 # This install's id (TA4.11). The operator watches only KrishivCompute objects labelled
 # `krishiv.ai/install=<installId>`, so two installs in one namespace never reconcile each other's objects (F11).
@@ -42,11 +42,11 @@ operator:
   # The most entries (files, directories, links) the environment fetch unpacks (`krishiv-operator fetch`, run from
   # the operator's own image in each member Pod that has an environment).
   fetchMaxEntries: 500000
-  # The image of the collector sidecar in every member Pod (computes §6.8); it must be under imagePrefixes.
+  # The image of the collector sidecar in every member Pod; it must be under imagePrefixes.
   collectorImage: ghcr.io/krishiv-ai/krishiv-collector:0.1.0-dev
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {memory: 256Mi}
 
-# The router (router.md §8) comes in K1.3: it reaches platformd over `platformd_socket`, a unix socket, so two
-# router copies apart from platformd's pod need a decision first (#190, chart open points).
+# The router comes in K1.3: it reaches platformd over `platformd_socket`, a unix socket, so two
+# router copies apart from platformd's pod need a decision first (chart open points).

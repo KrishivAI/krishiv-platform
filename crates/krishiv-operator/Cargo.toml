@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv authors
 [package]
 name = "krishiv-operator"
-description = "The KrishivCompute operator: one Pod and one Service per object (computes spec §5.2, T9 K1.2)"
+description = "The KrishivCompute operator: one Pod and one Service per object"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

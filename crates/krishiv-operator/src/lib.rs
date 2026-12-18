@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The `KrishivCompute` operator (`computes.md` §5.2, #190 K1.2): it owns only that kind (OD2) and reconciles each
+//! The `KrishivCompute` operator: it owns only that kind (OD2) and reconciles each
 //! object of its install into one Pod (restart `Never`) and one Service. It holds no credential and no right on
 //! Secrets (F4), and never connects to Postgres (wall TA3.8 (c)).
 //!

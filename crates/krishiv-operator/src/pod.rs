@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv authors
-//! The one Pod and the one Service of a `KrishivCompute` object (`computes.md` §5.2; #190 "Shapes", F5, D2, D3,
-//! D4, D6, nit 4). Pure: the object and the operator's configuration in, the two objects out; the reconcile loop
-//! creates them.
+//! The one Pod and the one Service of a `KrishivCompute` object. Pure: the object and the operator's configuration in,
+//! the two objects out; the reconcile loop creates them.
 //!
 //! Everything about the Pod that is not a projection of `spec` is the operator's own and never comes from `spec`
 //! (nit 4): the restart policy, the security context, the service account token, the volumes, the mount paths,
@@ -25,11 +24,11 @@
 //! - **Ready** (nit 4): the kubelet's `httpGet` on the engine's admin port, [`READY_PATH`], over HTTPS: with the
 //!   TLS files set both of the engine's listeners speak TLS, and the kubelet does not check the certificate of a
 //!   probe *(memory)* (review d755a152 F1).
-//! - **Settings** (delta 03272f025 P2 3): the engine gets the operator's own `--conf` arguments (TLS files, spill
+//! - **Settings**: the engine gets the operator's own `--conf` arguments (TLS files, spill
 //!   directory), then the member's, which [`crate::settings::conf_args`] made from `engineConfigRef`.
 //! - **Member label** (review d755a152 F3): `krishiv.ai/member` on the Pod and Service, and so the Service's
 //!   selector, is `spec.memberId`, never copied from the object's labels.
-//! - **Fetch** (delta 03272f025 P2 2; review d755a152 F7): the init container runs the operator's own image as
+//! - **Fetch**: the init container runs the operator's own image as
 //!   `krishiv-operator fetch`, given the archive hash, `unpackedBytes` and `fetch_max_entries` as its hard counts.
 
 use std::collections::BTreeMap;
@@ -53,7 +52,7 @@ pub const CONNECT_PORT: u16 = 15002;
 /// The engine's admin port: `/readyz`, `/metrics` and the identity report `platformd`'s probe reads.
 pub const ADMIN_PORT: u16 = 4040;
 /// The readiness endpoint: `200` only once the server can plan a query (K4). To be confirmed against the engine
-/// before the operator lands (#190, engine needs).
+/// before the operator lands (engine needs).
 pub const READY_PATH: &str = "/readyz";
 /// The Kueue queue label (D6).
 pub const QUEUE_LABEL: &str = "kueue.x-k8s.io/queue-name";
@@ -73,7 +72,7 @@ pub const RUN_AS: i64 = 65_532;
 /// The fetch init container's name (only with an environment).
 pub const FETCH_CONTAINER: &str = "fetch";
 
-/// The exit codes of `krishiv-operator fetch`, each read back as a reason word (review 92643b700 finding 3). Any
+/// The exit codes of `krishiv-operator fetch`, each read back as a reason word. Any
 /// other non-zero code is `EnvironmentFetchFailed`.
 pub mod fetch_exit {
     /// The archive's hash is not `archiveSha256`: `EnvironmentMismatch`.

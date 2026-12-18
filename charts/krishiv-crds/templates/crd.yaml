@@ -3,7 +3,7 @@
 #
 # Emits the generated CRD (files/krishivcomputes.yaml, from crates/krishiv-platform-compute-kubernetes/src/crd.rs)
 # after one check: a CRD already in the cluster with a higher `krishiv.ai/crd-revision` is never replaced, since an
-# older schema would prune the fields a newer install writes (TA2.6; #190 review F11). `lookup` sees the cluster
+# older schema would prune the fields a newer install writes (TA2.6). `lookup` sees the cluster
 # on install and upgrade, and nothing under `helm template`, where the check is skipped.
 {{- $text := .Files.Get "files/krishivcomputes.yaml" }}
 {{- $crd := fromYaml $text }}

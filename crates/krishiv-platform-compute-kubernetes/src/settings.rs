@@ -8,7 +8,7 @@
 //! handshake takes a client without a certificate (one that does not verify still fails it), `/healthz` and
 //! `/readyz` are unguarded, and every guarded request without a credential is refused. That holds only while no
 //! bearer method is configured: a token or OIDC setting would let a caller in without a certificate. So a member's
-//! authentication settings are an allowlist, [`is_allowed_auth_key`] (review c14be3708 P3): under `krishiv.auth.`
+//! authentication settings are an allowlist, [`is_allowed_auth_key`]: under `krishiv.auth.`
 //! only the families a member needs, and no `spark.connect.authenticate*`. A denylist of today's bearer families
 //! would fail open on an engine that adds a fourth method; an unknown family is refused instead.
 //!
