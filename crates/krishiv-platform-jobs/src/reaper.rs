@@ -555,8 +555,13 @@ async fn work(tx: &mut CrossOrgTx, key: &AttemptKey) -> Result<Work, StoreError>
     .bind(stored(key.attempt))
     .fetch_one(&mut **tx)
     .await?;
+    work_of(key.clone(), &row)
+}
+
+/// The work of `attempt` from a row with its columns and the session's as `open_session`.
+pub(crate) fn work_of(attempt: AttemptKey, row: &PgRow) -> Result<Work, StoreError> {
     Ok(Work {
-        attempt: key.clone(),
+        attempt,
         compute_id: row.try_get("compute_id")?,
         open_session: row.try_get("open_session")?,
         query_ids: row.try_get("query_ids")?,

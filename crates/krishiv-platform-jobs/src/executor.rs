@@ -21,9 +21,7 @@ use uuid::Uuid;
 use crate::dispatch::Claim;
 use crate::model::AttemptState;
 use crate::outcome::{self, End, LockedRun};
-use crate::scheduler::{
-    Actor, AttemptKey, Holder, LEASE, RUN_READY, STATEMENT_ENDED, event, stored,
-};
+use crate::scheduler::{Actor, AttemptKey, Holder, LEASE, STATEMENT_ENDED, event, stored};
 
 /// The timeline's actor.
 const ACTOR: Actor = Actor::Loop("jobs.executor");
@@ -323,26 +321,8 @@ impl Executor<'_> {
     /// # Errors
     /// The database.
     pub async fn session_closed(&self, claim: &Claim) -> Result<(), StoreError> {
-        let key = &claim.attempt;
         let mut tx = self.begin(claim).await?;
-        let closed = sqlx::query(
-            "UPDATE task_attempts SET session_closed_at = now() \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 AND engine_session_id = $5 \
-               AND session_closed_at IS NULL AND state NOT IN ('pending', 'waiting', 'running')",
-        )
-        .bind(key.run_id)
-        .bind(&key.task_key)
-        .bind(stored(key.repair_pass))
-        .bind(stored(key.attempt))
-        .bind(claim.engine_session_id)
-        .execute(&mut *tx)
-        .await?;
-        if closed.rows_affected() > 0 {
-            sqlx::query("SELECT pg_notify($1, '')")
-                .bind(RUN_READY)
-                .execute(&mut *tx)
-                .await?;
-        }
+        outcome::session_closed(&mut tx, &claim.attempt, claim.engine_session_id).await?;
         tx.commit().await
     }
 }

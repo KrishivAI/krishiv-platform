@@ -14,7 +14,8 @@ use krishiv_platform_jobs::executor::Executor;
 use krishiv_platform_jobs::loops::{Loops, Observe, Periods, Report, RunnerFuture, TaskRunner};
 use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::outcome::End;
-use krishiv_platform_jobs::reaper::{Confirm, Gone, Reaper};
+use krishiv_platform_jobs::reaper::{Gone, Reaper, Work};
+use krishiv_platform_jobs::scheduler::Holder;
 use krishiv_platform_store::Store;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
@@ -49,6 +50,8 @@ struct Fake {
     started: Mutex<Vec<String>>,
     /// How many more times the old work is not gone yet.
     not_gone: AtomicUsize,
+    /// How long a stop takes.
+    stop_takes: Duration,
     stops: AtomicUsize,
 }
 
@@ -92,9 +95,10 @@ impl TaskRunner for Fake {
         })
     }
 
-    fn stop<'a>(&'a self, _: &'a Confirm) -> RunnerFuture<'a, bool> {
+    fn stop<'a>(&'a self, _: &'a Holder, _: &'a Work) -> RunnerFuture<'a, bool> {
         Box::pin(async {
             self.stops.fetch_add(1, Ordering::SeqCst);
+            tokio::time::sleep(self.stop_takes).await;
             self.not_gone
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_err()
@@ -112,6 +116,17 @@ struct Copy {
 
 impl Copy {
     fn start(db: &TestDb, copy: Uuid, does: Does, slots: usize, not_gone: usize) -> Self {
+        Self::start_slow(db, copy, does, slots, not_gone, Duration::ZERO)
+    }
+
+    fn start_slow(
+        db: &TestDb,
+        copy: Uuid,
+        does: Does,
+        slots: usize,
+        not_gone: usize,
+        stop_takes: Duration,
+    ) -> Self {
         let metrics = Arc::new(Metrics::new());
         let runner = Arc::new(Fake {
             store: db.store.clone(),
@@ -120,6 +135,7 @@ impl Copy {
             does,
             started: Mutex::default(),
             not_gone: AtomicUsize::new(not_gone),
+            stop_takes,
             stops: AtomicUsize::new(0),
         });
         let reports: Arc<Mutex<Vec<String>>> = Arc::default();
@@ -129,6 +145,7 @@ impl Copy {
                 Report::Trigger(Ok(pass)) => !pass.failed.is_empty(),
                 Report::Dispatch(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 Report::Reaper(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
+                Report::Sweeper(pass) => !pass.failed.is_empty() || pass.search_failed.is_some(),
                 _ => true,
             };
             if bad {
@@ -144,6 +161,7 @@ impl Copy {
                 trigger: Duration::from_millis(50),
                 dispatch: Duration::from_millis(50),
                 reaper: Duration::from_millis(50),
+                sweeper: Duration::from_millis(50),
             },
             ..Loops::new(
                 db.store.clone(),
@@ -279,7 +297,11 @@ async fn a_lost_attempts_retry_runs_once_its_work_is_gone() -> TestResult {
         &copy.runner.metrics,
         &["krishiv_platform_jobs_leases_taken_over_total 1"],
     );
-    assert_eq!(copy.runner.stops.load(Ordering::SeqCst), 3);
+    // Three asks until the lost attempt's work was gone, then the Sweeper's one close of the retry's session.
+    let closed =
+        "SELECT concat_ws(' ', attempt, state, session_closed_at IS NOT NULL) FROM task_attempts";
+    becomes(&db, w, closed, &["1 lost t", "2 succeeded t"]).await?;
+    assert_eq!(copy.runner.stops.load(Ordering::SeqCst), 4);
     assert_eq!(copy.runner.started(), ["a 2"]);
     assert_eq!(copy.stop().await?, NONE);
     Ok(())
@@ -346,6 +368,85 @@ async fn the_runs_that_wait_are_counted_by_reason() -> TestResult {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_counted(&copy.runner.metrics, &[want]);
+    assert_eq!(copy.stop().await?, NONE);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_past_its_timeout_ends_and_its_session_is_closed_once_the_engine_confirms_it()
+-> TestResult {
+    let (db, w) = run(json!([sql("a"), after("b", &["a"])])).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE job_versions SET definition = definition || '{\"timeout_seconds\": 1}'",
+    )
+    .await?;
+    // The first two closes are not confirmed.
+    let copy = Copy::start(&db, COPY, Does::Hang, 10, 2);
+    becomes(&db, w, RUN, &["timed_out t"]).await?;
+    let closed =
+        "SELECT concat_ws(' ', attempt, state, session_closed_at IS NOT NULL) FROM task_attempts";
+    becomes(&db, w, closed, &["1 timed_out t"]).await?;
+    assert_eq!(copy.runner.stops.load(Ordering::SeqCst), 3);
+    assert_eq!(copy.runner.started(), ["a 1"]);
+    assert_eq!(copy.stop().await?, NONE);
+    Ok(())
+}
+
+/// SQL that copies the run's attempt `$owed` times, each a close owed on the compute the SQL `$compute` names.
+macro_rules! owed_closes {
+    ($compute:literal, $owed:literal) => {
+        concat!(
+            "INSERT INTO task_attempts SELECT (jsonb_populate_record(t, jsonb_build_object( \
+                 'task_key', 'old' || n, 'state', 'failed', 'ended_at', now(), 'lease_expires_at', NULL, \
+                 'compute_id', ",
+            $compute,
+            "))).* FROM task_attempts t, generate_series(1, ",
+            $owed,
+            ") n"
+        )
+    };
+}
+
+#[tokio::test]
+async fn slow_closes_do_not_hold_up_the_run_timeouts() -> TestResult {
+    // Forty closes owed on one compute, 12 s of them in all.
+    timeout_passes_slow_closes(owed_closes!("t.compute_id", "40"), 20).await
+}
+
+#[tokio::test]
+async fn slow_closes_on_many_computes_do_not_hold_up_the_run_timeouts() -> TestResult {
+    // One close on each of 48 computes: three rounds of the computes closed at a time.
+    timeout_passes_slow_closes(owed_closes!("gen_random_uuid()", "48"), 40).await
+}
+
+/// The closes `insert` owes, of 300 ms each: the run's timeout passes before `bound` of them were sent.
+async fn timeout_passes_slow_closes(insert: &'static str, bound: usize) -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    claim_one(&db).await?;
+    exec(&db, w, insert).await?;
+    let slow = Duration::from_millis(300);
+    let copy = Copy::start_slow(&db, Uuid::new_v4(), Does::Hang, 10, 0, slow);
+    while copy.runner.stops.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // The run is past its timeout from now on, while the closes are under way.
+    exec(
+        &db,
+        w,
+        "UPDATE job_versions SET definition = definition || '{\"timeout_seconds\": 1}'",
+    )
+    .await?;
+    exec(
+        &db,
+        w,
+        "UPDATE runs SET started_at = now() - interval '1 hour'",
+    )
+    .await?;
+    becomes(&db, w, RUN, &["timed_out t"]).await?;
+    let stops = copy.runner.stops.load(Ordering::SeqCst);
+    assert!(stops < bound, "{stops} closes went first");
     assert_eq!(copy.stop().await?, NONE);
     Ok(())
 }

@@ -39,8 +39,8 @@ use crate::executor::{Ended, Executor, Lease, Started, Statement};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
-use crate::reaper::Confirm;
-use crate::scheduler::{LEASE, RENEW_EVERY};
+use crate::reaper::Work;
+use crate::scheduler::{Holder, LEASE, RENEW_EVERY};
 
 /// The engine no longer has the attempt's session.
 pub const SESSION_LOST: &str = "KRISHIV_JOB_SESSION_LOST";
@@ -191,25 +191,21 @@ impl TaskRunner for SqlRunner {
         })
     }
 
-    fn stop<'a>(&'a self, confirm: &'a Confirm) -> RunnerFuture<'a, bool> {
+    fn stop<'a>(&'a self, holder: &'a Holder, work: &'a Work) -> RunnerFuture<'a, bool> {
         Box::pin(async move {
-            let work = &confirm.work;
             let Some(session_id) = work.open_session else {
                 return true;
             };
             let Some(compute_id) = work.compute_id else {
                 return false;
             };
-            let run_as = self
-                .executor()
-                .run_as(&confirm.holder, work.attempt.run_id)
-                .await;
+            let run_as = self.executor().run_as(holder, work.attempt.run_id).await;
             let Ok(Some(run_as)) = run_as else {
                 return false;
             };
             let session = TaskSession {
-                org_id: confirm.holder.org_id,
-                workspace_id: confirm.holder.workspace_id,
+                org_id: holder.org_id,
+                workspace_id: holder.workspace_id,
                 compute_id,
                 session_id,
                 run_as,

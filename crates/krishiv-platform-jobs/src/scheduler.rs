@@ -106,7 +106,7 @@ impl HeldTx for CrossOrgTx {
 /// Who made a change of a run, as its outbox event names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Actor {
-    /// A loop: `jobs.trigger`, `jobs.dispatch`, `jobs.executor`, `jobs.reaper`.
+    /// A loop: `jobs.trigger`, `jobs.dispatch`, `jobs.executor`, `jobs.reaper`, `jobs.sweeper`.
     Loop(&'static str),
     /// The principal of a request.
     Principal(Uuid),

@@ -88,6 +88,16 @@ pub(crate) struct LockedRun {
 }
 
 impl LockedRun {
+    /// Its state; `None` for one a newer release wrote.
+    pub(crate) const fn state(&self) -> Option<RunState> {
+        self.state
+    }
+
+    /// Its current repair pass.
+    pub(crate) const fn pass(&self) -> u32 {
+        self.pass
+    }
+
     /// Whether no attempt of it may start any more: its cancel was asked, or it is over.
     pub(crate) fn stopped(&self) -> bool {
         self.cancel || self.state.is_some_and(RunState::is_final)
@@ -132,6 +142,13 @@ struct Last {
 impl Last {
     fn is_final(self) -> bool {
         self.state.is_some_and(AttemptState::is_final)
+    }
+
+    fn ended_well(self) -> bool {
+        matches!(
+            self.state,
+            Some(AttemptState::Succeeded | AttemptState::Excluded)
+        )
     }
 }
 
@@ -248,22 +265,121 @@ async fn run_level<T: HeldTx>(
     if left {
         return Ok(None);
     }
-    let well = |l: &Last| {
-        matches!(
-            l.state,
-            Some(AttemptState::Succeeded | AttemptState::Excluded)
-        )
-    };
-    let (state, reason) = if run.cancel {
-        (RunState::Cancelled, None)
-    } else if definition.is_none() {
-        (RunState::Failed, Some("job_deleted"))
-    } else if last.values().all(well) {
-        (RunState::Succeeded, None)
-    } else {
-        (RunState::Failed, None)
+    let (state, reason) = match definition {
+        _ if run.cancel => (RunState::Cancelled, None),
+        None => (RunState::Failed, Some("job_deleted")),
+        // By the tasks of the version: an earlier pass may have run one that a repair's version does not have.
+        Some(d)
+            if d.tasks
+                .iter()
+                .all(|t| last.get(&t.key).is_some_and(|l| l.ended_well())) =>
+        {
+            (RunState::Succeeded, None)
+        }
+        Some(_) => (RunState::Failed, None),
     };
     set_run(tx, holder, actor, run.id, state, reason).await
+}
+
+/// What a repair runs.
+#[derive(Debug)]
+pub(crate) struct Reopen<'a> {
+    /// The job version, and its definition.
+    pub(crate) version: Uuid,
+    pub(crate) definition: &'a JobDefinition,
+    /// Whom the pass runs as.
+    pub(crate) run_as: Uuid,
+    pub(crate) parameters: &'a Value,
+    /// The tasks asked for; `None` is every one that did not end well.
+    pub(crate) tasks: Option<&'a [String]>,
+}
+
+/// Opens the finished `run` for its next repair pass (the jobs specification, section 10): the run is `queued` again, the
+/// pass's set is written, and its tasks with nothing left to wait for get their attempts. Answers the pass, or `None`
+/// with nothing written when no task would run. The caller checked that the run may be repaired.
+pub(crate) async fn reopen<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    run: LockedRun,
+    with: &Reopen<'_>,
+) -> Result<Option<u32>, StoreError> {
+    let last = last_attempts(tx, run.id).await?;
+    let set = repair_set(with.definition, with.tasks, &last);
+    let run = LockedRun {
+        id: run.id,
+        state: Some(RunState::Queued),
+        cancel: false,
+        version: with.version,
+        pass: run.pass + 1,
+        set: Some(set),
+    };
+    let first = due(
+        with.definition,
+        run.set.as_deref(),
+        run.pass,
+        &mut last.clone(),
+    );
+    if !first.iter().any(|(_, state)| !state.is_final()) {
+        return Ok(None);
+    }
+    // Placed again: the compute it had may be gone, and the version may name another.
+    sqlx::query(
+        "UPDATE runs SET state = $2, queued_at = now(), started_at = NULL, ended_at = NULL, wait_reason = NULL, \
+                         wait_holder = NULL, cancel_requested_at = NULL, overlap_outcome = NULL, compute_id = NULL, \
+                         compute_rule = NULL, job_version_id = $3, \
+                         first_run_as = coalesce(first_run_as, run_as_principal), run_as_principal = $4, \
+                         parameters = $5, repair_pass = $6, repair_set = $7 \
+         WHERE id = $1",
+    )
+    .bind(run.id)
+    .bind(RunState::Queued.as_str())
+    .bind(run.version)
+    .bind(with.run_as)
+    .bind(with.parameters)
+    .bind(stored(run.pass))
+    .bind(&run.set)
+    .execute(&mut **tx)
+    .await?;
+    let detail = json!({ "state": RunState::Queued.as_str(), "repair_pass": run.pass });
+    event(tx, holder, actor, run.id, "run.state", detail).await?;
+    run_level(tx, holder, actor, &run, Some(with.definition)).await?;
+    wake_dispatch(tx).await?;
+    Ok(Some(run.pass))
+}
+
+/// The tasks a repair runs again: those of `chosen` (`None` is all) whose last attempt did not end well, those that
+/// never had one (the run ended before them, or the version is newer), and every task after one of these.
+fn repair_set(
+    definition: &JobDefinition,
+    chosen: Option<&[String]>,
+    last: &HashMap<String, Last>,
+) -> Vec<String> {
+    let mut set: HashSet<&str> = definition
+        .tasks
+        .iter()
+        .filter(|t| match last.get(&t.key) {
+            None => true,
+            Some(l) => !l.ended_well() && chosen.is_none_or(|c| c.contains(&t.key)),
+        })
+        .map(|t| t.key.as_str())
+        .collect();
+    loop {
+        let before = set.len();
+        for task in &definition.tasks {
+            if task.after.iter().any(|up| set.contains(up.as_str())) {
+                set.insert(&task.key);
+            }
+        }
+        if set.len() == before {
+            break;
+        }
+    }
+    let tasks = definition.tasks.iter();
+    tasks
+        .filter(|t| set.contains(t.key.as_str()))
+        .map(|t| t.key.clone())
+        .collect()
 }
 
 /// Cancels the run `id`: what has not started ends now, and the run with it when nothing of it runs; else it is
@@ -291,6 +407,98 @@ pub(crate) async fn cancel<T: HeldTx>(
     let end = run_level(tx, holder, actor, &run, None).await?;
     wake_dispatch(tx).await?;
     Ok(end)
+}
+
+/// Ends the run `id` as `timed_out` when it is `running` and its job's timeout has passed since it started: its running
+/// attempts end `timed_out` with `class`, the others `cancelled`, and no task follows. It starts with the run's lock and
+/// decides under it, so a run that ended, was cancelled or was started again since it was found is left as it is. The
+/// engine sessions of the ended attempts are still to be closed.
+pub(crate) async fn time_out<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    id: Uuid,
+    class: &str,
+) -> Result<Option<RunEnd>, StoreError> {
+    let Some(run) = lock_run(tx, id).await? else {
+        return Ok(None);
+    };
+    if run.cancel || run.state != Some(RunState::Running) {
+        return Ok(None);
+    }
+    let Some(seconds) = definition(tx, run.version)
+        .await?
+        .and_then(|d| d.timeout_seconds)
+    else {
+        return Ok(None);
+    };
+    let passed: Option<bool> = sqlx::query_scalar(
+        "SELECT started_at + make_interval(secs => $2) < clock_timestamp() FROM runs WHERE id = $1",
+    )
+    .bind(id)
+    .bind(f64::from(seconds))
+    .fetch_one(&mut **tx)
+    .await?;
+    if passed != Some(true) {
+        return Ok(None);
+    }
+    let rows = sqlx::query(
+        "UPDATE task_attempts \
+         SET state = CASE state WHEN 'running' THEN 'timed_out' ELSE 'cancelled' END, \
+             error_class = CASE state WHEN 'running' THEN $2 END, \
+             error_message = CASE state WHEN 'running' THEN 'the run ran longer than its timeout' END, \
+             wait_reason = NULL, ended_at = now(), lease_expires_at = NULL \
+         WHERE run_id = $1 AND state IN ('pending', 'waiting', 'running') \
+         RETURNING task_key, repair_pass, attempt, state = 'timed_out' AS ran",
+    )
+    .bind(id)
+    .bind(class)
+    .fetch_all(&mut **tx)
+    .await?;
+    for row in rows {
+        let key = AttemptKey {
+            run_id: id,
+            task_key: row.try_get("task_key")?,
+            repair_pass: number(row.try_get("repair_pass")?)?,
+            attempt: number(row.try_get("attempt")?)?,
+        };
+        let detail = if row.try_get("ran")? {
+            let mut detail = attempt_detail(&key, AttemptState::TimedOut);
+            detail["error_class"] = json!(class);
+            detail
+        } else {
+            attempt_detail(&key, AttemptState::Cancelled)
+        };
+        event(tx, holder, actor, id, "task_attempt.state", detail).await?;
+    }
+    let end = set_run(tx, holder, actor, id, RunState::TimedOut, None).await?;
+    wake_dispatch(tx).await?;
+    Ok(end)
+}
+
+/// Records that the engine confirmed the close of the ended attempt's `session`, and wakes Dispatch: the attempt's
+/// retry is not claimed before. Not fenced: a close is the same whoever saw it, and a repeat changes nothing.
+pub(crate) async fn session_closed<T: HeldTx>(
+    tx: &mut T,
+    key: &AttemptKey,
+    session: Option<Uuid>,
+) -> Result<(), StoreError> {
+    let closed = sqlx::query(
+        "UPDATE task_attempts SET session_closed_at = now() \
+         WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 AND engine_session_id = $5 \
+           AND session_closed_at IS NULL AND state NOT IN ('pending', 'waiting', 'running')",
+    )
+    .bind(key.run_id)
+    .bind(&key.task_key)
+    .bind(stored(key.repair_pass))
+    .bind(stored(key.attempt))
+    .bind(session)
+    .execute(&mut **tx)
+    .await?;
+    if closed.rows_affected() > 0 {
+        wake_dispatch(tx).await?;
+    }
+    Ok(())
 }
 
 /// Wakes Dispatch at the commit.

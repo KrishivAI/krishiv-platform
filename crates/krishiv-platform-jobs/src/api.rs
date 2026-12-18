@@ -129,6 +129,41 @@ pub struct RunJob {
     pub parameters: BTreeMap<String, String>,
 }
 
+/// `POST /runs/{run}:repair`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RepairRun {
+    /// The keys of the tasks to repair; left out, every task that did not succeed. A named task that succeeded runs only
+    /// when it comes after a repaired one. Tasks that never started always run.
+    #[serde(default)]
+    pub tasks: Option<Vec<String>>,
+    /// The job version the repaired tasks run.
+    #[serde(default)]
+    pub version: RepairVersion,
+}
+
+/// The job version a repair runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RepairVersion {
+    /// The job's current version, as the principal the job runs as now.
+    #[default]
+    Current,
+    /// The version the run started with, as the principal it started as.
+    Original,
+}
+
+impl RepairVersion {
+    /// Its text in the API.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Original => "original",
+        }
+    }
+}
+
 /// A run as the API answers it. States, reasons and kinds cross as text: a value of a newer release reads as
 /// `unknown`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]

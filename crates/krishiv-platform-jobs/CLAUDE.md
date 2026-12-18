@@ -33,14 +33,19 @@ migration `jobs_core`.
 - `src/loops.rs`: `Loops::serve`: the Trigger task, one task for Dispatch and the Reaper (they share the executor slots),
   a task per held attempt with the `TaskRunner` of its kind, and the stop, which gives the leases back
   (`Executor::give_back`). What happens goes to the caller's `Observe`. Not started by `platformd` yet,
-  which therefore does not mount the routes either (`mount`, `entries`): a run would stay `queued`. **Before it starts
-  them, the Sweeper must exist:** a SQL attempt whose session close is not confirmed holds its retry
-  until something repeats the close, and nothing does today.
+  which therefore does not mount the routes either (`mount`, `entries`): a run would stay `queued`.
+- `src/sweeper.rs`: the Sweeper: `time_out` ends the runs past `timeout_seconds` (one transaction per run), `owed` finds
+  the ended attempts whose session close is not recorded, `closed` records one. `Loops` sends the closes through
+  `TaskRunner::stop`, one at a time per compute. A lost attempt whose retry is `waiting` is the Reaper's. The removal of
+  job computes is not here yet.
 - `src/reaper.rs`: the Reaper's pass (takes lapsed leases over, at most the copy's free slots) and what a holder
   reports: `work_gone` (ends the attempt `lost`, or `failed` when a statement of it has a recorded outcome; its retry
   stays `waiting` under this copy's lease) and `confirm` (renews that hold, or hands the retry to Dispatch). Stopping the
   old work (queries, session, sandbox) is the caller's, not here yet.
 - `src/runs.rs`: the run routes (`run_entries()`, `mount_runs`): start by hand, cancel, pause and resume, the run reads.
+- `src/repair.rs`: `POST /runs/{run}:repair`: what may be repaired, with which version and as whom (a version runs only as the
+  principal it was accepted from: `runs.first_run_as` keeps the first one). Locks the job, then the run. The pass itself is
+  `outcome::reopen`: the set (`repair_set`), the run `queued` again and unplaced, the attempts due. Needs no loop of its own.
 - `src/outcome.rs`: what one outcome writes under the run's lock, for the Executor and the Reaper: the retry, the
   attempts that became due (`due`, by `run_if` and the repair pass), the run's end. `cancel` is the cancel of a run and of
   a deleted job's runs. Generic over `scheduler::HeldTx`.
@@ -61,5 +66,7 @@ migration `jobs_core`.
 - `tests/reaper.rs`: take-overs, the hold of a lost attempt's retry, a copy that dies while it confirms, cancels.
   `tests/common/run.rs`: one run with given tasks, shared with `tests/executor.rs`.
 - `tests/sql_task.rs`: the SQL task against an engine in memory (the statement's text picks what it does).
+- `tests/sweeper.rs`: the run timeout (what it ends, what it leaves alone, two copies) and the owed closes.
+- `tests/repair.rs`: repairs over HTTP, their attempts claimed and ended as the loops do.
 - `tests/loops.rs`: runs that go to their end with the loops alone, the slots, the stop, a held retry, a panic.
 - `tests/journey.rs`: one test per journey step, `#[ignore = "journey step N: …"]` until it lands.

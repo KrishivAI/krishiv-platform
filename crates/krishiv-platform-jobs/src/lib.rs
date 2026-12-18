@@ -3,8 +3,8 @@
 //! The jobs module.
 //!
 //! A job is a named definition with immutable versions; a run executes one version; a task attempt is one try of
-//! one task in one repair pass. The scheduler (Trigger, Dispatch, Executor, Reaper) runs in `platformd`, stateless,
-//! over Postgres leases with a fencing epoch. The tables are the store's migration `jobs_core`.
+//! one task in one repair pass. The scheduler (Trigger, Dispatch, Executor, Reaper, Sweeper) runs in
+//! `platformd`, stateless, over Postgres leases with a fencing epoch. The tables are the store's migration `jobs_core`.
 //!
 //! **Draft:** the states, the definition and its checks, the cron and scheduler rules, the routes and bodies, and
 //! the journey tests, `#[ignore]` until their step lands.
@@ -21,9 +21,11 @@ mod metrics;
 pub mod model;
 pub mod outcome;
 pub mod reaper;
+pub mod repair;
 pub mod runs;
 pub mod scheduler;
 pub mod sql_task;
+pub mod sweeper;
 pub mod trigger;
 
 use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
