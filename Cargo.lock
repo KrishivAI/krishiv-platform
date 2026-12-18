@@ -2266,6 +2266,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-notebook-format"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "proptest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "krishiv-operator"
 version = "0.1.0"
 dependencies = [

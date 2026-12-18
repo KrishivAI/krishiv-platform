@@ -247,6 +247,44 @@
       ],
       "datasourceTemplate": "docker",
       "autoReplaceStringTemplate": "image=\"{{{depName}}}:{{{newValue}}}@{{{newDigest}}}\""
+    },
+    {
+      "customType": "regex",
+      "description": "Images named in a workflow variable (the Node and Rust build containers, ZAP), tag and digest together.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?<variable>[A-Z_]*IMAGE): (?<depName>[a-z0-9./-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "autoReplaceStringTemplate": "{{{variable}}}: {{{depName}}}:{{{newValue}}}@{{{newDigest}}}"
+    },
+    {
+      "customType": "regex",
+      "description": "The CI Postgres image of the test services, tag and digest together; grouped by the CI Postgres rule.",
+      "managerFilePatterns": [
+        "/^\\.github/actions/test-services/action\\.yml$/"
+      ],
+      "matchStrings": [
+        "base=\"(?<depName>postgres):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker",
+      "autoReplaceStringTemplate": "base=\"{{{depName}}}:{{{newValue}}}@{{{newDigest}}}\""
+    },
+    {
+      "customType": "regex",
+      "description": "MinIO, pinned by digest only and followed on `latest`: the same digest in the test services and in deploy/images/third-party.toml.",
+      "managerFilePatterns": [
+        "/^\\.github/actions/test-services/action\\.yml$/",
+        "/^deploy/images/third-party\\.toml$/"
+      ],
+      "matchStrings": [
+        "(?<depName>cgr\\.dev/chainguard/minio)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "currentValueTemplate": "latest",
+      "autoReplaceStringTemplate": "{{{depName}}}@{{{newDigest}}}"
     }
   ]
 }
