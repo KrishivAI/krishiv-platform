@@ -716,6 +716,13 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         columns: &["position", "updated_at", "member_ended_at", "final_at"],
         why: "the batch's position, the final batch and the interval close (AU-T2)",
     },
+    XorgColumnGrant {
+        table: "alert_states",
+        privilege: "SELECT",
+        columns: &["firing"],
+        why: "the alert evaluator's count of the alerts that fire, a yes or no and never the state, a number or an \
+              identity of a person (T12, DB1-c)",
+    },
 ];
 
 /// Tenant tables whose migration passes `xorg_select` as a column list (a records table: its tenancy columns,

@@ -32,6 +32,7 @@ use krishiv_platform_dashboards::store;
 use krishiv_platform_http::IfMatch;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PlatformId, StatementId};
 use serde_json::json;
@@ -181,6 +182,7 @@ struct Ws {
     statements: Arc<Statements>,
     run_as: Arc<Asked>,
     evaluator: AlertEvaluator,
+    metrics: Arc<Metrics>,
 }
 
 impl Ws {
@@ -229,7 +231,13 @@ impl Ws {
             answer: Mutex::new(Answer::Yes),
             times: Mutex::new(0),
         });
-        let evaluator = AlertEvaluator::new(db.store.clone(), run_as.clone(), statements.clone());
+        let metrics = Arc::new(Metrics::new());
+        let evaluator = AlertEvaluator::new(
+            db.store.clone(),
+            run_as.clone(),
+            statements.clone(),
+            metrics.clone(),
+        );
         Ok(Self {
             db,
             at,
@@ -238,6 +246,7 @@ impl Ws {
             statements,
             run_as,
             evaluator,
+            metrics,
         })
     }
 
@@ -302,6 +311,15 @@ impl Ws {
         let step = self.evaluator.run(&mut tx, Timestamp::now()).await;
         assert_eq!(step.unwrap(), Step::Done);
         tx.commit().await.unwrap();
+    }
+
+    /// The value of a series of the dashboards' metrics.
+    fn metric(&self, series: &str) -> Option<String> {
+        let text = self.metrics.render();
+        let series = format!("krishiv_platform_dashboards_{series} ");
+        text.lines()
+            .find_map(|line| line.strip_prefix(&series))
+            .map(str::to_owned)
     }
 
     /// One whole evaluation that ends as `progress`.
@@ -629,6 +647,64 @@ async fn only_an_evaluation_that_sees_the_end_stops_the_alert_firing() -> TestRe
     let kept = ws.evaluations(id).await;
     assert_eq!(kept.len(), 7);
     assert_eq!(kept[2].1.as_deref(), Some("DIVIDE_BY_ZERO"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_metrics_count_what_was_kept_and_started() -> TestResult {
+    let ws = Ws::new().await?;
+    let evaluated =
+        |state: &str| ws.metric(&format!("alert_evaluations_total{{result=\"{state}\"}}"));
+    ws.pass().await;
+    assert_eq!(ws.metric("alerts_firing").as_deref(), Some("0"));
+
+    let id = ws.due("few_orders", &alert()).await;
+    ws.sql(
+        "UPDATE alert_states SET next_due_at = now() - interval '2 minutes' WHERE alert_id = $1",
+        id,
+    )
+    .await;
+    ws.pass().await;
+    assert_eq!(
+        ws.metric("alert_start_delay_seconds_count").as_deref(),
+        Some("1")
+    );
+    assert_eq!(
+        ws.metric("alert_start_delay_seconds_bucket{le=\"60\"}")
+            .as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        ws.metric("alert_start_delay_seconds_bucket{le=\"300\"}")
+            .as_deref(),
+        Some("1")
+    );
+    assert_eq!(evaluated("triggered"), None);
+    ws.progress(rows(Some(3)));
+    ws.pass().await;
+    assert_eq!(evaluated("triggered").as_deref(), Some("1"));
+    assert_eq!(ws.metric("alerts_firing").as_deref(), Some("1"));
+
+    // A refusal is an evaluation and no start.
+    ws.answer(Answer::No);
+    ws.again(id).await;
+    ws.pass().await;
+    assert_eq!(evaluated("error").as_deref(), Some("1"));
+    assert_eq!(
+        ws.metric("alert_start_delay_seconds_count").as_deref(),
+        Some("1")
+    );
+    assert_eq!(ws.metric("alerts_firing").as_deref(), Some("1"));
+
+    // The result of an alert that changed meanwhile is dropped, so it is not counted.
+    ws.answer(Answer::Yes);
+    ws.again(id).await;
+    ws.pass().await;
+    ws.change(id, OFF).await;
+    ws.pass().await;
+    assert_eq!(evaluated("triggered").as_deref(), Some("1"));
+    assert_eq!(ws.metric("alerts_firing").as_deref(), Some("0"));
+    assert!(!ws.metrics.render().contains(&ws.at.0.to_string()));
     Ok(())
 }
 

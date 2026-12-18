@@ -2109,6 +2109,7 @@ dependencies = [
  "krishiv-platform-api",
  "krishiv-platform-http",
  "krishiv-platform-store",
+ "krishiv-platform-telemetry",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
  "serde",

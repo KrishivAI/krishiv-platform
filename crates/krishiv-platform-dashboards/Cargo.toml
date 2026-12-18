@@ -17,6 +17,7 @@ jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-http = { workspace = true }
 krishiv-platform-store = { workspace = true }
+krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -2,6 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! What the evaluator reads and writes. Every time is the database's.
 
+use std::time::Duration;
+
 use jiff::Timestamp;
 use krishiv_platform_api::statement_read::ReadRows;
 use krishiv_platform_store::records::audit::{
@@ -75,6 +77,14 @@ pub(super) async fn workspaces(tx: &mut CrossOrgTx) -> Result<Vec<(Uuid, Uuid)>,
     .bind(WORKSPACES)
     .fetch_all(&mut **tx)
     .await?)
+}
+
+/// The alerts of the install that fire.
+pub(super) async fn firing(tx: &mut CrossOrgTx) -> Result<u64, StoreError> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM alert_states WHERE firing")
+        .fetch_one(&mut **tx)
+        .await?;
+    Ok(count.unsigned_abs())
 }
 
 /// The workspace's evaluations under way, oldest first.
@@ -157,8 +167,9 @@ fn copy(version: i64, document: &str, query: &str) -> Option<AlertCopy> {
     })
 }
 
-/// Claims the alert for a statement (its id and the alert's version) and sets when it is due again. `false` when
-/// another pass was first or the workspace has `most` evaluations under way.
+/// Claims the alert for a statement (its id and the alert's version) and sets when it is due again. Returns how
+/// long after its due time that is, or `None` when another pass was first or the workspace has `most` evaluations under
+/// way.
 pub(super) async fn claim(
     tx: &mut TenantTx,
     at: (Uuid, Uuid),
@@ -166,14 +177,15 @@ pub(super) async fn claim(
     (statement, version): (Uuid, i64),
     every_minutes: u32,
     most: i64,
-) -> Result<bool, StoreError> {
-    let claimed = sqlx::query(
+) -> Result<Option<Duration>, StoreError> {
+    let late: Option<i64> = sqlx::query_scalar(
         "UPDATE alert_states SET statement_id = $4, started_at = now(), alert_version = $5, \
                 next_due_at = now() + $6 * interval '1 minute' \
          WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3 \
            AND statement_id IS NULL AND next_due_at <= now() \
            AND (SELECT count(*) FROM alert_states r \
-                WHERE r.org_id = $1 AND r.workspace_id = $2 AND r.statement_id IS NOT NULL) < $7",
+                WHERE r.org_id = $1 AND r.workspace_id = $2 AND r.statement_id IS NOT NULL) < $7 \
+         RETURNING (extract(epoch FROM now()) * 1000000)::bigint - $8",
     )
     .bind(at.0)
     .bind(at.1)
@@ -182,9 +194,10 @@ pub(super) async fn claim(
     .bind(version)
     .bind(i64::from(every_minutes))
     .bind(most)
-    .execute(&mut **tx)
+    .bind(due.at_micros)
+    .fetch_optional(&mut **tx)
     .await?;
-    Ok(claimed.rows_affected() == 1)
+    Ok(late.map(|micros| Duration::from_micros(u64::try_from(micros).unwrap_or(0))))
 }
 
 /// Frees the alert from this claim.
@@ -324,18 +337,20 @@ async fn keep(
 }
 
 /// Records how the claim's statement ended, or only frees the alert when it has changed since the claim.
+/// Returns the state after an evaluation that was kept.
 pub(super) async fn record(
     tx: &mut TenantTx,
     at: (Uuid, Uuid),
     claim: &Claim,
     ended: Ended,
-) -> Result<(), StoreError> {
+) -> Result<Option<State>, StoreError> {
     let alert = enabled(tx, at, claim.alert_id).await?;
     let Some(now) = standing(tx, at, claim.alert_id, Some(claim.statement_id), None).await? else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(alert) = alert.filter(|alert| Some(alert.version) == now.version) else {
-        return clear(tx, at, claim).await;
+        clear(tx, at, claim).await?;
+        return Ok(None);
     };
     let document = alert.copy.as_ref().map(|copy| &copy.document);
     let (after, observed, class) = judged(now.standing, document, ended, now.micros);
@@ -345,7 +360,8 @@ pub(super) async fn record(
         observed,
         class: class.as_deref(),
     };
-    keep(tx, at, claim.alert_id, &evaluation, after).await
+    keep(tx, at, claim.alert_id, &evaluation, after).await?;
+    Ok(Some(after.state))
 }
 
 /// Where the alert stands after this end, the number compared and an error's class.

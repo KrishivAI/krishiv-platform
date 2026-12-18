@@ -6,6 +6,11 @@ SET lock_timeout = '5s';
 
 -- The condition triggered and no evaluation has seen it end: an error or missing data leaves it as it is.
 ALTER TABLE alert_states ADD COLUMN firing boolean NOT NULL DEFAULT false;
+-- For the alert evaluator's count of the alerts that fire (T12 DB1-c), taken at every pass over the whole install: the
+-- cross-organization role reads this one yes or no besides which alerts are due or running, and still no state,
+-- number, document or statement.
+CREATE INDEX alert_states_firing ON alert_states (alert_id) WHERE firing;
+GRANT SELECT (firing) ON alert_states TO krishiv_platform_xorg;
 
 -- A statement that an alert's evaluation started, owned by the alert's run-as principal.
 ALTER TABLE console_statements DROP CONSTRAINT console_statements_origin_check;
