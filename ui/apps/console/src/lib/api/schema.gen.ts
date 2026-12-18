@@ -2583,6 +2583,638 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
+    PurgeAnswer: {
+      id: string;
+      /** @description Open value: an unknown kind is kept as text. */
+      kind:
+        | (
+            | "catalog"
+            | "schema"
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
+      /** @description Itself and every row in the trash under it. */
+      purged_rows: number;
+      /** @description The stored bytes of the tables among them. */
+      purged_bytes: number;
+    };
+    LookupItem: {
+      id: string;
+      /** @description Open value: an unknown kind is kept as text. */
+      kind:
+        | (
+            | "catalog"
+            | "schema"
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
+      /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
+      full_name: string;
+    };
+    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. */
+    ConnectionOptions: {
+      host: string;
+      port?: number;
+      database: string;
+      user: string;
+      /** @description 1 to 64; 4 by default. */
+      "read.max_sessions"?: number;
+      "read.statement_timeout_seconds"?: number;
+      "read.max_estimated_rows"?: number;
+      "read.replica_host"?: string | null;
+    };
+    /** @description A connection. */
+    Connection: {
+      id: string;
+      name: string;
+      /** @description postgres; open value. */
+      kind: string;
+      options: components["schemas"]["ConnectionOptions"];
+      /** @description The secret's name; its value never leaves the server. */
+      secret_ref: string;
+      owner: string;
+      created_at: string;
+      version: number;
+    };
+    ConnectionList: {
+      items: components["schemas"]["Connection"][];
+      next_page_token?: string | null;
+    };
+    /** @description POST /connections. */
+    CreateConnection: {
+      name: string;
+      /** @enum {string} */
+      kind: "postgres";
+      options: components["schemas"]["ConnectionOptions"];
+      secret_ref: string;
+    };
+    /** @description One answer of the connection test, with the fix when it is no. */
+    Capability: {
+      ok: boolean;
+      reason?: string | null;
+      fix?: string | null;
+    };
+    /** @description What the last test found; no column value is in it. */
+    ConnectionCapabilities: {
+      checked_at: string;
+      checked_on_compute?: string | null;
+      server_version?: string | null;
+      /** @description rds, aurora, neon, ...; open value. */
+      service?: string | null;
+      is_replica?: boolean;
+      can_query: components["schemas"]["Capability"];
+      can_replicate: components["schemas"]["Capability"];
+      can_fresh_read: components["schemas"]["Capability"];
+      can_sync: components["schemas"]["Capability"];
+      warnings: string[];
+      identity_by_address?: boolean;
+    };
+    /** @description Sessions one compute holds on the database now. */
+    ConnectionSession: {
+      /** @description The compute's name. */
+      compute: string;
+      kind: string;
+      slots: number;
+      granted_at: string;
+    };
+    ConnectionSessionList: {
+      items: components["schemas"]["ConnectionSession"][];
+      next_page_token?: string | null;
+    };
+    /** @description POST /catalogs for a registered database. */
+    CreateForeignCatalog: {
+      name: string;
+      /** @enum {string} */
+      kind: "foreign";
+      /** @description The connection's id. */
+      connection: string;
+      options: {
+        database: string;
+        /** @description Only these schemas; all the database user can see when absent. */
+        schemas?: string[];
+      };
+    };
+    /** @description The last refresh; `refreshed` is false when one ran less than 10 seconds ago. */
+    CatalogRefresh: {
+      generation: number;
+      refreshed_at: string;
+      refreshed: boolean;
+    };
+    /** @description A table of a registered database, as the database lists it now. */
+    ForeignTable: {
+      name: string;
+      /** @description table or view; open value. */
+      kind: string;
+      comment?: string | null;
+      /** @description The database's own estimate. */
+      estimated_rows?: number | null;
+      has_primary_key?: boolean;
+    };
+    ForeignTableList: {
+      items: components["schemas"]["ForeignTable"][];
+      next_page_token?: string | null;
+    };
+    /** @description One table with its columns. No column value and no value statistic is in it. */
+    ForeignTableDetail: {
+      name: string;
+      /** @description table or view; open value. */
+      kind: string;
+      comment?: string | null;
+      /** @description The database's own estimate. */
+      estimated_rows?: number | null;
+      has_primary_key?: boolean;
+      last_analyzed_at?: string | null;
+      columns: components["schemas"]["CatalogColumn"][];
+    };
+    ObjectPatch: {
+      /** @description null clears it. */
+      comment?: string | null;
+    };
+    CommitList: {
+      items: components["schemas"]["CommitItem"][];
+      next_page_token?: string | null;
+    };
+    UndropRequest: {
+      /** @description Set only after a 409 conflict: the new last name part (UNDROP ... AS new_name). */
+      as_name?: string | null;
+    };
+    DroppedObject: {
+      id: string;
+      /** @description Open value: an unknown kind is kept as text. */
+      kind:
+        | (
+            | "catalog"
+            | "schema"
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
+      /** @description The dotted name at the drop, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
+      name: string;
+      /** @description RFC 3339. */
+      dropped_at: string;
+      /** @description Principal id. */
+      dropped_by?: string | null;
+      dropped_by_name?: string | null;
+      /** @description RFC 3339, fixed at the drop; UNDROP answers 404 from then on. */
+      purge_after: string;
+      /** @description The schema of an object, the catalog of a schema; null for a catalog. */
+      parent_id: string | null;
+      /** @description That parent is in the trash itself: :undrop answers 409 not_ready until it is undropped. */
+      parent_dropped: boolean;
+      /** @description The id of the root of the CASCADE this went with (the schema or catalog the drop named); null for a root, for a row dropped alone, and when its parent was dropped later (parent_dropped says that). */
+      within?: string | null;
+      /** @description Objects dropped with it (a schema's or catalog's tree). */
+      children: number;
+      /** @description Direct grants that come back with UNDROP. */
+      grants: number;
+      /** @description A live object holds the name now; UNDROP needs as_name. */
+      name_taken: boolean;
+      /** @description What :purge would delete: every row in the trash under it, also those dropped before it on their own, and itself. */
+      purge_rows: number;
+      /** @description The stored bytes of the tables among them. */
+      purge_bytes: number;
+    };
+    DroppedList: {
+      items: components["schemas"]["DroppedObject"][];
+      next_page_token?: string | null;
+      /** @description The trash period in days a drop gets now (7 in the open edition), for the page's text only: each row counts down from its own purge_after. */
+      retention_days: number;
+    };
+    /** @description One declared part of an upload. Draft shapes of the files API: not yet in openapi.json. */
+    UploadPart: {
+      /** @description 1..n, no gap; at most 1,000 parts. */
+      number: number;
+      /** @description Bytes; every part but the last at least 5 MiB. */
+      size: number;
+      /** @description SHA-256 of the part, base64. */
+      sha256: string;
+    };
+    /** @description POST …/files:upload. Draft shapes of the files API: not yet in openapi.json. */
+    UploadRequest: {
+      /** @description The file's path in the volume. */
+      path: string;
+      /** @description Bytes; at most 5 GB; the parts' sizes sum to it. */
+      size: number;
+      parts: components["schemas"]["UploadPart"][];
+      /**
+       * Format: uuid
+       * @description The version token the upload replaces; absent for a new file.
+       */
+      if_version?: string;
+    };
+    /** @description PUT the part's bytes to url with exactly headers (no cookie). Draft shapes of the files API: not yet in openapi.json. */
+    UploadPartUrl: {
+      number: number;
+      /** @description Pre-signed for the store's public address, or the file proxy's; never the console's own origin, so connect-src names that host. */
+      url: string;
+      /** @description [name, value] pairs signed with the URL (content-length, x-amz-checksum-sha256). */
+      headers: string[][];
+    };
+    /** @description The 201 answer to files:upload. Draft shapes of the files API: not yet in openapi.json. */
+    UploadAnswer: {
+      /** @description The upload's handle (`fwh_...`). */
+      handle: string;
+      /** @description The file's id (`fil_...`). */
+      file_id: string;
+      /** @description RFC 3339; 24 h after the start, then housekeeping aborts it. */
+      expires_at: string;
+      parts: components["schemas"]["UploadPartUrl"][];
+    };
+    /** @description files:abort. Draft shapes of the files API: not yet in openapi.json. */
+    HandleRequest: {
+      /** @description The upload's handle (`fwh_...`). */
+      handle: string;
+    };
+    /** @description GET …/files. Draft shapes of the files API: not yet in openapi.json. */
+    FileList: {
+      files: components["schemas"]["FileEntry"][];
+      /** @description Absent on the last page. */
+      next_page_token?: string | null;
+      /** @description With delimiter=/: the page's folders, each the path from the volume's root with its final /; absent when there are none. Folders and files page together in byte order. */
+      folders?: string[];
+    };
+    /**
+     * @description The error codes (TA4.6's list). Open to clients: a client treats a code it does not know by the HTTP
+     *     status. A new code is an addition, never a rename.
+     * @enum {string}
+     */
+    ErrorCode:
+      | "invalid_request"
+      | "unauthenticated"
+      | "permission_denied"
+      | "quota_exceeded"
+      | "not_found"
+      | "conflict"
+      | "idempotency_mismatch"
+      | "rate_limited"
+      | "not_ready"
+      | "unavailable"
+      | "internal";
+    /**
+     * @description The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the
+     *     facts PL5 lists (their fields are fixed by the limits row, not here).
+     */
+    ErrorDetails:
+      | components["schemas"]["FieldProblem"][]
+      | {
+          [key: string]: unknown;
+        };
+    /** @description One problem with one request field, for `invalid_request`. */
+    FieldProblem: {
+      /** @description The field, as a path into the request (`spec.size`, or a query parameter's name). */
+      field: string;
+      /** @description What is wrong with it, one English phrase. */
+      problem: string;
+    };
+    /** @description One first step. */
+    FirstStep: {
+      /**
+       * Format: date-time
+       * @description When it was done (RFC 3339); null while it is not.
+       */
+      at?: string | null;
+      /** @description The step's name (`mcp_connected`, `data_connected`, `first_query`). */
+      step: string;
+    };
+    /** @description The first-steps progress ("first steps 1 of 3"). */
+    FirstSteps: {
+      /**
+       * Format: int32
+       * @description How many steps are done.
+       */
+      done: number;
+      /** @description The steps, in the page's order. */
+      steps: components["schemas"]["FirstStep"][];
+      /**
+       * Format: int32
+       * @description How many steps there are (3).
+       */
+      total: number;
+    };
+    /** @description The answer of `GET /api/v1/w/{ws}/home`. */
+    HomeBody: {
+      compute?: components["schemas"]["HomeCompute"] | null;
+      /** @description The failed runs of jobs the caller owns, newest first. */
+      failed_runs: components["schemas"]["RecentItem"][];
+      /** @description The first-steps progress. */
+      first_steps: components["schemas"]["FirstSteps"];
+      /** @description The caller's recent queries, notebooks and runs, newest first, at most [`RECENT_LIMIT`]. */
+      recent: components["schemas"]["RecentItem"][];
+      /** @description The workspace (`ws_...`). */
+      workspace_id: string;
+    };
+    /** @description The `default` compute's summary. */
+    HomeCompute: {
+      /**
+       * Format: int32
+       * @description The idle stop in seconds; null is always on.
+       */
+      idle_timeout_seconds?: number | null;
+      /** @description Its name (`default`). */
+      name: string;
+      /** @description Its size. */
+      size: string;
+      /** @description The console's state (`running`, `stopped`, `starting`, ...). */
+      state: string;
+    };
+    /** @description One recent item. */
+    RecentItem: {
+      /**
+       * Format: date-time
+       * @description When it last moved (RFC 3339): the end, else when it was asked.
+       */
+      at: string;
+      /** @description Its id, in its own resource's form. */
+      id: string;
+      /** @description What it is. */
+      kind: components["schemas"]["RecentKind"];
+      /** @description Its state, in its own resource's words (`succeeded`, `failed`). */
+      state: string;
+    };
+    /**
+     * @description What a recent item is.
+     * @enum {string}
+     */
+    RecentKind: "query" | "notebook" | "run";
+    /** @description The request's support id: its W3C trace id, also in the `X-Request-Id` header. */
+    SupportId: string;
+    /** @description The figures of a group or of the range. */
+    Figures: {
+      /**
+       * Format: int64
+       * @description The bytes they scanned.
+       */
+      bytes_scanned: number;
+      /**
+       * Format: double
+       * @description Compute-hours: null in phase 1 (no `usage_hours` yet).
+       */
+      compute_hours?: number | null;
+      /**
+       * Format: int64
+       * @description Their CPU time, in nanoseconds.
+       */
+      cpu_ns: number;
+      /**
+       * Format: int64
+       * @description The queries that ended.
+       */
+      queries: number;
+      /**
+       * Format: int64
+       * @description Their wall time, in nanoseconds.
+       */
+      wall_ns: number;
+    };
+    /** @description One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job). */
+    Group: components["schemas"]["Figures"] & {
+      /** @description The agent's id: the actor when it is an agent, else the principal when it is one. */
+      agent?: string | null;
+      /** @description The agent's name. */
+      agent_name?: string | null;
+      /** @description The compute's id. */
+      compute?: string | null;
+      /** @description The compute's name. */
+      compute_name?: string | null;
+      /** @description The UTC day of the queries' end, `YYYY-MM-DD`. */
+      day?: string | null;
+      /** @description The job's id. */
+      job?: string | null;
+      /** @description The principal's id (`usr_...`, `sp_...`). */
+      person?: string | null;
+      /** @description The principal's kind (`person`, `service`, `agent`). */
+      person_kind?: string | null;
+      /** @description The principal's name. */
+      person_name?: string | null;
+    };
+    /**
+     * @description What the figures are counted from.
+     * @enum {string}
+     */
+    UsageBasis: "queries";
+    /** @description The answer of `GET /api/v1/w/{ws}/usage`. */
+    UsageBody: {
+      /** @description What the figures count (`queries` in phase 1). */
+      basis: components["schemas"]["UsageBasis"];
+      /**
+       * Format: double
+       * @description Compute-hours of the range: null in phase 1.
+       */
+      compute_hours?: number | null;
+      /**
+       * Format: date-time
+       * @description The range's start (RFC 3339), inclusive.
+       */
+      from: string;
+      /** @description The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`). */
+      group_by: string[];
+      /** @description The groups, by day, person, agent, job then compute; empty with no `group_by`. */
+      groups: components["schemas"]["Group"][];
+      /** @description Whose queries are counted. */
+      scope: components["schemas"]["UsageScope"];
+      /**
+       * Format: date-time
+       * @description The range's end (RFC 3339), exclusive.
+       */
+      to: string;
+      /** @description The sums over every query of the range the caller may see, cut groups included. */
+      totals: components["schemas"]["Figures"];
+      /** @description Whether groups past [`GROUP_LIMIT`] were left out (the totals still count them). */
+      truncated: boolean;
+      /** @description The workspace (`ws_...`). */
+      workspace_id: string;
+    };
+    /**
+     * @description Whose queries the answer holds.
+     * @enum {string}
+     */
+    UsageScope: "workspace" | "own";
+    /** @description GET /catalogs item. Draft shapes of the catalog API: not yet in openapi.json. */
+    CatalogItem: {
+      id: string;
+      /** @description As created (the case kept). */
+      name: string;
+      /** @description managed (ours) or foreign (a connection's); open value. */
+      kind: ("managed" | "foreign") | string;
+      /** @description The owner's principal id. */
+      owner: string;
+      comment?: string | null;
+      /** @description RFC 3339. */
+      created_at: string;
+      /** @description The row's version (ETag, TA4.5). */
+      version: number;
+      /** @description A foreign catalog's connection id. */
+      connection?: string | null;
+      /** @description When a foreign catalog's lists were last refreshed. */
+      refreshed_at?: string | null;
+    };
+    /** @description GET /catalogs/{cat}/schemas item. Draft shapes of the catalog API: not yet in openapi.json. */
+    SchemaItem: {
+      id: string;
+      catalog_id: string;
+      name: string;
+      /** @description The principal whose personal schema this is. */
+      personal_of?: string | null;
+      owner: string;
+      comment?: string | null;
+      created_at: string;
+      version: number;
+    };
+    /** @description GET /schemas/{sch}/objects item and GET /objects/{id} answer. Draft shapes of the catalog API: not yet in openapi.json. */
+    ObjectItem: {
+      id: string;
+      schema_id: string;
+      /** @description Open value: an unknown kind is kept as text. */
+      kind:
+        | (
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
+      name: string;
+      /** @description catalog.schema.name, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
+      full_name: string;
+      owner: string;
+      comment?: string | null;
+      created_at: string;
+      updated_at: string;
+      version: number;
+      /** @description The kind's own fields (a table's format, location, managed flag; a volume's kind; a view's dialects). */
+      details: Record<string, never>;
+      /** @description Tables, views, metric views, materialized views and streaming tables, in GET /objects/{id} only (absent from lists and other kinds). */
+      columns?: components["schemas"]["CatalogColumn"][];
+    };
+    /** @description GET /lookup?name=&kind= answer: every visible securable of that name, relations (tables and views) first, then by kind; a table and a function may share a name. No visible one is 404, never an empty list. Draft shapes of the catalog API: not yet in openapi.json. */
+    LookupAnswer: {
+      items: components["schemas"]["LookupItem"][];
+    };
+    /** @description GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json. */
+    CommitItem: {
+      /** @description commit_log.seq: the list's order. */
+      id: number;
+      /** @description The Iceberg snapshot id as a decimal string (64-bit ids lose digits as JSON numbers past 2^53). */
+      snapshot_id?: string | null;
+      committed_at: string;
+      /** @description Principal id (the platform's service principal for maintenance). */
+      committed_by: string;
+      /** @description append, overwrite, delete, replace; null without a snapshot. */
+      operation?: string | null;
+      /** @description RESTORE TABLE ... TO VERSION AS OF <snapshot_id>; null without a snapshot. */
+      restore_statement?: string | null;
+    };
+    /** @description POST ...:undrop answer: what came back. Draft shapes of the catalog API: not yet in openapi.json. */
+    UndropAnswer: {
+      id: string;
+      /** @description Open value: an unknown kind is kept as text. */
+      kind:
+        | (
+            | "catalog"
+            | "schema"
+            | "table"
+            | "view"
+            | "metric_view"
+            | "materialized_view"
+            | "streaming_table"
+            | "function"
+            | "volume"
+            | "registered_model"
+            | "index"
+            | "model"
+            | "mcp_service"
+            | "space"
+            | "secret"
+          )
+        | string;
+      full_name: string;
+      restored_children: number;
+      /** @description Left in the trash: their own purge_after had passed (CASCADE). */
+      expired_children: number;
+      /** @description Direct grants restored. */
+      grants: number;
+      version: number;
+    };
+    /** @description One stored part, as the store answered its PUT. Draft shapes of the files API: not yet in openapi.json. */
+    CompletedPart: {
+      number: number;
+      /** @description The ETag header of the part's PUT, with its quotes. */
+      etag: string;
+    };
+    /** @description files:complete. Draft shapes of the files API: not yet in openapi.json. */
+    FileCompleteRequest: {
+      /** @description The upload's handle (`fwh_...`). */
+      handle: string;
+      /** @description Every declared part, in order. */
+      parts: components["schemas"]["CompletedPart"][];
+    };
+    /** @description The answer to read_file. Draft shapes of the files API: not yet in openapi.json. */
+    FileRead: {
+      file: components["schemas"]["FileEntry"];
+      /** @description GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes. */
+      url: string;
+    };
+    /** @description An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json. */
+    UploadState: {
+      /**
+       * Format: date-time
+       * @description When the handle ends, RFC 3339. Reading the upload does not move it.
+       */
+      expires_at: string;
+      file_id: string;
+      handle: string;
+      missing: components["schemas"]["UploadPartUrl"][];
+      parts: components["schemas"]["UploadPart"][];
+      /** @description The file's path in the volume. */
+      path: string;
+      stored: components["schemas"]["CompletedPart"][];
+    };
     CreateNotebookSession: {
       /** @description The notebook's catalog file id: a rename or move keeps it. */
       file_id: string;
@@ -4660,638 +5292,6 @@ export interface components {
        * @description The rows its queries wrote.
        */
       rows_written?: number | null;
-    };
-    ObjectPatch: {
-      /** @description null clears it. */
-      comment?: string | null;
-    };
-    CommitList: {
-      items: components["schemas"]["CommitItem"][];
-      next_page_token?: string | null;
-    };
-    UndropRequest: {
-      /** @description Set only after a 409 conflict: the new last name part (UNDROP ... AS new_name). */
-      as_name?: string | null;
-    };
-    DroppedObject: {
-      id: string;
-      /** @description Open value: an unknown kind is kept as text. */
-      kind:
-        | (
-            | "catalog"
-            | "schema"
-            | "table"
-            | "view"
-            | "metric_view"
-            | "materialized_view"
-            | "streaming_table"
-            | "function"
-            | "volume"
-            | "registered_model"
-            | "index"
-            | "model"
-            | "mcp_service"
-            | "space"
-            | "secret"
-          )
-        | string;
-      /** @description The dotted name at the drop, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
-      name: string;
-      /** @description RFC 3339. */
-      dropped_at: string;
-      /** @description Principal id. */
-      dropped_by?: string | null;
-      dropped_by_name?: string | null;
-      /** @description RFC 3339, fixed at the drop; UNDROP answers 404 from then on. */
-      purge_after: string;
-      /** @description The schema of an object, the catalog of a schema; null for a catalog. */
-      parent_id: string | null;
-      /** @description That parent is in the trash itself: :undrop answers 409 not_ready until it is undropped. */
-      parent_dropped: boolean;
-      /** @description The id of the root of the CASCADE this went with (the schema or catalog the drop named); null for a root, for a row dropped alone, and when its parent was dropped later (parent_dropped says that). */
-      within?: string | null;
-      /** @description Objects dropped with it (a schema's or catalog's tree). */
-      children: number;
-      /** @description Direct grants that come back with UNDROP. */
-      grants: number;
-      /** @description A live object holds the name now; UNDROP needs as_name. */
-      name_taken: boolean;
-      /** @description What :purge would delete: every row in the trash under it, also those dropped before it on their own, and itself. */
-      purge_rows: number;
-      /** @description The stored bytes of the tables among them. */
-      purge_bytes: number;
-    };
-    DroppedList: {
-      items: components["schemas"]["DroppedObject"][];
-      next_page_token?: string | null;
-      /** @description The trash period in days a drop gets now (7 in the open edition), for the page's text only: each row counts down from its own purge_after. */
-      retention_days: number;
-    };
-    /** @description One declared part of an upload. Draft shapes of the files API: not yet in openapi.json. */
-    UploadPart: {
-      /** @description 1..n, no gap; at most 1,000 parts. */
-      number: number;
-      /** @description Bytes; every part but the last at least 5 MiB. */
-      size: number;
-      /** @description SHA-256 of the part, base64. */
-      sha256: string;
-    };
-    /** @description POST …/files:upload. Draft shapes of the files API: not yet in openapi.json. */
-    UploadRequest: {
-      /** @description The file's path in the volume. */
-      path: string;
-      /** @description Bytes; at most 5 GB; the parts' sizes sum to it. */
-      size: number;
-      parts: components["schemas"]["UploadPart"][];
-      /**
-       * Format: uuid
-       * @description The version token the upload replaces; absent for a new file.
-       */
-      if_version?: string;
-    };
-    /** @description PUT the part's bytes to url with exactly headers (no cookie). Draft shapes of the files API: not yet in openapi.json. */
-    UploadPartUrl: {
-      number: number;
-      /** @description Pre-signed for the store's public address, or the file proxy's; never the console's own origin, so connect-src names that host. */
-      url: string;
-      /** @description [name, value] pairs signed with the URL (content-length, x-amz-checksum-sha256). */
-      headers: string[][];
-    };
-    /** @description The 201 answer to files:upload. Draft shapes of the files API: not yet in openapi.json. */
-    UploadAnswer: {
-      /** @description The upload's handle (`fwh_...`). */
-      handle: string;
-      /** @description The file's id (`fil_...`). */
-      file_id: string;
-      /** @description RFC 3339; 24 h after the start, then housekeeping aborts it. */
-      expires_at: string;
-      parts: components["schemas"]["UploadPartUrl"][];
-    };
-    /** @description files:abort. Draft shapes of the files API: not yet in openapi.json. */
-    HandleRequest: {
-      /** @description The upload's handle (`fwh_...`). */
-      handle: string;
-    };
-    /** @description GET …/files. Draft shapes of the files API: not yet in openapi.json. */
-    FileList: {
-      files: components["schemas"]["FileEntry"][];
-      /** @description Absent on the last page. */
-      next_page_token?: string | null;
-      /** @description With delimiter=/: the page's folders, each the path from the volume's root with its final /; absent when there are none. Folders and files page together in byte order. */
-      folders?: string[];
-    };
-    /**
-     * @description The error codes (TA4.6's list). Open to clients: a client treats a code it does not know by the HTTP
-     *     status. A new code is an addition, never a rename.
-     * @enum {string}
-     */
-    ErrorCode:
-      | "invalid_request"
-      | "unauthenticated"
-      | "permission_denied"
-      | "quota_exceeded"
-      | "not_found"
-      | "conflict"
-      | "idempotency_mismatch"
-      | "rate_limited"
-      | "not_ready"
-      | "unavailable"
-      | "internal";
-    /**
-     * @description The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the
-     *     facts PL5 lists (their fields are fixed by the limits row, not here).
-     */
-    ErrorDetails:
-      | components["schemas"]["FieldProblem"][]
-      | {
-          [key: string]: unknown;
-        };
-    /** @description One problem with one request field, for `invalid_request`. */
-    FieldProblem: {
-      /** @description The field, as a path into the request (`spec.size`, or a query parameter's name). */
-      field: string;
-      /** @description What is wrong with it, one English phrase. */
-      problem: string;
-    };
-    /** @description One first step. */
-    FirstStep: {
-      /**
-       * Format: date-time
-       * @description When it was done (RFC 3339); null while it is not.
-       */
-      at?: string | null;
-      /** @description The step's name (`mcp_connected`, `data_connected`, `first_query`). */
-      step: string;
-    };
-    /** @description The first-steps progress ("first steps 1 of 3"). */
-    FirstSteps: {
-      /**
-       * Format: int32
-       * @description How many steps are done.
-       */
-      done: number;
-      /** @description The steps, in the page's order. */
-      steps: components["schemas"]["FirstStep"][];
-      /**
-       * Format: int32
-       * @description How many steps there are (3).
-       */
-      total: number;
-    };
-    /** @description The answer of `GET /api/v1/w/{ws}/home`. */
-    HomeBody: {
-      compute?: components["schemas"]["HomeCompute"] | null;
-      /** @description The failed runs of jobs the caller owns, newest first. */
-      failed_runs: components["schemas"]["RecentItem"][];
-      /** @description The first-steps progress. */
-      first_steps: components["schemas"]["FirstSteps"];
-      /** @description The caller's recent queries, notebooks and runs, newest first, at most [`RECENT_LIMIT`]. */
-      recent: components["schemas"]["RecentItem"][];
-      /** @description The workspace (`ws_...`). */
-      workspace_id: string;
-    };
-    /** @description The `default` compute's summary. */
-    HomeCompute: {
-      /**
-       * Format: int32
-       * @description The idle stop in seconds; null is always on.
-       */
-      idle_timeout_seconds?: number | null;
-      /** @description Its name (`default`). */
-      name: string;
-      /** @description Its size. */
-      size: string;
-      /** @description The console's state (`running`, `stopped`, `starting`, ...). */
-      state: string;
-    };
-    /** @description One recent item. */
-    RecentItem: {
-      /**
-       * Format: date-time
-       * @description When it last moved (RFC 3339): the end, else when it was asked.
-       */
-      at: string;
-      /** @description Its id, in its own resource's form. */
-      id: string;
-      /** @description What it is. */
-      kind: components["schemas"]["RecentKind"];
-      /** @description Its state, in its own resource's words (`succeeded`, `failed`). */
-      state: string;
-    };
-    /**
-     * @description What a recent item is.
-     * @enum {string}
-     */
-    RecentKind: "query" | "notebook" | "run";
-    /** @description The request's support id: its W3C trace id, also in the `X-Request-Id` header. */
-    SupportId: string;
-    /** @description The figures of a group or of the range. */
-    Figures: {
-      /**
-       * Format: int64
-       * @description The bytes they scanned.
-       */
-      bytes_scanned: number;
-      /**
-       * Format: double
-       * @description Compute-hours: null in phase 1 (no `usage_hours` yet).
-       */
-      compute_hours?: number | null;
-      /**
-       * Format: int64
-       * @description Their CPU time, in nanoseconds.
-       */
-      cpu_ns: number;
-      /**
-       * Format: int64
-       * @description The queries that ended.
-       */
-      queries: number;
-      /**
-       * Format: int64
-       * @description Their wall time, in nanoseconds.
-       */
-      wall_ns: number;
-    };
-    /** @description One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job). */
-    Group: components["schemas"]["Figures"] & {
-      /** @description The agent's id: the actor when it is an agent, else the principal when it is one. */
-      agent?: string | null;
-      /** @description The agent's name. */
-      agent_name?: string | null;
-      /** @description The compute's id. */
-      compute?: string | null;
-      /** @description The compute's name. */
-      compute_name?: string | null;
-      /** @description The UTC day of the queries' end, `YYYY-MM-DD`. */
-      day?: string | null;
-      /** @description The job's id. */
-      job?: string | null;
-      /** @description The principal's id (`usr_...`, `sp_...`). */
-      person?: string | null;
-      /** @description The principal's kind (`person`, `service`, `agent`). */
-      person_kind?: string | null;
-      /** @description The principal's name. */
-      person_name?: string | null;
-    };
-    /**
-     * @description What the figures are counted from.
-     * @enum {string}
-     */
-    UsageBasis: "queries";
-    /** @description The answer of `GET /api/v1/w/{ws}/usage`. */
-    UsageBody: {
-      /** @description What the figures count (`queries` in phase 1). */
-      basis: components["schemas"]["UsageBasis"];
-      /**
-       * Format: double
-       * @description Compute-hours of the range: null in phase 1.
-       */
-      compute_hours?: number | null;
-      /**
-       * Format: date-time
-       * @description The range's start (RFC 3339), inclusive.
-       */
-      from: string;
-      /** @description The group keys, in the page's order (`day`, `person`, `agent`, `job`, `compute`). */
-      group_by: string[];
-      /** @description The groups, by day, person, agent, job then compute; empty with no `group_by`. */
-      groups: components["schemas"]["Group"][];
-      /** @description Whose queries are counted. */
-      scope: components["schemas"]["UsageScope"];
-      /**
-       * Format: date-time
-       * @description The range's end (RFC 3339), exclusive.
-       */
-      to: string;
-      /** @description The sums over every query of the range the caller may see, cut groups included. */
-      totals: components["schemas"]["Figures"];
-      /** @description Whether groups past [`GROUP_LIMIT`] were left out (the totals still count them). */
-      truncated: boolean;
-      /** @description The workspace (`ws_...`). */
-      workspace_id: string;
-    };
-    /**
-     * @description Whose queries the answer holds.
-     * @enum {string}
-     */
-    UsageScope: "workspace" | "own";
-    /** @description GET /catalogs item. Draft shapes of the catalog API: not yet in openapi.json. */
-    CatalogItem: {
-      id: string;
-      /** @description As created (the case kept). */
-      name: string;
-      /** @description managed (ours) or foreign (a connection's); open value. */
-      kind: ("managed" | "foreign") | string;
-      /** @description The owner's principal id. */
-      owner: string;
-      comment?: string | null;
-      /** @description RFC 3339. */
-      created_at: string;
-      /** @description The row's version (ETag, TA4.5). */
-      version: number;
-      /** @description A foreign catalog's connection id. */
-      connection?: string | null;
-      /** @description When a foreign catalog's lists were last refreshed. */
-      refreshed_at?: string | null;
-    };
-    /** @description GET /catalogs/{cat}/schemas item. Draft shapes of the catalog API: not yet in openapi.json. */
-    SchemaItem: {
-      id: string;
-      catalog_id: string;
-      name: string;
-      /** @description The principal whose personal schema this is. */
-      personal_of?: string | null;
-      owner: string;
-      comment?: string | null;
-      created_at: string;
-      version: number;
-    };
-    /** @description GET /schemas/{sch}/objects item and GET /objects/{id} answer. Draft shapes of the catalog API: not yet in openapi.json. */
-    ObjectItem: {
-      id: string;
-      schema_id: string;
-      /** @description Open value: an unknown kind is kept as text. */
-      kind:
-        | (
-            | "table"
-            | "view"
-            | "metric_view"
-            | "materialized_view"
-            | "streaming_table"
-            | "function"
-            | "volume"
-            | "registered_model"
-            | "index"
-            | "model"
-            | "mcp_service"
-            | "space"
-            | "secret"
-          )
-        | string;
-      name: string;
-      /** @description catalog.schema.name, quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
-      full_name: string;
-      owner: string;
-      comment?: string | null;
-      created_at: string;
-      updated_at: string;
-      version: number;
-      /** @description The kind's own fields (a table's format, location, managed flag; a volume's kind; a view's dialects). */
-      details: Record<string, never>;
-      /** @description Tables, views, metric views, materialized views and streaming tables, in GET /objects/{id} only (absent from lists and other kinds). */
-      columns?: components["schemas"]["CatalogColumn"][];
-    };
-    /** @description GET /lookup?name=&kind= answer: every visible securable of that name, relations (tables and views) first, then by kind; a table and a function may share a name. No visible one is 404, never an empty list. Draft shapes of the catalog API: not yet in openapi.json. */
-    LookupAnswer: {
-      items: components["schemas"]["LookupItem"][];
-    };
-    /** @description GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json. */
-    CommitItem: {
-      /** @description commit_log.seq: the list's order. */
-      id: number;
-      /** @description The Iceberg snapshot id as a decimal string (64-bit ids lose digits as JSON numbers past 2^53). */
-      snapshot_id?: string | null;
-      committed_at: string;
-      /** @description Principal id (the platform's service principal for maintenance). */
-      committed_by: string;
-      /** @description append, overwrite, delete, replace; null without a snapshot. */
-      operation?: string | null;
-      /** @description RESTORE TABLE ... TO VERSION AS OF <snapshot_id>; null without a snapshot. */
-      restore_statement?: string | null;
-    };
-    /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
-    PurgeAnswer: {
-      id: string;
-      /** @description Open value: an unknown kind is kept as text. */
-      kind:
-        | (
-            | "catalog"
-            | "schema"
-            | "table"
-            | "view"
-            | "metric_view"
-            | "materialized_view"
-            | "streaming_table"
-            | "function"
-            | "volume"
-            | "registered_model"
-            | "index"
-            | "model"
-            | "mcp_service"
-            | "space"
-            | "secret"
-          )
-        | string;
-      /** @description Itself and every row in the trash under it. */
-      purged_rows: number;
-      /** @description The stored bytes of the tables among them. */
-      purged_bytes: number;
-    };
-    /** @description POST ...:undrop answer: what came back. Draft shapes of the catalog API: not yet in openapi.json. */
-    UndropAnswer: {
-      id: string;
-      /** @description Open value: an unknown kind is kept as text. */
-      kind:
-        | (
-            | "catalog"
-            | "schema"
-            | "table"
-            | "view"
-            | "metric_view"
-            | "materialized_view"
-            | "streaming_table"
-            | "function"
-            | "volume"
-            | "registered_model"
-            | "index"
-            | "model"
-            | "mcp_service"
-            | "space"
-            | "secret"
-          )
-        | string;
-      full_name: string;
-      restored_children: number;
-      /** @description Left in the trash: their own purge_after had passed (CASCADE). */
-      expired_children: number;
-      /** @description Direct grants restored. */
-      grants: number;
-      version: number;
-    };
-    /** @description One stored part, as the store answered its PUT. Draft shapes of the files API: not yet in openapi.json. */
-    CompletedPart: {
-      number: number;
-      /** @description The ETag header of the part's PUT, with its quotes. */
-      etag: string;
-    };
-    /** @description files:complete. Draft shapes of the files API: not yet in openapi.json. */
-    FileCompleteRequest: {
-      /** @description The upload's handle (`fwh_...`). */
-      handle: string;
-      /** @description Every declared part, in order. */
-      parts: components["schemas"]["CompletedPart"][];
-    };
-    LookupItem: {
-      id: string;
-      /** @description Open value: an unknown kind is kept as text. */
-      kind:
-        | (
-            | "catalog"
-            | "schema"
-            | "table"
-            | "view"
-            | "metric_view"
-            | "materialized_view"
-            | "streaming_table"
-            | "function"
-            | "volume"
-            | "registered_model"
-            | "index"
-            | "model"
-            | "mcp_service"
-            | "space"
-            | "secret"
-          )
-        | string;
-      /** @description The dotted name it resolved to (an alias resolved to its target), quoted as SQL writes it (a part that is not a plain identifier in backquotes, a backquote in it doubled). */
-      full_name: string;
-    };
-    /** @description The answer to read_file. Draft shapes of the files API: not yet in openapi.json. */
-    FileRead: {
-      file: components["schemas"]["FileEntry"];
-      /** @description GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes. */
-      url: string;
-    };
-    /** @description An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json. */
-    UploadState: {
-      /**
-       * Format: date-time
-       * @description When the handle ends, RFC 3339. Reading the upload does not move it.
-       */
-      expires_at: string;
-      file_id: string;
-      handle: string;
-      missing: components["schemas"]["UploadPartUrl"][];
-      parts: components["schemas"]["UploadPart"][];
-      /** @description The file's path in the volume. */
-      path: string;
-      stored: components["schemas"]["CompletedPart"][];
-    };
-    /** @description A postgres connection's options; the read guards are under `read.*`. Never a password: only `secret_ref` names one. */
-    ConnectionOptions: {
-      host: string;
-      port?: number;
-      database: string;
-      user: string;
-      /** @description 1 to 64; 4 by default. */
-      "read.max_sessions"?: number;
-      "read.statement_timeout_seconds"?: number;
-      "read.max_estimated_rows"?: number;
-      "read.replica_host"?: string | null;
-    };
-    /** @description A connection. */
-    Connection: {
-      id: string;
-      name: string;
-      /** @description postgres; open value. */
-      kind: string;
-      options: components["schemas"]["ConnectionOptions"];
-      /** @description The secret's name; its value never leaves the server. */
-      secret_ref: string;
-      owner: string;
-      created_at: string;
-      version: number;
-    };
-    ConnectionList: {
-      items: components["schemas"]["Connection"][];
-      next_page_token?: string | null;
-    };
-    /** @description POST /connections. */
-    CreateConnection: {
-      name: string;
-      /** @enum {string} */
-      kind: "postgres";
-      options: components["schemas"]["ConnectionOptions"];
-      secret_ref: string;
-    };
-    /** @description One answer of the connection test, with the fix when it is no. */
-    Capability: {
-      ok: boolean;
-      reason?: string | null;
-      fix?: string | null;
-    };
-    /** @description What the last test found; no column value is in it. */
-    ConnectionCapabilities: {
-      checked_at: string;
-      checked_on_compute?: string | null;
-      server_version?: string | null;
-      /** @description rds, aurora, neon, ...; open value. */
-      service?: string | null;
-      is_replica?: boolean;
-      can_query: components["schemas"]["Capability"];
-      can_replicate: components["schemas"]["Capability"];
-      can_fresh_read: components["schemas"]["Capability"];
-      can_sync: components["schemas"]["Capability"];
-      warnings: string[];
-      identity_by_address?: boolean;
-    };
-    /** @description Sessions one compute holds on the database now. */
-    ConnectionSession: {
-      /** @description The compute's name. */
-      compute: string;
-      kind: string;
-      slots: number;
-      granted_at: string;
-    };
-    ConnectionSessionList: {
-      items: components["schemas"]["ConnectionSession"][];
-      next_page_token?: string | null;
-    };
-    /** @description POST /catalogs for a registered database. */
-    CreateForeignCatalog: {
-      name: string;
-      /** @enum {string} */
-      kind: "foreign";
-      /** @description The connection's id. */
-      connection: string;
-      options: {
-        database: string;
-        /** @description Only these schemas; all the database user can see when absent. */
-        schemas?: string[];
-      };
-    };
-    /** @description The last refresh; `refreshed` is false when one ran less than 10 seconds ago. */
-    CatalogRefresh: {
-      generation: number;
-      refreshed_at: string;
-      refreshed: boolean;
-    };
-    /** @description A table of a registered database, as the database lists it now. */
-    ForeignTable: {
-      name: string;
-      /** @description table or view; open value. */
-      kind: string;
-      comment?: string | null;
-      /** @description The database's own estimate. */
-      estimated_rows?: number | null;
-      has_primary_key?: boolean;
-    };
-    ForeignTableList: {
-      items: components["schemas"]["ForeignTable"][];
-      next_page_token?: string | null;
-    };
-    /** @description One table with its columns. No column value and no value statistic is in it. */
-    ForeignTableDetail: {
-      name: string;
-      /** @description table or view; open value. */
-      kind: string;
-      comment?: string | null;
-      /** @description The database's own estimate. */
-      estimated_rows?: number | null;
-      has_primary_key?: boolean;
-      last_analyzed_at?: string | null;
-      columns: components["schemas"]["CatalogColumn"][];
     };
   };
   responses: never;
