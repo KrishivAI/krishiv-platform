@@ -39,6 +39,6 @@ export const noneCompute = (): string => msg("usage", "noneCompute", "No compute
 export const hours = (values: { hours: string | number; minutes: string | number }): string => msg("usage", "hours", "{hours} h {minutes} min", values);
 export const shownLine = (values: { shown: string | number; total: string | number }): string => msg("usage", "shownLine", "{shown} of {total}", values);
 export const showMore = (): string => msg("usage", "showMore", "Show more");
-export const truncated = (values: { shown: string | number }): string => msg("usage", "truncated", "Only the first {shown} groups are listed. The totals count every query.", values);
+export const truncated = (values: { shown: string | number }): string => msg("usage", "truncated", "Only {shown} groups are listed, and not always the largest. The totals count every query.", values);
 export const emptyTitle = (): string => msg("usage", "emptyTitle", "No queries ended in this period");
 export const emptyBody = (): string => msg("usage", "emptyBody", "Choose a longer period, or run a query: it counts here when it ends.");
