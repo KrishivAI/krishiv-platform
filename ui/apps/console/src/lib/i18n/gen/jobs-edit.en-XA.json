@@ -12,6 +12,8 @@
   "problemName": "[Å ñámé îš 1 tö 128 çháráçtérš, ñöt öñlý špáçéš. ·················]",
   "problemNoTask": "[Å jöb háš át léášt öñé tášk. ··········]",
   "problemTooManyTasks": "[Å jöb háš át möšt {max} táškš. ··········]",
+  "problemTooManyTriggers": "[Å jöb háš át möšt {max} šçhédüléš. ············]",
+  "problemCompute": "[Týpé áütö, šháréd:<ñámé> ör jöb:<šîzé>. ··············]",
   "problemKey": "[Å kéý štártš wîth á löwérçášé léttér, théñ löwérçášé léttérš, dîgîtš ör _ (át möšt 64). ·································]",
   "problemKeyTaken": "[Åñ éárlîér tášk háš thîš kéý. ··········]",
   "problemRetries": "[Å whölé ñümbér fröm 0 tö {max}. ···········]",

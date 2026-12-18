@@ -12,6 +12,7 @@ import {
   problemsUnder,
   removeTask,
   serverProblems,
+  unclaimed,
   settleKeys,
   type JobFormValues,
   zoneChoices,
@@ -127,6 +128,17 @@ describe("check", () => {
     );
     expect(Object.keys(p)).toEqual(["/definition/tasks/1/key", "/definition/tasks/1/after/0"]);
   });
+  it("stops at more than 10 schedules and at a compute the server cannot read", () => {
+    const p = check(
+      form((v) => {
+        for (let i = 0; i < 10; i++) v.triggers.push({ ...v.triggers[0]! });
+        v.compute = "shared:";
+      }),
+    );
+    expect(Object.keys(p)).toEqual(["/definition/triggers", "/definition/compute"]);
+    for (const compute of ["", "auto", " shared:etl ", "job:small"])
+      expect(check(form((v) => (v.compute = compute)))).toEqual({});
+  });
   it("finds a cycle only once the rest is valid", () => {
     const loop = form((v) => (v.tasks[0]!.after = ["aggregate"]));
     expect(Object.keys(check(loop))).toEqual(["/definition/tasks/0/after"]);
@@ -166,6 +178,34 @@ describe("server problems", () => {
   it("of a list field include those of its items", () => {
     const p = { "/definition/tasks/1/after/0": "a", "/definition/tasks/1/after": "b", "/definition/tasks/10/key": "c" };
     expect(problemsUnder(p, "/definition/tasks/1/after")).toEqual(["a", "b"]);
+  });
+});
+
+describe("unclaimed", () => {
+  it("is every problem the form has no field for", () => {
+    const v = form(() => undefined);
+    const drawn = [
+      "/name",
+      "/definition/tasks",
+      "/definition/tasks/0/kind",
+      "/definition/tasks/0/statements/1",
+      "/definition/tasks/1/file",
+      "/definition/tasks/1/after/0",
+      "/definition/triggers",
+      "/definition/triggers/0/time_zone",
+      "/definition/compute",
+    ];
+    const not = [
+      "/definition",
+      "/run_as",
+      "/definition/tasks/0/file",
+      "/definition/tasks/1/run_if",
+      "/definition/tasks/7/key",
+      "/definition/triggers/0/overlap",
+      "/definition/parameters/run.date",
+    ];
+    const p = Object.fromEntries([...drawn, ...not].map((k) => [k, "x"]));
+    expect(unclaimed(p, v).map(([k]) => k)).toEqual(not);
   });
 });
 
