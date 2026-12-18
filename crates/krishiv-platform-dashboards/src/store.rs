@@ -65,9 +65,12 @@ macro_rules! statements {
                 " (org_id, workspace_id, id, name, document, created_by) VALUES ($1, $2, $3, $4, $5::text::jsonb, $6)"
             ),
             get: concat!(
-                "SELECT name, document::text, version FROM ",
+                "SELECT o.name, o.document::text, o.version, o.created_by, p.kind, \
+                 (extract(epoch FROM o.created_at) * 1000000)::bigint, \
+                 (extract(epoch FROM o.updated_at) * 1000000)::bigint FROM ",
                 $table,
-                " WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL"
+                " o LEFT JOIN principals p ON p.org_id = o.org_id AND p.id = o.created_by \
+                 WHERE o.org_id = $1 AND o.workspace_id = $2 AND o.id = $3 AND o.deleted_at IS NULL"
             ),
             save: concat!(
                 "UPDATE ",
@@ -236,7 +239,7 @@ pub enum StoreError {
     #[error("there is no saved query '{0}'")]
     NoSavedQuery(String),
     /// The note is longer than 500 characters.
-    #[error("a version note holds at most 500 characters")]
+    #[error("a version note holds at most 500 characters, none of them U+0000")]
     Note,
     /// A stored document no longer reads as this crate's shape.
     #[error("a stored document does not read: {0}")]
@@ -262,11 +265,7 @@ pub async fn create<D: Document + Clone>(
     author: Uuid,
     note: Option<&str>,
 ) -> Result<Stored<D>, StoreError> {
-    if crate::document::check_name(name).is_err() {
-        return Err(StoreError::Name(name.to_owned()));
-    }
-    check_note(note)?;
-    document.check()?;
+    check_create(name, note, document)?;
     check_references(conn, (org_id, workspace_id), document).await?;
     let json = serde_json::to_string(document)?;
     let id = Uuid::now_v7();
@@ -316,20 +315,44 @@ pub async fn get<D: Document>(
     (org_id, workspace_id): (Uuid, Uuid),
     id: Uuid,
 ) -> Result<Option<Stored<D>>, StoreError> {
-    let row: Option<(String, String, i64)> = sqlx::query_as(D::KIND.sql().get)
+    let read = read(conn, (org_id, workspace_id), id).await?;
+    Ok(read.map(|(stored, _)| stored))
+}
+
+/// Reads a live object with who made it and when, in one statement, so the parts are of one version; `None` for an
+/// unknown or deleted one.
+///
+/// # Errors
+/// As [`get`].
+pub async fn read<D: Document>(
+    conn: &mut PgConnection,
+    (org_id, workspace_id): (Uuid, Uuid),
+    id: Uuid,
+) -> Result<Option<(Stored<D>, Head)>, StoreError> {
+    type Row = (String, String, i64, Uuid, Option<String>, i64, i64);
+    let row: Option<Row> = sqlx::query_as(D::KIND.sql().get)
         .bind(org_id)
         .bind(workspace_id)
         .bind(id)
         .fetch_optional(&mut *conn)
         .await?;
-    row.map(|(name, document, version)| {
-        Ok(Stored {
-            id,
-            name,
-            document: serde_json::from_str(&document)?,
-            version: version_of(version),
-        })
-    })
+    row.map(
+        |(name, document, version, created_by, created_by_kind, created_micros, updated_micros)| {
+            let stored = Stored {
+                id,
+                name,
+                document: serde_json::from_str(&document)?,
+                version: version_of(version),
+            };
+            let head = Head {
+                created_by,
+                created_by_kind,
+                created_micros,
+                updated_micros,
+            };
+            Ok((stored, head))
+        },
+    )
     .transpose()
 }
 
@@ -403,8 +426,7 @@ async fn write<D: Document + Clone>(
     (author, note): (Uuid, Option<&str>),
     keep: Keep,
 ) -> Result<Option<Stored<D>>, StoreError> {
-    check_note(note)?;
-    document.check()?;
+    check_save(note, document)?;
     let Some((name, version)) = lock_live(conn, D::KIND, (org_id, workspace_id), id).await? else {
         return Ok(None);
     };
@@ -653,8 +675,12 @@ fn version_row((n, author, author_kind, at_micros, note): VersionColumns) -> Ver
     }
 }
 
-/// Locks a live object's row; its name and version.
-async fn lock_live(
+/// Locks a live object's row until the transaction ends; its name and version. What is read after it is what a save
+/// in the same transaction replaces.
+///
+/// # Errors
+/// A database error.
+pub async fn lock_live(
     conn: &mut PgConnection,
     kind: Kind,
     (org_id, workspace_id): (Uuid, Uuid),
@@ -748,10 +774,50 @@ async fn check_references<D: Document>(
 }
 
 fn check_note(note: Option<&str>) -> Result<(), StoreError> {
-    if note.is_some_and(|n| n.chars().count() > MAX_NOTE_CHARS) {
+    if note.is_some_and(|n| n.contains('\0') || n.chars().count() > MAX_NOTE_CHARS) {
         return Err(StoreError::Note);
     }
     Ok(())
+}
+
+/// What [`create`] refuses before it asks the database anything.
+///
+/// # Errors
+/// [`StoreError::Name`], [`StoreError::Note`], [`StoreError::Invalid`] or [`StoreError::Json`].
+pub fn check_create<D: Document>(
+    name: &str,
+    note: Option<&str>,
+    document: &D,
+) -> Result<(), StoreError> {
+    if crate::document::check_name(name).is_err() {
+        return Err(StoreError::Name(name.to_owned()));
+    }
+    check_save(note, document)
+}
+
+/// What [`save`] and [`restore`] refuse before they ask the database anything.
+///
+/// # Errors
+/// [`StoreError::Note`], [`StoreError::Invalid`] or [`StoreError::Json`].
+pub fn check_save<D: Document>(note: Option<&str>, document: &D) -> Result<(), StoreError> {
+    check_note(note)?;
+    document.check()?;
+    if holds_nul(&serde_json::to_value(document)?) {
+        return Err(DocumentError::Nul.into());
+    }
+    Ok(())
+}
+
+/// Whether a text of `value`, a key included, holds U+0000: JSON can carry it and Postgres cannot store it.
+fn holds_nul(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::String(text) => text.contains('\0'),
+        serde_json::Value::Array(items) => items.iter().any(holds_nul),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key.contains('\0') || holds_nul(value)),
+        _ => false,
+    }
 }
 
 /// A stored version or `n`, always positive (the tables' checks).

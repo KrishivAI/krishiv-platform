@@ -97,9 +97,14 @@ impl Fixture {
     /// Makes every kept version older than the minute in which a save replaces it.
     async fn a_minute_later(&self) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
-        sqlx::query("UPDATE object_versions SET started_at = started_at - interval '61 seconds'")
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "UPDATE object_versions SET started_at = started_at - interval '61 seconds' \
+             WHERE org_id = $1 AND workspace_id = $2",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -567,12 +572,79 @@ async fn a_bad_body_says_what_is_wrong_and_writes_nothing() -> TestResult {
             "",
         ),
         (json!(["a", query("SELECT 1")]), ""),
+        // U+0000 is JSON that Postgres cannot store.
+        (
+            json!({"name": "a", "document": query("SELECT '\0'")}),
+            "KRISHIV_OBJECT_DOCUMENT_INVALID",
+        ),
+        (
+            json!({"name": "a", "document": query("SELECT 1"), "note": "a\0b"}),
+            "",
+        ),
     ] {
         let refused = send(&app, "POST", &queries, Some(body.clone()), None).await?;
         assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(refused.class(), class, "{body}");
     }
     assert_eq!(get(&app, &queries).await?.body["items"], json!([]));
+    let odd = get(&app, &format!("{queries}?name=%00")).await?;
+    assert_eq!(odd.status, StatusCode::BAD_REQUEST, "{}", odd.body);
+
+    // What is wrong with the request itself is said before a saved query is looked for.
+    let boards = f.path("dashboards");
+    let unnamed = make(&app, &boards, "Bad Name", board("A", "nothing")).await?;
+    assert_eq!(unnamed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(unnamed.class(), "", "{}", unnamed.body);
+
+    // A body that does not read is not quoted back.
+    let secret =
+        json!({"name": "a", "document": {"version": 1, "title": "T", "sql": 1, "hunter2": 1}});
+    let unread = send(&app, "POST", &queries, Some(secret), None).await?;
+    assert_eq!(unread.status, StatusCode::BAD_REQUEST);
+    assert!(
+        !unread.body.to_string().contains("hunter2"),
+        "{}",
+        unread.body
+    );
+    Ok(())
+}
+
+/// The exemption for a saved query the caller cannot read is of the document the save replaces, not of one read
+/// before another person's save was done.
+#[tokio::test]
+async fn a_save_that_waited_does_not_bring_back_a_hidden_saved_query() -> TestResult {
+    let f = Fixture::new().await?;
+    let (theirs, mine, admin) = (
+        app(&f, f.other, &[])?,
+        app(&f, f.me, &[])?,
+        app(&f, f.me, ADMIN)?,
+    );
+    let queries = f.path("saved-queries");
+    make(&theirs, &queries, "salaries", query("SELECT 1")).await?;
+    let boards = f.path("dashboards");
+    let made = make(&admin, &boards, "a", board("A", "salaries")).await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let uri = format!("{boards}/{}", made.id());
+
+    // Another save holds the row and takes the saved query off the dashboard.
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    sqlx::query(
+        "UPDATE dashboards SET document = jsonb_set(document, '{panels}', '[]'), version = version + 1 \
+         WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(f.org)
+    .bind(f.ws)
+    .execute(&mut *tx)
+    .await?;
+    let body = json!({"document": board("B", "salaries")});
+    let save = send(&mine, "PATCH", &uri, Some(body), None);
+    tokio::pin!(save);
+    let early = tokio::time::timeout(Duration::from_millis(300), &mut save).await;
+    assert!(early.is_err(), "the save did not wait for the row");
+    tx.commit().await?;
+    let refused = save.await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.class(), "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND");
     Ok(())
 }
 
@@ -584,9 +656,14 @@ async fn a_document_of_a_later_release_is_listed_and_deleted() -> TestResult {
     let made = make(&app, &queries, "later", query("SELECT 1")).await?;
     let uri = format!("{queries}/{}", made.id());
     let mut tx = f.db.store.workspace(f.org, f.ws).await?;
-    sqlx::query("UPDATE saved_queries SET document = document || '{\"later\": 1}'")
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE saved_queries SET document = document || '{\"later\": 1}' \
+         WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(f.org)
+    .bind(f.ws)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
 
     assert_eq!(
@@ -608,8 +685,9 @@ async fn records(f: &Fixture) -> Result<Vec<[String; 6]>, Box<dyn Error>> {
     let rows: Vec<(String, String, String, String, String, String)> = sqlx::query_as(
         "SELECT action, outcome, coalesce(reason_class, ''), coalesce(object_kind, ''), \
          coalesce(object_id, ''), coalesce(object_name, '') \
-         FROM audit_records WHERE workspace_id = $1 ORDER BY insert_order",
+         FROM audit_records WHERE org_id = $1 AND workspace_id = $2 ORDER BY insert_order",
     )
+    .bind(f.org)
     .bind(f.ws)
     .fetch_all(&mut admin)
     .await?;

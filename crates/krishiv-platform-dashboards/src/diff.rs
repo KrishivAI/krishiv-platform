@@ -43,11 +43,9 @@ pub struct Change {
     /// The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in
     /// how their lines end have no `lines`, and both values.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Object>)]
     pub before: Option<Value>,
     /// The newer version's value; absent where there is none, and for a text with `lines`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schema(value_type = Option<Object>)]
     pub after: Option<Value>,
     /// The line diff of a text of several lines.
     #[serde(skip_serializing_if = "Vec::is_empty")]

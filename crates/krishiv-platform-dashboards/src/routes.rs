@@ -152,7 +152,7 @@ macro_rules! resource {
             pub name: String,
             /// The current document, in the form a create takes. A later release may hold kinds this one does not
             /// know.
-            #[schema(value_type = Object)]
+            #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
             pub document: $document,
             /// Who made it.
             pub created_by: ObjectAuthor,
@@ -178,7 +178,7 @@ macro_rules! resource {
             /// The note given with the save.
             pub note: Option<String>,
             /// The document of this version.
-            #[schema(value_type = Object)]
+            #[schema(value_type = std::collections::HashMap<String, serde_json::Value>)]
             pub document: $document,
         }
 
@@ -302,8 +302,9 @@ macro_rules! resource {
             .versioned(VersionField::Version)
             .doc(Doc {
                 operation_id: concat!("update_", $word),
-                summary: "Saves a new document, whole, and keeps its version. At most one version is kept a minute \
-                          for each person. `If-Match` takes the `version` (stale: `412`).",
+                summary: "Saves a new document, whole, and keeps a version of it: in place of the newest kept \
+                          version when the same person made that one and it was first written less than a minute \
+                          ago, else as a new one. `If-Match` takes the `version` (stale: `412`).",
                 request: Some(request::<$update>),
                 answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
             });
@@ -386,8 +387,8 @@ macro_rules! resource {
             .versioned(VersionField::Version)
             .doc(Doc {
                 operation_id: concat!("restore_", $word),
-                summary: "Saves a kept version's document as the current one, in a new version: nothing is lost. \
-                          `If-Match` takes the `version` (stale: `412`).",
+                summary: "Saves a kept version's document as the current one. It always adds a version, so every kept \
+                          version stays. `If-Match` takes the `version` (stale: `412`).",
                 request: Some(request::<RestoreVersion>),
                 answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
             });
@@ -563,7 +564,7 @@ fn refused(error: StoreError) -> ApiError {
             }],
         )
         .with_class(KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND, None),
-        StoreError::Note => bad_field("note", "has at most 500 characters"),
+        StoreError::Note => bad_field("note", "has at most 500 characters, none of them U+0000"),
         StoreError::Json(_) => internal("a stored document does not read"),
         StoreError::Db(error) => store_error(krishiv_platform_store::StoreError::from(error)),
     }
@@ -594,7 +595,11 @@ fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
     serde_json::from_slice(body).map_err(|e| {
         ApiError::new(
             ErrorCode::InvalidRequest,
-            format!("The body does not read: {e}."),
+            format!(
+                "The body does not read at line {}, column {}.",
+                e.line(),
+                e.column()
+            ),
         )
     })
 }
@@ -803,15 +808,10 @@ impl Dashboards {
         object: &Readable,
         text: &str,
     ) -> Result<Found<D>, ApiError> {
-        let missing = || not_found::<D>(text);
-        let (_, head) = store::head(tx, D::KIND, at, object.id)
+        let (stored, head) = store::read::<D>(tx, at, object.id)
             .await
             .map_err(refused)?
-            .ok_or_else(missing)?;
-        let stored = store::get::<D>(tx, at, object.id)
-            .await
-            .map_err(refused)?
-            .ok_or_else(missing)?;
+            .ok_or_else(|| not_found::<D>(text))?;
         Ok(Found { stored, head })
     }
 
@@ -876,6 +876,9 @@ impl Dashboards {
             },
         };
         let all = !mine && self.holds(caller, "read", D::KIND, ws).await?;
+        if query.name.as_deref().is_some_and(|n| n.contains('\0')) {
+            return Err(bad_field("name", "cannot hold the character U+0000"));
+        }
         let filter = ListFilter {
             created_by: (!all).then_some(caller.principal_id),
             name: query.name.as_deref(),
@@ -910,6 +913,7 @@ impl Dashboards {
         let mut attempt = self.attempt(act).await?;
         let tx = attempt.tx();
         let made = async {
+            store::check_create(&name, note.as_deref(), &document).map_err(refused)?;
             Self::references(tx, caller, ws, reads_all, &document, None).await?;
             let author = caller.principal_id;
             let stored = store::create(tx, at, &name, &document, author, note.as_deref())
@@ -982,6 +986,12 @@ impl Dashboards {
         let mut attempt = self.attempt(act).await?;
         let tx = attempt.tx();
         let made = async {
+            store::check_save(note.as_deref(), &document).map_err(refused)?;
+            // The exemption for a name the board already holds is of the version this save replaces, so lock first.
+            store::lock_live(tx, D::KIND, at, object.id)
+                .await
+                .map_err(refused)?
+                .ok_or_else(|| not_found::<D>(id))?;
             let found = Self::found::<D>(tx, at, &object, id).await?;
             let current = Some(&found.stored.document);
             Self::references(tx, caller, ws, reads_all, &document, current).await?;
@@ -1145,6 +1155,11 @@ impl Dashboards {
         let mut attempt = self.attempt(act).await?;
         let tx = attempt.tx();
         let made = async {
+            // As in `update`: what the board already holds is read under the lock.
+            store::lock_live(tx, D::KIND, at, object.id)
+                .await
+                .map_err(refused)?
+                .ok_or_else(|| not_found::<D>(id))?;
             let found = Self::found::<D>(tx, at, &object, id).await?;
             let (_, document) = Self::kept(tx, at, object.id, body.number).await?;
             let document: D = serde_json::from_value(document)

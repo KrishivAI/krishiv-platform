@@ -50,15 +50,18 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// those parameters.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("alert", "alert"),
+    ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),
     ("dashboard", "dashboard"),
+    ("id", "object"),
     ("key", "workspace_setting"),
     ("op", "operation"),
     ("person", "person"),
     ("principal", "principal"),
     ("provider", "oidc_provider"),
     ("saved_query", "saved_query"),
+    ("sch", "schema"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
@@ -324,6 +327,8 @@ fn canonical(param: &str, text: &str) -> Option<String> {
     }
     match param {
         "alert" => id::<AlertId>(text),
+        // A catalog's securables are named by their row's UUID.
+        "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "credential" => id::<CredentialId>(text),
         "dashboard" => id::<DashboardId>(text),
         "op" => id::<OperationId>(text),

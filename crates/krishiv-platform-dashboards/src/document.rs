@@ -127,8 +127,10 @@ pub struct GridPos {
     /// Top row, from 0.
     pub y: u32,
     /// Width in columns, at least 1.
+    #[schema(minimum = 1)]
     pub w: u32,
     /// Height in rows, at least 1.
+    #[schema(minimum = 1)]
     pub h: u32,
 }
 
@@ -188,6 +190,9 @@ pub enum DocumentError {
     /// The version is not one this crate reads.
     #[error("the dashboard document version {0} is not supported")]
     Version(u32),
+    /// A text holds U+0000, which Postgres cannot store.
+    #[error("a text holds the character U+0000, which cannot be stored")]
+    Nul,
     /// The title is empty.
     #[error("the dashboard needs a title")]
     NoTitle,

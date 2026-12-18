@@ -60,8 +60,8 @@ pub struct ObjectSummary {
     pub version: u64,
 }
 
-/// One kept version. At most one is kept a minute for each person: a save within a minute of their last kept one
-/// replaces it. So `number` counts the kept versions, not the saves, and is not the object's `version`.
+/// One kept version. A save takes the place of the newest version when the same person made that one and it was
+/// first written less than a minute ago; any other save, and every restore, adds one. So `number` counts the kept versions, not the saves, and is not the object's `version`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct ObjectVersion {
     /// The number as text: a version is named by it within its object.
