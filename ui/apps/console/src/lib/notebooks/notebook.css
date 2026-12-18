@@ -225,3 +225,70 @@
     padding-top: 8px;
   }
 }
+.nb-git {
+  margin-bottom: 12px;
+}
+.nb-git h3,
+.nb-git h4,
+.nb-git p {
+  margin: 0;
+}
+.nb-git-branch,
+.nb-git-acts,
+.nb-git-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.nb-git-url,
+.nb-git-file .mono,
+.nb-git-paths,
+.nb-git-reason {
+  overflow-wrap: anywhere;
+}
+.nb-git-reason {
+  white-space: pre-wrap;
+}
+.nb-git-state:empty {
+  display: none;
+}
+.nb-git-switch {
+  display: grid;
+  gap: 8px;
+  max-width: 420px;
+}
+.nb-git-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.nb-git-file + .nb-git-acts,
+.nb-git section .nb-git-list,
+.nb-git form + .nb-quiet {
+  margin-top: 8px;
+}
+.nb-git-paths {
+  margin: 4px 0 0;
+  padding-inline-start: 20px;
+}
+.nb-git-changes {
+  max-height: 320px;
+  overflow: auto;
+}
+.nb-git-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.nb-git-side {
+  min-width: 0;
+}
+.nb-git-side pre {
+  max-height: 320px;
+  margin: 4px 0 0;
+  overflow: auto;
+}

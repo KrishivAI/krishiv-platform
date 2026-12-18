@@ -8,7 +8,8 @@
      the statement API on the notebook session's Connect session, on the compute of the picker. Python cells run on
      the session's kernel over the relay's socket (piece 2, `#lib/notebooks/pykernel.svelte.ts`); rich outputs and
      SQL rows past a cell's first page come with piece 3. "Versions" (piece 4) lists the kept versions, opens one
-     read-only and restores it as a new head, with the head's token as `if_version`. -->
+     read-only and restores it as a new head, with the head's token as `if_version`. "Git" (a notebook in one of the
+     person's working copies) pulls, commits, pushes and settles conflicts. -->
 <script lang="ts">
   import "#lib/notebooks/notebook.css";
   import { onDestroy, tick, untrack } from "svelte";
@@ -50,6 +51,8 @@
     type RelayNotebook,
     type TicketRight,
   } from "#lib/notebooks/calls.ts";
+  import { gitPlace } from "#lib/notebooks/git.ts";
+  import GitPanel from "#lib/notebooks/GitPanel.svelte";
   import CellEditor from "#lib/notebooks/CellEditor.svelte";
   import KernelBar from "#lib/notebooks/KernelBar.svelte";
   import { emptyOutput, fileOutputs, sourceHash, type OutputItem } from "#lib/notebooks/outputs.ts";
@@ -274,6 +277,32 @@
     } finally {
       restoring = false;
     }
+  }
+
+  // Git: the panel of a notebook that lies in one of the person's working copies.
+  let gitOpen = $state(false);
+  const place = $derived(meta ? gitPlace(meta.volume, meta.path) : undefined);
+
+  /** Before a Git operation: the page's edits are written, so that the working copy has them. False: they are not. */
+  async function flushForGit(): Promise<boolean> {
+    await saver?.flush();
+    return !saver || saver.state.kind === "saved";
+  }
+
+  /**
+   * After a Git operation: a file it rewrote is read again, one with edits made meanwhile is left (its next save says
+   * that it changed). False when the file is gone, as on a branch without it: the cells stay on the page.
+   */
+  async function afterGit(): Promise<boolean> {
+    if (!meta || gone) return true;
+    try {
+      const { version_token } = await readRelayNotebook(file, ticket);
+      if (version_token === (saver?.token ?? meta.version_token)) return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return false;
+    }
+    if (!gone && (!saver || saver.state.kind === "saved")) await reload();
+    return true;
   }
 
   async function ticketOf(r: TicketRight): Promise<string> {
@@ -713,6 +742,17 @@
         }}
       />
     {/if}
+    {#if gitOpen && place}
+      <GitPanel
+        {ws}
+        folder={place.folder}
+        inRepo={place.inRepo}
+        beforeRun={flushForGit}
+        onChanged={afterGit}
+        alive={() => !gone}
+        onClose={() => (gitOpen = false)}
+      />
+    {/if}
     {#if versionNote}
       <p class="k-callout nb-note" role="status">
         <Icon name="info" /><span>{versionNote.text}</span>
@@ -815,6 +855,18 @@
             >
               {m.versions()}
             </button>
+            {#if place}
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  gitOpen = true;
+                }}
+              >
+                {m.git()}
+              </button>
+            {/if}
           {/snippet}
         </Dropdown>
       </div>
