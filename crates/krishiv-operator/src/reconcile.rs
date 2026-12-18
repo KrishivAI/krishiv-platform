@@ -9,11 +9,11 @@
 //!   status that sets `PodCreated` and, only when that write succeeded, creates the Pod in the same pass. Once
 //!   `PodCreated` is set no pass asks for a create again, so a crash between the write and the create costs a start
 //!   (`PodCreateLost`), never a second Pod.
-//! - **"No Pod" ends the member**, and the same pass deletes the Pod by name, so a create that lands late is
-//!   removed; on an `Exited` or `Refused` object any Pod of ours is deleted on sight.
+//! - **"No Pod" ends the member**; on an `Exited` or `Refused` object any Pod of ours is deleted on sight, so a
+//!   create that lands late is removed. A delete names the uid of the Pod that was read, never a name alone.
 //! - **A create's outcome** maps by the table in [`after_create`]: a lost answer is never retried.
-//! - **Kueue** is read from the Pod alone: its admission gate means `Queued`; a queued Pod that came back
-//!   without the gate was not taken by Kueue and is deleted (`QueueNotManaged`).
+//! - **Kueue** is read from the Pod: its admission gate means `Queued`; a queued Pod with neither the gate nor
+//!   Kueue's managed label, and never seen waiting, was not taken by Kueue and is deleted (`QueueNotManaged`).
 //! - **Stop**: once `spec.suspend` is set the Pod is deleted with `spec.drainGraceSeconds` as the grace.
 
 use k8s_openapi::api::core::v1::Pod;
@@ -64,6 +64,10 @@ pub struct PodFacts {
     pub disruption: Option<String>,
     /// A node is assigned (`spec.nodeName`): the scheduler, and so Kueue, let it through.
     pub scheduled: bool,
+    /// The Pod's uid, the precondition of a delete.
+    pub uid: Option<String>,
+    /// The Pod carries [`KUEUE_MANAGED`].
+    pub kueue_managed: bool,
     /// `status.phase` is `Failed` or `Succeeded`: with restart `Never` the Pod is over, whatever its containers
     /// show.
     pub pod_over: bool,
@@ -126,6 +130,13 @@ impl PodFacts {
             engine_ended,
             pod_reason: status.and_then(|s| s.reason.clone()),
             disruption: cond("DisruptionTarget").and_then(|c| c.reason.clone()),
+            uid: pod.metadata.uid.clone(),
+            kueue_managed: pod
+                .metadata
+                .labels
+                .as_ref()
+                .and_then(|l| l.get(KUEUE_MANAGED))
+                .is_some_and(|v| v == "true"),
             scheduled: pod
                 .spec
                 .as_ref()
@@ -133,6 +144,9 @@ impl PodFacts {
         }
     }
 }
+
+/// The label Kueue puts on a Pod it manages; unlike the gate it stays after admission.
+pub const KUEUE_MANAGED: &str = "kueue.x-k8s.io/managed";
 
 /// The one call a pass makes after writing `status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,9 +163,11 @@ pub enum Action {
     /// The settings ConfigMap was missing: read it again after a short wait and pass
     /// [`Settings::Missing`] with `again: true` if it still is (`platformd` may write it just after the object).
     LookAgain,
-    /// Delete the Pod by name with this grace in seconds (a 404 counts as done). Only ever asked for a Pod whose
-    /// controller owner is the object.
+    /// Delete the Pod by name with this grace in seconds, only if it still has this uid (a 404 and a uid that
+    /// differs count as done). Only ever asked for a Pod that was read and whose controller owner is the object.
     DeletePod {
+        /// The read Pod's uid (`preconditions.uid`).
+        uid: Option<String>,
         /// `gracePeriodSeconds` of the delete.
         grace_seconds: u32,
     },
@@ -215,10 +231,9 @@ pub fn after_create(
     if !s.pod_created() {
         return Step::none();
     }
-    let grace = obj.spec.drain_grace_seconds;
     match outcome {
-        CreateOutcome::Created(f) => created(obj, f, false, s, now),
-        CreateOutcome::Unknown(PodView::Present(f)) => created(obj, f, true, s, now),
+        CreateOutcome::Created(f) => created(obj, f, s, now),
+        CreateOutcome::Unknown(PodView::Present(f)) => created(obj, f, s, now),
         CreateOutcome::AlreadyExists(view) => {
             if let Some(action) = settled(obj, view, &mut s, config, now) {
                 return s.step(action);
@@ -234,10 +249,9 @@ pub fn after_create(
             s.step(Action::None)
         }
         CreateOutcome::Unknown(PodView::Absent) => {
+            // No Pod to name: one that lands late is deleted when it is seen.
             s.exit(reason::POD_CREATE_LOST, None, now);
-            s.step(Action::DeletePod {
-                grace_seconds: grace,
-            })
+            s.step(Action::None)
         }
     }
 }
@@ -271,6 +285,7 @@ fn ours(obj: &KrishivCompute, f: &PodFacts) -> bool {
 fn delete_ours(obj: &KrishivCompute, f: &PodFacts) -> Action {
     if ours(obj, f) && !f.deleting {
         Action::DeletePod {
+            uid: f.uid.clone(),
             grace_seconds: obj.spec.drain_grace_seconds,
         }
     } else {
@@ -373,15 +388,16 @@ fn observed(obj: &KrishivCompute, pod: &PodView, mut s: Status, now: &Time) -> S
                 reason::POD_CREATE_LOST
             };
             s.exit(why, None, now);
-            s.step(Action::DeletePod {
-                grace_seconds: obj.spec.drain_grace_seconds,
-            })
+            s.step(Action::None)
         }
         PodView::Present(f) if !ours(obj, f) => {
             s.refuse(reason::POD_NAME_TAKEN, NAME_TAKEN, now);
             s.step(Action::None)
         }
         PodView::Present(f) => {
+            if let Some(action) = not_managed(obj, f, &mut s, now) {
+                return s.step(action);
+            }
             s.mark_pod_seen(now);
             s.observe_pod(f, &obj.spec, now);
             if s.phase() == Phase::Exited {
@@ -395,27 +411,40 @@ fn observed(obj: &KrishivCompute, pod: &PodView, mut s: Status, now: &Time) -> S
     }
 }
 
-/// The create's answer named a Pod: `unknown` when it was read by name after a lost answer. A Pod that is not
-/// ours is never read into the status nor deleted.
-fn created(obj: &KrishivCompute, f: &PodFacts, unknown: bool, mut s: Status, now: &Time) -> Step {
+/// The create's answer named a Pod. A Pod that is not ours is never read into the status nor deleted.
+fn created(obj: &KrishivCompute, f: &PodFacts, mut s: Status, now: &Time) -> Step {
     if !ours(obj, f) {
         s.refuse(reason::POD_NAME_TAKEN, NAME_TAKEN, now);
         return s.step(Action::None);
     }
-    // Kueue may have admitted the Pod (gate removed, node set) before a GET after a lost answer.
-    let admitted = unknown && f.scheduled;
-    if obj.spec.queue_name.is_some() && !f.gated && !admitted {
-        s.refuse(
-            reason::QUEUE_NOT_MANAGED,
-            "the Pod has a Kueue queue label but no admission gate: Kueue's Pod integration does not manage \
-             this namespace",
-            now,
-        );
-        return s.step(Action::DeletePod { grace_seconds: 0 });
+    if let Some(action) = not_managed(obj, f, &mut s, now) {
+        return s.step(action);
     }
     s.mark_pod_seen(now);
     s.observe_pod(f, &obj.spec, now);
     s.step(Action::None)
+}
+
+/// Refuses a queued Pod Kueue does not manage: no gate, no [`KUEUE_MANAGED`] label, and never seen waiting or
+/// admitted. It would run without admission.
+fn not_managed(obj: &KrishivCompute, f: &PodFacts, s: &mut Status, now: &Time) -> Option<Action> {
+    if obj.spec.queue_name.is_none()
+        || f.gated
+        || f.kueue_managed
+        || s.cond(condition::ADMITTED).is_some()
+    {
+        return None;
+    }
+    s.refuse(
+        reason::QUEUE_NOT_MANAGED,
+        "the Pod has a Kueue queue label but no admission gate: Kueue's Pod integration does not manage this \
+         namespace",
+        now,
+    );
+    Some(Action::DeletePod {
+        uid: f.uid.clone(),
+        grace_seconds: 0,
+    })
 }
 
 /// The message of `PodNameTaken`.
@@ -563,7 +592,8 @@ impl Status {
             } else {
                 reason::ENGINE_EXITED
             });
-            self.new.exit_code = Some(*code);
+            // The CRD's exit code is of an engine that ended by itself.
+            self.new.exit_code = (why == reason::ENGINE_EXITED).then_some(*code);
             self.new.finished_at = at.clone().or_else(|| Some(now.clone()));
             self.exit(why, None, now);
             return;
@@ -814,7 +844,7 @@ engine_min_version = "0.4.0"
     fn a_crash_between_the_write_and_the_create_costs_a_start_never_a_second_pod() {
         let mut obj = started(None);
         let s = next(&obj, &PodView::Absent, &good(), &config(), &at(2));
-        assert_eq!(s.action, Action::DeletePod { grace_seconds: 300 });
+        assert_eq!(s.action, Action::None);
         apply(&mut obj, &s);
         assert_eq!(
             phase(&obj),
@@ -822,7 +852,13 @@ engine_min_version = "0.4.0"
         );
         // Ended stays ended: a Pod that lands later is deleted, nothing is created.
         let s = next(&obj, &PodView::Present(ours()), &good(), &config(), &at(3));
-        assert_eq!(s.action, Action::DeletePod { grace_seconds: 300 });
+        assert_eq!(
+            s.action,
+            Action::DeletePod {
+                uid: None,
+                grace_seconds: 300
+            }
+        );
         assert_eq!(
             next(&obj, &PodView::Absent, &good(), &config(), &at(4)).action,
             Action::None
@@ -912,7 +948,7 @@ engine_min_version = "0.4.0"
         let st = after_create(&obj, &CreateOutcome::Created(ours()), &config(), &at(2));
         apply(&mut obj, &st);
         let s = next(&obj, &PodView::Absent, &good(), &config(), &at(3));
-        assert_eq!(s.action, Action::DeletePod { grace_seconds: 300 });
+        assert_eq!(s.action, Action::None);
         apply(&mut obj, &s);
         assert_eq!(
             phase(&obj),
@@ -964,7 +1000,9 @@ engine_min_version = "0.4.0"
             apply(&mut obj, &s);
             assert_eq!(phase(&obj), (Phase::Exited, Some(want.into())));
             let st = obj.status.clone().unwrap_or_default();
-            assert_eq!(st.exit_code, facts.engine_ended.as_ref().map(|e| e.0));
+            let own =
+                (want == reason::ENGINE_EXITED).then(|| facts.engine_ended.as_ref().map(|e| e.0));
+            assert_eq!(st.exit_code, own.flatten());
             assert_eq!(
                 st.finished_at,
                 Some(facts.engine_ended.and_then(|e| e.1).unwrap_or(at(8)))
@@ -995,7 +1033,7 @@ engine_min_version = "0.4.0"
                 CreateOutcome::Unknown(PodView::Absent),
                 Phase::Exited,
                 reason::POD_CREATE_LOST,
-                Action::DeletePod { grace_seconds: 300 },
+                Action::None,
             ),
             (
                 CreateOutcome::AlreadyExists(PodView::Present(PodFacts {
@@ -1046,7 +1084,13 @@ engine_min_version = "0.4.0"
     fn kueue_queues_admits_and_a_pod_it_did_not_take_is_removed() {
         let mut obj = started(Some("team-a"));
         let s = after_create(&obj, &CreateOutcome::Created(ours()), &config(), &at(2));
-        assert_eq!(s.action, Action::DeletePod { grace_seconds: 0 });
+        assert_eq!(
+            s.action,
+            Action::DeletePod {
+                uid: None,
+                grace_seconds: 0
+            }
+        );
         apply(&mut obj, &s);
         assert_eq!(
             phase(&obj),
@@ -1084,6 +1128,36 @@ engine_min_version = "0.4.0"
     }
 
     #[test]
+    fn a_queued_pod_without_kueues_mark_is_refused_however_it_is_read() {
+        let unmanaged = PodFacts {
+            queued: true,
+            scheduled: true,
+            ready: true,
+            uid: Some("pod-1".into()),
+            ..ours()
+        };
+        for outcome in [
+            CreateOutcome::AlreadyExists(PodView::Present(unmanaged.clone())),
+            CreateOutcome::Unknown(PodView::Present(unmanaged.clone())),
+        ] {
+            let mut obj = started(Some("team-a"));
+            let s = after_create(&obj, &outcome, &config(), &at(2));
+            assert_eq!(
+                s.action,
+                Action::DeletePod {
+                    uid: Some("pod-1".into()),
+                    grace_seconds: 0
+                }
+            );
+            apply(&mut obj, &s);
+            assert_eq!(
+                phase(&obj),
+                (Phase::Refused, Some(reason::QUEUE_NOT_MANAGED.into()))
+            );
+        }
+    }
+
+    #[test]
     fn suspend_deletes_the_pod_with_the_drain_grace_then_exits() {
         let mut obj = started(None);
         let st = after_create(&obj, &CreateOutcome::Created(ours()), &config(), &at(2));
@@ -1100,7 +1174,13 @@ engine_min_version = "0.4.0"
             &config(),
             &at(3),
         );
-        assert_eq!(s.action, Action::DeletePod { grace_seconds: 900 });
+        assert_eq!(
+            s.action,
+            Action::DeletePod {
+                uid: None,
+                grace_seconds: 900
+            }
+        );
         apply(&mut obj, &s);
         // While the delete runs, no second delete.
         let deleting = PodView::Present(PodFacts {
@@ -1139,7 +1219,10 @@ engine_min_version = "0.4.0"
         );
         assert_eq!(
             next(&obj, &PodView::Present(ours()), &good(), &config(), &at(2)).action,
-            Action::DeletePod { grace_seconds: 300 }
+            Action::DeletePod {
+                uid: None,
+                grace_seconds: 300
+            }
         );
     }
 
@@ -1296,6 +1379,7 @@ engine_min_version = "0.4.0"
         let admitted = PodFacts {
             queued: true,
             scheduled: true,
+            kueue_managed: true,
             ..ours()
         };
         let s = after_create(
@@ -1543,7 +1627,13 @@ engine_min_version = "0.4.0"
         let mut obj = object(None);
         obj.spec.suspend = true;
         let s = next(&obj, &PodView::Present(ours()), &good(), &config(), &at(1));
-        assert_eq!(s.action, Action::DeletePod { grace_seconds: 300 });
+        assert_eq!(
+            s.action,
+            Action::DeletePod {
+                uid: None,
+                grace_seconds: 300
+            }
+        );
         let theirs = PodFacts {
             owner_uid: Some("other".to_owned()),
             ..PodFacts::default()

@@ -388,49 +388,67 @@ pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, Http
         .install_identity()
         .await
         .map_err(|e| store_failure(&e))?;
-    let (method, oidc) = match org {
-        None => (PASSWORD_METHOD.to_owned(), Vec::new()),
+    let answer = match org {
+        None => SignInMethods {
+            password: true,
+            passkey: api.passkeys().is_some(),
+            oidc: Vec::new(),
+            device: true,
+        },
         Some(identity) => {
             let mut tx = api
                 .store()
                 .organization(identity.org_id)
                 .await
                 .map_err(|e| store_failure(&e))?;
-            let method = sign_in::methods(&mut tx, identity.org_id)
+            let answer = sign_in_methods(&mut tx, identity.org_id, api.passkeys().is_some())
                 .await
                 .map_err(|_| internal("the sign-in methods did not load"))?;
-            let rows: Vec<(Uuid, String)> = sqlx::query_as(
-                "SELECT id, name FROM oidc_providers WHERE org_id = $1 AND enabled ORDER BY name, id LIMIT $2",
-            )
-            .bind(identity.org_id)
-            .bind(MAX_CHOICES)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(|_| internal("the sign-in choices did not load"))?;
             commit(tx).await?;
-            let oidc = rows
-                .into_iter()
-                .map(|(id, name)| OidcChoice {
-                    id: OidcProviderId::from_uuid(id),
-                    name,
-                })
-                .collect();
-            (method, oidc)
+            answer
         }
     };
-    Ok(ApiJson(SignInMethods {
+    Ok(ApiJson(answer).into_response())
+}
+
+/// The organization's sign-in methods as `/auth/methods` answers them, read in `conn`'s organization
+/// transaction: by `sign_in.methods` (section 6a rule 3) and the enabled providers, by name then id. `passkeys`
+/// is whether the install has a relying party: one whose console address makes none answers `503` on the
+/// passkey routes, so no button.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn sign_in_methods(
+    conn: &mut sqlx::PgConnection,
+    org_id: Uuid,
+    passkeys: bool,
+) -> Result<SignInMethods, sqlx::Error> {
+    let method = sign_in::methods(conn, org_id).await?;
+    let rows: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT id, name FROM oidc_providers WHERE org_id = $1 AND enabled ORDER BY name, id LIMIT $2",
+    )
+    .bind(org_id)
+    .bind(MAX_CHOICES)
+    .fetch_all(&mut *conn)
+    .await?;
+    let oidc = rows
+        .into_iter()
+        .map(|(id, name)| OidcChoice {
+            id: OidcProviderId::from_uuid(id),
+            name,
+        })
+        .collect();
+    Ok(SignInMethods {
         password: method == PASSWORD_METHOD,
-        // An install whose console address makes no relying party answers `503` on the passkey routes: no button.
-        passkey: method != OIDC_ONLY && api.passkeys().is_some(),
+        passkey: method != OIDC_ONLY && passkeys,
         oidc,
         device: true,
     })
-    .into_response())
 }
 
 /// Whether a request has no body: no `Content-Type`, and a `Content-Length` of 0 or none (and no
 /// `Transfer-Encoding`).
-fn bodiless(headers: &HeaderMap) -> bool {
+pub(crate) fn bodiless(headers: &HeaderMap) -> bool {
     !headers.contains_key(CONTENT_TYPE)
         && !headers.contains_key(TRANSFER_ENCODING)
         && headers

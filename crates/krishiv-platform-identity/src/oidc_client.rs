@@ -33,7 +33,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use jiff::Timestamp;
-use krishiv_platform_outbound::{Client, OutboundError, Request, Response};
+use krishiv_platform_outbound::{Client, Egress, Limits, OutboundError, Request, Response, Rules};
 use krishiv_platform_types::clock::Clock;
 use serde_json::{Map, Value};
 use url::form_urlencoded;
@@ -43,7 +43,7 @@ use crate::oidc_sign_in::{
     ClientFuture, IdClaims, OIDC_ERROR_TEXT_MAX, OidcClient, OidcClientError, ProviderCheck,
     TokenRequest,
 };
-use crate::secret_ref::SecretSource;
+use crate::secret_ref::{EnvOrFile, SecretSource};
 
 /// How long a discovery document and its key set are kept.
 pub const DISCOVERY_TTL_SECONDS: i64 = 3_600;
@@ -153,6 +153,24 @@ impl OutboundOidcClient {
             clock,
             cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The client `platformd serve` gives the sign-in routes: `https` only, `egress` as the address policy,
+    /// [`Limits::default`], the system resolver and the webpki roots, client secrets from `secrets`.
+    ///
+    /// # Errors
+    /// As [`Client::new`] (the TLS configuration).
+    pub fn for_install(
+        egress: Egress,
+        secrets: EnvOrFile,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, OutboundError> {
+        let rules = Rules {
+            egress,
+            allow_http: false,
+        };
+        let client = Client::new(rules, Limits::default())?;
+        Ok(Self::new(Arc::new(client), Arc::new(secrets), clock))
     }
 
     fn kept(&self, issuer: &str) -> Option<Provider> {

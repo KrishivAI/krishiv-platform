@@ -63,6 +63,8 @@ pub fn is_allowed_auth_key(key: &str) -> bool {
 /// one `KEY=VALUE` per line in the given order.
 #[must_use]
 pub fn engine_conf(settings: &[(String, String)]) -> String {
+    let missing = !settings.iter().any(|(k, _)| k == CLIENT_CERTIFICATES_KEY);
+    let added = missing.then(|| format!("{CLIENT_CERTIFICATES_KEY}={CLIENT_CERTIFICATES}\n"));
     settings
         .iter()
         .map(|(k, v)| {
@@ -73,6 +75,7 @@ pub fn engine_conf(settings: &[(String, String)]) -> String {
             };
             format!("{k}={v}\n")
         })
+        .chain(added)
         .collect()
 }
 
@@ -89,6 +92,15 @@ mod tests {
         assert_eq!(
             text,
             "krishiv.auth.clientCertificates=optional\nkrishiv.a=b=c\n"
+        );
+    }
+
+    #[test]
+    fn engine_conf_adds_the_client_certificates_key_when_it_is_not_given() {
+        let text = engine_conf(&[("krishiv.a".to_owned(), "b".to_owned())]);
+        assert_eq!(
+            text,
+            "krishiv.a=b\nkrishiv.auth.clientCertificates=optional\n"
         );
     }
 

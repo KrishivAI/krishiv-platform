@@ -19,6 +19,9 @@ platformd:
   # The Secret holding the database URL files (keys: database_app_url, database_xorg_url, database_position_url,
   # database_housekeeping_url, database_owner_url). Made by the operator of the cluster, never by the chart.
   databaseSecret: krishiv-database
+  # platformd serves plain HTTP on ports 8470 and 8471 of its Pod: anything that reaches them reads what is sent.
+  # The chart renders only when this is true. Restrict access to those ports with a NetworkPolicy of your own.
+  allowPlainHttpInCluster: false
   # The console's origin, as the browser sends it in `Origin` (KRISHIV_CONSOLE_URL).
   consoleUrl: ""
   resources:
