@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 --
 -- records_ingest_end (AU-T2 slice 2): the engine end's `query_history` row takes the statement text,
 -- `submitted_at`, `started_at` and the "who" columns from the query's live row, which the cross-organization role

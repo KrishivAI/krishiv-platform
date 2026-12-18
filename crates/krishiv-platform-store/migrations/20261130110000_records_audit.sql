@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 --
 -- records_audit (AU-T4, O12a, 5.1 to 5.4; tenancy.md section 5): the three audit record tables (workspace,
 -- organization, install), partitioned by UTC day on `at` and positioned by the relay; the three denial counter

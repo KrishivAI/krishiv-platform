@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- The sweep of ended sign-in rows (`sign_in_steps` and `passkey_ceremonies`): a step or a ceremony whose finish
 -- never came stays past its `expires_at`, and `/auth/passkey:begin` without a step is public, so nothing else
 -- would bound the table. Housekeeping's `ExpiredSignIns` (`store.sign_in_expired`) deletes them one organization

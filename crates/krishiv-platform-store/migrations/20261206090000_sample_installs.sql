@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- sample_installs (AO1-5): the workspace's install of the bundled sample `samples.tpch`. One row a workspace, so
 -- a second `samples:install` answers the first one's operation and never makes a second copy; no row is the
 -- page's `sample.state` `absent`.

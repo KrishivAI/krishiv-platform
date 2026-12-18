@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- XO1-2: the cross-organization role's two modes (Amendment A1; `tenancy.md` sections 5 and 6). With no holder
 -- set the role reads every organization and writes nothing; with a holder set it reads and writes only that
 -- holder, through the table's one `tenancy` policy. Its write grants are named per table: `DELETE` on a workspace

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 --
 -- onboarding_steps (AO1-2): the onboarding state reads a caller's earliest `mcp_token.issue` and
 -- `mcp_statement.run` records in a workspace on every page load. This partial index holds only those two actions,

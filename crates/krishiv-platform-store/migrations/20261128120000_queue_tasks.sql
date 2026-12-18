@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- The queue module's lease table (TN1-4): one row per piece of work that a loop runs on a timer (housekeeping
 -- first). A claim takes the row with `FOR UPDATE SKIP LOCKED`, sets its holder and raises its epoch; every
 -- write of the work is fenced by that pair. Install-wide: the loops cross organizations and run as the

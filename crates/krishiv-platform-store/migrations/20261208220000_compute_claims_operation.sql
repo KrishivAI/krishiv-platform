@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CM-T11 slice 1b ("Answers of the actions"): the operation of a person's `:start`, `:stop` or `:restart` still
 -- in flight. The request writes it in the transaction that asks the change (claim row first, the lock order of
 -- section 6.1); a second `:start` of a compute still starting answers with it (the same operation id). The

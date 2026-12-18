@@ -975,7 +975,6 @@ async fn the_other_organizations_budget_is_absent() -> TestResult {
 async fn a_budget_counts_what_the_split_writes_for_its_scope() -> TestResult {
     let w = world().await?;
     let (s, compute, member) = (&w.a, Uuid::new_v4(), Uuid::new_v4());
-    let ids = [s.org, s.ws, compute, member];
     let make = "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
                 backend, spark_version, owner_principal, created_by) VALUES ($1, $2, $3, 'etl', 'etl', \
                 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', '4.1', $4, $4)";
@@ -1003,24 +1002,23 @@ async fn a_budget_counts_what_the_split_writes_for_its_scope() -> TestResult {
         hour: now - now.rem_euclid(hour) - 5 * hour,
     };
     let split = UsageSplit::new(w.db.store.clone(), [("small".to_owned(), 4)].into());
-    // Two stretches of ten minutes; the hour has its team from the second split on.
-    for (ran, minute) in [
-        (
-            "INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, \
-             started_at, stopped_at, billable, bill_reason) \
-             SELECT $1, $2, gen_random_uuid(), $3, 'etl', $4, 'small', h, h + interval '10 minutes', true, 'normal' \
-             FROM (SELECT date_trunc('hour', now(), 'UTC') - interval '5 hours' AS h) AS at",
-            0,
-        ),
-        (
-            "INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, \
-             started_at, stopped_at, billable, bill_reason) \
-             SELECT $1, $2, gen_random_uuid(), $3, 'etl', $4, 'small', h, h + interval '10 minutes', true, 'normal' \
-             FROM (SELECT date_trunc('hour', now(), 'UTC') - interval '4 hours 40 minutes' AS h) AS at",
-            20,
-        ),
-    ] {
-        exec(&w.db, s.org, Some(s.ws), ran, &ids).await?;
+    // Two stretches of ten minutes; the hour has its team from the second split on. Their start comes from
+    // `due.hour`, not from the database's clock, so the hour may turn while the test runs.
+    let ran = "INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, \
+               started_at, stopped_at, billable, bill_reason) \
+               SELECT $1, $2, gen_random_uuid(), $3, 'etl', $4, 'small', h, h + interval '10 minutes', true, 'normal' \
+               FROM (SELECT timestamptz 'epoch' + $5 * interval '1 microsecond' AS h) AS at";
+    for minute in [0, 20] {
+        let mut tx = w.db.store.workspace(s.org, s.ws).await?;
+        sqlx::query(ran)
+            .bind(s.org)
+            .bind(s.ws)
+            .bind(compute)
+            .bind(member)
+            .bind(due.hour + minute * 60_000_000)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
         assert_eq!(
             split.split_hour(&due).await?,
             Outcome::Written,

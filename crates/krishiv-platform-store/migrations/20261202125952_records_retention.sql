@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 --
 -- records_retention (AU-T8, 10.1, 10.2 steps 3 and 5; tenancy.md section 5): organizations.plan, the two export
 -- cursor tables (no writer yet: AU-M1 and O12a's Iceberg export add them, so until then every holder has exported

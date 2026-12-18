@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- `GET /api/v1/auth/setup/{code}`: what the setup page shows before the form is sent. The application role reads no
 -- row of `setup_links`; this function answers a live link's kind and end for the SHA-256 of its secret, and nothing
 -- for an unknown, used or expired one, so a peek cannot list or tell links apart. It never marks the link used

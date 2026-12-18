@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- The relay stamps the record tables (AU-T4c): a sequence a table, so each table's readers (the drop cursor, the
 -- export) have their own order, and the index that keeps a stamping pass on the rows without a position. The
 -- position role's grants are position_apply's, of the migrations that made the tables, and here the partition

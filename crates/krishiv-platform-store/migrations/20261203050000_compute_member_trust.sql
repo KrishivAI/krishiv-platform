@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CM-T5: renewal of a member's trust material.
 --
 -- `trust_version` is the digest of the verification keys and the certificate the member's files hold (never of the

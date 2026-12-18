@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CT-T1 (CAT-A): the catalog's own tables, the part every object's life needs: `catalogs`, `schemas`, `objects` and
 -- the phase-1 kind tables `tables`, `views`, `functions`, with `workspace_old_names` for the renamed warehouse
 -- (section 3.2). The rest of section 3.1 comes with the work items that write it: volumes and files with CT-T5,

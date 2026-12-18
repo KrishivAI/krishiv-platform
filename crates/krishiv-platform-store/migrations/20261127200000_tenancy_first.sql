@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- The first migration (TN0-1): the roles check, the policy helper, the install-wide tables of the first edition,
 -- `organizations` and `workspaces`. (tenancy), (compatibility), (store);
 SET lock_timeout = '5s';

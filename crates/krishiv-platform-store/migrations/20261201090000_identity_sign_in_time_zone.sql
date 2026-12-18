@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- Two columns of a person the console's shapes read (2026-11-30 21:58 and 2026-12-01 00:53):
 -- `last_sign_in_at`, set when a session is opened (`Person.last_sign_in_at`, `GET /api/v1/org/people`);
 -- `time_zone`, the person's own IANA name or null to follow the browser (`Me.time_zone`, `PATCH /api/v1/me`). The

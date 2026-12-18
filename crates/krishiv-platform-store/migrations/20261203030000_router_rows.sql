@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- The router's address table: `router_rows` is the table as it is, `router_changes` the changes in version order
 -- that a connected router's stream reads.
 --

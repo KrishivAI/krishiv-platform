@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CM-T5: renewal of a member's compute-internal token.
 --
 -- `token_minted_at` is when the token the member's file holds was minted, written after the file by the reconcile

@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- `operations` (API0-2): a workspace's long work, served at `/api/v1/w/{ws}/operations/{op}`. ; TA4.8; Finished
 -- rows are kept 7 days (housekeeping).
 SET lock_timeout = '5s';

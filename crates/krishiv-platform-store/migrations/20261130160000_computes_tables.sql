@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CM-T1 (CM-A): the compute manager's tables: `computes`, `compute_members`, `compute_intervals` and
 -- `compute_events`, and the router table's version counter (`router.md` section 4). The rest of section 2
 -- comes with the work items that write it: `console_statements` with HQ1-1, `compute_claims` (the reconcile

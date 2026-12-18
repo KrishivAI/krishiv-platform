@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CT-T4 part 2: what a commit's steps 7 and 8 write (6.4, 6.5): `commit_log`, `refused_commits`, the cached byte
 -- total of a schema and its signed deltas. `table_writes` and `vended_keys` come with the key cutter.
 SET lock_timeout = '5s';

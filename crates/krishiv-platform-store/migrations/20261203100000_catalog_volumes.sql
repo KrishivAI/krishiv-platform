@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CT-T5 (CAT-D1): volumes and the files in them, : `volumes` (the kind table of a `volume` object), `volume_files`
 -- (one row per file id), `file_write_handles` (one per write) and `file_versions` (one per committed version,
 -- rename and delete).

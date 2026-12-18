@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- `idempotency_keys` (API0-2): the answers of `POST` requests sent with an `Idempotency-Key`. ; An organization
 -- table: a key is one principal's in one organization, whatever workspace the request named (the request's hash
 -- covers its path).

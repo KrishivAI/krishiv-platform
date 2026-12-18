@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CT-T9 (CAT-A): the trash's purge (`krishiv_platform_catalog::trash`) reads the schemas and catalogs whose
 -- `purge_after` has come, as `objects_purge` serves it for objects. The purge deletes as the cross-organization role
 -- under each workspace's settings: `tenancy_apply` already granted that role `DELETE` on the catalog's workspace

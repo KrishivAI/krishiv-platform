@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- CM-T4 (CM-B): the reconcile loop's claim row and its writes.
 --
 -- `compute_claims` is the TA1.15 queue's row for one compute: one per compute, inserted with it by the application

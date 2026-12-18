@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 --
 -- records_statement_history (J6-D): a statement run's platform end. The statement housekeeping (computes
 -- `statements`, the install's housekeeping loop) ends a lost or unanswered statement as the cross-organization role

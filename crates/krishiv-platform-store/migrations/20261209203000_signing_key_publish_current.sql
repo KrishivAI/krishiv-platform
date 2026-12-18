@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 --
 -- signing_key_publish_current (J6-A2): `platformd serve` publishes the key it signs with as its issuer's `current` key
 -- and, in the same statement, retires every other `current` key of that issuer. With one signing key and no rotation

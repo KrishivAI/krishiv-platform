@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- A password sign-in whose second step is still to come (`second_step`): the cookie `krishiv_step` names it by the
 -- SHA-256 of its text, as a session's cookie does. It is not a session: no route but the second step's
 -- (`/auth/totp`, `/auth/passkey:*`) reads it, so a password alone reaches nothing. Five minutes, five wrong second

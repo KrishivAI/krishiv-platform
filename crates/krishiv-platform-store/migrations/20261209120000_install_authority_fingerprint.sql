@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 --
 -- install_authority_fingerprint (HQ1-2 (a), computes.md section 6.8): the install authority's root fingerprint is
 -- kept in install_settings (key install_authority.root_sha256), which no retention ages out, so `platformd serve`

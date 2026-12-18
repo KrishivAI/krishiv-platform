@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- The outbox (API1-2; `api.md` section 3): one row per event, inserted in the transaction that makes the change,
 -- **without** a position. The relay, one holder at a time (`relay_lease`, now with a fencing epoch), gives
 -- positions to committed rows in its own transaction as the position role, so a reader that asks "after a

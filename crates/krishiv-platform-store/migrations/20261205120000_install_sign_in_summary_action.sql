@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Copyright 2026 Krishiv AI
+-- Copyright 2026 Krishiv authors
 -- A summary of failed sign-ins with no organization carries the action of the rows it summarizes,
 -- `session.sign_in` (the route's one action), so a reader filtering by action finds every denial in a row or
 -- a summary (section 5.4). Only the action changes from 20261130110000_records_audit.sql.
