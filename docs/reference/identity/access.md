@@ -19,7 +19,7 @@ no deny rules.
 | `READ` | Read | table, view, volume (`SELECT`, `READ FILES`) | job and pipeline definitions and runs; a secret (use it, never see the value) |
 | `WRITE` | Change content | table, volume (`MODIFY`, `WRITE FILES`) | job, pipeline (edit) |
 | `RUN` | Execute | function (`EXECUTE`) | job, pipeline, compute (run queries on it), app |
-| `CREATE <kind>` | Create children | catalog, schema | workspace: `CREATE CATALOG`, `CREATE COMPUTE`, `CREATE JOB`, `CREATE CONNECTION`, `CREATE APP` |
+| `CREATE <kind>` | Create children | catalog, schema | workspace: `CREATE CATALOG`, `CREATE COMPUTE`, `CREATE JOB`, `CREATE CONNECTION`, `CREATE APP`, `CREATE PROJECT` |
 | `MANAGE` | Grant, configure, delete | every object | every object |
 | `RUN CODE` | Use the code sandbox (agents only) | none | the workspace only |
 
@@ -62,7 +62,7 @@ In 0.1 a statement on a compute (from the console or `/statements`) only reads, 
   `KRISHIV_STATEMENT_READ_ONLY`. Name each table in full (`catalog.schema.table`).
 - The compute's `system.queries` and `system.sessions` show you your own statements only.
 - The compute's engine must support read-only sessions. On one that does not, every statement is refused with
-  `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent.
+  `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent. Whoever runs the installation upgrades the engine.
 
 ## "Why can't I?"
 

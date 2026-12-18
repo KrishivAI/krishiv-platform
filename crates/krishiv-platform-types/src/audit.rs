@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The registry of audit actions (AU-R6; AU-T4b): the registered actions, each with the operations that make it,
-//! whether it is an audited read, and the fields its `changes` may hold. Not yet every action a record can name: the
-//! routes' actions are registered as their `changes` fields are listed, and until the writer refuses an unregistered
-//! name, `GET /api/v1/audit/actions` says it lists the registered ones.
+//! whether it is an audited read, and the fields its `changes` may hold. `platformd`'s `audit_registry` test holds
+//! it against every route. The writer does not refuse an unregistered name yet.
 //!
 //! An action is `<resource>.<verb>`: the resource singular, the verb the imperative of the operation, never a past
 //! tense and never an outcome (a record's `outcome` carries it). A custom API action `POST .../{id}:{verb}` is
-//! `<resource>.<verb>`.
+//! `<resource>.<verb>`. A resource may be of several words (`network.connection`).
 //!
 //! The registry is a public surface (`GET /api/v1/audit/actions`): actions are only added. A route that makes a
 //! record adds its action here, in order of the name, in the PR that adds the route.
@@ -24,6 +23,25 @@ pub struct AuditField {
     pub secret: bool,
 }
 
+/// How many records one allowed call of an action leaves. A refused call leaves one and a replay under an
+/// `Idempotency-Key` none; a call that is allowed and then fails leaves one, but for [`AuditRecords::DeniedOnly`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditRecords {
+    /// One, in the transaction of the change; none when the call changed nothing (an empty `PATCH`, the name it has
+    /// already, a repeated cancel).
+    One,
+    /// One for each object that changed, tied by the support id; none when nothing changed.
+    EachObject,
+    /// None: an allowed call is an access to data, which the query history records (section 5.1 rule 4).
+    DeniedOnly,
+    /// Two, for a call that starts an operation: one at the accept, and one at the operation's end, tied by the
+    /// operation's id. A cancel that ends the operation writes the second one, next to the cancel's own.
+    AcceptAndEnd {
+        /// The action of the end record: the operation's kind.
+        end: &'static str,
+    },
+}
+
 /// One action of the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuditAction {
@@ -35,6 +53,8 @@ pub struct AuditAction {
     pub audited_read: bool,
     /// The fields its `changes` may hold, and no others.
     pub changes: &'static [AuditField],
+    /// How many records an allowed call leaves.
+    pub records: AuditRecords,
 }
 
 impl AuditAction {
@@ -53,26 +73,222 @@ impl AuditAction {
     }
 }
 
-/// The change an operation's cancel makes.
-const OPERATION_STATE: &[AuditField] = &[AuditField {
+/// The change of a state: an operation's cancel, a hold's lift.
+const STATE: &[AuditField] = &[AuditField {
     name: "state",
     secret: false,
 }];
 
-/// The registry, in order of [`AuditAction::action`].
+/// The change of a name.
+const NAME: &[AuditField] = &[AuditField {
+    name: "name",
+    secret: false,
+}];
+
+/// What a person may change of a compute.
+const COMPUTE: &[AuditField] = &[
+    plain("idle_timeout"),
+    plain("engine_setting"),
+    plain("profile"),
+    plain("limits"),
+    plain("url"),
+    plain("flight_sql_url"),
+    plain("trusts_install_root"),
+];
+
+/// A field that is no secret.
+const fn plain(name: &'static str) -> AuditField {
+    AuditField {
+        name,
+        secret: false,
+    }
+}
+
+/// The change of a retention period.
+const RETENTION_DAYS: &[AuditField] = &[AuditField {
+    name: "days",
+    secret: false,
+}];
+
+/// What a new legal hold says.
+const HOLD_REASON: &[AuditField] = &[AuditField {
+    name: "reason",
+    secret: false,
+}];
+
+/// An action whose `changes` hold no field.
+const fn action(action: &'static str, operations: &'static [&'static str]) -> AuditAction {
+    changing(action, operations, &[])
+}
+
+/// An action whose `changes` may hold `changes`.
+const fn changing(
+    action: &'static str,
+    operations: &'static [&'static str],
+    changes: &'static [AuditField],
+) -> AuditAction {
+    AuditAction {
+        action,
+        operations,
+        audited_read: false,
+        changes,
+        records: AuditRecords::One,
+    }
+}
+
+/// An action that changes several objects in one call.
+const fn each(action: &'static str, operations: &'static [&'static str]) -> AuditAction {
+    AuditAction {
+        records: AuditRecords::EachObject,
+        ..changing(action, operations, &[])
+    }
+}
+
+/// An action that starts an operation of the kind `end`.
+const fn starting(
+    action: &'static str,
+    operations: &'static [&'static str],
+    end: &'static str,
+) -> AuditAction {
+    AuditAction {
+        records: AuditRecords::AcceptAndEnd { end },
+        ..changing(action, operations, &[])
+    }
+}
+
+/// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself:
+/// a background task, a start-up step or a command on the machine.
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
+    action("access.deny", &[]),
+    action("access.explain", &["explain_access"]),
+    action("compute.create", &["create_compute"]),
+    action("compute.delete", &["delete_compute"]),
+    starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
-        action: "operation.cancel",
-        operations: &["cancel_operation"],
-        audited_read: false,
-        changes: OPERATION_STATE,
+        records: AuditRecords::DeniedOnly,
+        ..action("compute.run", &["run_statement"])
     },
+    starting("compute.start", &["start_compute"], "compute.start"),
+    starting("compute.stop", &["stop_compute"], "compute.stop"),
+    changing("compute.update", &["update_compute"], COMPUTE),
+    action("credential.delete", &["delete_my_credential"]),
+    action(
+        "credential.enrol",
+        &["add_passkey_finish", "add_totp_finish"],
+    ),
+    action("credential.passkey_begin", &["add_passkey_begin"]),
+    action("credential.totp_begin", &["add_totp_begin"]),
+    action(
+        "credential.update",
+        &[
+            "change_my_password",
+            "regenerate_my_recovery_codes",
+            "rename_my_credential",
+        ],
+    ),
+    each("grant.create", &["add_grants"]),
+    each("grant.delete", &["remove_grants"]),
+    action("install_authority.create", &[]),
+    changing("legal_hold.create", &[], HOLD_REASON),
+    changing("legal_hold.lift", &[], STATE),
+    action("mcp_statement.run", &["mcp_run_statement"]),
+    action("me.update", &["update_me"]),
+    action("network.connection.refused", &[]),
+    action("oidc_provider.create", &["create_oidc_provider"]),
+    action("oidc_provider.delete", &["delete_oidc_provider"]),
+    action("oidc_provider.test", &["test_oidc_provider"]),
+    action("oidc_provider.update", &["update_oidc_provider"]),
+    changing("operation.cancel", &["cancel_operation"], STATE),
+    each("org_grant.create", &["add_org_grants"]),
+    each("org_grant.delete", &["remove_org_grants"]),
+    changing("org_operation.cancel", &["cancel_org_operation"], STATE),
+    action("org_role_binding.set", &["set_org_role_binding"]),
+    action("org_setting.set", &["set_org_setting"]),
+    action("organization.recover", &[]),
+    action("organization.setup", &["setup"]),
+    changing("organization.update", &["update_organization"], NAME),
+    action("person.accept", &["accept_invitation"]),
+    action("person.add", &["add_person"]),
+    action("person.deactivate", &["deactivate_person"]),
+    action("person.reactivate", &["reactivate_person"]),
+    action("person.reinvite", &["reinvite_person"]),
+    action("person.reset_credentials", &["reset_person_credentials"]),
+    action("person.update", &["update_person"]),
     AuditAction {
-        action: "org_operation.cancel",
-        operations: &["cancel_org_operation"],
-        audited_read: false,
-        changes: OPERATION_STATE,
+        audited_read: true,
+        ..action(
+            "project_deployment.download",
+            &["get_project_deployment_bundle"],
+        )
     },
+    action("query.cancel", &["cancel_statement"]),
+    action("records.partition_drop", &[]),
+    action("retention.apply", &[]),
+    changing("retention.delete", &[], RETENTION_DAYS),
+    changing("retention.update", &[], RETENTION_DAYS),
+    action("role_binding.set", &["set_role_binding"]),
+    starting("sample.install", &["install_samples"], "sample.install"),
+    action("service_principal.create", &["create_service_principal"]),
+    action(
+        "service_principal.deactivate",
+        &["deactivate_service_principal"],
+    ),
+    action("service_principal.delete", &["delete_service_principal"]),
+    action(
+        "service_principal.reactivate",
+        &["reactivate_service_principal"],
+    ),
+    action("service_principal.update", &["update_service_principal"]),
+    action("session.delete", &["delete_my_session"]),
+    action("session.device_start", &["start_device_sign_in"]),
+    action("session.oidc_begin", &["sign_in_oidc_begin"]),
+    action("session.passkey_begin", &["sign_in_passkey_begin"]),
+    action(
+        "session.revoke_all",
+        &["revoke_my_sessions", "revoke_person_sessions"],
+    ),
+    action(
+        "session.sign_in",
+        &[
+            "sign_in_oidc_callback",
+            "sign_in_passkey_finish",
+            "sign_in_password",
+            "sign_in_totp",
+        ],
+    ),
+    action("session.sign_out", &["sign_out"]),
+    action("team.create", &["create_team"]),
+    action("team.delete", &["delete_team"]),
+    action("team.member_add", &["add_team_member"]),
+    action("team.member_remove", &["remove_team_member"]),
+    action("team.update", &["update_team"]),
+    action("ticket.create", &["create_ticket"]),
+    action("token.compute", &["create_compute_token"]),
+    action("token.create", &["create_my_token", "create_service_token"]),
+    action(
+        "token.delete",
+        &[
+            "delete_my_current_token",
+            "delete_my_token",
+            "delete_service_token",
+        ],
+    ),
+    action("token.device_approve", &["approve_device_request"]),
+    action("token.device_deny", &["deny_device_request"]),
+    action("token.issue", &["issue_cli_token"]),
+    action("token.statement", &["create_statement_token"]),
+    starting(
+        "workspace.create",
+        &["create_workspace"],
+        "workspace.create",
+    ),
+    action("workspace.delete", &["delete_workspace"]),
+    action("workspace.member_add", &["add_member"]),
+    action("workspace.member_remove", &["remove_member"]),
+    changing("workspace.rename", &["update_workspace"], NAME),
+    changing("workspace.restore", &["restore_workspace"], NAME),
+    starting("workspace.retry", &["retry_workspace"], "workspace.create"),
+    action("workspace_setting.set", &["set_workspace_setting"]),
 ];
 
 /// The registry's entry for `action`, if it has one.
@@ -112,7 +328,7 @@ mod tests {
             assert!(entry.action.len() <= AUDIT_ACTION_MAX, "{}", entry.action);
             let words: Vec<&str> = entry.action.split('.').collect();
             assert!(
-                words.len() == 2 && words.iter().all(|w| is_word(w)),
+                words.len() >= 2 && words.iter().all(|w| is_word(w)),
                 "{}: `<resource>.<verb>`",
                 entry.action
             );
@@ -146,6 +362,25 @@ mod tests {
                 entry.action
             );
         }
+    }
+
+    #[test]
+    fn an_end_record_is_of_an_action_that_starts_the_same_operation() {
+        let mut starts = 0;
+        for entry in AUDIT_ACTIONS {
+            let AuditRecords::AcceptAndEnd { end } = entry.records else {
+                continue;
+            };
+            starts += 1;
+            assert!(!entry.operations.is_empty(), "{}", entry.action);
+            assert_eq!(
+                audit_action(end).map(|kind| kind.records),
+                Some(AuditRecords::AcceptAndEnd { end }),
+                "{}: `{end}`",
+                entry.action
+            );
+        }
+        assert_eq!(starts, 6);
     }
 
     #[test]

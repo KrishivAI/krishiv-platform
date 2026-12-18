@@ -30,14 +30,15 @@
 //! workspace's `audit_records`, in the decision's own transaction, so it commits before the answer is sent; when it
 //! cannot be written the answer is `unavailable`, never the `403`. The record names the caller (its kind read from
 //! `principals`), the compute (object and `compute_id`), the privilege `RUN`, the answer's code as `reason_class`
-//! and the decision's chain, the same JSON the `403` carries. It is counted first ([`count_denial`], the action,
-//! the compute and the reason, cap 10 a minute; then the caller over all objects, cap 100), so a client retrying a
-//! refused statement in a loop leaves at most 10 records a minute and one summary. An allowed decision is no record
-//! (rule 4: the run is its `query_history` row), and a hidden one is none either: the caller does not see the
-//! compute, and a record naming it would be in the workspace's log of a compute it may not know of *(mine)*. The
-//! record carries the request's support id, as the `403` does, so the person's report finds its row. An inactive
-//! principal's fallback refusal (above) is recorded the same way, reason `permission_denied` and an empty chain:
-//! the record cannot tell it from a missing grant, as the answer cannot.
+//! and the decision's chain, the same JSON the `403` carries. It is counted first ([`count_denial`], the caller,
+//! the action, the compute and the reason, cap 10 a minute; then the caller over all objects, cap 100), so a client
+//! retrying a refused statement in a loop leaves at most 10 records a minute and one summary. An allowed decision
+//! is no record (rule 4: the run is its `query_history` row). A hidden one is recorded by the route's access check
+//! ([`krishiv_platform_types::ApiError::hidden_object`]), not here: the caller is told that nothing is there, the
+//! workspace's admins that it was refused. The record carries the request's token, client, address and support id, as
+//! every record of a request does, so the person's report finds its row.
+//! An inactive principal's fallback refusal (above) is recorded the same way, reason `permission_denied` and an
+//! empty chain: the record cannot tell it from a missing grant, as the answer cannot.
 //!
 //! **Uncached** *(mine)*: a statement is one decision, read now; neither an allowed nor a refused answer is
 //! kept, so a revoke holds from the next statement. The replica's 5-second cache
@@ -48,8 +49,8 @@
 //! at each call.
 //!
 //! **Replaced when:** the cloud's admin run state and `org_certificates` answer [`StatementAccess::outside`];
-//! and J6-B replaces `NoEngine` with a writable session, which needs the rule for an agent's
-//! principal (no credential of one reaches this route today: an agent holds no `api_tokens` row and no session).
+//! and a statement may run in a writable engine session (every one is read-only today), which needs the rule for
+//! an agent's principal (no credential of one reaches this route today: an agent holds no `api_tokens` row and no session).
 
 use jiff::Timestamp;
 use std::sync::Arc;
@@ -59,6 +60,7 @@ use krishiv_platform_access::explain::chain;
 use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::principal_party;
 use krishiv_platform_access::read::decide_many_in;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::start::Outside;
@@ -102,7 +104,7 @@ impl DecisionStatements {
     async fn decide(
         &self,
         caller: &Caller,
-        support: Option<&str>,
+        recorder: &Recorder,
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> Result<RunDecision, ApiError> {
@@ -128,7 +130,7 @@ impl DecisionStatements {
             record_denial(
                 &mut tx,
                 caller,
-                support,
+                recorder,
                 compute_id,
                 chain,
                 self.denial_minute(),
@@ -189,7 +191,7 @@ async fn decide_in(
 async fn record_denial(
     tx: &mut TenantTx,
     caller: &Caller,
-    support: Option<&str>,
+    recorder: &Recorder,
     compute_id: Uuid,
     chain: &serde_json::Value,
     minute: Timestamp,
@@ -235,7 +237,7 @@ async fn record_denial(
     });
     record.privilege = Some(RUN_PRIVILEGE);
     record.compute_id = Some(&compute);
-    record.support_id = support;
+    recorder.fill(&mut record);
     audit::write_record(tx, &record)
         .await
         .map_err(|e| unrecorded(&e))?;
@@ -317,11 +319,11 @@ impl StatementAccess for DecisionStatements {
     fn run<'a>(
         &'a self,
         caller: &'a Caller,
-        support: Option<&'a str>,
+        recorder: &'a Recorder,
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
-        Box::pin(self.decide(caller, support, workspace_id, compute_id))
+        Box::pin(self.decide(caller, recorder, workspace_id, compute_id))
     }
 
     fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
@@ -433,7 +435,12 @@ mod tests {
             principal_id: Uuid::new_v4(),
         };
         let decided = access
-            .run(&caller, None, Uuid::new_v4(), Uuid::new_v4())
+            .run(
+                &caller,
+                &Recorder::default(),
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+            )
             .await?;
         assert_eq!(decided, RunDecision::Hidden);
         let outside = access.outside(&caller).await?;
@@ -497,7 +504,7 @@ mod tests {
         let refused = record_denial(
             &mut tx,
             &caller,
-            None,
+            &Recorder::default(),
             Uuid::new_v4(),
             &serde_json::json!([]),
             DecisionStatements::new(db.store.clone(), Arc::new(SystemClock)).denial_minute(),

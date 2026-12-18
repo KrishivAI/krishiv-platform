@@ -96,11 +96,13 @@ pub enum Kind {
     Alert,
     /// An app.
     App,
+    /// A project (what `krishiv deploy` deploys): its targets have owners, so it takes no verb but `MANAGE`.
+    Project,
 }
 
 impl Kind {
     /// Every kind, in declaration order.
-    pub const ALL: [Kind; 21] = [
+    pub const ALL: [Kind; 22] = [
         Kind::Workspace,
         Kind::Catalog,
         Kind::ForeignCatalog,
@@ -122,6 +124,7 @@ impl Kind {
         Kind::Deployment,
         Kind::Alert,
         Kind::App,
+        Kind::Project,
     ];
 
     /// The kind's wire word (`grants.object_type`).
@@ -149,6 +152,7 @@ impl Kind {
             Kind::Deployment => "deployment",
             Kind::Alert => "alert",
             Kind::App => "app",
+            Kind::Project => "project",
         }
     }
 

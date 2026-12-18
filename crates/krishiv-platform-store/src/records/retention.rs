@@ -470,13 +470,7 @@ async fn delete_for_holder(
     .await?;
     // The organization's legal-hold lock, shared, until the step commits: a hold placed now waits for the step, and
     // one committed before is seen by every delete below (each reads the holds in its own statement).
-    sqlx::query!(
-        "SELECT pg_advisory_xact_lock_shared(hashtextextended($1 || $2::text::uuid::text, 0)) AS locked",
-        super::settings::HOLD_LOCK,
-        key.org.to_string(),
-    )
-    .fetch_one(&mut *tx)
-    .await?;
+    super::settings::share_holds(tx, &key.org.to_string()).await?;
     let mut step = HolderStep::default();
     let mut capped = Vec::new();
     for table in RETENTION_TABLES.iter().filter(|t| t.holder == holder) {
