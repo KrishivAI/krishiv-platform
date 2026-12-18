@@ -114,7 +114,7 @@ check "the license" license "$(cat "$r/usr/share/doc/tool/copyright")"
 check "a file listed under /bin" yes "$([ -x "$r/usr/bin/tool" ] && echo yes || echo no)"
 check "the sample configuration is a file" "listen_addresses = '*'" "$([ -L "$r/usr/share/postgresql/16/postgresql.conf.sample" ] || cat "$r/usr/share/postgresql/16/postgresql.conf.sample")"
 # shellcheck disable=SC2016 # as above
-check "the entrypoint" 'exec setpriv --reuid=postgres --regid=postgres --init-groups --inh-caps=-all -- "$BASH_SOURCE" "$@"' "$(tail -1 "$r/usr/local/bin/docker-entrypoint.sh")"
+check "the entrypoint" 'exec env HOME=/var/lib/postgresql setpriv --reuid=postgres --regid=postgres --init-groups --inh-caps=-all -- "$BASH_SOURCE" "$@"' "$(tail -1 "$r/usr/local/bin/docker-entrypoint.sh")"
 check "dpkg entries" "libs postgresql-16 tool" "$(cd "$r/var/lib/dpkg/status.d" && echo *)"
 check "architectures" "amd64 arm64" "$(jq -r '[.manifests[].platform.architecture] | join(" ")' "$dir/plain/index.json")"
 

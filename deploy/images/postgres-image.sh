@@ -15,7 +15,8 @@
 # v0.1.0 keeps its password file readable by its owner only, which a container started as 999 could not read.
 # Kubernetes sets user 999 itself; the entrypoint then changes nothing.
 #
-# The script stops when a library some program or library in the image needs is not in the image.
+# The script stops when a library some program or library in the image needs is not in the image. It reads the
+# `NEEDED` entries, so it does not see a library that is only opened while running (`dlopen`).
 # Files have mtime SOURCE_DATE_EPOCH, sorted names and numeric owners: the same inputs give the same layer.
 # OUT can be pushed with `crane push OUT REPO:TAG --index` and loaded with `tar -C OUT -c . | docker load`.
 # Usage: CRANE=<crane> SOURCE_DATE_EPOCH=<seconds> postgres-image.sh OUT NAME VERSION REVISION [ARCH...]
@@ -168,7 +169,7 @@ for arch in "$@"; do
 
   entry="$root/usr/local/bin/docker-entrypoint.sh"
   [ "$(grep -c 'exec gosu postgres ' "$entry")" = 1 ] || die "the entrypoint does not drop privileges as expected"
-  sed -i 's/exec gosu postgres /exec setpriv --reuid=postgres --regid=postgres --init-groups --inh-caps=-all -- /' "$entry"
+  sed -i 's|exec gosu postgres |exec env HOME=/var/lib/postgresql setpriv --reuid=postgres --regid=postgres --init-groups --inh-caps=-all -- |' "$entry"
 
   for dir in bin sbin lib lib64; do
     if [ -d "$root/usr/$dir" ] && [ ! -e "$root/$dir" ]; then ln -s "usr/$dir" "$root/$dir"; fi

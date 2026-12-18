@@ -47,6 +47,8 @@ start root --entrypoint bash -e POSTGRES_PASSWORD_FILE=/tmp/pw "$image" \
 ready root
 same "started as root: user and capabilities" "999 999 0000000000000000 0000000000000000" "$(docker exec "$run-root" bash -c '
   while read -r k v _; do case "$k" in Uid:|Gid:|CapEff:|CapPrm:) printf "%s " "$v" ;; esac; done < /proc/1/status' | sed 's/ $//')"
+same "started as root: the server's home" HOME=/var/lib/postgresql "$(docker exec -u 999 "$run-root" bash -c \
+  'while read -rd "" v; do case "$v" in HOME=*) echo "$v" ;; esac; done < /proc/1/environ')"
 # Not over 127.0.0.1, which pg_hba.conf trusts.
 login() { # PASSWORD
   docker exec -e PGPASSWORD="$1" "$run-root" bash -c \

@@ -180,22 +180,31 @@ jobs:
             case "$made" in '' | *[!0-9]*) continue ;; esac
             if [ "$made" -lt "$cutoff" ]; then docker image rm "$old" >/dev/null 2>&1 || true; fi
           done
+          # Our own server image (below) under an older key: removed a week after it was tagged, and built again when a
+          # branch still needs it. Its `Created` is the epoch it is built with, so the age is the tag's.
+          week=$(date -u -d '7 days ago' +%s)
+          docker images --filter 'reference=krishiv-platform-postgres' --format '{{.Repository}}:{{.Tag}}' | while read -r old; do
+            made=$(docker image inspect -f '{{json .Metadata.LastTagTime}}' "$old" 2>/dev/null | tr -d '"' || true)
+            [ -n "$made" ] && made=$(date -u -d "$made" +%s 2>/dev/null) || continue
+            if [ "$made" -lt "$week" ]; then docker image rm "$old" >/dev/null 2>&1 || true; fi
+          done
           name="krishiv-platform-ci-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "PG_CONTAINER=$name" >> "$GITHUB_ENV"
           # The server is our own image (deploy/images/postgres-image.sh), built from this commit's files, as the release
-          # builds it; it stays on the runner under the digest of its three files. `base` is the official image it is
+          # builds it; it stays on the runner under the digest of its files and its test. `base` is the official image it is
           # made from; a bump changes the digest here and in postgres-packages.txt.
           base="postgres:16@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8"
           grep -qxF "base postgres@${base#*@}" deploy/images/postgres-packages.txt \
             || { echo "::error::ci.yml and deploy/images/postgres-packages.txt name two postgres images"; exit 1; }
-          files=$(cat deploy/images/postgres-{image.sh,packages.txt,fixes.txt} | sha256sum | cut -c1-16)
+          files=$(cat deploy/images/postgres-{image.sh,packages.txt,fixes.txt,image-test.sh} | sha256sum | cut -c1-16)
           ours="krishiv-platform-postgres:$files"
           if ! docker image inspect "$ours" > /dev/null 2>&1; then
             # Kept for later runs only once its own test has passed.
             CRANE="$(.github/scripts/ci-tool.sh crane)" SOURCE_DATE_EPOCH=0 deploy/images/postgres-image.sh \
               "$RUNNER_TEMP/postgres-layout" "$ours-$GITHUB_RUN_ID" ci "$GITHUB_SHA" amd64
             tar -C "$RUNNER_TEMP/postgres-layout" -c . | docker load
-            deploy/images/postgres-image-test.sh "$ours-$GITHUB_RUN_ID"
+            deploy/images/postgres-image-test.sh "$ours-$GITHUB_RUN_ID" \
+              || { docker image rm "$ours-$GITHUB_RUN_ID" > /dev/null; exit 1; }
             docker tag "$ours-$GITHUB_RUN_ID" "$ours"
             docker image rm "$ours-$GITHUB_RUN_ID" > /dev/null
           fi
