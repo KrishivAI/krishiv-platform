@@ -3947,10 +3947,11 @@ async fn queued_starts_go_on_in_their_order_after_a_restart() -> TestResult {
     for _ in 0..1_000 {
         let idle = exec.run().await? == Outcome::Idle;
         assert!(slots_in_use(&db).await? <= 1);
-        let started: Vec<(Uuid, Uuid, String)> =
-            sqlx::query_as("SELECT compute_id, id, state FROM compute_members")
-                .fetch_all(&mut admin)
-                .await?;
+        let started: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+            "SELECT compute_id, id, state FROM compute_members ORDER BY created_at, id",
+        )
+        .fetch_all(&mut admin)
+        .await?;
         for (compute, member, state) in started {
             if !order.contains(&compute) {
                 order.push(compute);
