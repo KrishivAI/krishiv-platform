@@ -333,6 +333,9 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 /// `org_grants` whose object it is (`MANAGE` on the service principal, as a team's delete does for the team): a
 /// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it
 /// deletes too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
+/// An agent's admission to a workspace is its `viewer` binding (`identity/src/agent.rs`): admitting writes it and
+/// leaving deletes it, both under that workspace's version row, which they raise. An agent's delete leaves every
+/// workspace and deletes the `org_grants` it holds.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
     // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version.
     (
@@ -359,6 +362,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-tenancy/src/runner.rs",
             "crates/krishiv-platform-identity/src/team.rs",
             "crates/krishiv-platform-identity/src/service_principal.rs",
+            "crates/krishiv-platform-identity/src/agent.rs",
         ],
     ),
     // Raised by a changed grant and by a changed workspace role binding; `read::lock_permissions` takes the row
@@ -372,6 +376,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/role_routes.rs",
             "crates/krishiv-platform-access/src/read.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
+            "crates/krishiv-platform-identity/src/agent.rs",
         ],
     ),
     // `org_grant_write`, the `/org/grants` routes' one writer.
@@ -381,6 +386,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/org_grant_routes.rs",
             "crates/krishiv-platform-identity/src/team.rs",
             "crates/krishiv-platform-identity/src/service_principal.rs",
+            "crates/krishiv-platform-identity/src/agent.rs",
         ],
     ),
 ];
