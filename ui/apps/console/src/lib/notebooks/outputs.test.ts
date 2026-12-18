@@ -8,6 +8,7 @@ import {
   fileOutputs,
   needsRead,
   plainTraceback,
+  release,
   sourceHash,
   type CellOutput,
 } from "./outputs.ts";
@@ -58,14 +59,53 @@ describe("applyMessage", () => {
     expect(texts(o)).toEqual(["new"]);
   });
 
-  it("a gap asks for one read; a later gap does not", () => {
-    const { o, effects } = feed(emptyOutput(), [
+  const gap = () =>
+    feed(emptyOutput(), [
       [n("A", 0), start],
-      [n("A", 3), out("x")],
-      [n("A", 6), out("y")],
+      [n("A", 1), out("1 ")],
+      [n("A", 4), out("4 ")],
+      [n("A", 5), out("5 ")],
     ]);
-    expect(effects).toEqual(["none", "read", "none"]);
-    expect(o.seq).toBe(6);
+  const object = (seq: number, text: string) => ({
+    execution: "A",
+    kernel_no: 1,
+    exec_no: 1,
+    seq,
+    outputs: [{ output_type: "stream", name: "stdout", text }],
+  });
+
+  it("a gap asks for one read and holds what follows; the read fills it, each message once", () => {
+    const { o, effects } = gap();
+    expect(effects).toEqual(["none", "none", "read", "none"]);
+    expect(texts(o)).toEqual(["1 "]);
+    const read = applyRead(o, object(4, "1 2 3 4 "));
+    expect(texts(read)).toEqual(["1 2 3 4 5 "]);
+    expect(read).toMatchObject({ seq: 5, lost: 0 });
+    expect(read.held).toBeUndefined();
+    expect(texts(feed(read, [[n("A", 6), out("6")]]).o)).toEqual(["1 2 3 4 5 6"]);
+  });
+
+  it("a gap the object does not fill, or a read that failed, counts what is missing", () => {
+    const { o } = gap();
+    const short = applyRead(o, object(2, "1 2 "));
+    expect(texts(short)).toEqual(["1 2 4 5 "]);
+    expect(short).toMatchObject({ seq: 5, lost: 1 });
+    expect(texts(release(o))).toEqual(["1 4 5 "]);
+    expect(release(o)).toMatchObject({ seq: 5, lost: 2 });
+  });
+
+  it("a later gap of the same execution reads no more", () => {
+    const { effects } = feed(release(gap().o), [[n("A", 9), out("9")]]);
+    expect(effects).toEqual(["none"]);
+  });
+
+  it("a new run drops what was held for the one before", () => {
+    const { o } = feed(gap().o, [
+      [n("B", 0), start],
+      [n("B", 1), out("new")],
+    ]);
+    expect(o.held).toBeUndefined();
+    expect(texts(applyRead(o, object(4, "old")))).toEqual(["new"]);
   });
 
   it("a new run seen past its start counts what the cap dropped", () => {

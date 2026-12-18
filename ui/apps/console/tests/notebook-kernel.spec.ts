@@ -474,3 +474,76 @@ test("opening shows my stored outputs, too large or from an earlier version; the
   await page.getByRole("button", { name: "Hide them" }).click();
   await expect(page.getByRole("region", { name: "Stored in the file" })).toHaveCount(0);
 });
+
+test("Stop kernel ends the cells that ran or waited; a refused stop says so", async ({ page }) => {
+  const s = await open(page);
+  await runPython(page);
+  const req = await executed(s);
+  const b = s.bridge;
+  b.send(b.last, iopub(req, "execute_input", { execution_count: 4 }, { seq: 0 }));
+  await expect(cell(page, 3).getByText("[*]")).toBeVisible();
+
+  let refuse = true;
+  await page.route(
+    (url) => url.pathname.endsWith(":stop"),
+    (route: Route) => (refuse ? route.fulfill({ status: 503, json: {} }) : route.fallback()),
+  );
+  await page.getByRole("button", { name: "Stop kernel" }).click();
+  await expect(page.getByText("The kernel could not be stopped")).toBeVisible();
+  await expect(cell(page, 3).getByText("[*]")).toBeVisible();
+
+  refuse = false;
+  await page.getByRole("button", { name: "Stop kernel" }).click();
+  await expect(page.getByText("The kernel was stopped. Outputs and the file are kept.")).toBeVisible();
+  await expect(page.getByText("The kernel could not be stopped")).toHaveCount(0);
+  await expect(cell(page, 3).getByText("[4]")).toBeVisible();
+  await expect(cell(page, 3).getByRole("button", { name: "Run cell" })).toBeEnabled();
+});
+
+test("a notebook whose kernel runs is attached to at its open: its output goes on and it can be interrupted", async ({
+  page,
+}) => {
+  const ran = reply("shell", "execute_request", {});
+  ran.metadata = { cellId: "py1" };
+  const s = await open(page, undefined, async (s) => {
+    await page.route(
+      (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions",
+      (route: Route) => route.fulfill({ json: { ...NOTEBOOK_SESSION, kernels: [{ ...KERNEL, state: "ready" }] } }),
+    );
+    const at = { cell_id: "py1", execution: ran.header.msg_id, kernel_no: 1, exec_no: 1 };
+    s.outputs = {
+      cells: [
+        { ...at, kernel: KERNEL.id, seq: 1, outputs: [{ output_type: "stream", name: "stdout", text: "before\n" }] },
+      ],
+    };
+    s.bridge.table = { cells: [{ ...at, acked_seq: 1 }], lost: [] };
+    s.bridge.replay = [s.bridge.output(ran, 2, "after\n")];
+  });
+  await expect(page.getByRole("region", { name: "Result of cell 3" }).locator("pre")).toHaveText("before\nafter\n");
+  expect(s.bridge.replays).toEqual([{ executions: [{ cell_id: "py1", execution: ran.header.msg_id, seq: 1 }] }]);
+  expect(s.starts).toEqual([]);
+  await page.getByRole("button", { name: "Interrupt" }).click();
+  await expect.poll(() => s.bridge.requests.map((r) => r.header.msg_type)).toEqual(["interrupt_request"]);
+  await expect(page.getByRole("button", { name: "Restart" })).toBeEnabled();
+});
+
+test("Reload keeps the running kernel: the page attaches to it again", async ({ page }) => {
+  const s = await open(page);
+  await runPython(page);
+  await executed(s);
+  expect(s.bridge.sockets).toHaveLength(1);
+  // Someone else saved: the next save is refused, and the page offers Reload.
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${NB_FILE}`,
+    (route: Route) =>
+      route.request().method() === "PUT"
+        ? route.fulfill({ status: 409, json: { error: { code: "KRISHIV_NOTEBOOK_CHANGED", message: "changed" } } })
+        : route.fallback(),
+  );
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await page.getByRole("button", { name: "Reload" }).click({ timeout: 10_000 });
+  await expect.poll(() => s.bridge.sockets.length).toBe(2);
+  await expect(page.getByRole("button", { name: "Restart" })).toBeEnabled();
+  expect(s.starts).toHaveLength(1);
+});

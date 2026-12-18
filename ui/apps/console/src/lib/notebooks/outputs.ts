@@ -40,6 +40,11 @@ export interface CellOutput {
    * the shown execution shows those of the object's execution above its number.
    */
   kept: { n: Numbering; item: OutputItem }[];
+  /**
+   * The shown execution's messages since a gap, held while the stored object is read: shown after it, so what the
+   * object holds between is not skipped. Absent when no such read is on its way.
+   */
+  held?: { n: Numbering; msg: OutputMessage }[];
   /** Executions read again for a reason of the current connection: one read each. */
   readFor: string[];
   /** The hash of the source the stored object's run ran (`sourceHash`), to tell results of an earlier version. */
@@ -176,6 +181,9 @@ export function applyMessage(
   const clear: Clear = t === "clear_output" ? (msg.content.wait === true ? "wait" : "now") : undefined;
   const item = itemOfMessage(msg);
 
+  if (out.held && n.execution === out.execution)
+    return { out: { ...out, held: [...out.held, { n, msg }] }, effect: "none" };
+
   if (!n.stored) {
     // Never stored, never counted: shown live. The first of the shown execution means it lost its object.
     if (n.execution === out.execution && !out.readFor.includes(n.execution)) {
@@ -190,9 +198,12 @@ export function applyMessage(
     if (n.seq <= out.seq) return { out, effect: "none" };
     if (n.seq === out.seq + 1) return { out: show({ ...out, seq: n.seq }, item, clear), effect: "none" };
     // A gap: the store holds what came between (one read per execution and connection; a later gap waits for the
-    // next replay's table).
-    if (out.readFor.includes(n.execution)) return { out: show({ ...out, seq: n.seq }, item, clear), effect: "none" };
-    return { out: { ...out, readFor: [...out.readFor, n.execution] }, effect: "read" };
+    // next replay's table, and what it skipped counts as lost).
+    if (out.readFor.includes(n.execution)) {
+      const lost = out.lost + n.seq - out.seq - 1;
+      return { out: show({ ...out, seq: n.seq, lost }, item, clear), effect: "none" };
+    }
+    return { out: { ...out, readFor: [...out.readFor, n.execution], held: [{ n, msg }] }, effect: "read" };
   }
 
   // Another execution: a new run's, or one that lost the object.
@@ -215,6 +226,7 @@ export function applyMessage(
       // Past its start, the messages before this one were dropped by the cap.
       lost: n.seq > 1 ? n.seq - 1 : 0,
       clearNext: false,
+      held: undefined,
       kept: out.kept.filter((k) => k.n.execution !== n.execution),
       sourceHash: undefined,
       tooLarge: false,
@@ -226,11 +238,30 @@ export function applyMessage(
   return { out: { ...show(out, marked, undefined), kept: [...out.kept, { n, item }] }, effect: "none" };
 }
 
+/** Shows the messages held for a read that is over (answered or failed), in their order. */
+export function release(out: CellOutput): CellOutput {
+  const { held, ...rest } = out;
+  if (!held) return out;
+  let next: CellOutput = rest;
+  for (const h of held) {
+    // The execution's one read was this one: a gap that is still there is shown past, and counted as lost.
+    if (!next.readFor.includes(h.n.execution)) next = { ...next, readFor: [...next.readFor, h.n.execution] };
+    next = applyMessage(next, h.n, h.msg).out;
+  }
+  return next;
+}
+
 /**
- * Applies a read of the cell's stored object (or its absence) after a reconnect or a "read again": the page shows the object and then the kept messages of the object's execution above its number. An
+ * Applies a read of the cell's stored object (or its absence) after a reconnect or a "read again": the page shows the
+ * object, then the kept messages of its execution above its number, then the messages held for the read. An
  * execution the page shows from its start with no acked number in `table` is not put back under an older read.
  */
 export function applyRead(out: CellOutput, obj: StoredObject | undefined, table?: CellTableRow): CellOutput {
+  const read = readOver(out, obj, table);
+  return out.held ? release({ ...read, held: out.held }) : read;
+}
+
+function readOver(out: CellOutput, obj: StoredObject | undefined, table?: CellTableRow): CellOutput {
   const shownUnacked =
     out.fromStart &&
     out.execution !== undefined &&

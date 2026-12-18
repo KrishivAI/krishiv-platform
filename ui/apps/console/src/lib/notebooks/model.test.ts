@@ -86,8 +86,73 @@ describe("reading a notebook", () => {
   });
 });
 
+describe("what a save keeps", () => {
+  const saved = (text: string) => JSON.parse(serializeNotebook(parseNotebook(text))).cells;
+
+  it("keeps the images pasted into a Markdown cell, and fields it does not know", () => {
+    const attachments = { "i.png": { "image/png": "aGk=" } };
+    const [c] = saved(
+      file([{ cell_type: "markdown", id: "a", metadata: {}, source: "![i](attachment:i.png)", attachments, x: 1 }]),
+    );
+    expect(c).toEqual({
+      cell_type: "markdown",
+      id: "a",
+      metadata: {},
+      source: "![i](attachment:i.png)",
+      attachments,
+      x: 1,
+    });
+  });
+
+  it("writes no attachments on a cell made code, where nbformat allows none", () => {
+    const nb = parseNotebook(
+      file([{ cell_type: "markdown", id: "a", metadata: {}, source: "", attachments: { "i.png": {} } }]),
+    );
+    const doc = JSON.parse(serializeNotebook({ ...nb, cells: changeKind(nb.cells, 0, "python") }));
+    expect(doc.cells[0]).not.toHaveProperty("attachments");
+  });
+
+  it("reads SQL by metadata.krishiv.language, by the bare key when it is alone, and writes the first", () => {
+    const code = (id: string, metadata: unknown) => ({ cell_type: "code", id, metadata, source: "", outputs: [] });
+    const text = file([
+      code("a", { krishiv: { language: "sql", note: 1 } }),
+      code("b", { language: "SQL" }),
+      code("c", { language: "sql", krishiv: { language: "python" } }),
+      code("d", { language: "python" }),
+    ]);
+    expect(parseNotebook(text).cells.map((c) => c.kind)).toEqual(["sql", "sql", "python", "python"]);
+    expect(saved(text).map((c: { metadata: unknown }) => c.metadata)).toEqual([
+      { krishiv: { language: "sql", note: 1 } },
+      { krishiv: { language: "sql" } },
+      { krishiv: { language: "python" } },
+      { language: "python" },
+    ]);
+  });
+
+  it("drops the SQL mark of a cell made Python", () => {
+    const nb = parseNotebook(
+      file([{ cell_type: "code", id: "a", metadata: { krishiv: { language: "sql" } }, source: "" }]),
+    );
+    const doc = JSON.parse(serializeNotebook({ ...nb, cells: changeKind(nb.cells, 0, "python") }));
+    expect(doc.cells[0].metadata).toEqual({});
+  });
+});
+
+describe("cells without ids in a file the page does not save", () => {
+  it("have the same ids at each open, from their places", () => {
+    const text = file([1, 2].map(() => ({ cell_type: "markdown", metadata: {}, source: "" })));
+    const ids = (t: string, readOnly: boolean) => parseNotebook(t, { readOnly }).cells.map((c) => c.id);
+    expect(ids(text, true)).toEqual(["cell-1", "cell-2"]);
+    expect(ids(text, false)).not.toEqual(ids(text, false));
+    const newer = file([{ cell_type: "markdown", metadata: {}, source: "" }], {
+      metadata: { krishiv: { format_version: FORMAT_VERSION + 1 } },
+    });
+    expect(ids(newer, false)).toEqual(["cell-1"]);
+  });
+});
+
 describe("saving a notebook", () => {
-  it("writes 4.5 with ids, code cells without outputs or counts, and SQL by metadata.language", () => {
+  it("writes 4.5 with ids, code cells without outputs or counts, and SQL by metadata.krishiv.language", () => {
     const text = serializeNotebook({
       metadata: { kernelspec: { name: "python3" }, krishiv: { compute: "cmp_1" } },
       cells: [
@@ -107,7 +172,7 @@ describe("saving a notebook", () => {
       {
         cell_type: "code",
         id: "a",
-        metadata: { tags: ["x"], language: "sql" },
+        metadata: { tags: ["x"], krishiv: { language: "sql" } },
         source: "SELECT 1",
         outputs: [],
         execution_count: null,
@@ -120,7 +185,7 @@ describe("saving a notebook", () => {
 
   it("round-trips what it reads, outputs dropped", () => {
     const original = file([
-      { cell_type: "code", id: "a", metadata: { language: "sql" }, source: "SELECT 1", outputs: [{}] },
+      { cell_type: "code", id: "a", metadata: { krishiv: { language: "sql" } }, source: "SELECT 1", outputs: [{}] },
       { cell_type: "markdown", id: "b", metadata: {}, source: "text" },
     ]);
     const nb = parseNotebook(original);

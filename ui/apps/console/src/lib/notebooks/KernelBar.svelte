@@ -17,6 +17,7 @@
   const k = $derived(kernel.kernel);
   const conn = $derived(kernel.connection);
   let stopping = $state(false);
+  let stopError = $state<unknown>();
 
   const label = $derived.by(() => {
     if (!k) return m.kernelNone();
@@ -54,8 +55,11 @@
 
   async function stop(): Promise<void> {
     stopping = true;
+    stopError = undefined;
     try {
       await kernel.stop();
+    } catch (e) {
+      stopError = e;
     } finally {
       stopping = false;
     }
@@ -71,7 +75,7 @@
       <button
         type="button"
         class="k-btn k-btn--sm"
-        disabled={disabled || !kernel.ready || !kernel.busy}
+        disabled={disabled || !kernel.interruptible}
         onclick={() => kernel.interrupt()}
       >
         {m.interrupt()}
@@ -110,6 +114,9 @@
   </div>
 {/if}
 
+{#if stopError !== undefined && k?.state !== "stopped"}
+  <ErrorState plain title={m.stopFailed()} error={stopError} onRetry={() => void stop()} />
+{/if}
 {#if kernel.startError !== undefined}
   <ErrorState plain title={m.startFailed()} error={kernel.startError} onRetry={() => void kernel.ensure()} />
 {:else if k?.state === "stopped"}

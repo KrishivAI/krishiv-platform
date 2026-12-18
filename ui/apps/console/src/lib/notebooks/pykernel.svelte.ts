@@ -15,7 +15,7 @@ import {
   type NotebookSession,
 } from "./calls.ts";
 import { KernelConnection, socketUrl, type ConnectionState, type SocketLike } from "./kernel.ts";
-import { applyMessage, applyRead, emptyOutput, needsRead, type CellOutput } from "./outputs.ts";
+import { applyMessage, applyRead, emptyOutput, needsRead, release, type CellOutput } from "./outputs.ts";
 import {
   executeRequest,
   interruptRequest,
@@ -65,6 +65,8 @@ export class PythonKernel {
   connection = $state<ConnectionState>({ kind: "closed" });
   /** The kernel said `busy` and not yet `idle`. */
   busy = $state(false);
+  /** The kernel said either on this connection: until then the page does not know whether a cell runs. */
+  statusSeen = $state(false);
   startError = $state<unknown>();
   outputs = $state<Record<string, CellOutput>>({});
   runs = $state<Record<string, CellRun>>({});
@@ -84,34 +86,71 @@ export class PythonKernel {
   #latest: Record<string, string> = {};
   /** The last replay answer's cell table, by cell id. */
   #table: Record<string, CellTableRow> = {};
+  /** `execute_request` msg id -> what its run's end calls, with whether it ended well. */
+  #ends: Record<string, (ok: boolean) => void> = {};
+  /** Cell id -> the number of its last stored read: an answer that a later read overtook is dropped. */
+  #reads: Record<string, number> = {};
+  /** The read of the stored outputs at the notebook's open: a connection's own read waits for it. */
+  #opening: Promise<void> | undefined;
 
   constructor(options: PythonKernelOptions) {
     this.#o = options;
   }
 
-  /** The notebook session changed (made, or moved to another compute). */
+  /**
+   * The notebook session changed (made, or moved to another compute). A kernel that runs already (the page was
+   * reloaded in the middle of a cell) is attached to at once, so its output and its state show without a run.
+   */
   setSession(s: NotebookSession | undefined): void {
     this.#session = s;
     const k = s?.kernels.find((x) => x.language === "python" && x.state !== "stopped");
-    if (k && !this.kernel) this.kernel = k;
+    if (!k || this.kernel || this.#disposed) return;
+    this.kernel = k;
+    void this.ensure();
   }
 
   get ready(): boolean {
     return this.kernel?.state === "ready" && this.connection.kind === "open";
   }
 
-  /** Runs `code` as the cell's; starts the kernel first when there is none. */
-  async run(cellId: string, code: string): Promise<void> {
+  /** Whether Interrupt may have something to stop: the kernel is busy, or has not said yet on this connection. */
+  get interruptible(): boolean {
+    return this.ready && (this.busy || !this.statusSeen);
+  }
+
+  /**
+   * Runs `code` as the cell's; starts the kernel first when there is none. Answers at the run's end: whether it
+   * ended well (false too when it never started, or the kernel stopped or restarted under it).
+   */
+  async run(cellId: string, code: string): Promise<boolean> {
     const req = executeRequest(this.#client, cellId, code);
     this.#requests[req.header.msg_id] = cellId;
     this.#latest[cellId] = req.header.msg_id;
     this.ranSource[req.header.msg_id] = code;
     this.runs[cellId] = { state: "waiting", count: this.runs[cellId]?.count };
     if (!(await this.ensure())) {
-      delete this.runs[cellId];
-      return;
+      if (this.#latest[cellId] === req.header.msg_id) delete this.runs[cellId];
+      return false;
     }
-    this.#conn?.send(req);
+    // The kernel may have stopped between its start and here.
+    if (!this.#conn) return false;
+    const ended = new Promise<boolean>((resolve) => (this.#ends[req.header.msg_id] = resolve));
+    this.#conn.send(req);
+    return ended;
+  }
+
+  #end(msgId: string, ok: boolean): void {
+    this.#ends[msgId]?.(ok);
+    delete this.#ends[msgId];
+  }
+
+  /** No run goes on (the kernel stopped, restarted or went): each waiting or running cell says aborted. */
+  #abortRuns(keepCounts: boolean): void {
+    for (const [id, r] of Object.entries(this.runs)) {
+      if (r.state === "waiting" || r.state === "running")
+        this.runs[id] = keepCounts ? { state: "aborted", count: r.count } : { state: "aborted" };
+    }
+    for (const id of Object.keys(this.#ends)) this.#end(id, false);
   }
 
   /** Starts the kernel (or attaches to the running one) and opens its socket; false when it could not. */
@@ -176,6 +215,7 @@ export class PythonKernel {
   #connect(k: Kernel): void {
     this.#conn?.close();
     this.#table = {};
+    this.statusSeen = false;
     const conn = new KernelConnection(
       {
         url: socketUrl(`/k/${encodeURIComponent(k.id)}/channels`),
@@ -184,7 +224,10 @@ export class PythonKernel {
           if (t.kind !== "ticket") throw new ApiError(409, undefined);
           return t.ticket.ticket;
         },
-        shown: () => this.#readStored(),
+        shown: async () => {
+          await this.#opening;
+          return this.#readStored();
+        },
         onReplay: (r) => {
           this.#table = Object.fromEntries(r.cells.map((c) => [c.cell_id, c]));
           for (const l of r.lost) {
@@ -214,24 +257,30 @@ export class PythonKernel {
    * Shows the person's stored outputs at the notebook's open, with no kernel ("opening a notebook
    * shows the person's own last outputs"). A failed read shows none; a later connection reads them again.
    */
-  async showStored(): Promise<void> {
-    try {
-      await this.#readStored();
-    } catch {
-      // Nothing shown: the cells keep what they have.
-    }
+  showStored(): Promise<void> {
+    this.#opening = this.#readStored().then(
+      () => {},
+      () => {
+        // Nothing shown: the cells keep what they have.
+      },
+    );
+    return this.#opening;
   }
 
   /** The stored outputs, read before each replay; answers what the page now shows, per cell. */
   async #readStored(): Promise<ShownExecution[]> {
     const cells = await readOutputs(this.#o.file, this.#o.pageTicket());
     for (const c of cells) {
-      // `readFor` counts reads per connection: a new socket starts again.
-      const cur = { ...(this.outputs[c.cell_id] ?? emptyOutput()), readFor: [] };
+      // `readFor` counts reads per connection: a new socket starts again, and the bridge sends what was held again.
+      this.#reads[c.cell_id] = (this.#reads[c.cell_id] ?? 0) + 1;
+      const cur = { ...(this.outputs[c.cell_id] ?? emptyOutput()), readFor: [], held: undefined };
       this.outputs[c.cell_id] = applyRead(cur, c);
     }
     for (const [id, o] of Object.entries(this.outputs)) {
-      if (o.readFor.length > 0) this.outputs[id] = { ...o, readFor: [] };
+      if (o.readFor.length > 0 || o.held) {
+        this.#reads[id] = (this.#reads[id] ?? 0) + 1;
+        this.outputs[id] = { ...o, readFor: [], held: undefined };
+      }
     }
     return Object.entries(this.outputs).flatMap(([cell_id, o]) =>
       o.execution === undefined ? [] : [{ cell_id, execution: o.execution, seq: o.seq }],
@@ -239,11 +288,15 @@ export class PythonKernel {
   }
 
   async #readCell(cell: string): Promise<void> {
+    const no = (this.#reads[cell] = (this.#reads[cell] ?? 0) + 1);
     try {
       const [obj] = await readOutputs(this.#o.file, this.#o.pageTicket(), cell);
+      if (this.#reads[cell] !== no) return;
       this.outputs[cell] = applyRead(this.outputs[cell] ?? emptyOutput(), obj, this.#table[cell]);
     } catch {
-      // The next replay's table catches it.
+      // What was held shows without the object; the next replay's table catches the rest.
+      const o = this.outputs[cell];
+      if (o && this.#reads[cell] === no) this.outputs[cell] = release(o);
     }
   }
 
@@ -255,9 +308,10 @@ export class PythonKernel {
 
     if (t === "status") {
       const st = m.content.execution_state;
-      if (st === "busy") this.busy = true;
-      else if (st === "idle") this.busy = false;
-      else if (st === "restarting" && this.kernel) this.kernel = { ...this.kernel, state: "restarting" };
+      if (st === "busy" || st === "idle") {
+        this.busy = st === "busy";
+        this.statusSeen = true;
+      } else if (st === "restarting" && this.kernel) this.kernel = { ...this.kernel, state: "restarting" };
       else if (st === "starting" && this.kernel) this.kernel = { ...this.kernel, state: "ready" };
       return;
     }
@@ -265,9 +319,7 @@ export class PythonKernel {
       // A restart in place: the same kernel, the counters start again.
       this.kernel = { ...this.kernel, state: "ready" };
       this.busy = false;
-      for (const [id, r] of Object.entries(this.runs)) {
-        if (r.state === "waiting" || r.state === "running") this.runs[id] = { state: "aborted" };
-      }
+      this.#abortRuns(false);
       return;
     }
     if (!cell) return;
@@ -284,6 +336,7 @@ export class PythonKernel {
           count: typeof m.content.execution_count === "number" ? m.content.execution_count : prev?.count,
         };
       }
+      if (parent !== undefined) this.#end(parent, status === "ok");
     }
     if (n) {
       const r = applyMessage(this.outputs[cell] ?? emptyOutput(), n, m, this.#table[cell]);
@@ -295,9 +348,7 @@ export class PythonKernel {
   async #gone(k: Kernel): Promise<void> {
     this.#conn = undefined;
     this.busy = false;
-    for (const [id, r] of Object.entries(this.runs)) {
-      if (r.state === "waiting" || r.state === "running") this.runs[id] = { state: "aborted", count: r.count };
-    }
+    this.#abortRuns(true);
     let next: Kernel = { ...k, state: "stopped" };
     try {
       const s = this.#session ? await readSession(this.#o.ws, this.#session.id) : undefined;
@@ -329,6 +380,7 @@ export class PythonKernel {
     this.#conn = undefined;
     this.busy = false;
     this.connection = { kind: "closed" };
+    this.#abortRuns(true);
     this.kernel = { ...k, state: "stopped", reason: "user" };
   }
 
@@ -346,5 +398,6 @@ export class PythonKernel {
     this.#disposed = true;
     this.#conn?.close();
     this.#conn = undefined;
+    this.#abortRuns(true);
   }
 }

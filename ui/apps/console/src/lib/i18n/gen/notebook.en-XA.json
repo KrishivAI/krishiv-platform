@@ -138,5 +138,9 @@
   "restoreChanged": "[Thé ñötéböök çháñgéd šîñçé ýöü öpéñéd ît. Rélöád ît, théñ réštöré ágáîñ. ···························]",
   "versionGone": "[Thîš véršîöñ îš ñö löñgér képt. ···········]",
   "restoreFailed": "[Thé véršîöñ çöüld ñöt bé réštöréd. ············]",
-  "viewFailed": "[Thîš véršîöñ çöüld ñöt bé öpéñéd. ············]"
+  "viewFailed": "[Thîš véršîöñ çöüld ñöt bé öpéñéd. ············]",
+  "restoreUnsaved": "[Yöür lášt édîtš áré ñöt šávéd ýét, šö thé véršîöñ wáš ñöt réštöréd. Réštöré ît öñçé théý áré šávéd. ······································]",
+  "stopFailed": "[Thé kérñél çöüld ñöt bé štöppéd ···········]",
+  "moveFailed": "[Thé ñötéböök çöüld ñöt mövé tö {to}. Ît štîll rüñš öñ {from}. ·······················]",
+  "tryAgain": "[Trý ágáîñ ··]"
 }

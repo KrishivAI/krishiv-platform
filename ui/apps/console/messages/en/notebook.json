@@ -138,5 +138,9 @@
   "restoreChanged": "The notebook changed since you opened it. Reload it, then restore again.",
   "versionGone": "This version is no longer kept.",
   "restoreFailed": "The version could not be restored.",
-  "viewFailed": "This version could not be opened."
+  "viewFailed": "This version could not be opened.",
+  "restoreUnsaved": "Your last edits are not saved yet, so the version was not restored. Restore it once they are saved.",
+  "stopFailed": "The kernel could not be stopped",
+  "moveFailed": "The notebook could not move to {to}. It still runs on {from}.",
+  "tryAgain": "Try again"
 }

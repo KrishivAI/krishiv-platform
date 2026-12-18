@@ -143,3 +143,7 @@ export const restoreChanged = (): string => msg("notebook", "restoreChanged", "T
 export const versionGone = (): string => msg("notebook", "versionGone", "This version is no longer kept.");
 export const restoreFailed = (): string => msg("notebook", "restoreFailed", "The version could not be restored.");
 export const viewFailed = (): string => msg("notebook", "viewFailed", "This version could not be opened.");
+export const restoreUnsaved = (): string => msg("notebook", "restoreUnsaved", "Your last edits are not saved yet, so the version was not restored. Restore it once they are saved.");
+export const stopFailed = (): string => msg("notebook", "stopFailed", "The kernel could not be stopped");
+export const moveFailed = (values: { to: string | number; from: string | number }): string => msg("notebook", "moveFailed", "The notebook could not move to {to}. It still runs on {from}.", values);
+export const tryAgain = (): string => msg("notebook", "tryAgain", "Try again");

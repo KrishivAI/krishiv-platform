@@ -4,21 +4,23 @@
 // cells, the file the page saves (code only: no outputs, no execution counts), cell ids, the read-only reasons a
 // file carries, and Jupyter's command-mode keys. No DOM, no calls.
 
-/** The cell kinds the page edits. A SQL cell is a code cell whose `metadata.language` is "sql" (Jupytext's key). */
+/** The cell kinds the page edits. A SQL cell is a code cell whose `metadata.krishiv.language` is "sql". */
 export type CellKind = "sql" | "python" | "markdown";
 
 export interface NotebookCell {
   id: string;
   kind: CellKind;
   source: string;
-  /** The cell's metadata as read, `language` included; written back unchanged but for `language`. */
+  /** The cell's metadata as read; written back unchanged but for the language keys (`languageMetadata`). */
   metadata: Record<string, unknown>;
+  /** The cell's other fields as read (a Markdown cell's `attachments` hold its pasted images), written back. */
+  fields?: Record<string, unknown>;
   /** A `raw` cell of the file: kept and written back, never edited (it has no kind the page runs). */
   raw?: boolean;
 }
 
 /** Why a file opens read-only; the page says which. */
-export type ReadOnlyReason = "nbformat44" | "newer-format" | "too-large" | "not-notebook";
+export type ReadOnlyReason = "newer-format" | "too-large" | "not-notebook";
 
 export interface Notebook {
   cells: NotebookCell[];
@@ -59,16 +61,46 @@ function sourceText(v: unknown): string {
   return "";
 }
 
-/** The kind of a code cell: SQL by `metadata.language`, else the notebook's language (Python is the only kernel). */
+const isSql = (v: unknown) => typeof v === "string" && v.toLowerCase() === "sql";
+
+/**
+ * The kind of a code cell: SQL by `metadata.krishiv.language`, else the notebook's language (Python is the only
+ * kernel). The bare `metadata.language`, the key of the `.py` form, is read too when the first is not there.
+ */
 function codeKind(metadata: Record<string, unknown>): CellKind {
-  return typeof metadata.language === "string" && metadata.language.toLowerCase() === "sql" ? "sql" : "python";
+  const own = isRecord(metadata.krishiv) ? metadata.krishiv.language : undefined;
+  return isSql(own ?? metadata.language) ? "sql" : "python";
+}
+
+/** A cell's metadata as saved: `krishiv.language` is "sql" on a SQL cell and on no other; a bare "sql" goes. */
+function languageMetadata(metadata: Record<string, unknown>, kind: CellKind): Record<string, unknown> {
+  const meta = { ...metadata };
+  if (isSql(meta.language)) delete meta.language;
+  const krishiv = isRecord(meta.krishiv) ? { ...meta.krishiv } : {};
+  if (kind === "sql") return { ...meta, krishiv: { ...krishiv, language: "sql" } };
+  if (!isSql(krishiv.language)) return meta;
+  delete krishiv.language;
+  if (Object.keys(krishiv).length > 0) return { ...meta, krishiv };
+  delete meta.krishiv;
+  return meta;
+}
+
+/** The fields of a cell the page reads or sets itself; any other is kept as it came. */
+const OWN_FIELDS: readonly string[] = ["id", "cell_type", "metadata", "source", "outputs", "execution_count"];
+
+function otherFields(c: Record<string, unknown>): Pick<NotebookCell, "fields"> {
+  const rest = Object.entries(c).filter(([k]) => !OWN_FIELDS.includes(k));
+  return rest.length > 0 ? { fields: Object.fromEntries(rest) } : {};
 }
 
 /**
  * Reads the relay's `.ipynb` into cells. `bytes` is the file's size (the cap is on the file, not the parsed text).
  * A file that is not a notebook of format 4 opens read-only as "not-notebook" with no cells.
  */
-export function parseNotebook(text: string, opts: { bytes?: number; storedOutputs?: boolean } = {}): Notebook {
+export function parseNotebook(
+  text: string,
+  opts: { bytes?: number; storedOutputs?: boolean; readOnly?: boolean } = {},
+): Notebook {
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -78,8 +110,15 @@ export function parseNotebook(text: string, opts: { bytes?: number; storedOutput
   return readNotebook(doc, { bytes: opts.bytes ?? new TextEncoder().encode(text).length, ...opts });
 }
 
-/** `parseNotebook` for a document already parsed (the relay's read carries it as JSON); `bytes` is the file's size. */
-export function readNotebook(doc: unknown, opts: { bytes: number; storedOutputs?: boolean }): Notebook {
+/**
+ * `parseNotebook` for a document already parsed (the relay's read carries it as JSON); `bytes` is the file's size.
+ * `readOnly`: the page will not save this file, so cells without ids get theirs from their places, the same at each
+ * open, and the outputs stored under them are found again.
+ */
+export function readNotebook(
+  doc: unknown,
+  opts: { bytes: number; storedOutputs?: boolean; readOnly?: boolean },
+): Notebook {
   const tooLarge = opts.bytes > MAX_FILE_BYTES;
   if (!isRecord(doc) || doc.nbformat !== 4 || !Array.isArray(doc.cells)) {
     return { cells: [], metadata: {}, idsAssigned: false, storedOutputs: false, readOnly: "not-notebook" };
@@ -87,6 +126,9 @@ export function readNotebook(doc: unknown, opts: { bytes: number; storedOutputs?
   const metadata = isRecord(doc.metadata) ? doc.metadata : {};
   const krishiv = isRecord(metadata.krishiv) ? metadata.krishiv : {};
   const newer = typeof krishiv.format_version === "number" && krishiv.format_version > FORMAT_VERSION;
+
+  const readOnly: ReadOnlyReason | undefined = tooLarge ? "too-large" : newer ? "newer-format" : undefined;
+  const byPlace = opts.readOnly === true || readOnly !== undefined;
 
   const raw = doc.cells.filter(isRecord);
   // Ids are kept only when every cell has a valid one and none repeats; else every cell gets a new one ("treated
@@ -97,36 +139,37 @@ export function readNotebook(doc: unknown, opts: { bytes: number; storedOutputs?
   const taken = new Set<string>();
   let storedOutputs = opts.storedOutputs ?? false;
   const cells = raw.map((c, i): NotebookCell => {
-    const id = valid ? (ids[i] as string) : newCellId(taken);
+    const id = valid ? (ids[i] as string) : byPlace ? `cell-${i + 1}` : newCellId(taken);
     taken.add(id);
     const meta = isRecord(c.metadata) ? { ...c.metadata } : {};
     if (Array.isArray(c.outputs) && c.outputs.length > 0) storedOutputs = true;
     const source = sourceText(c.source);
-    if (c.cell_type === "markdown") return { id, kind: "markdown", source, metadata: meta };
-    if (c.cell_type === "code") return { id, kind: codeKind(meta), source, metadata: meta };
-    return { id, kind: "markdown", source, metadata: meta, raw: true };
+    const common = { id, source, metadata: meta, ...otherFields(c) };
+    if (c.cell_type === "markdown") return { ...common, kind: "markdown" };
+    if (c.cell_type === "code") return { ...common, kind: codeKind(meta) };
+    return { ...common, kind: "markdown", raw: true };
   });
   const idsAssigned = !valid;
-  const readOnly: ReadOnlyReason | undefined = tooLarge ? "too-large" : newer ? "newer-format" : undefined;
   return { cells, metadata, idsAssigned, storedOutputs, readOnly };
 }
 
 /**
  * The file the page saves: nbformat 4.5 with every cell's id, code cells with `outputs: []` and
- * `execution_count: null`, so any reader of the volume sees code only; a SQL cell carries `metadata.language`;
- * `metadata.krishiv.format_version` is set. Lines end as the text does; the source is one string (nbformat allows
+ * `execution_count: null`, so any reader of the volume sees code only; a SQL cell carries
+ * `metadata.krishiv.language`; fields the page does not know stay; `metadata.krishiv.format_version` is set. Lines end as the text does; the source is one string (nbformat allows
  * both, and one string diffs as well in Git once formatted by the relay).
  */
 export function serializeNotebook(nb: Pick<Notebook, "cells" | "metadata">): string {
   const krishiv = isRecord(nb.metadata.krishiv) ? nb.metadata.krishiv : {};
   const metadata = { ...nb.metadata, krishiv: { ...krishiv, format_version: FORMAT_VERSION } };
   const cells = nb.cells.map((c) => {
-    if (c.raw) return { cell_type: "raw", id: c.id, metadata: c.metadata, source: c.source };
-    if (c.kind === "markdown") return { cell_type: "markdown", id: c.id, metadata: c.metadata, source: c.source };
-    const meta: Record<string, unknown> = { ...c.metadata };
-    delete meta.language;
-    if (c.kind === "sql") meta.language = "sql";
-    return { cell_type: "code", id: c.id, metadata: meta, source: c.source, outputs: [], execution_count: null };
+    if (c.raw) return { ...c.fields, cell_type: "raw", id: c.id, metadata: c.metadata, source: c.source };
+    const metadata = languageMetadata(c.metadata, c.kind);
+    if (c.kind === "markdown") return { ...c.fields, cell_type: "markdown", id: c.id, metadata, source: c.source };
+    const fields = { ...c.fields };
+    // nbformat allows attachments on no code cell: a Markdown cell made code loses them at the save.
+    delete fields.attachments;
+    return { ...fields, cell_type: "code", id: c.id, metadata, source: c.source, outputs: [], execution_count: null };
   });
   return `${JSON.stringify({ nbformat: 4, nbformat_minor: 5, metadata, cells }, null, 1)}\n`;
 }

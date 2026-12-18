@@ -12,6 +12,7 @@ import {
   NB_FILE,
   NB_VERSIONS,
   NB_VERSIONS_PATH,
+  NOTEBOOK_SESSION,
   NOTEBOOK_S9,
   NOW,
   relayNotebook,
@@ -184,7 +185,12 @@ test("an edit is saved within 5 s, code only, with the version read as If-Match"
   const saved = JSON.parse(put?.text ?? "{}") as { nbformat_minor: number; cells: Json[]; metadata: Json };
   expect(saved.nbformat_minor).toBe(5);
   expect(saved.cells[0]).toMatchObject({ id: "intro", source: "# Late devices this week" });
-  expect(saved.cells[1]).toMatchObject({ id: "q1", metadata: { language: "sql" }, outputs: [], execution_count: null });
+  expect(saved.cells[1]).toMatchObject({
+    id: "q1",
+    metadata: { krishiv: { language: "sql" } },
+    outputs: [],
+    execution_count: null,
+  });
   expect(saved.metadata).toMatchObject({ krishiv: { format_version: 1 } });
 });
 
@@ -396,4 +402,159 @@ test("a person who only reads can open a version but not restore it", async ({ p
     .click();
   await expect(page.getByRole("heading", { name: /by Bea Lindqvist$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Restore this version" })).toHaveCount(0);
+});
+
+const SESSIONS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions";
+const runCellN = (page: Page, i: number) => cells(page).nth(i).getByRole("button", { name: "Run cell" }).click();
+
+test("Run all runs each cell after the one above it ended, and stops at the first that fails", async ({ page }) => {
+  await open(page);
+  // A second SQL cell under the first, then a Python cell; the statements end when the test says.
+  const texts: string[] = [];
+  const states = ["running", "running"];
+  await page.route(
+    (url) => /\/statements(\/[^/]+(\/result)?)?$/.test(url.pathname),
+    async (route: Route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (route.request().method() === "POST") {
+        texts.push((JSON.parse(route.request().postData() ?? "{}") as { text: string }).text);
+        const id = `run-${texts.length - 1}`;
+        return route.fulfill({ json: { id, state: "running", compute: "default", submitted_at: NOW } });
+      }
+      if (path.endsWith("/result")) return route.fulfill({ json: { columns: [], rows: [] } });
+      const i = Number(path.slice(-1));
+      return route.fulfill({
+        json: { id: `run-${i}`, state: states[i], compute: "default", submitted_at: NOW, elapsed_ms: 1, row_count: 0 },
+      });
+    },
+  );
+  let kernels = 0;
+  await page.route(
+    (url) => url.pathname === "/k/sessions/nbs_1/kernels",
+    (route: Route) => {
+      kernels++;
+      return route.fulfill({ status: 503, json: {} });
+    },
+  );
+  await page.getByRole("textbox", { name: "Cell 2 text" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("b");
+  await page.keyboard.insertText("SELECT 2");
+  await expect(cells(page)).toHaveCount(4);
+
+  const all = page.getByRole("button", { name: "Run all" });
+  await all.click();
+  await expect.poll(() => texts.length).toBe(1);
+  await expect(all).toBeDisabled();
+  await page.waitForTimeout(1_500);
+  expect(texts).toEqual(["SELECT device_id FROM samples.fleet.devices"]);
+  states[0] = "succeeded";
+  await expect.poll(() => texts).toEqual(["SELECT device_id FROM samples.fleet.devices", "SELECT 2"]);
+  states[1] = "failed";
+  await expect(all).toBeEnabled();
+  expect(kernels).toBe(0); // the Python cell under the failed one did not start
+});
+
+test("a restore waits for edits that could not be saved", async ({ page }) => {
+  const relay = await open(page);
+  let away = true;
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${FILE}`,
+    (route: Route) =>
+      away && route.request().method() === "PUT" ? route.fulfill({ status: 503, json: {} }) : route.fallback(),
+  );
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" kept");
+  const rows = await openVersions(page);
+  await rows
+    .nth(2)
+    .getByRole("button", { name: /^Open the version of / })
+    .click();
+  const restore = page.getByRole("button", { name: "Restore this version" });
+  await restore.click();
+  await expect(page.getByText("Your last edits are not saved yet, so the version was not restored.")).toBeVisible();
+  expect(relay.restores).toEqual([]);
+  away = false;
+  await restore.click();
+  await expect(page.getByRole("status").filter({ hasText: /^Restored the version of / })).toBeVisible();
+  expect(relay.puts.at(-1)?.text).toContain("# Late devices kept");
+});
+
+test("a refused move to another compute says so, and cells run where the session is", async ({ page }) => {
+  const relay = await open(page);
+  let refuse = true;
+  const moves: unknown[] = [];
+  await page.route(
+    (url) => url.pathname === `${SESSIONS}/nbs_1`,
+    async (route: Route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      moves.push(JSON.parse(route.request().postData() ?? "{}"));
+      if (refuse) return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({ json: { ...NOTEBOOK_SESSION, compute: "etl-m", connect_session_id: "cs-new" } });
+    },
+  );
+  const toolbar = page.getByRole("toolbar");
+  await toolbar.getByRole("button", { name: /default/ }).click();
+  await page.getByRole("menuitemradio", { name: /etl-m/ }).click();
+  const alert = page.getByRole("alert").filter({ hasText: "The notebook could not move to etl-m" });
+  await expect(alert).toContainText("It still runs on default.");
+  await runCellN(page, 1);
+  await expect.poll(() => relay.statements.length).toBe(1);
+  expect(relay.statements[0]).toMatchObject({ compute: "default", session_id: "cs-7f3a" });
+  await expect(page.getByText("Done in 1.4 s")).toBeVisible();
+
+  refuse = false;
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(alert).toHaveCount(0);
+  await expect.poll(() => moves).toEqual([{ compute: "etl-m" }, { compute: "etl-m" }]);
+  await runCellN(page, 1);
+  await expect.poll(() => relay.statements.length).toBe(2);
+  expect(relay.statements[1]).toMatchObject({ compute: "etl-m", session_id: "cs-new" });
+});
+
+test("closing the tab with unsaved edits asks first; with none it does not", async ({ page }) => {
+  await open(page);
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.type());
+    void d.dismiss();
+  });
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await page.close({ runBeforeUnload: true });
+  await expect.poll(() => asked).toEqual(["beforeunload"]);
+  // Staying, the save that began goes on.
+  await expect(saveState(page)).toHaveText("Saved");
+  const closed = page.waitForEvent("close");
+  await page.close({ runBeforeUnload: true });
+  await closed;
+  expect(asked).toHaveLength(1);
+});
+
+test("a link from one notebook to another opens the other, and saves neither over the other", async ({ page }) => {
+  const relay = await open(page);
+  const other = "fil_other";
+  const puts: string[] = [];
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${other}`,
+    (route: Route) => {
+      if (route.request().method() !== "GET") puts.push(route.request().postData() ?? "");
+      return route.fulfill({ json: { ...relayNotebook("o1"), file_id: other, path: "reports/other.ipynb" } });
+    },
+  );
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.insertText(" mine");
+  await page.evaluate((href) => {
+    const a = document.createElement("a");
+    a.href = href;
+    document.querySelector("main")?.append(a);
+    a.click();
+  }, `/w/acme/notebooks/${other}`);
+  await expect(page.getByRole("heading", { level: 1, name: "other" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Cell 1 text" })).toHaveText("# Late devices");
+  await expect.poll(() => relay.puts.length).toBe(1);
+  expect(relay.puts[0]?.text).toContain("# Late devices mine");
+  expect(puts).toEqual([]);
 });

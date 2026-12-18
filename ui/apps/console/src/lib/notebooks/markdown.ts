@@ -29,6 +29,30 @@ export function safeHref(href: string): string | undefined {
   return SAFE_LINK.test(h) ? h : undefined;
 }
 
+/**
+ * Finds `[text](address)` in one pass over the text: the next `]`, and the address after it, are looked up once
+ * however many `[` come before them.
+ */
+function linkFinder(src: string): (open: number) => { label: string; href: string; end: number } | undefined {
+  let close = -2;
+  let address: { href: string; end: number } | undefined;
+  return (open) => {
+    // -1 stays: no `]` follows any later `[` either.
+    if (close !== -1 && close < open) {
+      close = src.indexOf("]", open + 1);
+      address = undefined;
+      if (close !== -1 && src[close + 1] === "(") {
+        const at = /[^)\s]*/y;
+        at.lastIndex = close + 2;
+        const href = at.exec(src)?.[0] ?? "";
+        const end = close + 2 + href.length;
+        if (src[end] === ")") address = { href, end: end + 1 };
+      }
+    }
+    return address && close > open ? { label: src.slice(open + 1, close), ...address } : undefined;
+  };
+}
+
 /** Inline Markdown: `code`, **strong** / __strong__, *em* / _em_, [text](address). */
 export function inline(src: string): Inline[] {
   const out: Inline[] = [];
@@ -37,6 +61,7 @@ export function inline(src: string): Inline[] {
     if (text) out.push({ t: "text", v: text });
     text = "";
   };
+  const link = linkFinder(src);
   let i = 0;
   while (i < src.length) {
     const ch = src[i];
@@ -73,13 +98,14 @@ export function inline(src: string): Inline[] {
       }
     }
     if (ch === "[") {
-      const m = /^\[([^\]]*)\]\(([^)\s]*)\)/.exec(src.slice(i));
-      if (m) {
-        const href = safeHref(m[2] ?? "");
+      const found = link(i);
+      if (found) {
+        const href = safeHref(found.href);
         flush();
-        if (href === undefined) out.push(...inline(m[1] ?? ""));
-        else out.push({ t: "link", href, c: inline(m[1] ?? "") });
-        i += m[0].length;
+        const c = inline(found.label);
+        if (href === undefined) for (const part of c) out.push(part);
+        else out.push({ t: "link", href, c });
+        i = found.end;
         continue;
       }
     }
@@ -90,15 +116,32 @@ export function inline(src: string): Inline[] {
   return out;
 }
 
-const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+/** Text past this length shows as it is, unread: a page of it would not be read either. */
+const MAX_CHARS = 200_000;
+/** Quotes inside quotes past this depth show as text. */
+const MAX_DEPTH = 16;
+
+const HEADING = /^(#{1,6})\s/;
 const BULLET = /^\s{0,3}[-*+]\s+(.*)$/;
 const ORDERED = /^\s{0,3}(\d{1,9})[.)]\s+(.*)$/;
 const FENCE = /^\s{0,3}(```|~~~)/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
 
-/** Block Markdown; never throws, any text is some blocks. */
+/** A heading's text: without the space around it, and without the closing `#`s that follow a space. */
+function headingText(line: string, level: number): string {
+  const text = line.slice(level).trim();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "#") end--;
+  return end === 0 || (end < text.length && /\s/.test(text[end - 1] ?? "")) ? text.slice(0, end).trimEnd() : text;
+}
+
+/** Block Markdown; never throws, any text is some blocks, in time that grows with its length. */
 export function markdown(src: string): Block[] {
+  return src.length > MAX_CHARS ? [{ t: "pre", v: src }] : blocksOf(src, 0);
+}
+
+function blocksOf(src: string, depth: number): Block[] {
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   const blocks: Block[] = [];
   let i = 0;
@@ -122,7 +165,8 @@ export function markdown(src: string): Block[] {
     }
     const h = HEADING.exec(line);
     if (h) {
-      blocks.push({ t: "h", level: (h[1] ?? "#").length as 1 | 2 | 3 | 4 | 5 | 6, c: inline(h[2] ?? "") });
+      const level = (h[1] ?? "#").length as 1 | 2 | 3 | 4 | 5 | 6;
+      blocks.push({ t: "h", level, c: inline(headingText(line, level)) });
       i++;
       continue;
     }
@@ -131,10 +175,10 @@ export function markdown(src: string): Block[] {
       i++;
       continue;
     }
-    if (QUOTE.test(line)) {
+    if (depth < MAX_DEPTH && QUOTE.test(line)) {
       const body: string[] = [];
       while (i < lines.length && QUOTE.test(lines[i] ?? "")) body.push(QUOTE.exec(lines[i++] ?? "")?.[1] ?? "");
-      blocks.push({ t: "quote", c: markdown(body.join("\n")) });
+      blocks.push({ t: "quote", c: blocksOf(body.join("\n"), depth + 1) });
       continue;
     }
     const list = BULLET.test(line) ? BULLET : ORDERED.test(line) ? ORDERED : undefined;

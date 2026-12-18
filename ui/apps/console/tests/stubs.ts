@@ -1029,7 +1029,7 @@ export const NOTEBOOK = {
     {
       cell_type: "code",
       id: "q1",
-      metadata: { language: "sql" },
+      metadata: { krishiv: { language: "sql" } },
       source: "SELECT device_id FROM samples.fleet.devices",
       outputs: [],
       execution_count: null,
@@ -1085,7 +1085,7 @@ export const NOTEBOOK_S9 = {
     {
       cell_type: "code",
       id: "q1",
-      metadata: { language: "sql" },
+      metadata: { krishiv: { language: "sql" } },
       source: "SELECT * FROM samples.fleet.devices",
       outputs: [],
       execution_count: null,

@@ -100,3 +100,44 @@ describe("rendering", () => {
     expect([cellValue(undefined), cellValue(true), cellValue(1n), cellValue([1])]).toEqual([null, "true", "1", "[1]"]);
   });
 });
+
+describe("Markdown from a file nobody here wrote", () => {
+  const under = (ms: number, f: () => unknown) => {
+    const t = performance.now();
+    f();
+    expect(performance.now() - t).toBeLessThan(ms);
+  };
+
+  it("reads long spaces, open brackets and deep quotes in a short time", () => {
+    under(500, () => markdown(`# a${" ".repeat(20_000)}b`));
+    under(500, () => markdown("[".repeat(50_000)));
+    under(500, () => markdown(`${"[".repeat(50_000)}](http://x`));
+    under(500, () => markdown(">".repeat(20_000)));
+  });
+
+  it("shows a text past the cap as it is", () => {
+    const long = "# x\n".repeat(60_000);
+    expect(markdown(long)).toEqual([{ t: "pre", v: long }]);
+  });
+
+  it("closes a heading at #s after a space only", () => {
+    const text = (src: string) => markdown(src).map((b) => (b.t === "h" ? b.c : b));
+    expect(text("## Title ##  ")).toEqual([[{ t: "text", v: "Title" }]]);
+    expect(text("# In C#")).toEqual([[{ t: "text", v: "In C#" }]]);
+    expect(text("# #")).toEqual([[]]);
+  });
+
+  it("still reads links after open brackets", () => {
+    expect(markdown("a [b [c](https://x.y) [d](javascript:1)")).toEqual([
+      {
+        t: "p",
+        c: [
+          { t: "text", v: "a " },
+          { t: "link", href: "https://x.y", c: [{ t: "text", v: "b [c" }] },
+          { t: "text", v: " " },
+          { t: "text", v: "d" },
+        ],
+      },
+    ]);
+  });
+});
