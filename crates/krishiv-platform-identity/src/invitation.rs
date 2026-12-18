@@ -11,7 +11,7 @@
 //! in the change's answer, as [`OneUseCode`] with the console's page `<origin>/invite/<code>`
 //! (the origin is the console's, [`AuthApi`]'s, which may be `http://`).
 //!
-//! **One live row a person** (index `invitations_live`): [`issue`] first marks the person's live row used, in the
+//! **One live row a person** (index `invitations_live`): `issue` first marks the person's live row used, in the
 //! same transaction, so a second add, a reinvite or a second reset voids the earlier code.
 //!
 //! **The read** answers the same `404` for an unknown, malformed, used and expired code, and for one whose person
@@ -149,7 +149,7 @@ type Row = (String, String, String, String, String, Uuid);
 
 /// The invitation `text` names, as its page shows it; `None` for an unknown, malformed, used or expired code, or
 /// one whose person is no longer in the state the code is for (the module doc). `passkeys` is whether the install
-/// has a passkey relying party ([`sign_in_methods`]).
+/// has a passkey relying party (`sign_in_methods`).
 ///
 /// # Errors
 /// The database.

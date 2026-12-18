@@ -1718,6 +1718,55 @@ async fn the_install_authority_is_recorded_once_and_never_made_twice() -> TestRe
     Ok(())
 }
 
+/// Issuing certificates signed while the clock was ahead are not valid yet: `serve` starts with them and signs them
+/// again as it begins to serve, though the hourly work's row says the last run was just now.
+#[tokio::test]
+async fn serve_starts_with_issuers_that_are_not_valid_yet_and_renews_them() -> TestResult {
+    use krishiv_platform_identity::authority::{Authority, ISSUER_LIFE, LOCK_WAIT};
+    let db = TestDb::new().await?;
+    let base = authority_base()?;
+    let dir = base.join("authority");
+    let mut config = config(&db)?;
+    config.authority_dir = Some(dir.clone());
+    let mut tx = db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+    tx.commit().await?;
+    let install = identity.org_id.to_string();
+    // An authority made yesterday and recorded, then renewed by a clock a year ahead, which also set the work's next
+    // hour.
+    let now = std::time::SystemTime::now();
+    let yesterday = now - std::time::Duration::from_secs(24 * 3600);
+    let (made, _) = Authority::load_or_create(&dir, &install, yesterday)?;
+    let root = made.root_sha256()?;
+    drop(start(&config).await?);
+    let (_early, did) = Authority::renew(&dir, &install, &root, now + ISSUER_LIFE, LOCK_WAIT)?;
+    assert!(did.is_some());
+    assert!(Authority::open(&dir, &install, now).is_err());
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO queue_tasks (name, period_us, due_at) \
+         VALUES ('install_authority.renewal', 3600000000, now() + interval '1 year')",
+    )
+    .execute(&mut admin)
+    .await?;
+
+    let started = start(&config).await?;
+    let renewed = async {
+        for _ in 0..400 {
+            if Authority::open(&dir, &install, std::time::SystemTime::now()).is_ok() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+    started.run(renewed).await?;
+    let read = Authority::open(&dir, &install, std::time::SystemTime::now())?;
+    assert!(read.is_renewed());
+    assert_eq!(read.root_sha256()?, root);
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
+}
+
 /// Two starts with different directories: the one that sets the fingerprint second (its insert waits on the
 /// first's uncommitted row) rolls back its record and stops with `install_authority_mismatch`; the kept fingerprint
 /// is the first's, and the file the second made stays where it was made.

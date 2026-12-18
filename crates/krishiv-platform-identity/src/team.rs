@@ -20,14 +20,14 @@
 //!
 //! **Rights move.** An add or a remove changes what the member may do in every workspace where the team holds a
 //! grant or a role binding, so both raise the permission version of every workspace of the organization
-//! ([`principal_state::raise_versions`]) and the team's own version (its `member_count` changed). A remove also
+//! (`principal_state::raise_versions`) and the team's own version (its `member_count` changed). A remove also
 //! writes `team.member_removed` (data `team_id`, `principal_id`), on which the decision cache drops the
 //! organization's entries and the kernel service and the sandbox manager stop what the member runs.
 //!
 //! **Delete** removes the team's memberships (its `team_members` rows, a `team.member_removed` event for each
 //! member), the `org_grants` it holds and the ones on it (`MANAGE` on the team), and in each workspace its
 //! `workspace_members`, `role_bindings` and `grants` rows; then `principal.state_changed` (`removed`) and the
-//! version raise of [`principal_state::announce`], and the row. A team bound to the organization admin role is
+//! version raise of `principal_state::announce`, and the row. A team bound to the organization admin role is
 //! refused (`409` [`Refused::InUse`] naming `org_role_bindings`): that binding goes through
 //! `/org/role-bindings`, whose last-admin rule a delete here would skip. No `grant.delete` or `role_binding.set`
 //! record is written for what goes with the team: the answer counts it ([`Removed`]) for the `team.delete`
