@@ -2,11 +2,13 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A finished run's two ways to run again. Repair runs the tasks that did not succeed, in the same run, and the
      dialog lists them before it acts. Replay starts a new run at a chosen task and says which tasks run and which keep
-     their results. Both read the job's definition when their dialog opens; the server decides in the end. -->
+     their results. Both read the job's definition when their dialog opens; the server decides in the end. A run that
+     succeeded has something to repair only when the job has gained tasks since, so its job is read with the page. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { keys } from "#lib/query.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -41,7 +43,11 @@
   const id = $props.id();
   const client = useQueryClient();
   let open = $state<"repair" | "replay">();
-  const job = createQuery(() => ({ ...jobQuery(ws, run.job_id), enabled: open !== undefined }));
+  const state = $derived(runStateView(run.state).state);
+  const job = createQuery(() => ({
+    ...jobQuery(ws, run.job_id),
+    enabled: open !== undefined || state === "succeeded",
+  }));
   const current = $derived(job.data);
   const choice = $derived(current !== undefined && current.current_version !== run.job_version);
 
@@ -50,7 +56,11 @@
   const original = createQuery(() => jobVersionQuery(ws, run.job_id, run.job_version ?? 0, wantsOriginal));
   const repairDefinition = $derived(wantsOriginal ? original.data?.definition : current?.definition);
   const repairs = $derived(repairDefinition && attempts ? repairTasks(repairDefinition.tasks, attempts) : undefined);
-  const repairable = $derived(!["succeeded", "skipped"].includes(runStateView(run.state).state));
+  const repairable = $derived.by(() => {
+    if (state === "skipped") return false;
+    if (state !== "succeeded") return true;
+    return choice && !!current && !!attempts && repairTasks(current.definition.tasks, attempts).length > 0;
+  });
 
   let picked = $state<string>();
   const tasks = $derived(current?.definition.tasks ?? []);
@@ -123,7 +133,9 @@
 >
   {#if open === "repair"}
     <p>{m.repairBody()}</p>
-    {#if job.isError}
+    {#if isNotServed(job.error)}
+      <p>{m.rerunJobDeleted()}</p>
+    {:else if job.isError}
       <ErrorState error={job.error} onRetry={() => job.refetch()} />
     {:else if !current || !attempts}
       <Loading lines={3} />
@@ -180,7 +192,9 @@
   onconfirm={() => replay.mutate()}
 >
   {#if open === "replay"}
-    {#if job.isError}
+    {#if isNotServed(job.error)}
+      <p>{m.rerunJobDeleted()}</p>
+    {:else if job.isError}
       <ErrorState error={job.error} onRetry={() => job.refetch()} />
     {:else if !current || !attempts}
       <Loading lines={3} />

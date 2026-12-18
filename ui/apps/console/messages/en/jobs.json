@@ -115,6 +115,7 @@
   "repairVersionCurrent": "Version {n}, the job's current version",
   "repairVersionOriginal": "Version {n}, the one this run started with",
   "repairVersionGone": "Version {n} can no longer be read.",
+  "rerunJobDeleted": "This run's job was deleted, so nothing can be run again.",
   "repairAction": { "one": "Run {count} task", "other": "Run {count} tasks" },
   "repairFailed": "The run was not repaired",
   "repairQueued": "Repair queued: the tasks run again in repair pass {n}.",

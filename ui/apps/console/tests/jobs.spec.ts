@@ -287,6 +287,55 @@ test("Repair of a job changed since: either version, each with its own tasks; a 
   expect(posted(stubs, "/runs/run_212:repair")).toEqual([{ version: "original" }]);
 });
 
+test("A run that succeeded offers Repair only for tasks the job gained since", async ({ page }) => {
+  const attempts = DAILY.definition.tasks.map((t, i) => ({
+    ...RUN_212_TASKS.items[i],
+    task_key: t.key,
+    state: "succeeded",
+    error_class: null,
+  }));
+  const tasks = [...DAILY.definition.tasks, { key: "report", kind: "sql", statements: ["SELECT 3"] }];
+  await open(page, RUN_PAGE, {
+    [`GET ${API}/runs/run_212`]: { json: fullRun(212, "succeeded") },
+    [`GET ${API}/runs/run_212/tasks`]: { json: { items: attempts } },
+    [`GET ${API}/jobs/job_daily_device_stats`]: {
+      json: { ...DAILY, current_version: 4, definition: { ...DAILY.definition, tasks } },
+    },
+    [`GET ${API}/jobs/job_daily_device_stats/versions`]: {
+      json: {
+        items: [{ number: 3, definition: DAILY.definition, created_at: "2026-11-20T02:00:00Z", created_by: ASHA }],
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Repair", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Repair run run_212" });
+  const list = dialog.getByRole("region", { name: "Tasks that will run" });
+  await expect(list.getByRole("listitem")).toHaveText([/^report\s+Not run yet$/]);
+  await dialog.getByRole("radio", { name: "Version 3, the one this run started with" }).check();
+  await expect(dialog.getByRole("button", { name: "Repair", exact: true })).toBeDisabled();
+});
+
+test("The run of a deleted job: both dialogs say nothing can run again, without Retry", async ({ page }) => {
+  await open(page, RUN_PAGE, {
+    [`GET ${API}/jobs/job_daily_device_stats`]: {
+      status: 404,
+      json: { error: { code: "not_found", message: "Not found.", support_id: "s-3" } },
+    },
+  });
+  for (const [button, title, action] of [
+    ["Repair", "Repair run run_212", "Repair"],
+    ["Replay from a task", "Replay run run_212", "Start the replay"],
+  ] as const) {
+    await page.getByRole("button", { name: button, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: title });
+    await expect(dialog).toContainText("This run's job was deleted, so nothing can be run again.");
+    await expect(dialog.getByRole("button", { name: /try again|retry/i })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: action, exact: true })).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+});
+
 test("Replay from a task: what runs and what keeps its result, then a link to the new run", async ({ page }) => {
   const replayed = fullRun(214, "succeeded", { replay_of: "run_212", trigger_kind: "manual" });
   const stubs = await open(page, RUN_PAGE, {
