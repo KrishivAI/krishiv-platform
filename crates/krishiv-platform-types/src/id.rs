@@ -317,6 +317,10 @@ ids! {
     NotebookSessionId => "nbs", "notebook session";
     /// A kernel of a notebook session.
     KernelId => "krn", "kernel";
+    /// A person's copy of a Git repository.
+    GitCopyId => "gcp", "git copy";
+    /// One operation on a Git copy.
+    GitOperationId => "gop", "git operation";
 }
 
 #[cfg(test)]

@@ -89,6 +89,26 @@ pub trait Computes: Send + Sync + 'static {
     ) -> SeamFuture<'a, Option<ComputeFacts>>;
 }
 
+/// The Git copies.
+pub trait GitCopies: Send + Sync + 'static {
+    /// Whether the caller's own copy is merging; `None` for another person's copy and for none.
+    fn merging<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        copy: Uuid,
+    ) -> SeamFuture<'a, Option<bool>>;
+}
+
+/// What a ticket is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TicketSubject {
+    /// A notebook, by its file.
+    File(Uuid),
+    /// The sides of the conflicts of a Git copy.
+    GitCopy(Uuid),
+}
+
 /// What a ticket says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TicketClaims {
@@ -96,8 +116,8 @@ pub struct TicketClaims {
     pub org: Uuid,
     /// The workspace.
     pub workspace: Uuid,
-    /// The notebook's file.
-    pub file: Uuid,
+    /// What it is for.
+    pub subject: TicketSubject,
     /// Whose ticket it is.
     pub person: Uuid,
     /// What it allows.

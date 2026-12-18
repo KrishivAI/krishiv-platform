@@ -15,12 +15,12 @@ use krishiv_platform_store::records::audit::{
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, FileId, KernelId, NotebookSessionId, PersonId, PlatformId,
-    ServicePrincipalId, WorkspaceId,
+    ApiError, ErrorCode, FieldProblem, FileId, GitCopyId, KernelId, NotebookSessionId, PersonId,
+    PlatformId, ServicePrincipalId, WorkspaceId,
 };
 use uuid::Uuid;
 
-use crate::seams::{Computes, FileFacts, Files, TicketMint};
+use crate::seams::{Computes, FileFacts, Files, GitCopies, TicketMint};
 use crate::shapes::NotebookPerson;
 
 /// The SQL of a time bound as microseconds since 1970.
@@ -44,6 +44,7 @@ pub struct Notebooks {
     pub(crate) holds: Arc<dyn HoldsCheck>,
     pub(crate) files: Arc<dyn Files>,
     pub(crate) computes: Arc<dyn Computes>,
+    pub(crate) copies: Arc<dyn GitCopies>,
     pub(crate) mint: Arc<dyn TicketMint>,
     pub(crate) clock: Arc<dyn Clock>,
 }
@@ -58,13 +59,14 @@ impl fmt::Debug for Notebooks {
 }
 
 impl Notebooks {
-    /// The module over the store, the role check and the three seams.
+    /// The module over the store, the role check and the four seams.
     #[must_use]
     pub fn new(
         store: Store,
         holds: Arc<dyn HoldsCheck>,
         files: Arc<dyn Files>,
         computes: Arc<dyn Computes>,
+        copies: Arc<dyn GitCopies>,
         mint: Arc<dyn TicketMint>,
         clock: Arc<dyn Clock>,
     ) -> Self {
@@ -73,6 +75,7 @@ impl Notebooks {
             holds,
             files,
             computes,
+            copies,
             mint,
             clock,
         }
@@ -142,6 +145,19 @@ pub(crate) fn file_field(text: &str) -> Result<Uuid, ApiError> {
             "not a file id",
         )
     })
+}
+
+/// The Git copy id of a request body.
+pub(crate) fn git_copy_field(text: &str) -> Result<Uuid, ApiError> {
+    text.parse::<GitCopyId>()
+        .map(|id| id.as_uuid())
+        .map_err(|_| {
+            invalid(
+                "The Git copy's id is not valid.",
+                "git_copy_id",
+                "not a Git copy id",
+            )
+        })
 }
 
 /// The kernel id of a request body.

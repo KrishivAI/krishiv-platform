@@ -54,11 +54,12 @@ CREATE FUNCTION tap_tests.id(name text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $
         -- the same for a volume (CT-T5), and `fl_<w>` a file in `vo_<w>`.
         -- The project deployments' rows: `pj_<w>` a project, `tn_<w>` its shared target name, `pt_<w>` the target
         -- and `pd_<w>` its deployment.
+        -- The Git copies' rows: `gc_<w>` a copy and `go_<w>` its operation, done, so the own insert's can be live.
         ELSE (SELECT format('00000000-0000-4000-8000-%s', lpad(k.n || w.n, 12, '0'))
               FROM (VALUES ('ca', '1'), ('sc', '2'), ('tb', '3'), ('tbs', '4'), ('vw', '5'), ('vws', '6'),
                            ('fn', '7'), ('fns', '8'), ('cm', '9'), ('mb', 'a'),
                            ('vo', 'b'), ('vos', 'c'), ('fl', 'd'), ('pj', 'e'), ('tn', 'f'),
-                           ('pt', '10'), ('pd', '11')) AS k (p, n),
+                           ('pt', '10'), ('pd', '11'), ('gc', '12'), ('go', '13')) AS k (p, n),
                    (VALUES ('wa', 'a1'), ('wa2', 'a2'), ('wb', 'b1')) AS w (p, n)
               WHERE name = k.p || '_' || w.p)
     END::uuid
@@ -414,6 +415,23 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, gen_random_uuid(), ''o'', gen_random_uuid(), '
          '''00000000-0000-4000-8000-0000000000c1'')',
          'object = ''renamed''', false, NULL, false, NULL),
+        ('git_copies', 'org_id', 'workspace',
+         'INSERT INTO git_copies (org_id, workspace_id, id, person_id, repo_url, branch, folder, secret_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', '
+         '''https://git.example/r'', ''main'', ''own'', gen_random_uuid())',
+         'ahead = 1', false, NULL, false, NULL),
+        ('git_operations', 'org_id', 'workspace',
+         'INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000012a1'', ''status'')',
+         'sandbox_id = gen_random_uuid()', false, NULL, false, NULL),
+        ('git_operation_paths', 'org_id', 'workspace',
+         'INSERT INTO git_operation_paths (org_id, workspace_id, operation_id, path) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000013a1'', ''own.py'')',
+         'file_id = gen_random_uuid()', false, NULL, false, NULL),
+        ('git_conflicts', 'org_id', 'workspace',
+         'INSERT INTO git_conflicts (org_id, workspace_id, copy_id, n, path, mine_size, mine_hash) '
+         'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000012a1'', 2, ''own.py'', 1, sha256(''a''))',
+         'state = ''mine''', false, NULL, false, NULL),
         ('outbox', 'org_id', 'organization',
          'INSERT INTO outbox (org_id, id, type, subject_type, subject_id, seq, actor, data, schema) '
          'VALUES ({org}, gen_random_uuid(), ''x.made'', ''x'', gen_random_uuid(), 1, ''{}'', ''{}'', 1)',
@@ -780,6 +798,19 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'o', gen_random_uuid(), tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO git_copies (org_id, workspace_id, id, person_id, repo_url, branch, folder, secret_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('gc_' || w), tap_tests.id('p' || o), 'https://git.example/r',
+           'main', 'r', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind, state, ended_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('go_' || w), tap_tests.id('gc_' || w), 'clone', 'done', now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO git_operation_paths (org_id, workspace_id, operation_id, path)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('go_' || w), 'a.py'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO git_conflicts (org_id, workspace_id, copy_id, n, path, mine_size, mine_hash)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('gc_' || w), 1, 'a.py', 1, sha256('a')
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO outbox (org_id, id, workspace_id, type, subject_type, subject_id, seq, actor, data, schema)
     SELECT tap_tests.id(o), gen_random_uuid(), tap_tests.id(w), 'x.made', 'x', gen_random_uuid(), 1, '{}', '{}', 1

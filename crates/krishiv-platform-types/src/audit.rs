@@ -62,6 +62,60 @@ const OPERATION_STATE: &[AuditField] = &[AuditField {
 /// The registry, in order of [`AuditAction::action`].
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     AuditAction {
+        action: "git.abort_merge",
+        operations: &["abort_git_merge"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "git.checkout",
+        operations: &["checkout_git_branch"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "git.clone",
+        operations: &["create_git_copy"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "git.commit",
+        operations: &["commit_git_copy"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "git.delete",
+        operations: &["delete_git_copy"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "git.discard",
+        operations: &["discard_git_changes"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "git.pull",
+        operations: &["pull_git_copy"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "git.push",
+        operations: &["push_git_copy"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
+        action: "git.resolve",
+        operations: &["resolve_git_conflict"],
+        audited_read: false,
+        changes: &[],
+    },
+    AuditAction {
         action: "kernel.stop",
         operations: &["stop_kernel", "delete_notebook_session"],
         audited_read: false,

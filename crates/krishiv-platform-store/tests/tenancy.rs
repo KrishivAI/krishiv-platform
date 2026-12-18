@@ -250,6 +250,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(GIT_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
     let workspace_tables = workspace_tables(&db).await?;
@@ -445,6 +446,17 @@ const NOTEBOOK_WORKSPACE_ROWS: &str = "\
     INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'o', gen_random_uuid(), {p})";
 
+/// One row of every table of the Git copies (NB2-1): `{p}` a person of the organization.
+const GIT_WORKSPACE_ROWS: &str = "\
+    INSERT INTO git_copies (org_id, workspace_id, id, person_id, repo_url, branch, folder, secret_id) \
+    VALUES ({org}, {ws}, gen_random_uuid(), {p}, 'https://git.example/r', 'main', 'r', gen_random_uuid()); \
+    INSERT INTO git_operations (org_id, workspace_id, id, copy_id, kind) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'clone' FROM git_copies; \
+    INSERT INTO git_operation_paths (org_id, workspace_id, operation_id, path) \
+    SELECT org_id, workspace_id, id, 'a.py' FROM git_operations; \
+    INSERT INTO git_conflicts (org_id, workspace_id, copy_id, n, path, mine_size, mine_hash) \
+    SELECT org_id, workspace_id, id, 1, 'a.py', 1, sha256('a') FROM git_copies";
+
 /// The tables whose `tenancy` policy reads the workspace setting.
 async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
@@ -545,6 +557,14 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("notebook_kernels", "org_id", "outputs_lost = true"),
     ("notebook_presence", "org_id", "generation = 1"),
     ("notebook_snapshots", "org_id", "object = 'renamed'"),
+    ("git_copies", "org_id", "ahead = 1"),
+    ("git_operations", "org_id", "sandbox_id = gen_random_uuid()"),
+    (
+        "git_operation_paths",
+        "org_id",
+        "file_id = gen_random_uuid()",
+    ),
+    ("git_conflicts", "org_id", "state = 'mine'"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),

@@ -28,11 +28,14 @@ use krishiv_platform_identity::signer::{NotebookTicket, Signer};
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
     ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
+    TicketSubject,
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
 use uuid::Uuid;
+
+use crate::git_mount::OwnCopies;
 
 /// The install's signer, once the compute loop has read it.
 #[derive(Clone, Default)]
@@ -64,6 +67,7 @@ pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
             store: store.clone(),
             check,
         }),
+        Arc::new(OwnCopies),
         Arc::new(SignerMint(signer)),
         Arc::new(SystemClock),
     )
@@ -307,12 +311,17 @@ impl TicketMint for SignerMint {
                 "Notebooks are still starting. Try again in a few seconds.",
             ));
         };
+        let (file_id, git_copy_id) = match claims.subject {
+            TicketSubject::File(file) => (Some(file), None),
+            TicketSubject::GitCopy(copy) => (None, Some(copy)),
+        };
         signer
             .notebook_ticket(&NotebookTicket {
                 person_id: claims.person,
                 org_id: claims.org,
                 workspace_id: claims.workspace,
-                file_id: claims.file,
+                file_id,
+                git_copy_id,
                 right: claims.right.as_str(),
                 kernel_id: claims.kernel,
                 generation: claims.generation,

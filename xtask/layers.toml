@@ -54,6 +54,7 @@ krishiv-platform-testkit = 4
 krishiv-platform-computes = 3
 krishiv-platform-projects = 3
 # Notebook sessions, kernels, tickets and editing presence.
+krishiv-platform-git = 3
 krishiv-platform-notebooks = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.

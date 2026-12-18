@@ -83,6 +83,7 @@ use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
+use krishiv_platform_git::routes::mount_git;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::credential::passkey::Party;
@@ -118,6 +119,7 @@ use uuid::Uuid;
 
 use crate::compute_loop::{self, LocalComputes};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
+use crate::git_mount;
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
 use crate::mcp_statements;
@@ -591,6 +593,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
+    entries.extend(krishiv_platform_git::routes::entries());
     entries
 }
 
@@ -834,6 +837,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         router,
         &notebooks_mount::notebooks(&store, ticket_signer.clone()),
     )?;
+    let router = mount_git(router, &git_mount::git(&store))?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =
@@ -1098,6 +1102,9 @@ impl Started {
             .chain(records::records_work(&self.store, &counters))
             .chain(krishiv_platform_api::housekeeping::api_work())
             .chain(krishiv_platform_notebooks::housekeeping::notebook_work(
+                self.store.clone(),
+            ))
+            .chain(krishiv_platform_git::housekeeping::git_work(
                 self.store.clone(),
             ))
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).

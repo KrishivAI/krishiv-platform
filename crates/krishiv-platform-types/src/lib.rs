@@ -26,9 +26,9 @@ mod support;
 pub use audit::{AUDIT_ACTION_MAX, AUDIT_ACTIONS, AuditAction, AuditField, audit_action};
 pub use error::{ApiError, ErrorBody, ErrorCode, ErrorDetails, ErrorEnvelope, FieldProblem};
 pub use id::{
-    AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, FileId, GrantId,
-    ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, KernelId,
-    NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, FileId, GitCopyId,
+    GitOperationId, GrantId, ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind,
+    JobId, KernelId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
     ProjectDeploymentId, ProposalId, RunId, ServicePrincipalId, SessionId, StatementId, TableId,
     TeamId, TokenId, VolumeId, WorkspaceId, has_id_form,
 };
