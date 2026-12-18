@@ -20,8 +20,8 @@ use krishiv_platform_identity::oidc_client::{
     DISCOVERY_TTL_SECONDS, Fetch, FetchFuture, OutboundOidcClient, REFETCH_SECONDS,
 };
 use krishiv_platform_identity::oidc_sign_in::{OidcClient, OidcClientError, TokenRequest};
-use krishiv_platform_identity::secret_ref::{SecretError, SecretFuture, SecretSource};
-use krishiv_platform_outbound::{OutboundError, Request, Response};
+use krishiv_platform_identity::secret_ref::{EnvOrFile, SecretError, SecretFuture, SecretSource};
+use krishiv_platform_outbound::{Cidr, Egress, OutboundError, Request, Response};
 use krishiv_platform_testkit::ManualClock;
 use krishiv_platform_types::{OrgId, PlatformId as _, Secret};
 use serde_json::{Value, json};
@@ -484,5 +484,30 @@ async fn a_probe_names_each_check_and_keeps_nothing() -> TestResult {
     let before = world.provider.count(DISCOVERY);
     let _ = world.client.authorization_endpoint(ISSUER).await;
     assert_eq!(world.provider.count(DISCOVERY), before + 1);
+    Ok(())
+}
+
+/// The install's client sends through the outbound client: `https` only, and the address policy holds (no request
+/// leaves this machine: each refusal comes before any connection).
+#[tokio::test]
+async fn the_install_client_is_https_only_under_the_egress_policy() -> TestResult {
+    let egress = Egress {
+        cell_ranges: vec!["10.20.0.0/16".parse::<Cidr>()?],
+        allow_private_hosts: vec!["10.20.0.5".to_owned()],
+    };
+    let clock = Arc::new(ManualClock::at(Timestamp::now()));
+    let client = OutboundOidcClient::for_install(egress, EnvOrFile::env_only(), clock)?;
+    for issuer in [
+        "http://idp.example",
+        "https://127.0.0.1",
+        "https://169.254.169.254",
+        "https://10.20.0.5",
+    ] {
+        let answer = client.authorization_endpoint(issuer).await;
+        assert!(
+            matches!(answer, Err(OidcClientError::Refused(_))),
+            "{issuer}: {answer:?}"
+        );
+    }
     Ok(())
 }
