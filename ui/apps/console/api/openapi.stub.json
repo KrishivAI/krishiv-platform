@@ -9137,6 +9137,284 @@
             }
           }
         }
+      },
+      "delete": {
+        "operationId": "delete_file",
+        "summary": "Deletes the file if it is still at `if_version`; 409 KRISHIV_FILE_CHANGED when it is not. Draft shapes of the files API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The volume's id."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The file's whole path as one percent-encoded segment (`raw%2Fa.csv`)."
+          },
+          {
+            "name": "if_version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `version` of the file as the caller read it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions": {
+      "get": {
+        "operationId": "list_file_versions",
+        "summary": "The versions of the file at the path whose bytes are still held or, with `deleted=true`, the files deleted there; newest first. Draft shapes of the files API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The volume's id."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The file's whole path as one percent-encoded segment (`raw%2Fa.csv`)."
+          },
+          {
+            "name": "deleted",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "`true`: the files deleted at the path, in place of the live file's versions."
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The most versions, or deleted files, of one page."
+          },
+          {
+            "name": "page_token",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The `next_page_token` of the page before."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move": {
+      "post": {
+        "operationId": "move_file",
+        "summary": "Moves a file inside its volume or, when both paths end in `/`, every file of a folder. Draft shapes of the files API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The volume's id."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The file's whole path as one percent-encoded segment (`raw%2Fa.csv`)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MoveAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
+      "post": {
+        "operationId": "restore_file",
+        "summary": "Makes a version's bytes the file's current version again or, with `file_id`, brings back a file deleted at the path. Draft shapes of the files API: not yet in openapi.json.",
+        "parameters": [
+          {
+            "name": "ws",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "vol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The volume's id."
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The file's whole path as one percent-encoded segment (`raw%2Fa.csv`)."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileEntry"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/w/{ws}/volumes/{vol}/files:upload": {
@@ -14302,6 +14580,152 @@
           "url": {
             "type": "string",
             "description": "GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes."
+          }
+        }
+      },
+      "DeleteAnswer": {
+        "type": "object",
+        "description": "The answer to delete_file. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["file_id", "version"],
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "The file's id."
+          },
+          "version": {
+            "type": "string",
+            "description": "The deleted row's token, which an undelete names."
+          }
+        }
+      },
+      "FileVersionEntry": {
+        "type": "object",
+        "description": "A version of a file whose bytes are still held. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["version", "kind", "committed_at"],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The version's name, which `:restore` takes."
+          },
+          "kind": {
+            "type": "string",
+            "description": "What made it: `save`, `outside` (bytes written outside the platform), or a later word."
+          },
+          "committed_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "size": {
+            "type": "integer",
+            "description": "Bytes; absent when they were not recorded."
+          },
+          "written_by": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "The principal that wrote it, with its name; absent for bytes written outside the platform."
+          }
+        }
+      },
+      "DeletedFile": {
+        "type": "object",
+        "description": "A deleted file of the path. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["file_id", "version", "deleted_at", "versions", "more_versions"],
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "description": "The file's id."
+          },
+          "version": {
+            "type": "string",
+            "description": "The deleted row's token, the undelete's `if_version`."
+          },
+          "deleted_at": {
+            "type": "string",
+            "description": "RFC 3339."
+          },
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionEntry"
+            },
+            "description": "Its newest versions whose bytes are still held, newest first; none when it cannot come back."
+          },
+          "more_versions": {
+            "type": "boolean",
+            "description": "Whether it has more versions than these."
+          }
+        }
+      },
+      "FileVersionList": {
+        "type": "object",
+        "description": "The answer to list_file_versions. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["versions"],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FileVersionEntry"
+            },
+            "description": "The live file's versions, newest first; empty with `deleted=true`."
+          },
+          "deleted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeletedFile"
+            },
+            "description": "With `deleted=true`: the files deleted at the path, the newest delete first."
+          },
+          "next_page_token": {
+            "type": ["string", "null"],
+            "description": "The next page's token; absent on the last page."
+          }
+        }
+      },
+      "MoveRequest": {
+        "type": "object",
+        "description": "The body of move_file. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["to"],
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "The new path in the same volume. A folder's ends in `/`."
+          },
+          "if_version": {
+            "type": "string",
+            "description": "The file's `version` as the caller read it. Required for a file, refused for a folder."
+          }
+        }
+      },
+      "MoveAnswer": {
+        "type": "object",
+        "description": "The answer to move_file. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["moved"],
+        "properties": {
+          "moved": {
+            "type": "integer",
+            "description": "How many files moved; `0` when the file was at that path already."
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileEntry",
+            "description": "The file at its new path; absent for a folder."
+          }
+        }
+      },
+      "RestoreRequest": {
+        "type": "object",
+        "description": "The body of restore_file. Draft shapes of the files API: not yet in openapi.json.",
+        "required": ["version", "if_version"],
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "The version's name, as list_file_versions gives it."
+          },
+          "if_version": {
+            "type": "string",
+            "description": "The file's `version` as the caller read it; with `file_id`, the deleted file's."
+          },
+          "file_id": {
+            "type": "string",
+            "description": "The deleted file to bring back."
           }
         }
       },

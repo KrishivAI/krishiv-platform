@@ -3,8 +3,8 @@
 <!-- A volume's Files tab on the files API's shapes: the files by folder
      (`?prefix=` in the address), and up to 100 uploads at once, each planned, sent part by part to its own URL with
      no cookie, then completed; a failed one was aborted and offers "Upload again". Each file downloads from a link
-     asked for at its click (`read_file`). Loaded only when the tab opens, so the object page's chunk stays inside its
-     budget. -->
+     asked for at its click (`read_file`); renaming, moving, deleting and restoring are `FileChanges`. Loaded only when
+     the tab opens, so the object page's chunk stays inside its budget. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
@@ -29,6 +29,7 @@
     UploadFailed,
     uploadFile,
   } from "./files.ts";
+  import FileChanges from "./FileChanges.svelte";
 
   let { ws, vol, name, fullName }: { ws: string; vol: string; name: string; fullName: string } = $props();
 
@@ -41,6 +42,8 @@
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
   const list = createInfiniteQuery(() => filesQuery(ws, vol, prefix));
   const level = $derived(levelOf(list.data?.pages ?? [], prefix));
+
+  let changes = $state<FileChanges>();
 
   function open(next: string) {
     prefix = next;
@@ -184,6 +187,9 @@
       <input class="f-input" type="file" multiple onchange={chosen} />
     </label>
     <span class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</span>
+    <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
+      {m.filesDeletedOpen()}
+    </button>
   </div>
   {#if tooMany}<p role="alert">{m.filesTooMany({ max: MAX_FILES_AT_ONCE })}</p>{/if}
 
@@ -208,6 +214,8 @@
       {/each}
     </ul>
   {/if}
+
+  <FileChanges bind:this={changes} {ws} {vol} {prefix} files={level.files} {dateText} />
 
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
 
@@ -237,19 +245,29 @@
               </td>
               <td class="f-muted" data-label={m.filesSize()}>{m.filesFolder()}</td>
               <td class="f-none"></td>
-              <td class="f-none"></td>
+              <td>
+                <button
+                  class="k-btn k-btn--sm k-btn--ghost"
+                  type="button"
+                  aria-label={m.filesRenameOf({ name: f })}
+                  onclick={() => changes?.move(`${prefix}${f}/`)}
+                >
+                  {m.filesRename()}
+                </button>
+              </td>
             </tr>
           {/each}
           {#each level.files as f (f.file_id)}
+            {@const name = f.path.slice(prefix.length)}
             <tr>
-              <td class="lead">{f.path.slice(prefix.length)}</td>
+              <td class="lead">{name}</td>
               <td data-label={m.filesSize()}>{dataBytes(f.size, locale())}</td>
               <td data-label={m.filesModified()}>{dateText(f.modified_at)}</td>
               <td>
                 <button
                   class="k-btn k-btn--sm k-btn--ghost"
                   type="button"
-                  aria-label={m.filesDownload({ name: f.path.slice(prefix.length) })}
+                  aria-label={m.filesDownload({ name })}
                   disabled={fetching !== undefined}
                   onclick={() => download(f.path)}
                 >
@@ -257,10 +275,34 @@
                 </button>
                 {#if TABLE_FILE.test(f.path)}
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- a console page with its query -->
-                  <a href={tableHref(f.path)} aria-label={m.filesMakeTableOf({ file: f.path.slice(prefix.length) })}>
+                  <a href={tableHref(f.path)} aria-label={m.filesMakeTableOf({ file: name })}>
                     {m.filesMakeTable()}
                   </a>
                 {/if}
+                <button
+                  class="k-btn k-btn--sm k-btn--ghost"
+                  type="button"
+                  aria-label={m.filesRenameOf({ name })}
+                  onclick={() => changes?.move(f.path, f)}
+                >
+                  {m.filesRename()}
+                </button>
+                <button
+                  class="k-btn k-btn--sm k-btn--ghost"
+                  type="button"
+                  aria-label={m.filesVersionsShow({ name })}
+                  onclick={() => changes?.versions(f)}
+                >
+                  {m.filesVersions()}
+                </button>
+                <button
+                  class="k-btn k-btn--sm k-btn--ghost"
+                  type="button"
+                  aria-label={m.filesDeleteOf({ name })}
+                  onclick={() => changes?.remove(f)}
+                >
+                  {m.filesDelete()}
+                </button>
               </td>
             </tr>
           {/each}
@@ -311,7 +353,7 @@
   .f-muted {
     color: var(--muted);
   }
-  /* A folder has no time and no download: no empty line on its card on a phone. */
+  /* A folder has no time: no empty line on its card on a phone. */
   @media (max-width: 767px) {
     .k-grid--cards td.f-none {
       display: none;

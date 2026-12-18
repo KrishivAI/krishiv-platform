@@ -1903,6 +1903,58 @@ export interface paths {
     get: operations["read_file"];
     put?: never;
     post?: never;
+    /** Deletes the file if it is still at `if_version`; 409 KRISHIV_FILE_CHANGED when it is not. Draft shapes of the files API: not yet in openapi.json. */
+    delete: operations["delete_file"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The versions of the file at the path whose bytes are still held or, with `deleted=true`, the files deleted there; newest first. Draft shapes of the files API: not yet in openapi.json. */
+    get: operations["list_file_versions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Moves a file inside its volume or, when both paths end in `/`, every file of a folder. Draft shapes of the files API: not yet in openapi.json. */
+    post: operations["move_file"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Makes a version's bytes the file's current version again or, with `file_id`, brings back a file deleted at the path. Draft shapes of the files API: not yet in openapi.json. */
+    post: operations["restore_file"];
     delete?: never;
     options?: never;
     head?: never;
@@ -4240,6 +4292,71 @@ export interface components {
       file: components["schemas"]["FileEntry"];
       /** @description GET it with no credentials: the store sends the bytes as a download, for at most 15 minutes. */
       url: string;
+    };
+    /** @description The answer to delete_file. Draft shapes of the files API: not yet in openapi.json. */
+    DeleteAnswer: {
+      /** @description The file's id. */
+      file_id: string;
+      /** @description The deleted row's token, which an undelete names. */
+      version: string;
+    };
+    /** @description A version of a file whose bytes are still held. Draft shapes of the files API: not yet in openapi.json. */
+    FileVersionEntry: {
+      /** @description The version's name, which `:restore` takes. */
+      version: string;
+      /** @description What made it: `save`, `outside` (bytes written outside the platform), or a later word. */
+      kind: string;
+      /** @description RFC 3339. */
+      committed_at: string;
+      /** @description Bytes; absent when they were not recorded. */
+      size?: number;
+      /** @description The principal that wrote it, with its name; absent for bytes written outside the platform. */
+      written_by?: components["schemas"]["PrincipalRef"];
+    };
+    /** @description A deleted file of the path. Draft shapes of the files API: not yet in openapi.json. */
+    DeletedFile: {
+      /** @description The file's id. */
+      file_id: string;
+      /** @description The deleted row's token, the undelete's `if_version`. */
+      version: string;
+      /** @description RFC 3339. */
+      deleted_at: string;
+      /** @description Its newest versions whose bytes are still held, newest first; none when it cannot come back. */
+      versions: components["schemas"]["FileVersionEntry"][];
+      /** @description Whether it has more versions than these. */
+      more_versions: boolean;
+    };
+    /** @description The answer to list_file_versions. Draft shapes of the files API: not yet in openapi.json. */
+    FileVersionList: {
+      /** @description The live file's versions, newest first; empty with `deleted=true`. */
+      versions: components["schemas"]["FileVersionEntry"][];
+      /** @description With `deleted=true`: the files deleted at the path, the newest delete first. */
+      deleted?: components["schemas"]["DeletedFile"][];
+      /** @description The next page's token; absent on the last page. */
+      next_page_token?: string | null;
+    };
+    /** @description The body of move_file. Draft shapes of the files API: not yet in openapi.json. */
+    MoveRequest: {
+      /** @description The new path in the same volume. A folder's ends in `/`. */
+      to: string;
+      /** @description The file's `version` as the caller read it. Required for a file, refused for a folder. */
+      if_version?: string;
+    };
+    /** @description The answer to move_file. Draft shapes of the files API: not yet in openapi.json. */
+    MoveAnswer: {
+      /** @description How many files moved; `0` when the file was at that path already. */
+      moved: number;
+      /** @description The file at its new path; absent for a folder. */
+      file?: components["schemas"]["FileEntry"];
+    };
+    /** @description The body of restore_file. Draft shapes of the files API: not yet in openapi.json. */
+    RestoreRequest: {
+      /** @description The version's name, as list_file_versions gives it. */
+      version: string;
+      /** @description The file's `version` as the caller read it; with `file_id`, the deleted file's. */
+      if_version: string;
+      /** @description The deleted file to bring back. */
+      file_id?: string;
     };
     /** @description An open upload: the parts the store holds and a new URL for each of the others. Draft shape of the files API: not yet in openapi.json. */
     UploadState: {
@@ -9662,6 +9779,164 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["FileRead"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  delete_file: {
+    parameters: {
+      query: {
+        /** @description The `version` of the file as the caller read it. */
+        if_version: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        /** @description The volume's id. */
+        vol: string;
+        /** @description The file's whole path as one percent-encoded segment (`raw%2Fa.csv`). */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["DeleteAnswer"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  list_file_versions: {
+    parameters: {
+      query?: {
+        /** @description `true`: the files deleted at the path, in place of the live file's versions. */
+        deleted?: string;
+        /** @description The most versions, or deleted files, of one page. */
+        page_size?: string;
+        /** @description The `next_page_token` of the page before. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        ws: string;
+        /** @description The volume's id. */
+        vol: string;
+        /** @description The file's whole path as one percent-encoded segment (`raw%2Fa.csv`). */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FileVersionList"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  move_file: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        /** @description The volume's id. */
+        vol: string;
+        /** @description The file's whole path as one percent-encoded segment (`raw%2Fa.csv`). */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["MoveRequest"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["MoveAnswer"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  restore_file: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        /** @description The volume's id. */
+        vol: string;
+        /** @description The file's whole path as one percent-encoded segment (`raw%2Fa.csv`). */
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["RestoreRequest"];
+      };
+    };
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["FileEntry"];
         };
       };
       /** @description The error object (TA4.6). */

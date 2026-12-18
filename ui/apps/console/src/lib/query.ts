@@ -181,6 +181,9 @@ export const keys = {
   /** Every folder of a volume, for an upload that ends while another folder is open. */
   filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
   files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,
+  /** A file's versions, or the files deleted at its path: read again with the folders. No prefix has this shape. */
+  fileVersions: (ws: string, vol: string, path: string, which: "live" | "deleted") =>
+    ["w", ws, "volume", "files", vol, "versions", path, which] as const,
   usage: (ws: string, view: object) => ["w", ws, "usage", view] as const,
   // A query record (B2): the Query page and the SQL editor's Plan tab read the same answer and keep the served
   // record itself here (each views it on its own), so either can fill the cache for the other.
