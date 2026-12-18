@@ -7,7 +7,8 @@
 //! deleted. So the end of a sign-in, which deletes the rows, ends the token at once. Whether the principal may still
 //! use the workspace is asked at each mint, at most fifteen minutes back, and again by what a tool call reads.
 //!
-//! A store that cannot answer refuses the token: the verifier's answer has no "try again".
+//! A store that cannot answer is [`TokenRefused::Unavailable`], a `503`: a `401` would send every connected person to
+//! the sign-in page for a short outage.
 
 use std::sync::Arc;
 
@@ -78,7 +79,7 @@ impl TokenVerifier for McpTokens {
             .await
             .map_err(|e| {
                 log("mcp_token", &format!("the live row could not be read: {e}"));
-                TokenRefused::Invalid
+                TokenRefused::Unavailable
             })?
             .ok_or(TokenRefused::Invalid)?;
         Ok(VerifiedToken {

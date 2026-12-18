@@ -50,6 +50,7 @@ impl TokenVerifier for FakeVerifier {
             "other-ws" => Ok(token("usr_alice", "ws_2", mcp_audience("ws_2"))),
             "ws-aud" => Ok(token("usr_alice", "ws_1", "krishiv:ws:ws_1".into())),
             "wrong-aud" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_2"))),
+            "unchecked" => Err(TokenRefused::Unavailable),
             _ => Err(TokenRefused::Invalid),
         }
     }
@@ -250,6 +251,23 @@ async fn no_token_is_401_with_the_resource_metadata() {
         metadata.body["authorization_servers"],
         json!(["http://localhost:8470/auth"])
     );
+}
+
+#[tokio::test]
+async fn a_token_that_could_not_be_checked_is_503_without_a_challenge() {
+    let h = harness(true);
+    let answer = send(
+        &h.app,
+        "POST",
+        "/w/default/mcp",
+        Some("unchecked"),
+        None,
+        initialize(),
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(answer.headers.contains_key(header::RETRY_AFTER));
+    assert!(!answer.headers.contains_key(header::WWW_AUTHENTICATE));
 }
 
 #[tokio::test]

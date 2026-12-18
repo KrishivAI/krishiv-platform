@@ -743,6 +743,15 @@ async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
     }
 
     let mut admin = f.db.connect_admin().await?;
+    // A store that cannot answer is no refusal of the token: the client tries it again.
+    sqlx::query("ALTER TABLE mcp_token_ids RENAME TO mcp_token_ids_away")
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(tokens.verify(&token).await, Err(TokenRefused::Unavailable));
+    sqlx::query("ALTER TABLE mcp_token_ids_away RENAME TO mcp_token_ids")
+        .execute(&mut admin)
+        .await?;
+    tokens.verify(&token).await?;
     for (end, back) in [
         (
             "UPDATE principals SET state = 'deactivated' WHERE id = $1",

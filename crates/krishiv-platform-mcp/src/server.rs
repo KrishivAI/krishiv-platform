@@ -154,12 +154,17 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         )
     }
 
-    fn unauthorized(
-        &self,
-        workspace: &str,
-        compute: Option<&str>,
-        refused: TokenRefused,
-    ) -> Response {
+    /// The answer to a request without a good token: `401` with the challenge, or `503` when the token could not be
+    /// checked.
+    fn refuse(&self, workspace: &str, compute: Option<&str>, refused: TokenRefused) -> Response {
+        if refused == TokenRefused::Unavailable {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::RETRY_AFTER, "1")],
+                "the token could not be checked; try again",
+            )
+                .into_response();
+        }
         // The segments come from a request nobody has verified: percent-encoded, so a quote cannot add a parameter
         // to the challenge and a name outside ASCII still gets one.
         let metadata = format!(
@@ -295,7 +300,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         }
         let token = match self.authenticate(&headers, &workspace).await {
             Ok(token) => token,
-            Err(refused) => return self.unauthorized(&workspace, compute.as_deref(), refused),
+            Err(refused) => return self.refuse(&workspace, compute.as_deref(), refused),
         };
         if let Some(version) = headers.get(PROTOCOL_HEADER) {
             let known = version
@@ -379,7 +384,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
                     // The token died inside the verifier's cache window: a failed sign-in is a protocol
                     // answer, so the agent signs in again instead of reading "not found" as a tool result.
                     Err(refused) => {
-                        return self.unauthorized(&workspace, compute.as_deref(), refused);
+                        return self.refuse(&workspace, compute.as_deref(), refused);
                     }
                 }
             }
@@ -492,7 +497,7 @@ impl<V: TokenVerifier, S: StatementRoute> McpService<V, S> {
         }
         let token = match self.authenticate(&headers, &workspace).await {
             Ok(token) => token,
-            Err(refused) => return self.unauthorized(&workspace, compute.as_deref(), refused),
+            Err(refused) => return self.refuse(&workspace, compute.as_deref(), refused),
         };
         let Some(session) = headers.get(SESSION_HEADER).and_then(|v| v.to_str().ok()) else {
             return (StatusCode::BAD_REQUEST, "missing Mcp-Session-Id").into_response();
