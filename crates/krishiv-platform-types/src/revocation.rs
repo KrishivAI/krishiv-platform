@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What an outbox event takes away: the one reader of the
-//! five events that end a right, for every module that runs something for a principal (the sandbox manager, the
+//! events that end a right, for every module that runs something for a principal (the sandbox manager, the
 //! scheduler, the kernel service).
 //!
 //! | Event | Answer |
@@ -9,7 +9,7 @@
 //! | `principal.state_changed`, state `deactivated` or `removed` | [`Revocation::Ended`] |
 //! | `principal.state_changed`, state `active` or `pending` | `None` |
 //! | `principal.state_changed`, a state this release does not know, or data it cannot read | [`Revocation::Recheck`] of the organization |
-//! | `membership.ended`, `grant.revoked`, `role.changed` | [`Revocation::Recheck`] of the event's workspace, or of the organization when it names none |
+//! | `membership.ended`, `grant.revoked`, `role.changed`, `workspace.deleted` | [`Revocation::Recheck`] of the event's workspace, or of the organization when it names none |
 //! | `team.member_removed` | [`Revocation::Recheck`] of the organization (a team's grants may be in any workspace) |
 //! | any other | `None` |
 //!
@@ -62,10 +62,13 @@ impl Revocation {
                     workspace_id: None,
                 }),
             },
-            "membership.ended" | "grant.revoked" | "role.changed" => Some(Self::Recheck {
-                org_id,
-                workspace_id,
-            }),
+            // Nobody may do anything in a deleted workspace, so every question asked again there is refused.
+            "membership.ended" | "grant.revoked" | "role.changed" | "workspace.deleted" => {
+                Some(Self::Recheck {
+                    org_id,
+                    workspace_id,
+                })
+            }
             "team.member_removed" => Some(Self::Recheck {
                 org_id,
                 workspace_id: None,
@@ -132,7 +135,12 @@ mod tests {
 
     #[test]
     fn a_lost_right_is_asked_again_where_it_was() {
-        for kind in ["membership.ended", "grant.revoked", "role.changed"] {
+        for kind in [
+            "membership.ended",
+            "grant.revoked",
+            "role.changed",
+            "workspace.deleted",
+        ] {
             assert_eq!(of(kind, Some(WS), "{}"), recheck(Some(WS)));
             assert_eq!(of(kind, None, "{}"), recheck(None));
         }
