@@ -6,7 +6,15 @@
 //! **Who sees and changes an object.** Its creator holds every verb on it; anyone else needs the verb on the kind in
 //! the workspace, which [`HoldsCheck`] answers (until objects are shared one by one, a workspace admin's). Hidden
 //! means absent: an object the caller may not read is `404`, in the list as by id; one they may read but not change
-//! is `403`.
+//! is `403`. One thing tells that a hidden object exists: its name is taken (`409`), because names are unique in the
+//! workspace.
+//!
+//! **No question while a transaction is open.** [`HoldsCheck`] reads the store on a connection of its own. A request that
+//! asked it while it holds one would wait for a second, and enough of them at once would wait for each other. So each
+//! handler asks first and then begins its transaction. An object's creator never changes, so the answer holds.
+//!
+//! **A document this release cannot read** (written by a later one, before a rollback) fails what needs the document.
+//! The list, the versions and the delete do not.
 //!
 //! **A dashboard may start to read only a saved query its author may read.** Otherwise a save would tell whether a
 //! hidden name exists. Names the document already had are not asked about again, so a person who may change a shared
@@ -642,9 +650,15 @@ fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
     }
 }
 
-/// An object the caller may read.
-pub(crate) struct Found<D> {
+/// An object the caller may read, as decided before the handler's transaction.
+pub(crate) struct Readable {
     id: Uuid,
+    /// The caller made it.
+    own: bool,
+}
+
+/// An object the caller may read, with its document.
+pub(crate) struct Found<D> {
     pub(crate) stored: Stored<D>,
     head: Head,
 }
@@ -679,45 +693,40 @@ impl Dashboards {
             .map_err(store_error)
     }
 
-    /// The object `{id}`, if the caller may read it.
+    /// The object `{id}`, if the caller may read it. It opens and ends a transaction, and then asks [`HoldsCheck`]: not
+    /// for a caller that holds one.
     pub(crate) async fn readable<D: Resource>(
         &self,
-        tx: &mut TenantTx,
         caller: &Caller,
         ws: Uuid,
         text: &str,
-    ) -> Result<Found<D>, ApiError> {
+    ) -> Result<Readable, ApiError> {
         let missing = || not_found::<D>(text);
         let id = text.parse::<D::Id>().map_err(|_| missing())?.as_uuid();
-        let at = (caller.org_id, ws);
-        let head = store::head(tx, D::KIND, at, id)
+        let mut tx = self.begin(caller, ws).await?;
+        let head = store::head(&mut tx, D::KIND, (caller.org_id, ws), id)
             .await
             .map_err(refused)?
             .ok_or_else(missing)?;
-        if head.created_by != caller.principal_id
-            && !self.holds(caller, "read", D::KIND, ws).await?
-        {
+        tx.rollback().await.map_err(store_error)?;
+        let own = head.created_by == caller.principal_id;
+        if !own && !self.holds(caller, "read", D::KIND, ws).await? {
             return Err(missing());
         }
-        let stored = store::get::<D>(tx, at, id)
-            .await
-            .map_err(refused)?
-            .ok_or_else(missing)?;
-        Ok(Found { id, stored, head })
+        Ok(Readable { id, own })
     }
 
-    /// Refuses a change by a caller who may only read the object.
-    async fn may_change<D: Resource>(
+    /// The object `{id}`, if the caller may read it and holds `verb` on it; asks as [`Self::readable`] does.
+    async fn changeable<D: Resource>(
         &self,
         caller: &Caller,
         verb: &'static str,
         ws: Uuid,
-        found: &Found<D>,
-    ) -> Result<(), ApiError> {
-        if found.head.created_by == caller.principal_id
-            || self.holds(caller, verb, D::KIND, ws).await?
-        {
-            return Ok(());
+        text: &str,
+    ) -> Result<Readable, ApiError> {
+        let object = self.readable::<D>(caller, ws, text).await?;
+        if object.own || self.holds(caller, verb, D::KIND, ws).await? {
+            return Ok(object);
         }
         Err(ApiError::new(
             ErrorCode::PermissionDenied,
@@ -729,15 +738,44 @@ impl Dashboards {
         ))
     }
 
+    /// The document of an object found readable; absent when it was deleted since.
+    pub(crate) async fn found<D: Resource>(
+        tx: &mut TenantTx,
+        at: (Uuid, Uuid),
+        object: &Readable,
+        text: &str,
+    ) -> Result<Found<D>, ApiError> {
+        let missing = || not_found::<D>(text);
+        let head = store::head(tx, D::KIND, at, object.id)
+            .await
+            .map_err(refused)?
+            .ok_or_else(missing)?;
+        let stored = store::get::<D>(tx, at, object.id)
+            .await
+            .map_err(refused)?
+            .ok_or_else(missing)?;
+        Ok(Found { stored, head })
+    }
+
+    /// Whether the caller may read every saved query of the workspace; asked before the transaction.
+    async fn reads_queries(&self, caller: &Caller, ws: Uuid) -> Result<bool, ApiError> {
+        self.holds(caller, "read", store::Kind::SavedQuery, ws)
+            .await
+    }
+
     /// Refuses a document that starts to read a saved query the caller may not read, as if it did not exist.
+    /// `reads_all` is [`Self::reads_queries`]'s answer.
     async fn references<D: Resource>(
-        &self,
         tx: &mut TenantTx,
         caller: &Caller,
         ws: Uuid,
+        reads_all: bool,
         document: &D,
         current: Option<&D>,
     ) -> Result<(), ApiError> {
+        if reads_all {
+            return Ok(());
+        }
         let had = current.map(D::saved_query_names).unwrap_or_default();
         let new: Vec<&str> = document
             .saved_query_names()
@@ -748,18 +786,12 @@ impl Dashboards {
             return Ok(());
         }
         let at = (caller.org_id, ws);
-        let other = store::saved_query_of_another(tx, at, &new, caller.principal_id)
+        match store::saved_query_of_another(tx, at, &new, caller.principal_id)
             .await
-            .map_err(refused)?;
-        match other {
-            Some(name)
-                if !self
-                    .holds(caller, "read", store::Kind::SavedQuery, ws)
-                    .await? =>
-            {
-                Err(refused(StoreError::NoSavedQuery(name)))
-            }
-            _ => Ok(()),
+            .map_err(refused)?
+        {
+            Some(name) => Err(refused(StoreError::NoSavedQuery(name))),
+            None => Ok(()),
         }
     }
 
@@ -814,9 +846,10 @@ impl Dashboards {
     ) -> Result<Response, ApiError> {
         let (name, document, note): (String, D, Option<String>) =
             object_body::<D::Create>(body)?.into();
+        let reads_all =
+            !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
         let mut tx = self.begin(caller, ws).await?;
-        self.references(&mut tx, caller, ws, &document, None)
-            .await?;
+        Self::references(&mut tx, caller, ws, reads_all, &document, None).await?;
         let at = (caller.org_id, ws);
         let stored = store::create(
             &mut tx,
@@ -864,8 +897,9 @@ impl Dashboards {
         ws: Uuid,
         id: &str,
     ) -> Result<Response, ApiError> {
+        let object = self.readable::<D>(caller, ws, id).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
+        let found = Self::found::<D>(&mut tx, (caller.org_id, ws), &object, id).await?;
         tx.rollback().await.map_err(store_error)?;
         let tag = ETag(found.stored.version);
         Ok((tag, ApiJson(object_of(found.stored, &found.head)?)).into_response())
@@ -880,16 +914,18 @@ impl Dashboards {
         body: &[u8],
     ) -> Result<Response, ApiError> {
         let (document, note): (D, Option<String>) = object_body::<D::Update>(body)?.into();
-        let mut tx = self.begin(caller, ws).await?;
-        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
-        self.may_change(caller, "write", ws, &found).await?;
-        self.references(&mut tx, caller, ws, &document, Some(&found.stored.document))
-            .await?;
+        let object = self.changeable::<D>(caller, "write", ws, id).await?;
+        let reads_all =
+            !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
         let at = (caller.org_id, ws);
+        let mut tx = self.begin(caller, ws).await?;
+        let found = Self::found::<D>(&mut tx, at, &object, id).await?;
+        let current = Some(&found.stored.document);
+        Self::references(&mut tx, caller, ws, reads_all, &document, current).await?;
         let stored = store::save(
             &mut tx,
             at,
-            found.id,
+            object.id,
             if_match,
             &document,
             caller.principal_id,
@@ -910,10 +946,9 @@ impl Dashboards {
         id: &str,
         if_match: &IfMatch,
     ) -> Result<Response, ApiError> {
+        let object = self.changeable::<D>(caller, "manage", ws, id).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
-        self.may_change(caller, "manage", ws, &found).await?;
-        let deleted = store::delete(&mut tx, D::KIND, (caller.org_id, ws), found.id, if_match)
+        let deleted = store::delete(&mut tx, D::KIND, (caller.org_id, ws), object.id, if_match)
             .await
             .map_err(refused)?;
         if !deleted {
@@ -941,9 +976,9 @@ impl Dashboards {
                 _ => return Err(bad_field("page_token", "is not valid")),
             },
         };
+        let object = self.readable::<D>(caller, ws, id).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
-        let mut rows = store::versions(&mut tx, (caller.org_id, ws), found.id, before, size + 1)
+        let mut rows = store::versions(&mut tx, (caller.org_id, ws), object.id, before, size + 1)
             .await
             .map_err(refused)?;
         tx.rollback().await.map_err(store_error)?;
@@ -976,10 +1011,10 @@ impl Dashboards {
         id: &str,
         number: &str,
     ) -> Result<D::Version, ApiError> {
+        let object = self.readable::<D>(caller, ws, id).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
         let n = number.parse().map_err(|_| no_version())?;
-        let (row, document) = Self::kept(&mut tx, (caller.org_id, ws), found.id, n).await?;
+        let (row, document) = Self::kept(&mut tx, (caller.org_id, ws), object.id, n).await?;
         tx.rollback().await.map_err(store_error)?;
         let document = serde_json::from_value(document)
             .map_err(|_| internal("a kept document does not read"))?;
@@ -994,19 +1029,19 @@ impl Dashboards {
         query: &DiffQuery,
     ) -> Result<ObjectDiff, ApiError> {
         let at = (caller.org_id, ws);
+        let object = self.readable::<D>(caller, ws, id).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
         let to = match query.to {
             Some(n) => n,
-            None => store::versions(&mut tx, at, found.id, None, 1)
+            None => store::versions(&mut tx, at, object.id, None, 1)
                 .await
                 .map_err(refused)?
                 .first()
                 .map(|newest| newest.n)
                 .ok_or_else(no_version)?,
         };
-        let (_, before) = Self::kept(&mut tx, at, found.id, query.from).await?;
-        let (_, after) = Self::kept(&mut tx, at, found.id, to).await?;
+        let (_, before) = Self::kept(&mut tx, at, object.id, query.from).await?;
+        let (_, after) = Self::kept(&mut tx, at, object.id, to).await?;
         tx.rollback().await.map_err(store_error)?;
         // Two long statements are compared line by line: off the async threads.
         let changes = tokio::task::spawn_blocking(move || diff(&before, &after))
@@ -1030,18 +1065,20 @@ impl Dashboards {
     ) -> Result<Response, ApiError> {
         let body: RestoreVersion = object_body(body)?;
         let at = (caller.org_id, ws);
+        let object = self.changeable::<D>(caller, "write", ws, id).await?;
+        // Asked always: the old document is read in the transaction.
+        let reads_all = self.reads_queries(caller, ws).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let found = self.readable::<D>(&mut tx, caller, ws, id).await?;
-        self.may_change(caller, "write", ws, &found).await?;
-        let (_, document) = Self::kept(&mut tx, at, found.id, body.number).await?;
+        let found = Self::found::<D>(&mut tx, at, &object, id).await?;
+        let (_, document) = Self::kept(&mut tx, at, object.id, body.number).await?;
         let document: D = serde_json::from_value(document)
             .map_err(|_| internal("a kept document does not read"))?;
-        self.references(&mut tx, caller, ws, &document, Some(&found.stored.document))
-            .await?;
+        let current = Some(&found.stored.document);
+        Self::references(&mut tx, caller, ws, reads_all, &document, current).await?;
         let stored = store::restore(
             &mut tx,
             at,
-            found.id,
+            object.id,
             if_match,
             &document,
             caller.principal_id,

@@ -40,7 +40,8 @@ pub struct Change {
     pub path: String,
     /// What happened there.
     pub kind: ChangeKind,
-    /// The older version's value; absent where there was none, and for a text with `lines`.
+    /// The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in
+    /// how their lines end have no `lines`, and both values.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
     pub before: Option<Value>,
@@ -109,9 +110,17 @@ fn walk(path: &str, before: &Value, after: &Value, out: &mut Vec<Change>) {
         }
         (Value::Array(b), Value::Array(a)) => lists(path, b, a, out),
         (Value::String(b), Value::String(a)) if b.contains('\n') || a.contains('\n') => {
+            let lines = line_diff(b, a);
+            // The texts differ only in how their lines end, which no line shows: both whole.
+            let whole = lines.is_empty();
             out.push(Change {
-                lines: line_diff(b, a),
-                ..change(path, ChangeKind::Changed, None, None)
+                lines,
+                ..change(
+                    path,
+                    ChangeKind::Changed,
+                    whole.then_some(before),
+                    whole.then_some(after),
+                )
             });
         }
         (b, a) => out.push(change(path, ChangeKind::Changed, Some(b), Some(a))),
@@ -280,6 +289,17 @@ mod tests {
     fn equal_documents_have_no_changes() {
         let d = json!({"title": "x", "panels": [{"id": "a"}]});
         assert!(diff(&d, &d).is_empty());
+    }
+
+    #[test]
+    fn a_change_of_line_ends_only_gives_both_texts() {
+        for (b, a) in [("a\nb", "a\nb\n"), ("a\r\nb", "a\nb")] {
+            let changes = diff(&json!({ "sql": b }), &json!({ "sql": a }));
+            assert_eq!(paths(&changes), [("/sql", ChangeKind::Changed)]);
+            assert_eq!(changes[0].before, Some(json!(b)));
+            assert_eq!(changes[0].after, Some(json!(a)));
+            assert!(changes[0].lines.is_empty());
+        }
     }
 
     #[test]

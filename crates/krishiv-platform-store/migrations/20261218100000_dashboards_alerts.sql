@@ -5,7 +5,8 @@
 -- alert are `object_versions` rows of kind `alert`, like a saved query's and a dashboard's.
 --
 -- **An alert runs the statement its run-as principal saw.** `query_document` is the copy of the saved query taken
--- when that principal last saved the alert, and an evaluation runs the copy. Without it, whoever may change the
+-- when that principal last saved the alert, and an evaluation runs the copy. `query_version` is the version it is a
+-- copy of, which the save named: the saver has seen the text that runs as them. Without it, whoever may change the
 -- saved query could run their SQL as the alert's run-as principal. `query_id` only tells the reader that the saved
 -- query has changed since; it is no foreign key, because the copy outlives the query.
 --
@@ -23,6 +24,7 @@ CREATE TABLE alerts (
     run_as uuid NOT NULL,
     query_id uuid NOT NULL,
     query_document jsonb NOT NULL CHECK (jsonb_typeof(query_document) = 'object'),
+    query_version bigint NOT NULL CHECK (query_version > 0),
     created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -31,10 +33,14 @@ CREATE TABLE alerts (
     FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id)
 );
 CREATE UNIQUE INDEX alerts_live_name ON alerts (org_id, workspace_id, name) WHERE deleted_at IS NULL;
-SELECT tenancy_apply('alerts', 'workspace');
+-- The cross-organization role reads no document, statement or number of the three tables: only which alerts are due or
+-- running, from `alert_states`.
+SELECT tenancy_apply('alerts', 'workspace', xorg_select => ARRAY['org_id', 'workspace_id']);
 
--- Written by the evaluator only, so an evaluation never moves the alert's `version` and an `If-Match` holds.
--- `holds_since`: since when the condition has held, for the document's `for_seconds`.
+-- Written by the evaluator, so an evaluation never moves the alert's `version` and an `If-Match` holds. That only the
+-- evaluator writes it is an agreement of the code and no grant: the application role may.
+-- `holds_since`: since when the condition has held, for the document's `for_seconds`. `statement_id`, `started_at` and
+-- `alert_version`: the evaluation under way and the alert's version it is of; null between two.
 CREATE TABLE alert_states (
     org_id uuid NOT NULL,
     workspace_id uuid NOT NULL,
@@ -44,10 +50,16 @@ CREATE TABLE alert_states (
     holds_since timestamptz,
     next_due_at timestamptz,
     last_evaluated_at timestamptz,
+    statement_id uuid,
+    started_at timestamptz,
+    alert_version bigint CHECK (alert_version > 0),
+    CHECK (num_nulls(statement_id, started_at, alert_version) IN (0, 3)),
     PRIMARY KEY (org_id, workspace_id, alert_id),
     FOREIGN KEY (org_id, workspace_id, alert_id) REFERENCES alerts (org_id, workspace_id, id) ON DELETE CASCADE
 );
-SELECT tenancy_apply('alert_states', 'workspace');
+CREATE INDEX alert_states_due ON alert_states (next_due_at);
+SELECT tenancy_apply('alert_states', 'workspace',
+                     xorg_select => ARRAY['org_id', 'workspace_id', 'alert_id', 'next_due_at', 'started_at']);
 
 -- `observed` is the one number the condition compared (null for `any_rows`, no data and an error): a row of the
 -- query's result is never kept here. `error_class` is a class name, never an engine's message.
@@ -68,4 +80,4 @@ CREATE TABLE alert_evaluations (
 );
 CREATE INDEX alert_evaluations_newest
     ON alert_evaluations (org_id, workspace_id, alert_id, started_at DESC, id DESC);
-SELECT tenancy_apply('alert_evaluations', 'workspace');
+SELECT tenancy_apply('alert_evaluations', 'workspace', xorg_select => ARRAY['org_id', 'workspace_id']);

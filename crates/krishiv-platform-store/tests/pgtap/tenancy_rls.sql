@@ -261,21 +261,21 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
          'note = ''renamed''', false, NULL, false, NULL),
         ('alerts', 'org_id', 'workspace',
-         'INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, created_by) '
+         'INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
-         'gen_random_uuid(), ''{}'', gen_random_uuid())',
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid())',
          'version = 2', false, NULL, false, NULL),
         -- A child's own-scope insert makes its alert too.
         ('alert_states', 'org_id', 'workspace',
-         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, created_by) '
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
-         'gen_random_uuid(), ''{}'', gen_random_uuid()) RETURNING id) '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid()) RETURNING id) '
          'INSERT INTO alert_states (org_id, workspace_id, alert_id) SELECT {org}, {ws}, id FROM a',
          'state = ''ok''', false, NULL, false, NULL),
         ('alert_evaluations', 'org_id', 'workspace',
-         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, created_by) '
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
-         'gen_random_uuid(), ''{}'', gen_random_uuid()) RETURNING id) '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid()) RETURNING id) '
          'INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) '
          'SELECT {org}, {ws}, id, gen_random_uuid(), 1, ''ok'', now(), now() FROM a',
          'observed = 2', false, NULL, false, NULL),
@@ -591,9 +591,9 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- An alert with its state and one evaluation per workspace.
-    INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, created_by)
+    INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'x', '{}', gen_random_uuid(), gen_random_uuid(), '{}',
-           gen_random_uuid()
+           1, gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO alert_states (org_id, workspace_id, alert_id)
     SELECT org_id, workspace_id, id FROM alerts;

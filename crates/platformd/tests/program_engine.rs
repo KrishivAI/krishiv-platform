@@ -95,6 +95,7 @@ async fn no_call_before_init_and_the_engine_is_built_at_the_first_call_after() -
         text: "SELECT 1".to_owned(),
         catalog: None,
         schema: None,
+        parameters: std::collections::BTreeMap::new(),
     };
     let submitted = engine.submit(&submission).await;
     assert!(

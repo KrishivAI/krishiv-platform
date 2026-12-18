@@ -192,6 +192,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         text: text.to_owned(),
         catalog: None,
         schema: None,
+        parameters: std::collections::BTreeMap::new(),
     }
 }
 

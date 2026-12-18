@@ -371,6 +371,7 @@ async fn run_at(
         text: text.to_owned(),
         catalog: catalog.map(str::to_owned),
         schema: schema.map(str::to_owned),
+        parameters: std::collections::BTreeMap::new(),
     };
     match engine.submit(&submission).await? {
         Submitted::Accepted { .. } => Ok(Outcome::Ended(

@@ -157,9 +157,9 @@ impl Dashboards {
         reservation: Option<&Reservation>,
     ) -> Result<Response, ApiError> {
         let body: RunDashboard = object_body(body)?;
+        let object = self.readable::<Dashboard>(caller, ws, id).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let found = self
-            .readable::<Dashboard>(&mut tx, caller, ws, id)
+        let found = Self::found::<Dashboard>(&mut tx, (caller.org_id, ws), &object, id)
             .await?
             .stored;
         let dashboard = &found.document;
