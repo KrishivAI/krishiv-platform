@@ -7,6 +7,8 @@
 pub mod bundles;
 pub mod compare;
 pub mod download;
+pub mod plan;
+pub mod planned;
 pub mod reads;
 pub mod room;
 pub mod routes;

@@ -2625,7 +2625,8 @@
                   "volume",
                   "statement",
                   "compute",
-                  "project deployment"
+                  "project deployment",
+                  "project plan"
                 ],
                 "type": "string"
               },
