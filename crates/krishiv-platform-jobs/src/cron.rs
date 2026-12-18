@@ -13,7 +13,7 @@
 //! ([`Dst::GapMoved`]); a local time in an overlap fires once, at its first reading ([`Dst::OverlapFirst`]).
 
 use jiff::civil::{Date, DateTime, Time};
-use jiff::tz::{AmbiguousOffset, TimeZone};
+use jiff::tz::{AmbiguousOffset, TimeZone, TimeZoneDatabase};
 use jiff::{Span, Timestamp};
 use serde::Serialize;
 
@@ -296,7 +296,11 @@ impl Schedule {
     pub fn parse(expression: &str, time_zone: &str) -> Result<Self, CronError> {
         Ok(Self {
             fields: Fields::parse(expression)?,
-            zone: TimeZone::get(time_zone).map_err(|_| CronError::Zone)?,
+            // The built-in database only: two copies on hosts with different zone files fire at the same instants,
+            // and no file is read in an async request.
+            zone: TimeZoneDatabase::bundled()
+                .get(time_zone)
+                .map_err(|_| CronError::Zone)?,
         })
     }
 

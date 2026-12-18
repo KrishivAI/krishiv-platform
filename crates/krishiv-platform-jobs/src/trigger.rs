@@ -26,6 +26,8 @@ use uuid::Uuid;
 use crate::cron::Schedule;
 use crate::definition::{JobDefinition, TriggerDefinition};
 use crate::model::{AttemptState, OverlapPolicy, RunState, TriggerKind};
+use crate::outcome;
+use crate::runs::{ADMISSION, MAX_ACTIVE_RUNS};
 use crate::scheduler::{self, ACTIVE, Actor, Holder, insert_root_attempts};
 
 /// How late a missed fire still runs.
@@ -257,6 +259,19 @@ pub async fn fire(
         .map_err(|_| unreadable("next fire time"))?;
     let due = Due::new(&schedule, first, now);
 
+    // The job's admission lock, so a fire and a manual run count and order their runs one after the other. Not
+    // waited for, so this transaction waits for nothing: a busy job's fire is made by a later pass. An advisory lock,
+    // because this role may not lock the job's row.
+    let admitted: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_try_advisory_xact_lock({ADMISSION})"
+    )))
+    .bind(key.job_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if !admitted {
+        tx.rollback().await?;
+        return Ok(None);
+    }
     let job = JobOf::read(&mut tx, key)
         .await?
         .ok_or_else(|| unreadable("job's definition"))?;
@@ -268,7 +283,21 @@ pub async fn fire(
         };
         job.insert(&mut tx, key, &skipped).await?;
     }
-    let run = match due.latest {
+    // A fire that has its run already changes no other run.
+    let latest = match due.latest {
+        Some(at) => {
+            let made: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM runs WHERE trigger_id = $1 AND fire_time = to_timestamp($2::bigint))",
+            )
+            .bind(key.trigger_id)
+            .bind(at.as_second())
+            .fetch_one(&mut *tx)
+            .await?;
+            (!made).then_some(at)
+        }
+        None => None,
+    };
+    let run = match latest {
         Some(at) => {
             let (skip, overlap_outcome) = job.overlap(&mut tx, key, overlap).await?;
             let state = if skip.is_some() {
@@ -356,9 +385,9 @@ impl JobOf {
         let id: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
                                trigger_id, fire_time, run_as_principal, parameters, overlap_outcome, skip_reason, \
-                               ended_at) \
+                               ended_at, queued_at) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10::bigint), $11, $12, $13, $14, \
-                     CASE WHEN $14::text IS NOT NULL THEN now() END) \
+                     CASE WHEN $14::text IS NOT NULL THEN now() END, clock_timestamp()) \
              ON CONFLICT (org_id, workspace_id, trigger_id, fire_time) DO NOTHING RETURNING id",
         )
         .bind(key.org_id)
@@ -406,7 +435,7 @@ impl JobOf {
         policy: OverlapPolicy,
     ) -> Result<(Option<&'static str>, Option<&'static str>), StoreError> {
         let counts = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) AS active, count(*) FILTER (WHERE state IN ('queued', 'waiting')) AS waiting \
+            "SELECT count(*) AS active, count(*) FILTER (WHERE state IN ('queued', 'waiting') AND overlap_outcome = 'queued') AS waiting \
              FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
         )))
         .bind(key.job_id)
@@ -418,7 +447,9 @@ impl JobOf {
         }
         Ok(match policy {
             OverlapPolicy::Skip => (Some(OVERLAP), Some("skipped")),
-            OverlapPolicy::Queue if waiting >= MAX_QUEUED => (Some(OVERLAP), Some("skipped")),
+            OverlapPolicy::Queue if waiting >= MAX_QUEUED || active >= MAX_ACTIVE_RUNS => {
+                (Some(OVERLAP), Some("skipped"))
+            }
             OverlapPolicy::Queue => (None, Some("queued")),
             OverlapPolicy::Replace => {
                 let stopping = Self::replace(tx, key).await?;
@@ -427,8 +458,9 @@ impl JobOf {
         })
     }
 
-    /// Replaces the job's active runs: a `queued` or `waiting` run ends `cancelled` with
-    /// its attempts, a running one gets the cancel mark its Executor reads. Answers whether one is still running.
+    /// Replaces the job's active runs: a `queued` or `waiting` run ends `cancelled` with its attempts; a running one
+    /// is cancelled as a request would cancel it, so it ends now unless an attempt of it is running. Answers whether
+    /// one is still active.
     async fn replace(tx: &mut CrossOrgTx, key: &TriggerKey) -> Result<bool, StoreError> {
         // The lock order: runs by id, then their attempts. The state is read again under the lock.
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -475,14 +507,21 @@ impl JobOf {
                     json!({ "state": RunState::Cancelled.as_str(), "overlap_outcome": "replaced" });
                 event(tx, key, run, "run.state", detail).await?;
             } else {
-                stopping = true;
                 sqlx::query(
-                    "UPDATE runs SET cancel_requested_at = now(), overlap_outcome = 'replaced' \
+                    "UPDATE runs SET overlap_outcome = 'replaced' \
                      WHERE id = $1 AND cancel_requested_at IS NULL",
                 )
                 .bind(run)
                 .execute(&mut **tx)
                 .await?;
+                outcome::cancel(tx, &key.holder(), Actor::Loop("jobs.trigger"), run).await?;
+                let active: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT state IN {ACTIVE} FROM runs WHERE id = $1"
+                )))
+                .bind(run)
+                .fetch_one(&mut **tx)
+                .await?;
+                stopping |= active;
             }
         }
         Ok(stopping)

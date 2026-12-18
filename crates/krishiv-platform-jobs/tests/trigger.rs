@@ -303,25 +303,36 @@ async fn overlap_replace_ends_a_waiting_run_and_marks_a_running_one() -> TestRes
         ]
     );
 
-    exec(
-        &db,
-        &w,
-        "UPDATE runs SET state = 'running' WHERE state = 'queued'",
-    )
-    .await?;
+    let started = "UPDATE runs SET state = 'running' WHERE state = 'queued'";
+    exec(&db, &w, started).await?;
+    // A running run whose only attempt is not yet claimed ends at once, and nothing holds the new one.
     trigger::pass(&db.store, "2026-12-01T01:02:00Z".parse()?).await?;
     assert_eq!(
         texts(&db, &w, RUNS).await?[1..],
-        ["01 01:01 running replaced", "01 01:02 queued queued"]
+        ["01 01:01 cancelled replaced", "01 01:02 queued"]
+    );
+
+    // One with a running attempt is marked, and the new run waits behind it.
+    exec(&db, &w, started).await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE task_attempts SET state = 'running' WHERE state = 'pending'",
+    )
+    .await?;
+    trigger::pass(&db.store, "2026-12-01T01:03:00Z".parse()?).await?;
+    assert_eq!(
+        texts(&db, &w, RUNS).await?[2..],
+        ["01 01:02 cancelling replaced", "01 01:03 queued queued"]
     );
     assert_eq!(
         texts(
             &db,
             &w,
-            "SELECT state FROM runs WHERE cancel_requested_at IS NOT NULL"
+            "SELECT state FROM runs WHERE cancel_requested_at IS NOT NULL ORDER BY fire_time"
         )
         .await?,
-        ["running"]
+        ["cancelled", "cancelling"]
     );
     Ok(())
 }

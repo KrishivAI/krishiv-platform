@@ -150,9 +150,18 @@ impl Reaper<'_> {
     /// no `Result`: a take-over is committed holder by holder, and those made before an error must still be watched.
     pub async fn pass(&self, free_slots: usize) -> Pass {
         let mut done = Pass::default();
+        // One cutoff for the pass: a lease taken over here that lapses again waits for the next pass, so a slow
+        // pass does not hand out the same attempt twice.
+        let cutoff_us = match self.now_us().await {
+            Ok(now) => now,
+            Err(error) => {
+                done.search_failed = Some(error);
+                return done;
+            }
+        };
         let mut after: Option<Cursor> = None;
         while done.taken.len() < free_slots {
-            let (page, last) = match self.lapsed(after.as_ref()).await {
+            let (page, last) = match self.lapsed(after.as_ref(), cutoff_us).await {
                 Ok(Some(found)) => found,
                 Ok(None) => break,
                 Err(error) => {
@@ -175,11 +184,23 @@ impl Reaper<'_> {
         done
     }
 
+    /// The database's time, in microseconds.
+    async fn now_us(&self) -> Result<i64, StoreError> {
+        let mut tx = self.store.cross_organization().await?;
+        let now =
+            sqlx::query_scalar("SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint")
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        Ok(now)
+    }
+
     /// One page of the lapsed attempts of every organization, by holder in the order of each one's first, and where it
     /// ended; `None` past the last.
     async fn lapsed(
         &self,
         after: Option<&Cursor>,
+        cutoff_us: i64,
     ) -> Result<Option<(Vec<(Holder, Vec<Candidate>)>, Cursor)>, StoreError> {
         let kinds: Vec<&str> = self.kinds.iter().map(|k| k.as_str()).collect();
         let mut tx = self.store.cross_organization().await?;
@@ -188,7 +209,7 @@ impl Reaper<'_> {
                 SELECT org_id, workspace_id, run_id, task_key, repair_pass, attempt, lease_epoch, \
                        (extract(epoch FROM lease_expires_at) * 1000000)::bigint AS lapsed_us \
                 FROM task_attempts \
-                WHERE state IN ('running', 'waiting') AND lease_expires_at < clock_timestamp() \
+                WHERE state IN ('running', 'waiting') AND lease_expires_at < to_timestamp($8::bigint / 1000000.0) \
                   AND task_kind = ANY($1)) lapsed \
              WHERE (lapsed_us, run_id, task_key, repair_pass, attempt) > ($2, $3, $4, $5, $6) \
              ORDER BY lapsed_us, run_id, task_key, repair_pass, attempt LIMIT $7",
@@ -200,6 +221,7 @@ impl Reaper<'_> {
         .bind(after.map_or(0, |c| stored(c.attempt.repair_pass)))
         .bind(after.map_or(0, |c| stored(c.attempt.attempt)))
         .bind(PAGE)
+        .bind(cutoff_us)
         .fetch_all(&mut *tx)
         .await?;
         tx.rollback().await?;

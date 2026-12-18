@@ -58,6 +58,8 @@ const MAX_KEY_BYTES: usize = 255;
 
 /// Most active runs of a job, however they started; a manual run past it is refused.
 pub const MAX_ACTIVE_RUNS: i64 = 50;
+/// The key of the advisory lock under which a job's runs are admitted; `$1` is the job.
+pub(crate) const ADMISSION: &str = "hashtextextended('jobs.admission:' || $1::text, 0)";
 
 /// `POST /api/v1/w/{ws}/jobs/{job}:run`.
 pub static RUN_JOB: RouteEntry = RouteEntry::new(
@@ -367,11 +369,18 @@ impl Jobs {
         let asked = serde_json::to_value(&body.parameters)
             .map_err(|_| internal("run parameters do not serialize"))?;
         let parameters = parameters_of(&definition.parameters, body.parameters)?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT pg_advisory_xact_lock({ADMISSION})"
+        )))
+        .bind(row.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(sql_error)?;
         let id = Uuid::now_v7();
         let inserted: Option<Uuid> = sqlx::query_scalar(
             "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
-                               actor_principal, run_as_principal, parameters, idempotency_key) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
+                               actor_principal, run_as_principal, parameters, idempotency_key, queued_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, clock_timestamp()) \
              ON CONFLICT (org_id, workspace_id, job_id, idempotency_key) WHERE idempotency_key IS NOT NULL \
              DO NOTHING RETURNING id",
         )
@@ -392,7 +401,7 @@ impl Jobs {
         .map_err(sql_error)?;
         let run_id = match inserted {
             Some(id) => {
-                // `readable` locked the job, so two calls do not both take the last place.
+                // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
                 let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                     "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
                 )))
