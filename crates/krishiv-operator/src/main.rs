@@ -4,7 +4,8 @@
 //! It runs until `SIGTERM`; exit status 2 for a command line, config or client error.
 //!
 //! `krishiv-operator stage`: a member Pod's init container ([`krishiv_operator::stage`]); exit status 1 when a
-//! Secret cannot be staged.
+//! Secret cannot be staged. `krishiv-operator stage --renew`: its sidecar, which copies the member token again until
+//! `SIGTERM`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,10 +13,10 @@ use std::process::ExitCode;
 use krishiv_operator::config::OperatorConfig;
 use krishiv_operator::kube_cluster::{self, KubeCluster};
 use krishiv_operator::run::run;
-use krishiv_operator::stage::{DIRS, stage};
+use krishiv_operator::stage::{DIRS, RENEW_DIR, RENEW_EVERY, stage};
 use tokio::signal::unix::{SignalKind, signal};
 
-const USAGE: &str = "usage: krishiv-operator --config <file> | stage";
+const USAGE: &str = "usage: krishiv-operator --config <file> | stage [--renew]";
 
 fn config_path() -> Option<PathBuf> {
     // The command line names one config file; no security decision reads it (argv[0] is skipped).
@@ -42,11 +43,44 @@ fn stage_secrets() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The sidecar: a copy that fails is logged and tried again, and the file staged before stays.
+fn renew_token() -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(e) => return fail("runtime", &e),
+    };
+    runtime.block_on(async {
+        let mut term = match signal(SignalKind::terminate()) {
+            Ok(term) => term,
+            Err(e) => return fail("signal", &e),
+        };
+        let (from, to) = RENEW_DIR;
+        let mut every = tokio::time::interval(RENEW_EVERY);
+        loop {
+            tokio::select! {
+                _ = term.recv() => return ExitCode::SUCCESS,
+                _ = every.tick() => {
+                    if let Err(e) = stage(Path::new(from), Path::new(to)) {
+                        eprintln!("krishiv-operator: stage: {e}");
+                    }
+                }
+            }
+        }
+    })
+}
+
 fn main() -> ExitCode {
     // The command line selects a mode; no security decision reads it (argv[0] is skipped).
     // nosemgrep: rust.lang.security.args-os.args-os
     if std::env::args_os().skip(1).eq(["stage"]) {
         return stage_secrets();
+    }
+    // nosemgrep: rust.lang.security.args-os.args-os
+    if std::env::args_os().skip(1).eq(["stage", "--renew"]) {
+        return renew_token();
     }
     let Some(path) = config_path() else {
         eprintln!("{USAGE}");

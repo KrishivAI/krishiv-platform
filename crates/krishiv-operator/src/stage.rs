@@ -5,24 +5,31 @@
 //! is `root`'s, readable through `fsGroup` only. The copies belong to the uid the engine runs as, since this
 //! container runs as it too.
 //!
-//! The copy is made once, when the Pod starts: a rewritten Secret does not reach the engine, so a trust rotation
-//! restarts the Pod.
+//! The trust material is copied once, when the Pod starts: a rewritten Secret does not reach the engine, so a trust
+//! rotation restarts the Pod. The member token lives ten minutes and is rewritten at half that life, so a sidecar
+//! (`stage --renew`) copies it again every [`RENEW_EVERY`]. Each copy is written beside its target and renamed over
+//! it: the engine reads the old file or the new one, never none or a part.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::pod::paths;
 
 /// The most bytes of one file: the API server's limit on a whole Secret.
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
 
+/// How often the sidecar copies the member token again. With the kubelet's own delay in updating a Secret mount it
+/// stays far inside the half life the token has left when it is rewritten.
+pub const RENEW_EVERY: Duration = Duration::from_secs(10);
+
+/// The `(Secret mount, memory volume)` directories of the sidecar.
+pub const RENEW_DIR: (&str, &str) = (paths::MEMBER_TOKEN_SOURCE, paths::MEMBER_TOKEN);
+
 /// The `(Secret mount, memory volume)` directories of the stage container.
-pub const DIRS: [(&str, &str); 2] = [
-    (paths::IDENTITY_SOURCE, paths::IDENTITY),
-    (paths::MEMBER_TOKEN_SOURCE, paths::MEMBER_TOKEN),
-];
+pub const DIRS: [(&str, &str); 2] = [(paths::IDENTITY_SOURCE, paths::IDENTITY), RENEW_DIR];
 
 /// Why a directory was not staged. No variant holds any byte of a file.
 #[derive(Debug, thiserror::Error)]
@@ -81,19 +88,27 @@ pub fn stage(from: &Path, to: &Path) -> Result<(), StageError> {
             return Err(StageError::TooLong(source));
         }
         let target = to.join(&name);
-        // A copy left by an earlier run is read-only, so it is removed rather than rewritten.
-        match fs::remove_file(&target) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_at(&target)(e)),
+        staged += 1;
+        if fs::read(&target).is_ok_and(|old| old == bytes) {
+            continue;
+        }
+        // A Secret's key cannot start with `..`, so this name is no other file's.
+        let mut next = std::ffi::OsString::from("..next.");
+        next.push(&name);
+        let next = to.join(next);
+        // One left by a run that was killed is read-only, so it is removed rather than rewritten.
+        match fs::remove_file(&next) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_at(&next)(e)),
             _ => {}
         }
         OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o400)
-            .open(&target)
+            .open(&next)
             .and_then(|mut f| f.write_all(&bytes))
-            .map_err(io_at(&target))?;
-        staged += 1;
+            .map_err(io_at(&next))?;
+        fs::rename(&next, &target).map_err(io_at(&target))?;
     }
     if staged == 0 {
         return Err(StageError::Empty(from.to_path_buf()));
@@ -145,6 +160,28 @@ mod tests {
             assert_eq!(meta.permissions().mode() & 0o777, 0o400, "{name}");
             assert_eq!(fs::read_to_string(&path)?, body);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rewritten_secret_replaces_the_copy_whole() -> Res {
+        let from = secret_mount(&[("token", "first")])?;
+        let to = tempfile::tempdir()?;
+        stage(from.path(), to.path())?;
+        let mut held = fs::File::open(to.path().join("token"))?;
+        // As the kubelet updates a mount: a new version, then `..data` renamed onto it.
+        let version = from.path().join("..2026_12_19");
+        fs::create_dir(&version)?;
+        fs::write(version.join("token"), "second")?;
+        symlink("..2026_12_19", from.path().join("..data_tmp"))?;
+        fs::rename(from.path().join("..data_tmp"), from.path().join("..data"))?;
+        stage(from.path(), to.path())?;
+        assert_eq!(fs::read_to_string(to.path().join("token"))?, "second");
+        assert_eq!(listed(to.path())?, ["token"]);
+        // A reader that had the old file open still reads all of it: the copy was renamed over, not rewritten.
+        let mut old = String::new();
+        held.read_to_string(&mut old)?;
+        assert_eq!(old, "first");
         Ok(())
     }
 

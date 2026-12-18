@@ -127,7 +127,17 @@ pub struct Share {
     pub ephemeral_bytes: u64,
 }
 
-/// The collector's share, also the fetch init container's.
+/// The token sidecar's name ([`crate::stage`]).
+pub const RENEW_CONTAINER: &str = "token-renew";
+
+/// The token sidecar's share: it copies one small file.
+pub const RENEW: Share = Share {
+    cpu_millis: 10,
+    memory_bytes: 16 << 20,
+    ephemeral_bytes: 16 << 20,
+};
+
+/// The collector's share, also the fetch and stage init containers'.
 pub const COLLECTOR: Share = Share {
     cpu_millis: 100,
     memory_bytes: 128 << 20,
@@ -249,7 +259,7 @@ pub fn build(
         memory_dir("identity-staged"),
         memory_dir("member-token-staged"),
     ];
-    let mut init_containers = vec![collector(config, spec), stage(config)];
+    let mut init_containers = vec![collector(config, spec), stage(config), renew(config)];
     let mut engine_mounts = vec![
         mount("identity-staged", paths::IDENTITY, true),
         mount("member-token-staged", paths::MEMBER_TOKEN, true),
@@ -369,7 +379,8 @@ fn shares(spec: &KrishivComputeSpec) -> Result<(Share, u64, Option<u64>), BuildE
     if s.ephemeral_storage_bytes < 2 * COLLECTOR.ephemeral_bytes {
         return Err(BuildError::SizeTooSmall("ephemeralStorageBytes"));
     }
-    let engine_ephemeral = s.ephemeral_storage_bytes - COLLECTOR.ephemeral_bytes;
+    let engine_ephemeral =
+        s.ephemeral_storage_bytes - COLLECTOR.ephemeral_bytes - RENEW.ephemeral_bytes;
     let env_bytes = spec
         .environment_ref
         .as_ref()
@@ -384,8 +395,8 @@ fn shares(spec: &KrishivComputeSpec) -> Result<(Share, u64, Option<u64>), BuildE
     }
     Ok((
         Share {
-            cpu_millis: s.cpu_millis - COLLECTOR.cpu_millis,
-            memory_bytes: s.memory_bytes - COLLECTOR.memory_bytes,
+            cpu_millis: s.cpu_millis - COLLECTOR.cpu_millis - RENEW.cpu_millis,
+            memory_bytes: s.memory_bytes - COLLECTOR.memory_bytes - RENEW.memory_bytes,
             ephemeral_bytes: engine_ephemeral,
         },
         spill,
@@ -444,6 +455,23 @@ fn stage(config: &OperatorConfig) -> Container {
             mount("member-token-staged", paths::MEMBER_TOKEN, false),
         ]),
         resources: Some(resources(COLLECTOR)),
+        security_context: Some(restricted()),
+        ..Container::default()
+    }
+}
+
+/// The sidecar that keeps the engine's copy of the member token current.
+fn renew(config: &OperatorConfig) -> Container {
+    Container {
+        name: RENEW_CONTAINER.to_owned(),
+        image: Some(config.operator_image().to_owned()),
+        args: Some(vec!["stage".to_owned(), "--renew".to_owned()]),
+        restart_policy: Some("Always".to_owned()),
+        volume_mounts: Some(vec![
+            mount("member-token", paths::MEMBER_TOKEN_SOURCE, true),
+            mount("member-token-staged", paths::MEMBER_TOKEN, false),
+        ]),
+        resources: Some(resources(RENEW)),
         security_context: Some(restricted()),
         ..Container::default()
     }
@@ -724,13 +752,16 @@ fetch_max_entries = 1000
     #[test]
     fn spill_and_env_volumes_share_the_ephemeral_size() -> Result<(), String> {
         let spec = pod_spec(&built(&object(None, None))?);
-        assert_eq!(volume_limit(&spec, "spill"), Some(100 * GIB - (256 << 20)));
+        assert_eq!(
+            volume_limit(&spec, "spill"),
+            Some(100 * GIB - (256 << 20) - (16 << 20))
+        );
         assert_eq!(volume_limit(&spec, "env"), None);
         let spec = pod_spec(&built(&object(Some(10 * GIB), None))?);
         assert_eq!(volume_limit(&spec, "env"), Some(11 * GIB));
         assert_eq!(
             volume_limit(&spec, "spill"),
-            Some(100 * GIB - 11 * GIB - (256 << 20))
+            Some(100 * GIB - 11 * GIB - (256 << 20) - (16 << 20))
         );
         assert_eq!(env_limit(10), 11);
         assert_eq!(env_limit(11), 13);
@@ -768,6 +799,9 @@ fetch_max_entries = 1000
             ]
         );
         assert_eq!(by_name("stage").args, Some(vec!["stage".to_owned()]));
+        let renew = by_name("token-renew");
+        assert_eq!(mounts(&renew), ["member-token", "member-token-staged"]);
+        assert_eq!(renew.restart_policy.as_deref(), Some("Always"));
         for name in ["identity-staged", "member-token-staged"] {
             let medium = spec
                 .volumes
@@ -786,7 +820,7 @@ fetch_max_entries = 1000
             .flatten()
             .map(|c| c.name.clone())
             .collect();
-        assert_eq!(init, ["collector", "stage", "fetch"]);
+        assert_eq!(init, ["collector", "stage", "token-renew", "fetch"]);
         assert_eq!(
             by_name("collector").restart_policy.as_deref(),
             Some("Always")
@@ -827,6 +861,7 @@ fetch_max_entries = 1000
                     ("engine", "spill")
                         | ("fetch", "env")
                         | ("stage", "identity-staged" | "member-token-staged")
+                        | ("token-renew", "member-token-staged")
                 );
                 assert_eq!(vm.read_only, Some(!writable), "{} {}", c.name, vm.name);
             }

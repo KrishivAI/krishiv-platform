@@ -544,7 +544,8 @@ impl Status {
     /// 4. otherwise `EngineExited`.
     ///
     /// A Pod that is over (`Failed` or `Succeeded`) while the engine never ended is `Exited` too, after 1 and 2: a
-    /// failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet eviction `Evicted`, anything else
+    /// failed fetch gives its environment word ([`pod::fetch_exit`]), a kubelet eviction `Evicted`, a failed secret
+    /// stage `PodRejected` with its exit code, anything else
     /// (`OutOfcpu`, `NodeAffinity`, ...) `PodRejected` with the kubelet's words. None of these is `EngineExited`, so
     /// none counts toward the crash loop.
     fn observe_pod(&mut self, f: &PodFacts, spec: &KrishivComputeSpec, now: &Time) {
@@ -1456,6 +1457,24 @@ engine_min_version = "0.4.0"
                 Some("False".into())
             );
         }
+        let stage = PodFacts {
+            stage_failed: Some(1),
+            ..over(None, None)
+        };
+        let obj = exited_with(stage, false);
+        assert_eq!(
+            phase(&obj),
+            (Phase::Exited, Some(reason::POD_REJECTED.into()))
+        );
+        let status = obj.status.clone().unwrap_or_default();
+        let ready = status
+            .conditions
+            .iter()
+            .find(|c| c.type_ == condition::READY);
+        assert_eq!(
+            ready.map(|c| c.message.as_str()),
+            Some("the secret stage exited with 1")
+        );
         let obj = exited_with(over(Some("OutOfcpu"), None), false);
         let message = obj
             .status
