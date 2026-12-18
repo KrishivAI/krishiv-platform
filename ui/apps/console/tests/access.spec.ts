@@ -355,6 +355,13 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   await end.fill("2026-11-01T09:00");
   await save.click();
   await expect(dialog.getByText("Choose a time in the future.")).toBeVisible();
+  // Half a date: the field says so, not the browser, and nothing is sent.
+  await end.fill("");
+  await end.press("1");
+  await save.click();
+  await expect(dialog.getByText("Enter a full date and time, or clear the field.")).toBeVisible();
+  await expect(end).toBeFocused();
+  expect(sent()).toHaveLength(1);
   await end.fill("2026-12-05T09:30");
   await save.click();
   await expect(page.getByRole("status")).toHaveText(/^WRITE for data-eng ends Dec 5, 2026, 9:30\sAM\.$/);
@@ -373,6 +380,53 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   await save.click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText(/^The end of WRITE for data-eng was not changed: /)).toBeVisible();
+});
+
+test("an end is not set on a grant that was removed, or ended, while the dialog was open", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, `?tab=grants&object=${OBJECT}`, overrides);
+  const rows = page.getByRole("region", { name: `Grants on ${OBJECT}` }).getByRole("row");
+  const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
+  const save = page.getByRole("dialog").getByRole("button", { name: "Save" });
+  const posts = () => sentTo(stubs, "POST", GRANTS_API);
+
+  // The list cannot be read again: nothing is written.
+  await change.click();
+  overrides[`GET ${GRANTS_API}`] = { status: 409, json: ERROR("conflict") };
+  await save.click();
+  await expect(page.getByText(/^The end of WRITE for data-eng was not changed: /)).toBeVisible();
+  expect(posts()).toEqual([]);
+  delete overrides[`GET ${GRANTS_API}`];
+  await page.reload();
+
+  // Ended by now, while the server still lists it.
+  const [first, ...rest] = GRANTS.items;
+  await change.click();
+  overrides[`GET ${GRANTS_API}`] = {
+    json: { ...GRANTS, items: [{ ...first, expires_at: "2026-11-28T17:40:00Z" }, ...rest] },
+  };
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of WRITE");
+  await expect(rows.nth(1)).toContainText("Ended");
+  expect(posts()).toEqual([]);
+  delete overrides[`GET ${GRANTS_API}`];
+  await page.reload();
+
+  await change.click();
+  overrides[`GET ${GRANTS_API}`] = { json: { ...GRANTS, items: rest } };
+  await save.click();
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of WRITE");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: "data-eng" })).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveCount(0);
+  expect(posts()).toEqual([]);
+
+  // The next grant takes the sentence away.
+  await page.getByRole("combobox", { name: "Grant to" }).selectOption(id("data-eng"));
+  await page.getByRole("button", { name: "Grant", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Granted READ to data-eng");
+  await expect(page.getByText("no longer has the grant")).toHaveCount(0);
 });
 
 test("an object that is not there is said so", async ({ page }) => {

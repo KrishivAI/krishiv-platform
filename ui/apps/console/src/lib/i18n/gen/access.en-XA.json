@@ -114,6 +114,7 @@
   "endSave": "[Šávé ·]",
   "endSet": "[{verb} för {name} éñdš {when}. ··········]",
   "endRemoved": "[{verb} för {name} háš ñö éñd ñöw. ············]",
+  "endGone": "[{name} ñö löñgér háš thé gráñt öf {verb}: ît wáš rémövéd ör ît éñdéd. Ñö éñd wáš šét. Tö gîvé ît ágáîñ, üšé thé förm bélöw. ················································]",
   "endFailed": "[Thé éñd öf {verb} för {name} wáš ñöt çháñgéd: {reason} ····················]",
   "explainTitle": "[Whý çáñ't šöméöñé…? ······]",
   "explainWho": "[Whö ·]",

@@ -121,6 +121,7 @@ export const endChangeBody = (values: { name: string | number; verb: string | nu
 export const endSave = (): string => msg("access", "endSave", "Save");
 export const endSet = (values: { verb: string | number; name: string | number; when: string | number }): string => msg("access", "endSet", "{verb} for {name} ends {when}.", values);
 export const endRemoved = (values: { verb: string | number; name: string | number }): string => msg("access", "endRemoved", "{verb} for {name} has no end now.", values);
+export const endGone = (values: { name: string | number; verb: string | number }): string => msg("access", "endGone", "{name} no longer has the grant of {verb}: it was removed or it ended. No end was set. To give it again, use the form below.", values);
 export const endFailed = (values: { verb: string | number; name: string | number; reason: string | number }): string => msg("access", "endFailed", "The end of {verb} for {name} was not changed: {reason}", values);
 export const explainTitle = (): string => msg("access", "explainTitle", "Why can't someone…?");
 export const explainWho = (): string => msg("access", "explainWho", "Who");

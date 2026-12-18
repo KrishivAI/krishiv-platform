@@ -36,10 +36,23 @@ When you grant something that gives nothing, the answer warns you. `parent_not_v
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
 
 A grant can have an end. Set `expires_at` to a time in the future when you make it, or choose the end in the
-console. From that time on the grant gives nothing: new requests are refused, and statements that are already
-running finish. To change the end, grant the same verb again with another `expires_at`; `null` removes the end, and
-leaving `expires_at` out keeps it. What an object inherits from its parent ends when the parent's grant ends. A
-grant of `MANAGE` cannot have an end.
+console. At that time new requests are refused. What was already going on ends a little later, or not at all, as after
+a grant is removed:
+
+| What was already going on | When it ends |
+|---|---|
+| A compute that checked `RUN` for you just before | Up to 30 seconds later |
+| Sandboxes and kernels, when the grant gave the right to run them | About a minute later |
+| A storage key that was already handed out | Up to 15 minutes later |
+| A statement that is already running | It finishes |
+| A streaming query that is already running | It goes on. Stop it yourself |
+
+What someone made while the grant held stays theirs.
+
+To change the end, grant the same verb again with another `expires_at`; `null` removes the end, and leaving
+`expires_at` out keeps it. If the grant was removed in the meantime, the same call makes it again; the console looks
+first and tells you. What an object inherits from its parent ends when the parent's grant ends. A grant of `MANAGE`
+cannot have an end.
 
 In SQL on a compute, `GRANT` and `REVOKE` are refused in 0.1 ([what a statement may do](#what-a-statement-may-do)).
 

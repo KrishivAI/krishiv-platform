@@ -67,6 +67,11 @@
   }
 
   let done = $state("");
+  let gone = $state("");
+  const unsay = () => {
+    done = "";
+    gone = "";
+  };
   const refresh = () => client.invalidateQueries({ queryKey: keys.grantAll(ws) });
 
   let who = $state(untrack(() => prefill?.grantee ?? ""));
@@ -93,16 +98,16 @@
         body: { ...change(c), ...(end === undefined ? {} : { expires_at: end }) },
       }),
     );
+  const directRow = (there: ObjectGrants | undefined, c: Change) =>
+    there?.items.find(
+      (g) => g.source === "direct" && g.grantee.id === c.grantee && g.verb === c.verb && g.kind === c.kind,
+    );
   const give = createMutation(() => ({
     mutationFn: add,
-    onMutate: () => {
-      done = "";
-    },
+    onMutate: unsay,
     onSuccess: (there: ObjectGrants, c: Ending) => {
       // The end the row has now, as the server answers it: a grant that was there keeps its own when none was given.
-      const row = there.items.find(
-        (g) => g.source === "direct" && g.grantee.id === c.grantee && g.verb === c.verb && g.kind === c.kind,
-      );
+      const row = directRow(there, c);
       const until = row ? row.expires_at : c.end;
       const what = { verb: verbWord(c.verb, c.kind), name: c.name };
       done = until ? m.grantedUntil({ ...what, when: endText(until) }) : m.granted(what);
@@ -138,9 +143,7 @@
     mutationFn: async (c: Change) => {
       await api.DELETE("/api/v1/w/{ws}/grants", { params: { path: { ws } }, body: change(c) });
     },
-    onMutate: () => {
-      done = "";
-    },
+    onMutate: unsay,
     onSuccess: (_: void, c: Change) => {
       done = m.revoked({ verb: verbWord(c.verb, c.kind), name: c.name });
     },
@@ -164,13 +167,17 @@
   let endOpen = $state(false);
   let rowEnd: EndField | undefined = $state();
   const setEnd = createMutation(() => ({
-    mutationFn: add,
-    onMutate: () => {
-      done = "";
+    // The write makes a grant that is not there, so the list is read again first: a row that someone removed, or that
+    // ended while the dialog was open, is not given back. `undefined`: nothing was written.
+    mutationFn: async (c: Ending) => {
+      const row = directRow((await grants.refetch({ throwOnError: true })).data, c);
+      return row && !ended(row.expires_at, Date.now()) ? add(c) : undefined;
     },
-    onSuccess: (_: ObjectGrants, c: Ending) => {
+    onMutate: unsay,
+    onSuccess: (there: ObjectGrants | undefined, c: Ending) => {
       const what = { verb: verbWord(c.verb, c.kind), name: c.name };
-      done = c.end ? m.endSet({ ...what, when: endText(c.end) }) : m.endRemoved(what);
+      if (!there) gone = m.endGone(what);
+      else done = c.end ? m.endSet({ ...what, when: endText(c.end) }) : m.endRemoved(what);
     },
     onSettled: () => {
       endOpen = false;
@@ -233,6 +240,9 @@
 
 {#if done}
   <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
+{/if}
+{#if gone}
+  <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{gone}</div>
 {/if}
 {#if revoke.isError && revoke.variables}
   <ErrorState

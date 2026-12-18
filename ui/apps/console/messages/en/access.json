@@ -114,6 +114,7 @@
   "endSave": "Save",
   "endSet": "{verb} for {name} ends {when}.",
   "endRemoved": "{verb} for {name} has no end now.",
+  "endGone": "{name} no longer has the grant of {verb}: it was removed or it ended. No end was set. To give it again, use the form below.",
   "endFailed": "The end of {verb} for {name} was not changed: {reason}",
   "explainTitle": "Why can't someone…?",
   "explainWho": "Who",
