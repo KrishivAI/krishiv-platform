@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Krishiv AI
+[package]
+name = "krishiv-sandboxd"
+description = "The agent inside every sandbox: confines and starts user code, holds its deadline, serves the control and data channels (sandboxes spec 4.1); Apache-2.0, as it ships inside customer images"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+default-run = "krishiv-sandboxd"
+
+[[bin]]
+name = "krishiv-sandboxd"
+path = "src/main.rs"
+
+[[bin]]
+name = "krishiv-sandbox-files"
+path = "src/bin/files.rs"
+
+[dependencies]
+base64 = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
+landlock = { workspace = true }
+libc = { workspace = true }
+rustix = { workspace = true }
+seccompiler = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+webpki-root-certs = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,631 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Krishiv AI
+//! The agent: its life, the sandbox's state, and what the two channels may ask of it.
+//!
+//! The state goes one way: `Waiting` until the identity directory was written once, `Ready` while user code may run,
+//! `Ended` after the sandbox's own command. A stop can come in any of them; from then on nothing is started, and the
+//! agent exits when the stop was answered.
+//!
+//! Everything here runs on one thread. Only the deadline has its own (see [`crate::deadline`]), so that nothing the
+//! agent does can hold it up.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use krishiv_sandbox_protocol::{
+    AgentConfig, ChannelFrame as _, ControlRequest, Credential, DataRequest, End, Endpoint,
+    FileName, IdentityFile, Open, PutIdentity, Refusal, RefusalCode, SandboxLimits, Sensitive,
+    Status, UserState, VERSION,
+};
+use rustix::process::DumpableBehavior;
+use sha2::{Digest as _, Sha256};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::time::Instant;
+
+use crate::channel::{Reader, Writer, refusal};
+use crate::deadline::{Deadline, now_ms};
+use crate::processes::{self, Registry, Running};
+use crate::{control, data, enter, files, trust};
+
+/// How long a new connection has to send its first frame.
+pub(crate) const FIRST_FRAME: Duration = Duration::from_secs(10);
+/// How long the other side has to take the last frames.
+pub(crate) const LAST_FRAMES: Duration = Duration::from_secs(10);
+/// Connections that have not been answered yet, at most.
+const OPENING: usize = 64;
+/// Operations of the data channel at the same time, at most.
+const OPERATIONS: usize = 64;
+/// What the user code has when the agent itself is told to end with `SIGTERM`.
+const TERM_GRACE: Duration = Duration::from_secs(5);
+/// How long a stop waits for the command's end to be recorded once everything is dead.
+const RECORDED: Duration = Duration::from_secs(5);
+
+const TRUST: &str = "trust.pem";
+const VALUES_VARIABLE: &str = "KRISHIV_TASK_VALUES_FILE";
+const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+
+/// Runs the agent until a stop. Returns the exit code.
+pub(crate) fn run(config: AgentConfig, exe: PathBuf) -> u8 {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let served = match runtime {
+        Ok(runtime) => runtime.block_on(serve(config, exe)),
+        Err(e) => Err(format!("the runtime cannot be started: {e}")),
+    };
+    match served {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("krishiv-sandboxd: {e}");
+            // User code that still runs has no deadline and no manager any more.
+            processes::kill_all();
+            crate::NOT_RUN
+        }
+    }
+}
+
+async fn serve(config: AgentConfig, exe: PathBuf) -> Result<(), String> {
+    let system = |what: &'static str| move |e: rustix::io::Errno| format!("{what}: {e}");
+    // User code of the same user must not read the credential out of this process.
+    rustix::process::set_dumpable_behavior(DumpableBehavior::NotDumpable)
+        .map_err(system("the agent cannot protect its memory"))?;
+    // A process whose parent ended becomes the agent's child, so that a stop finds it.
+    rustix::process::set_child_subreaper(Some(rustix::process::getpid()))
+        .map_err(system("the agent cannot become the parent of orphans"))?;
+
+    let registry = Arc::new(Registry::default());
+    let deadline = Deadline::start(config.deadline_ms, Arc::clone(&registry))
+        .map_err(|e| format!("the deadline cannot be watched: {e}"))?;
+    let mut term = signal(SignalKind::terminate()).map_err(|e| format!("SIGTERM: {e}"))?;
+    let Endpoint::Unix { path, peers } = config.endpoint.clone();
+    let listener = UnixListener::bind(&path).map_err(|e| format!("the socket: {e}"))?;
+
+    let agent = Arc::new(Agent::new(config, exe, registry, deadline));
+    let opening = Arc::new(Semaphore::new(OPENING));
+    let mut stops = agent.stops.subscribe();
+    let mut reap = pin!(agent.registry.reap());
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    if !is_peer(&stream, &peers) {
+                        continue;
+                    }
+                    // Too many at once: this one is closed unanswered, and the caller tries again.
+                    if let Ok(permit) = Arc::clone(&opening).try_acquire_owned() {
+                        tokio::spawn(connection(Arc::clone(&agent), stream, permit));
+                    }
+                }
+                Err(e) => {
+                    // Out of descriptors, most likely; it passes when a connection ends.
+                    eprintln!("krishiv-sandboxd: accepting a connection: {e}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            },
+            _ = term.recv() => {
+                let pending = agent.pending_stop();
+                let agent = Arc::clone(&agent);
+                tokio::spawn(async move {
+                    agent.stop(TERM_GRACE).await;
+                    drop(pending);
+                });
+            }
+            ended = &mut reap => {
+                let e = ended.err().map_or_else(String::new, |e| e.to_string());
+                return Err(format!("the ends of processes are no longer seen: {e}"));
+            }
+            _ = stops.wait_for(|s| s.done && s.pending == 0) => return Ok(()),
+        }
+    }
+}
+
+fn is_peer(stream: &UnixStream, peers: &[u32]) -> bool {
+    rustix::net::sockopt::socket_peercred(stream).is_ok_and(|p| peers.contains(&p.uid.as_raw()))
+}
+
+/// One connection, on the channel its first frame belongs to.
+async fn connection(agent: Arc<Agent>, stream: UnixStream, opening: OwnedSemaphorePermit) {
+    let (read, write) = stream.into_split();
+    let mut reader = Reader::new(read);
+    let (writer, mut written) = Writer::start(write);
+    match tokio::time::timeout(FIRST_FRAME, reader.kind()).await {
+        Ok(Ok(kind)) if ControlRequest::KINDS.contains(&kind) => {
+            control::serve(&agent, &mut reader, writer, opening).await;
+        }
+        Ok(Ok(kind)) if DataRequest::KINDS.contains(&kind) => {
+            data::serve(&agent, &mut reader, writer, opening).await;
+        }
+        _ => drop(writer),
+    }
+    if tokio::time::timeout(LAST_FRAMES, &mut written)
+        .await
+        .is_err()
+    {
+        written.abort();
+    }
+}
+
+/// The credential the next control connection must show, as its hash.
+#[derive(Clone, Copy)]
+enum Held {
+    Bootstrap([u8; 32]),
+    Control([u8; 32]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Waiting,
+    Ready,
+    Ended { end: End, at_ms: i64 },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct State {
+    phase: Phase,
+    operations: u32,
+    last_activity_ms: Option<i64>,
+    /// Set by a stop: when what still runs is killed.
+    stop_by: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Stops {
+    pending: u32,
+    done: bool,
+}
+
+/// What is known about the sandbox.
+pub(crate) struct Agent {
+    config: AgentConfig,
+    exe: PathBuf,
+    /// The image's trust roots. User code gets them together with the platform's.
+    store: String,
+    registry: Arc<Registry>,
+    deadline: Arc<Deadline>,
+    held: Mutex<Held>,
+    state: watch::Sender<State>,
+    stops: watch::Sender<Stops>,
+    /// One change of the identity directory at a time.
+    identity: tokio::sync::Mutex<()>,
+    /// What [`Self::values`] answers once the command has ended.
+    values: Mutex<Option<Result<Vec<u8>, Refusal>>>,
+    operations: Arc<Semaphore>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Agent {
+    fn new(
+        config: AgentConfig,
+        exe: PathBuf,
+        registry: Arc<Registry>,
+        deadline: Arc<Deadline>,
+    ) -> Self {
+        Self {
+            held: Mutex::new(Held::Bootstrap(hash(&config.bootstrap))),
+            config,
+            exe,
+            store: trust::load(),
+            registry,
+            deadline,
+            state: watch::Sender::new(State {
+                phase: Phase::Waiting,
+                operations: 0,
+                last_activity_ms: None,
+                stop_by: None,
+            }),
+            stops: watch::Sender::default(),
+            identity: tokio::sync::Mutex::default(),
+            values: Mutex::default(),
+            operations: Arc::new(Semaphore::new(OPERATIONS)),
+        }
+    }
+
+    pub(crate) fn config(&self) -> &AgentConfig {
+        &self.config
+    }
+
+    /// Checks the first frame of a control connection and answers the version to speak. The first valid one replaces
+    /// the bootstrap credential for good. Every refusal reads the same: it does not say what was wrong.
+    pub(crate) fn admit(&self, open: &Open) -> Result<u16, Refusal> {
+        let refused = || {
+            refusal(
+                RefusalCode::NotAllowed,
+                "the credential is not valid for this sandbox",
+            )
+        };
+        let mut held = lock(&self.held);
+        let (valid, next) = match (&open.credential, *held) {
+            (Credential::Bootstrap { bootstrap, control }, Held::Bootstrap(expected)) => (
+                same(&hash(bootstrap), &expected) && !control.expose().is_empty(),
+                Held::Control(hash(control)),
+            ),
+            (Credential::Control(control), Held::Control(expected)) => {
+                (same(&hash(control), &expected), *held)
+            }
+            _ => return Err(refused()),
+        };
+        if !valid || open.sandbox != self.config.sandbox {
+            return Err(refused());
+        }
+        let version = version(open.version)?;
+        *held = next;
+        Ok(version)
+    }
+
+    pub(crate) fn set_deadline(&self, at_ms: i64) {
+        self.deadline.set(at_ms);
+    }
+
+    /// `busy` is what keeps an idle sandbox from being stopped: a command or a file operation runs, or the sandbox's
+    /// own command is its work (a task, and not a server that waits for requests).
+    pub(crate) fn status(&self) -> Status {
+        let state = *self.state.borrow();
+        let works = self.config.command.as_ref().is_some_and(|c| c.is_work);
+        let (user, end, ended_at_ms) = match state.phase {
+            Phase::Waiting => (UserState::Waiting, None, None),
+            Phase::Ready => (UserState::Ready, None, None),
+            Phase::Ended { end, at_ms } => (UserState::Ended, Some(end), Some(at_ms)),
+        };
+        Status {
+            state: user,
+            end,
+            ended_at_ms,
+            busy: state.operations > 0 || (works && state.phase == Phase::Ready),
+            last_activity_ms: state.last_activity_ms,
+        }
+    }
+
+    /// The values the command left, as they were when it ended.
+    pub(crate) fn values(&self) -> Result<Vec<u8>, Refusal> {
+        if self.config.values_file.is_none() || self.config.command.is_none() {
+            return Err(refusal(
+                RefusalCode::NotFound,
+                "this sandbox keeps no values",
+            ));
+        }
+        if !matches!(self.state.borrow().phase, Phase::Ended { .. }) {
+            return Err(refusal(RefusalCode::NotReady, "the command has not ended"));
+        }
+        let values = lock(&self.values).clone();
+        values.unwrap_or_else(|| Err(refusal(RefusalCode::Internal, "the values were not read")))
+    }
+
+    /// Replaces files of the identity directory, and starts the command after the first time.
+    pub(crate) async fn put_identity(self: &Arc<Self>, put: PutIdentity) -> Result<(), Refusal> {
+        let _one = self.identity.lock().await;
+        self.not_stopping()?;
+        let first = self.state.borrow().phase == Phase::Waiting;
+        let put = with_store(&self.store, put, first)?;
+        files::write_identity(self, put).await?;
+        if first { self.start() } else { Ok(()) }
+    }
+
+    /// Starts the sandbox's own command, if it has one.
+    fn start(self: &Arc<Self>) -> Result<(), Refusal> {
+        let Some(command) = &self.config.command else {
+            self.state.send_modify(|s| s.phase = Phase::Ready);
+            return Ok(());
+        };
+        let mut process = self.user_command(&command.argv, &BTreeMap::new(), None)?;
+        // Its output is the agent's: the launcher's log takes both.
+        process.stdin(Stdio::null());
+        let before = self.memory_kills();
+        let (_, running) = self.spawn(&mut process)?;
+        self.state.send_modify(|s| {
+            s.phase = Phase::Ready;
+            s.last_activity_ms = Some(now_ms());
+        });
+        let agent = Arc::clone(self);
+        tokio::spawn(async move { agent.watch(running, before).await });
+        Ok(())
+    }
+
+    /// Waits for the end of the command and records it, with the values it left.
+    async fn watch(self: Arc<Self>, mut running: Running, before: Option<u64>) {
+        let end = match running.ended().await {
+            Ok(status) => self.end(status, before),
+            Err(_) => End::Unknown,
+        };
+        let at_ms = now_ms();
+        if let Some(file) = &self.config.values_file {
+            let read = match self.not_stopping() {
+                Ok(()) => files::values(&self, file).await,
+                Err(r) => Err(r),
+            };
+            *lock(&self.values) = Some(read);
+        }
+        self.state
+            .send_modify(|s| s.phase = Phase::Ended { end, at_ms });
+    }
+
+    /// How a process ended. `before` is [`Self::memory_kills`] from before its start.
+    pub(crate) fn end(&self, status: ExitStatus, before: Option<u64>) -> End {
+        use std::os::unix::process::ExitStatusExt as _;
+        match (status.code(), status.signal()) {
+            (Some(code), _) => End::Exited(code),
+            (None, Some(9)) if self.memory_kills() > before => End::OutOfMemory,
+            // Only the deadline closes the registry without a stop, and then the agent exits too.
+            (None, Some(9)) if self.registry.closed() && !self.is_stopping() => End::Deadline,
+            (None, Some(signal)) => End::Signalled(signal),
+            (None, None) => End::Unknown,
+        }
+    }
+
+    /// How many processes of the sandbox the kernel has killed for memory, when the launcher gave it a cgroup.
+    pub(crate) fn memory_kills(&self) -> Option<u64> {
+        let file = self.config.cgroup.as_ref()?.join("memory.events");
+        let text = std::fs::read_to_string(file).ok()?;
+        text.lines()
+            .find_map(|l| l.strip_prefix("oom_kill "))
+            .and_then(|n| n.trim().parse().ok())
+    }
+
+    fn is_stopping(&self) -> bool {
+        self.state.borrow().stop_by.is_some()
+    }
+
+    fn not_stopping(&self) -> Result<(), Refusal> {
+        if self.is_stopping() {
+            return Err(stopping());
+        }
+        Ok(())
+    }
+
+    /// Has a stop answered before the agent exits: it exits when a stop is over and no [`PendingStop`] is left.
+    pub(crate) fn pending_stop(self: &Arc<Self>) -> PendingStop {
+        self.stops.send_modify(|s| s.pending += 1);
+        PendingStop(Arc::clone(self))
+    }
+
+    /// Ends everything: `SIGTERM`, then `SIGKILL` to what is left after `grace`. A second stop can only shorten it.
+    pub(crate) async fn stop(&self, grace: Duration) {
+        let by = Instant::now() + grace;
+        self.state
+            .send_modify(|s| s.stop_by = Some(s.stop_by.map_or(by, |old| old.min(by))));
+        self.registry.close();
+        processes::terminate_all();
+        while processes::any()
+            && self
+                .state
+                .borrow()
+                .stop_by
+                .is_some_and(|by| Instant::now() < by)
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let _ = tokio::task::spawn_blocking(processes::kill_all).await;
+        if self.config.command.is_some() {
+            let mut state = self.state.subscribe();
+            let recorded = state.wait_for(|s| s.phase != Phase::Ready);
+            let _ = tokio::time::timeout(RECORDED, recorded).await;
+        }
+    }
+
+    /// Takes a place for one operation of the data channel. It is given back when the returned value is dropped.
+    pub(crate) fn begin(self: &Arc<Self>) -> Result<Operation, Refusal> {
+        self.not_stopping()?;
+        if self.state.borrow().phase == Phase::Waiting {
+            return Err(refusal(
+                RefusalCode::NotReady,
+                "the sandbox has no identity yet",
+            ));
+        }
+        let Ok(permit) = Arc::clone(&self.operations).try_acquire_owned() else {
+            return Err(refusal(
+                RefusalCode::NotReady,
+                "too many operations at once",
+            ));
+        };
+        self.state.send_modify(|s| {
+            s.operations += 1;
+            s.last_activity_ms = Some(now_ms());
+        });
+        Ok(Operation {
+            agent: Arc::clone(self),
+            _permit: permit,
+        })
+    }
+
+    /// A command as the user code runs: its limits, its variables, its folder.
+    pub(crate) fn user_command(
+        &self,
+        argv: &[String],
+        env: &BTreeMap<String, String>,
+        cwd: Option<&Path>,
+    ) -> Result<Command, Refusal> {
+        let mut limits = self.config.limits.clone();
+        limits.read.push(self.config.identity_dir.clone());
+        let cwd = cwd.unwrap_or(&self.config.home);
+        let mut command = self.confined(argv, limits, cwd)?;
+        command.env(variable("PATH"), PATH);
+        command.env(variable("HOME"), &self.config.home);
+        for (name, value) in self.config.env.iter().chain(env) {
+            command.env(variable(name), value);
+        }
+        if let Some(file) = &self.config.values_file {
+            command.env(variable(VALUES_VARIABLE), file);
+        }
+        Ok(command)
+    }
+
+    /// A command behind [`crate::enter`], without any variable.
+    pub(crate) fn confined<A: AsRef<std::ffi::OsStr>>(
+        &self,
+        argv: &[A],
+        limits: SandboxLimits,
+        cwd: &Path,
+    ) -> Result<Command, Refusal> {
+        let policy = enter::Policy {
+            user: self.config.user,
+            cwd: cwd.to_owned(),
+            limits,
+        };
+        let policy = serde_json::to_string(&policy).map_err(|_| {
+            refusal(
+                RefusalCode::Internal,
+                "a path of the sandbox's limits is not UTF-8",
+            )
+        })?;
+        let mut command = Command::new(&self.exe);
+        command.arg("enter").arg(policy).arg("--").args(argv);
+        command.env_clear();
+        Ok(command)
+    }
+
+    pub(crate) fn spawn(
+        &self,
+        command: &mut Command,
+    ) -> Result<(std::process::Child, Running), Refusal> {
+        self.registry.spawn(command).map_err(|e| {
+            if self.registry.closed() {
+                stopping()
+            } else if e.kind() == std::io::ErrorKind::ArgumentListTooLong {
+                refusal(
+                    RefusalCode::Invalid,
+                    "the command and its variables are too long",
+                )
+            } else {
+                refusal(
+                    RefusalCode::Internal,
+                    format!("a process cannot be started: {e}"),
+                )
+            }
+        })
+    }
+}
+
+/// One stop that still has to answer. See [`Agent::pending_stop`].
+pub(crate) struct PendingStop(Arc<Agent>);
+
+impl Drop for PendingStop {
+    fn drop(&mut self) {
+        self.0.stops.send_modify(|s| {
+            s.pending -= 1;
+            s.done = true;
+        });
+    }
+}
+
+/// One operation of the data channel that counts as activity. See [`Agent::begin`].
+pub(crate) struct Operation {
+    agent: Arc<Agent>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        self.agent.state.send_modify(|s| {
+            s.operations -= 1;
+            s.last_activity_ms = Some(now_ms());
+        });
+    }
+}
+
+fn stopping() -> Refusal {
+    refusal(RefusalCode::Stopping, "the sandbox is stopping")
+}
+
+fn variable(name: &str) -> OsString {
+    format!("{}{name}", enter::VARIABLE).into()
+}
+
+/// The version to speak with a caller that speaks `theirs`.
+pub(crate) fn version(theirs: u16) -> Result<u16, Refusal> {
+    match theirs.min(VERSION) {
+        0 => Err(refusal(
+            RefusalCode::Invalid,
+            "there is no protocol version 0",
+        )),
+        version => Ok(version),
+    }
+}
+
+fn hash(secret: &Sensitive) -> [u8; 32] {
+    Sha256::digest(secret.expose()).into()
+}
+
+/// Compares two hashes in a time that does not depend on them.
+fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    a.iter().zip(b).fold(0, |d, (a, b)| d | (a ^ b)) == 0
+}
+
+/// Puts the image's trust roots before the platform's in `trust.pem`, and has the file written at least once: user
+/// code is pointed at this one file. Removing it leaves the image's roots.
+fn with_store(store: &str, mut put: PutIdentity, first: bool) -> Result<PutIdentity, Refusal> {
+    if put.files.iter().any(|f| put.remove.contains(&f.name)) {
+        return Err(refusal(
+            RefusalCode::Invalid,
+            "a file is both written and removed",
+        ));
+    }
+    let pushed = put.files.iter_mut().find(|f| f.name.as_str() == TRUST);
+    let asked = put.remove.len();
+    put.remove.retain(|r| r.as_str() != TRUST);
+    if let Some(file) = pushed {
+        file.content = Sensitive::new(format!("{store}\n{}", file.content.expose()));
+    } else if first || put.remove.len() < asked {
+        let name: FileName = TRUST
+            .parse()
+            .map_err(|_| refusal(RefusalCode::Internal, "the trust file has no valid name"))?;
+        put.files.push(IdentityFile {
+            name,
+            content: Sensitive::new(store),
+        });
+    }
+    Ok(put)
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "test code")]
+mod tests {
+    use super::*;
+
+    fn put(files: &[(&str, &str)], remove: &[&str]) -> PutIdentity {
+        PutIdentity {
+            files: files
+                .iter()
+                .map(|(name, content)| IdentityFile {
+                    name: name.parse().unwrap(),
+                    content: Sensitive::new(*content),
+                })
+                .collect(),
+            remove: remove.iter().map(|r| r.parse().unwrap()).collect(),
+        }
+    }
+
+    #[test]
+    fn the_images_roots_are_always_in_the_trust_file() {
+        let both = put(&[("trust.pem", "S\nP")], &[]);
+        assert_eq!(
+            with_store("S", put(&[("trust.pem", "P")], &[]), false),
+            Ok(both)
+        );
+        let alone = put(&[("token", "t"), ("trust.pem", "S")], &[]);
+        assert_eq!(
+            with_store("S", put(&[("token", "t")], &[]), true),
+            Ok(alone)
+        );
+        let removed = put(&[("trust.pem", "S")], &["token"]);
+        let asked = put(&[], &["trust.pem", "token"]);
+        assert_eq!(with_store("S", asked, false), Ok(removed));
+        let untouched = put(&[("token", "t")], &[]);
+        assert_eq!(with_store("S", untouched.clone(), false), Ok(untouched));
+        assert!(with_store("S", put(&[("token", "t")], &["token"]), false).is_err());
+    }
+
+    #[test]
+    fn the_older_version_is_spoken() {
+        assert_eq!(version(VERSION + 5), Ok(VERSION));
+        assert!(version(0).is_err());
+    }
+}
