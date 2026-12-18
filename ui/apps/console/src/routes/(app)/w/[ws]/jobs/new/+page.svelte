@@ -15,7 +15,7 @@
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { definitionOf, emptyJobForm, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
-  import { keys } from "#lib/query.ts";
+  import { jobKeys } from "#lib/jobs/keys.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
@@ -30,7 +30,7 @@
         }),
       ),
     onSuccess: async (job: { id: string }) => {
-      await client.invalidateQueries({ queryKey: keys.jobs(ws) });
+      await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
       await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
     },
   }));

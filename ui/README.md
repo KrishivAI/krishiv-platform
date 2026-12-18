@@ -28,6 +28,14 @@ Rules the checks hold (U5-U6):
 - **Imports:** `#lib/*` (Node subpath imports; SvelteKit 3 deprecates `$lib`), with the file's extension.
 - **Pages:** a new route gets a U5 class in `budgets.json` and an entry in `tests/u6.spec.ts` and
   `tests/screens.spec.ts`.
+- **Screen sizes:** every change to a page is checked, light and dark, at the widths 360, 390, 768, 1024, 1280, 1440, 1920
+  and 2560 and on the wide screens 3440x1440, 3840x1600 and 5120x1440. The page gates (`tests/u6.spec.ts`) load every
+  page at all of them: nothing scrolls sideways, is off-screen, clipped or overlapping; the page is in the middle of its
+  area (left and right within 8 px) or fills it; tabs stay in one row; a line of text has at most about 100 characters.
+  Look at the rest yourself: backgrounds and rules run to the edges, icons and labels are centred, toolbars stay in one row
+  from 768 up. A data view (table, editor, results, plan, dashboard) may use the full width from 2560 up; forms and
+  settings keep a readable width, in the middle. A pull request that changes `ui/` carries the result of
+  `pnpm test:e2e:container`, or screenshots at these sizes; review does not pass without one of them.
 - **Test secrets:** a token, key or secret in a test or stub always has a plainly fake form, such as
   `kpat_example_example_example` or `ksat_example_example_example`, never random-looking characters. The `secrets` job scans
   every commit of a PR, so a realistic value that a later commit removes still fails it; only the owner may add a
