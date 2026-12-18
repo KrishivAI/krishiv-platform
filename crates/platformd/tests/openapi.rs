@@ -497,3 +497,35 @@ fn open_fields_have_their_sides_shape() -> Result<(), String> {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
+
+#[test]
+fn a_workspace_name_schema_leaves_out_the_reserved_names() -> Result<(), String> {
+    // utoipa drops a bare `not`; the schema carries it as `x-krishiv-not` and the document renames it. Without it
+    // the document allowed `default`, which the server refuses (live scan ST202).
+    let table = platformd::route_table().map_err(|p| format!("{p:?}"))?;
+    let text = document_text(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
+    if text.contains(krishiv_platform_api::openapi::NOT_MARK) {
+        return Err(format!(
+            "{} left in the document",
+            krishiv_platform_api::openapi::NOT_MARK
+        ));
+    }
+    let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let not = &doc["components"]["schemas"]["WorkspaceNamed"]["properties"]["name"]["not"]["anyOf"];
+    let patterns: Vec<&str> = not
+        .as_array()
+        .ok_or("WorkspaceNamed.name has no `not`")?
+        .iter()
+        .filter_map(|p| p["pattern"].as_str())
+        .collect();
+    for name in krishiv_platform_identity::tenancy::RESERVED_WORKSPACE_NAMES {
+        let any_case: String = name
+            .chars()
+            .map(|c| format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()))
+            .collect();
+        if !patterns.contains(&format!("^{any_case}$").as_str()) {
+            return Err(format!("the schema allows the reserved name {name}"));
+        }
+    }
+    Ok(())
+}

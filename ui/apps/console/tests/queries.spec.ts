@@ -2,9 +2,9 @@
 // Copyright 2026 Krishiv AI
 // Queries and Query against the served `GET …/queries` (`QueryRecord`): the tasks of queries.notes.html (name
 // a failure's error class; the Source filter; a shareable address; a phone) and the Query page's (what it took,
-// its text), with its states (no profile recorded, failed, not found). The list has no Cancel until the server has
-// a query cancel route; the plan, profile and error message wait for the engine's GetQuery route (the page says
-// profiles are not shown yet).
+// its text), with its states (no profile recorded, failed, not found). Cancel only for my own console statement's
+// query, through that statement (someone else's has no cancel route yet); the plan, profile and error message wait
+// for the engine's GetQuery route (the page says profiles are not shown yet).
 import { expect, test, type Page } from "@playwright/test";
 import { CAPABILITIES, ME, NOW, QUERIES, QUERY_RECORD, queryList, queryRow, stubApi, type Overrides } from "./stubs";
 
@@ -59,7 +59,7 @@ test("my queries first: the live block on top, a failure names its error class",
   expect(finished[0]?.get("from")).toBe(new Date(Date.parse(NOW) - 86_400_000).toISOString());
 });
 
-test("with Monitor: everyone's, the running one with its time; no Cancel without a cancel route", async ({ page }) => {
+test("with Monitor: everyone's, the running one with its time; Cancel only on my own statement's", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", MONITOR);
   await expect(page.getByText(/with Monitor on a compute you also see everyone's there/)).toBeVisible();
   await page.getByLabel("Person").selectOption("everyone");
@@ -68,9 +68,50 @@ test("with Monitor: everyone's, the running one with its time; no Cancel without
   const running = page.getByRole("listitem").filter({ hasText: "daily_device_stats" });
   await expect(running).toContainText("Priya Shah, Job run, on etl-m");
   await expect(running).toContainText("elapsed");
-  await expect(page.getByRole("button", { name: /^Cancel/ })).toHaveCount(0);
+  // Priya's has no cancel route; mine runs through my console statement.
+  await expect(running.getByRole("button", { name: /^Cancel/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Cancel/ })).toHaveCount(1);
   // "everyone" sends no person: the server lists what the caller may see.
   await expect.poll(() => listCalls(stubs).some((p) => !p.has("person"))).toBe(true);
+});
+
+const CANCEL = "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/stmt_01jdf2qk7m9x4v8c3n5b6t0wz1:cancel";
+const statementAnswer = (state: string) => ({
+  json: { id: "stmt_01jdf2qk7m9x4v8c3n5b6t0wz1", state, compute: "etl-m", submitted_at: "2026-11-28T17:40:40Z" },
+});
+
+test("my own query is cancelled at once through its statement, and the lists read again", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/queries", { [CANCEL]: statementAnswer("cancelled") });
+  const reads = listCalls(stubs).length;
+  await page
+    .getByRole("button", {
+      name: "Cancel the query SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
+    })
+    .click();
+  // No question first: it is my own.
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect
+    .poll(() => stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith(":cancel")).map((s) => s.path))
+    .toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/stmt_01jdf2qk7m9x4v8c3n5b6t0wz1:cancel"]);
+  await expect.poll(() => listCalls(stubs).length).toBeGreaterThan(reads);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("a query that finished before the cancel says so", async ({ page }) => {
+  await open(page, "/w/acme/queries", { [CANCEL]: statementAnswer("succeeded") });
+  await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
+  await expect(page.getByText("The query had already finished.")).toBeVisible();
+});
+
+test("a refused cancel names why", async ({ page }) => {
+  await open(page, "/w/acme/queries", {
+    [CANCEL]: {
+      status: 500,
+      json: { error: { code: "KRISHIV_STATEMENT_FAILED", message: "The compute is not reachable." } },
+    },
+  });
+  await page.getByRole("button", { name: /^Cancel the query SELECT region/ }).click();
+  await expect(page.getByText("Could not cancel the query: The compute is not reachable.")).toBeVisible();
 });
 
 /** My files on the data plane for a test that only creates: tickets, then `PUT` with `If-None-Match: *`. */

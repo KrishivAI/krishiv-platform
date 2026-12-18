@@ -341,7 +341,9 @@ fn workflow_lint_reads_block_and_flow_runs_on() {
     let block = "on:\n  issue_comment:\njobs:\n  a:\n    runs-on:\n      - self-hosted\n      - vps2\n    steps: []\n";
     let errors = workflow_lint("x.yml", block);
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].contains("x.yml:5: vps2 on a workflow a stranger can start"));
+    assert!(errors[0].contains(
+        "x.yml:5: a runner of ours (vps2 or Celesto) on a workflow a stranger can start"
+    ));
     let other = "on: [push]\njobs:\n  a:\n    runs-on:\n      - self-hosted\n\n      # note\n      - big-box\n    steps: []\n";
     let errors = workflow_lint("x.yml", other);
     assert_eq!(errors.len(), 1, "{errors:?}");
@@ -793,4 +795,69 @@ fn workflow_lint_reads_a_name_up_to_its_comment() {
     let errors = workflow_lint("x.yml", &colon);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(errors[0].contains("not valid YAML"), "{errors:?}");
+}
+
+#[test]
+fn workflow_lint_takes_the_celesto_guard_on_trusted_runs_only() {
+    let job = |on: &str, runs_on: &str| format!("on:\n{on}jobs:\n  a:\n    runs-on: {runs_on}\n");
+    // The exact guard on a pull_request workflow: no error.
+    let guarded = job("  pull_request:\n  push:\n  merge_group:\n", CELESTO_GUARD);
+    assert!(
+        workflow_lint("x.yml", &guarded).is_empty(),
+        "{:?}",
+        workflow_lint("x.yml", &guarded)
+    );
+    // A Celesto label any other way: a literal, a flow list, a guard without the fork arm, a matrix value.
+    for other in [
+        "celesto-memory",
+        "[celesto-memory]",
+        "${{ vars.KRISHIV_CELESTO != 'off' && 'celesto-memory' || 'ubuntu-latest' }}",
+        "Celesto-Memory",
+    ] {
+        let errors = workflow_lint("x.yml", &job("  push:\n", other));
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("x.yml:5: a Celesto runner other than as")),
+            "{other}: {errors:?}"
+        );
+    }
+    let matrix = "on:\n  push:\njobs:\n  a:\n    strategy:\n      matrix:\n        r: [celesto-memory]\n    runs-on: ubuntu-latest\n";
+    assert!(workflow_lint("x.yml", matrix)[0].contains("x.yml:7: a Celesto runner other than as"));
+    // Never on a workflow a stranger can start, guard or not.
+    let stranger = job("  issue_comment:\n", CELESTO_GUARD);
+    let errors = workflow_lint("x.yml", &stranger);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("a runner of ours (vps2 or Celesto) on a workflow a stranger can start")
+    );
+    // A composite action picks no runner, so it may match Celesto's runner names.
+    let action = "runs:\n  using: composite\n  steps:\n    - run: |\n        case \"$RUNNER_NAME\" in celesto-*) ;; esac\n";
+    assert!(workflow_lint(".github/actions/setup/action.yml", action).is_empty());
+    // A comment may name it.
+    let comment = "on:\n  push:\n# The light jobs go to celesto-memory.\njobs:\n  a:\n    runs-on: ubuntu-latest\n";
+    assert!(workflow_lint("x.yml", comment).is_empty());
+}
+
+#[test]
+fn the_celesto_guard_sends_forks_away_and_falls_back_to_the_same_repo_guard() {
+    // Its three arms, in order: a fork's pull request first, then the trusted events while the variable is not `off`,
+    // then exactly what SAME_REPO_GUARD gives.
+    let fork = "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest'";
+    let trusted = "vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('[\"pull_request\",\"push\",\"merge_group\"]'), github.event_name) && 'celesto-memory'";
+    let same_repo = SAME_REPO_GUARD
+        .trim_start_matches("${{ ")
+        .trim_end_matches(" }}");
+    assert_eq!(
+        CELESTO_GUARD,
+        format!("${{{{ {fork} || {trusted} || {same_repo} }}}}")
+    );
+    // ci.yml uses it on exactly the 11 light jobs, and SAME_REPO_GUARD on the rest of its own runners.
+    let ci = include_str!("../../.github/workflows/ci.yml");
+    let guarded: Vec<&str> = ci
+        .lines()
+        .filter(|l| l.trim_start().strip_prefix("runs-on:").map(str::trim) == Some(CELESTO_GUARD))
+        .collect();
+    assert_eq!(guarded.len(), 11);
+    assert!(workflow_lint(".github/workflows/ci.yml", ci).is_empty());
 }
