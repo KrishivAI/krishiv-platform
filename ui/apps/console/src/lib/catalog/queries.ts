@@ -3,7 +3,7 @@
 // The catalog tree's calls, one level at a time: catalogs, a catalog's schemas, a schema's objects, and one object
 // for a table's columns. Every list is already filtered to what the caller may USE or READ (X8: hidden means
 // absent), so the tree shows each answer as it is. Shared by the SQL editor's side tree and the Catalog explorer
-// (UI1-8).
+//.
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
 import type { components } from "#lib/api/schema.gen.ts";

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Table from a file (U1, J15.2; features UP3-UP4): the statements the page shows and sends, the
+// Table from a file: the statements the page shows and sends, the
 // column types it offers, and the check of the first 1,000 rows against a chosen type. No DOM, no calls. The page
-// writes one ordinary statement on the person's compute (UP4): `SELECT * FROM read_files(...) LIMIT 1000` to
+// writes one ordinary statement on the person's compute: `SELECT * FROM read_files(...) LIMIT 1000` to
 // preview, then `CREATE TABLE ... AS`, `INSERT INTO ... BY NAME` or `CREATE OR REPLACE TABLE ... AS` with the same
 // `read_files(...)`. Nothing is coerced silently: a type that turns sampled values into NULL is a choice the person
 // makes, and the cast it writes (`try_cast`, `try_to_date`) is the one that choice names.
@@ -59,7 +59,7 @@ export function sqlString(text: string): string {
 /** A path inside a volume: no `.` or `..` part, which would name a file outside it. */
 export const insideVolume = (path: string): boolean => !path.split("/").some((part) => part === "." || part === "..");
 
-/** A volume file's path as statements name it: `/Volumes/<catalog>/<schema>/<volume>/<path>` (features UP5). */
+/** A volume file's path as statements name it: `/Volumes/<catalog>/<schema>/<volume>/<path>`. */
 export function volumePath(volume: readonly string[], path: string): string {
   return `/Volumes/${[...volume, ...path.split("/").filter(Boolean)].join("/")}`;
 }

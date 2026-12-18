@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A volume's Files tab (U1.4, J15.1) on the files API's draft shapes: one level by prefix (`delimiter=/`: the server's folders and files), and an upload as it
+// A volume's Files tab on the files API's draft shapes: one level by prefix (`delimiter=/`: the server's folders and files), and an upload as it
 // plans it: the console declares each part's size and SHA-256, `PUT`s each part to its own URL (the store's public
 // address, which the policy header's `connect-src` names) with exactly the headers given and no cookie, then
 // `:complete` with each part's `ETag`; anything that fails sends `:abort`, so nothing of the upload stays.

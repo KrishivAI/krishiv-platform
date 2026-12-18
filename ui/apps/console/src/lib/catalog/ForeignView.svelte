@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- What a registered database holds at one level (U1.5): the database's schemas, a schema's tables, or a table's
+<!-- What a registered database holds at one level: the database's schemas, a schema's tables, or a table's
      columns with the database's own row estimate. "Read the lists again" is REFRESH FOREIGN CATALOG: the server runs
      it at most once in ten seconds and says when the last one was. -->
 <script lang="ts">

@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An object's Sample tab (T13 U1.2): `SELECT * FROM <name> LIMIT 100` on the person's current compute (the frame's
+<!-- An object's Sample tab: `SELECT * FROM <name> LIMIT 100` on the person's current compute (the frame's
      picker), never run on opening. The cost comes first: the plan's estimate on a running
      compute, or, on a stopped one, that the sample starts it (the estimate never starts a compute).
      The rows are the first result page, at most 100, in a plain grid: no virtual scroll and none of the SQL
-     editor's messages (U5 budget). -->
+     editor's messages (the page's size budget). -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
