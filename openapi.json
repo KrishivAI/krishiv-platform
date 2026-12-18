@@ -2628,6 +2628,7 @@
                   "volume",
                   "statement",
                   "compute",
+                  "sandbox",
                   "project deployment"
                 ],
                 "type": "string"
