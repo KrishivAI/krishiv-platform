@@ -96,6 +96,8 @@ jobs:
           EXPECTED: ${{ inputs.bundle_files }}
         run: .github/scripts/artifact-digests.sh verify "$RUNNER_TEMP/bundle" "$EXPECTED"
       - uses: ./.github/actions/setup
+        with:
+          tools: uv
       - name: no krishiv compose project on this runner
         # The teardown below removes project `krishiv`: it runs only when this step found none, so it never
         # deletes an install this job did not make.

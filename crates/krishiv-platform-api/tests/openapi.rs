@@ -469,3 +469,76 @@ fn a_query_the_operations_read_is_in_the_document() -> Result<(), String> {
     }
     Ok(())
 }
+
+static UPLOAD: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/files/{file}",
+    Credential::Public,
+    Audit::Action("file.write"),
+)
+.bytes_body("application/x-tar")
+.doc(Doc {
+    operation_id: "put_file",
+    summary: "Takes a file.",
+    request: None,
+    answers: &[Answer::empty(204, "Stored.")],
+});
+
+static DOWNLOAD: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/files/{file}",
+    Credential::Public,
+    Audit::AuditedRead("file.download"),
+)
+.doc(Doc {
+    operation_id: "get_file",
+    summary: "Answers a file.",
+    request: None,
+    answers: &[Answer::bytes(200, "The file.", "application/x-tar")],
+});
+
+#[test]
+fn an_answer_of_bytes_has_its_media_type() -> Result<(), String> {
+    let table = RouteTable::new(vec![&DOWNLOAD]).map_err(|p| format!("{p:?}"))?;
+    let doc = document(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
+    assert_eq!(
+        doc["paths"]["/api/v1/w/{ws}/files/{file}"]["get"]["responses"]["200"]["content"],
+        serde_json::json!({"application/x-tar": {"schema": {"type": "string", "format": "binary"}}})
+    );
+    Ok(())
+}
+
+static BOTH_BODIES: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/files/{file}",
+    Credential::Public,
+    Audit::Action("file.write"),
+)
+.bytes_body("application/x-tar")
+.doc(Doc {
+    operation_id: "put_file",
+    summary: "Says two kinds of body.",
+    request: Some(schema::<VersionInfo>),
+    answers: &[Answer::empty(204, "Stored.")],
+});
+
+#[test]
+fn a_body_of_bytes_has_its_media_type() -> Result<(), String> {
+    let table = RouteTable::new(vec![&UPLOAD]).map_err(|p| format!("{p:?}"))?;
+    let doc = document(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
+    assert_eq!(
+        doc["paths"]["/api/v1/w/{ws}/files/{file}"]["put"]["requestBody"],
+        serde_json::json!({
+            "required": true,
+            "content": {"application/x-tar": {"schema": {"type": "string", "format": "binary"}}},
+        })
+    );
+    let table = RouteTable::new(vec![&BOTH_BODIES]).map_err(|p| format!("{p:?}"))?;
+    let problems = document(&table, Surface::Public).err().unwrap_or_default();
+    let texts: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        texts,
+        ["PUT /api/v1/w/{ws}/files/{file}: a body is bytes or has a request schema, not both"]
+    );
+    Ok(())
+}
