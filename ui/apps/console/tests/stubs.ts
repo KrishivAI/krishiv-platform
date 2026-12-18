@@ -1056,6 +1056,166 @@ export async function liveEvents(page: Page) {
   };
 }
 
+/** A job's run as a job's list holds it (`recent_runs`), `i` days before NOW. */
+const recentRun = (job: string, i: number, state: string) => ({
+  id: `run_${job}_${i}`,
+  state,
+  queued_at: new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString(),
+});
+
+/** A principal as the server sends it; `name` is the console's proposal, not served yet. */
+const ASHA_P = { kind: "person", id: "usr_asha", name: "Asha Rao" };
+const PRIYA_P = { kind: "person", id: "usr_priya", name: "Priya Shah" };
+
+/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it, with `recent_runs` the console proposes. */
+export const job = (name: string, states: string[], extra: Record<string, unknown> = {}) => ({
+  id: `job_${name}`,
+  name,
+  current_version: 3,
+  definition: {
+    tasks: [{ key: "load", kind: "sql", statements: ["SELECT 1"] }],
+    triggers: [{ kind: "cron", expression: "0 2 * * *", time_zone: "UTC" }],
+  },
+  paused: false,
+  owner: ASHA_P,
+  run_as: ASHA_P,
+  managed_by: "",
+  created_at: "2026-11-01T10:00:00Z",
+  updated_at: "2026-11-27T10:00:00Z",
+  version: 7,
+  recent_runs: states.map((s, i) => recentRun(name, i, s)),
+  ...extra,
+});
+
+export const JOBS = {
+  items: [
+    job("daily_device_stats", ["failed", "failed", "succeeded"]),
+    job("orders_rollup", ["succeeded", "failed"]),
+    job("weekly_export", [], { paused: true, owner: PRIYA_P, run_as: PRIYA_P }),
+  ],
+};
+
+/** `GET …/jobs?failing=true` as the server answers it: the jobs whose last run failed or timed out. */
+export const jobsFor = (params: URLSearchParams) =>
+  params.get("failing") === "true"
+    ? { items: JOBS.items.filter((j) => ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? "")) }
+    : JOBS;
+
+/** A coming fire as `GET …/jobs/fires` lists it. */
+const jobFire = (name: string, fire_time: string, paused = false) => ({
+  job_id: `job_${name}`,
+  job_name: name,
+  trigger_id: `trg_${name}`,
+  time_zone: "UTC",
+  overlap_policy: "skip",
+  paused,
+  dst: "none",
+  fire_time,
+  local_time: fire_time.replace("Z", "+00:00"),
+});
+
+/** `GET …/jobs/fires` from NOW: the unpaused jobs' next 02:00 UTC, one job's when `job=` asks. */
+export const firesFor = (params: URLSearchParams) => {
+  const items = [
+    jobFire("daily_device_stats", "2026-11-29T02:00:00Z"),
+    jobFire("orders_rollup", "2026-11-29T02:00:00Z"),
+    jobFire("weekly_export", "2026-11-29T02:00:00Z", true),
+  ].filter((f) => !params.get("job") || f.job_id === params.get("job"));
+  return { from_used: NOW, items };
+};
+
+/** A run as `GET …/runs?job=` answers it. */
+export const fullRun = (i: number, state: string, extra: Record<string, unknown> = {}) => ({
+  id: `run_${i}`,
+  job_id: "job_daily_device_stats",
+  job_name: "daily_device_stats",
+  job_version: 3,
+  parameters: {},
+  state,
+  trigger_kind: "cron",
+  repair_pass: 0,
+  queued_at: "2026-11-27T02:00:00Z",
+  started_at: "2026-11-27T02:00:05Z",
+  ended_at: "2026-11-27T02:04:07Z",
+  ...extra,
+});
+
+/** `GET …/jobs/daily_device_stats`: two tasks and a cron trigger. */
+export const DAILY = job("daily_device_stats", ["failed", "succeeded"], {
+  definition: {
+    tasks: [
+      { key: "extract", kind: "sql", statements: ["SELECT 1", "SELECT 2"] },
+      {
+        key: "aggregate",
+        kind: "python",
+        file: "jobs/aggregate.py",
+        after: ["extract"],
+        retries: 1,
+        timeout_seconds: 3600,
+      },
+    ],
+    triggers: [{ kind: "cron", expression: "0 2 * * *", time_zone: "Asia/Kolkata", overlap: "skip" }],
+  },
+});
+
+/** `GET …/jobs/fires/preview`: every day at 02:00 in Asia/Kolkata, from 27 November. */
+export const FIRES_PREVIEW = {
+  items: [27, 28, 29, 30, 31].map((d) => {
+    const day = new Date(Date.UTC(2026, 10, d - 1, 20, 30));
+    return { fire_time: day.toISOString().replace(".000Z", "Z"), local_time: "", dst: "none" };
+  }),
+};
+
+/** `GET …/runs/run_212`: the failed run of `JOB_RUNS`. */
+export const RUN_212 = fullRun(212, "failed");
+
+/** `GET …/runs/run_212/tasks`: extract failed twice (the second with an error class and two queries), aggregate
+ * never ran because of it. */
+export const RUN_212_TASKS = {
+  items: [
+    {
+      id: "att_1",
+      task_key: "extract",
+      task_kind: "sql",
+      repair_pass: 0,
+      attempt: 1,
+      state: "failed",
+      query_ids: ["q_7f3a91"],
+      error_class: "TABLE_OR_VIEW_NOT_FOUND",
+      started_at: "2026-11-27T02:00:05Z",
+      ended_at: "2026-11-27T02:01:05Z",
+    },
+    {
+      id: "att_2",
+      task_key: "extract",
+      task_kind: "sql",
+      repair_pass: 0,
+      attempt: 2,
+      state: "failed",
+      query_ids: ["q_8a01", "q_8a02"],
+      error_class: "DIVIDE_BY_ZERO",
+      started_at: "2026-11-27T02:02:05Z",
+      ended_at: "2026-11-27T02:04:05Z",
+    },
+    {
+      id: "att_3",
+      task_key: "aggregate",
+      task_kind: "python",
+      repair_pass: 0,
+      attempt: 1,
+      state: "upstream_failed",
+      query_ids: [],
+      error_class: null,
+      started_at: null,
+      ended_at: "2026-11-27T02:04:06Z",
+    },
+  ],
+};
+
+export const JOB_RUNS = {
+  items: [fullRun(212, "failed"), fullRun(211, "succeeded", { trigger_kind: "manual" })],
+};
+
 const FRAME_READS = ["/api/v1/me", "/api/v1/org/workspaces", "/api/v1/version"];
 /** A workspace page's frame also reads the capabilities and the compute picker's list (`?usable=1`). */
 const WORKSPACE_READS = [
@@ -1269,6 +1429,22 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
         return QUERY_RECORD;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs":
+        return jobsFor(url.searchParams);
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires":
+        return firesFor(url.searchParams);
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats":
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats":
+        return DAILY;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs":
+        // `job=` takes an id alone, as the server does: a name is answered with a 400 (here: nothing to serve).
+        return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
+        return FIRES_PREVIEW;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
+        return RUN_212;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
+        return RUN_212_TASKS;
     }
     // Any other query by the engine's id, as the list holds it (Run again reads the text there).
     const record = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/queries\/([^/:]+)$/.exec(path);
