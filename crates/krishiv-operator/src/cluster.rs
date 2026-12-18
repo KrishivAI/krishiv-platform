@@ -25,6 +25,9 @@ pub enum ApiError {
     /// No answer: a timeout or a lost connection, so what the server did is not known.
     #[error("no answer from the API server: {0}")]
     Lost(String),
+    /// The operator does not send the request.
+    #[error("not sent to the API server: {0}")]
+    Unsent(&'static str),
 }
 
 impl ApiError {
@@ -33,7 +36,7 @@ impl ApiError {
     pub fn code(&self) -> Option<u16> {
         match self {
             Self::Status { code, .. } => Some(*code),
-            Self::Lost(_) => None,
+            Self::Lost(_) | Self::Unsent(_) => None,
         }
     }
 }
@@ -62,7 +65,7 @@ pub trait Cluster {
     /// Creates the Pod and returns it as created.
     fn create_pod(&self, pod: &Pod) -> impl Future<Output = Result<Pod, ApiError>>;
     /// Deletes the Pod with this grace period, only if it still has this uid. A 404 and a uid that differs (a 409)
-    /// are success.
+    /// are success. With no uid nothing is sent.
     fn delete_pod(
         &self,
         name: &str,

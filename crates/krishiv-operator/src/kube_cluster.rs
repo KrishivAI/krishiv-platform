@@ -152,8 +152,14 @@ impl Cluster for KubeCluster {
         uid: Option<&str>,
         grace_seconds: u32,
     ) -> Result<(), ApiError> {
+        // By name alone the delete could take another Pod of this name.
+        let Some(uid) = uid else {
+            return Err(ApiError::Unsent(
+                "a delete of a Pod that was read with no uid",
+            ));
+        };
         let mut params = DeleteParams::default().grace_period(grace_seconds);
-        params.preconditions = uid.map(|uid| Preconditions {
+        params.preconditions = Some(Preconditions {
             uid: Some(uid.to_owned()),
             resource_version: None,
         });
@@ -215,6 +221,16 @@ mod tests {
         let (config, _) = server("409 Conflict")?;
         let cluster = KubeCluster::new(client(config)?, "krishiv-computes");
         cluster.delete_pod("m-abc", Some("uid-1"), 30).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_delete_with_no_uid_is_not_sent() -> Result<(), Box<dyn std::error::Error>> {
+        // A server that would answer the delete with success.
+        let (config, _) = server("200 OK")?;
+        let cluster = KubeCluster::new(client(config)?, "krishiv-computes");
+        let answer = cluster.delete_pod("m-abc", None, 30).await;
+        assert!(matches!(answer, Err(ApiError::Unsent(_))));
         Ok(())
     }
 }
