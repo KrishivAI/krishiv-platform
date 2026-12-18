@@ -6,3 +6,7 @@
 
 /// The vocabulary file, as committed.
 pub const VOCABULARY_JSON: &str = include_str!("../vocabulary.json");
+
+/// Tools agreed on and not served: each moves to [`VOCABULARY_JSON`] with the code that serves it. `query_history`,
+/// `get_query_profile` and `sql_reference` are not here: their schemas are the engine's.
+pub const VOCABULARY_DRAFT_JSON: &str = include_str!("../vocabulary.draft.json");

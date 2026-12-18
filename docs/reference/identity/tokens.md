@@ -46,7 +46,6 @@ credential or approve a device sign-in.
 | `GET /api/v1/me/sessions`; `DELETE .../{session}`; `POST /api/v1/me/sessions:revoke-all` | Your sessions; sign out everywhere. |
 | `/api/v1/org/service-principals/{service_principal}/tokens` | A service principal's tokens (organization admins). |
 | `POST /api/v1/w/{ws}/computes/{compute}/tokens` | A compute token. Needs `RUN` on that compute, and a console session or a token with scope `write`: a compute token has no scope, so a `read` or `run` token cannot get one. `503` when the server has no signing key, which it makes when computes are set up. |
-| `POST /api/v1/w/{ws}/computes/{compute}/statement-tokens` with `{}` | A statement token. It names this one compute and follows the same rules as a compute token, but the engine does not check the compute yet (see [the known limit](#run-on-a-compute)). |
 
 ## Revocation and its bounds
 
@@ -59,8 +58,8 @@ credential or approve a device sign-in.
 
 ### If the platform's signing key is stolen
 
-`platformd` signs two sorts of token with one key: the internal tokens of its computes, and the compute and statement
-tokens that name a person. It is in the file `platform-signer.json`, in the
+`platformd` signs two sorts of token with one key: the internal tokens of its computes, and the compute tokens that
+name a person. It is in the file `platform-signer.json`, in the
 folder that `KRISHIV_AUTHORITY_DIR` names, and only `platformd`'s own user can read it. Whoever has a copy can make
 tokens that the install accepts as a compute's. They can also act as any person, with that person's data grants, at
 every engine that trusts the platform's key set (`GET /api/v1/auth/keys`).

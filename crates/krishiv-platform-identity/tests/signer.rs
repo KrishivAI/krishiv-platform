@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The `platform` signer's key file and the compute-internal mint (`signer.rs`): the file is made once, owner-only,
 //! and read back as the same key; one open to others or naming another key's `kid` stops the start; a token
-//! verifies under the JWKS it publishes and passes the compute-internal listener's claims check as this member. The two
-//! workspace tokens carry their kind's claims and no other, and so do a sandbox's two. One key follows another
+//! verifies under the JWKS it publishes and passes the compute-internal listener's claims check as this member. The
+//! compute token carries its claims and no other, and so do a sandbox's two. One key follows another
 //! (`signer/rotate.rs`) only once verifiers have had time to read it, and the one before is accepted a while longer.
 
 use std::error::Error;
@@ -195,19 +195,14 @@ fn a_compute_internal_token_verifies_under_the_jwks_and_is_this_members() -> Tes
     Ok(())
 }
 
-/// The whole payload is compared, so a claim too many fails: neither kind may look like a sandbox's identity, and only
-/// the statement token names a compute.
+/// The whole payload is compared, so a claim too many fails: the token may not look like a sandbox's identity, and it
+/// names no compute.
 #[test]
-fn the_two_workspace_tokens_carry_their_kinds_claims_and_no_other() -> TestResult {
+fn the_compute_token_carries_its_claims_and_no_other() -> TestResult {
     let dir = Dir::new()?;
     let now = SystemTime::now();
     let (signer, _) = Signer::load_or_create(&dir.0, now)?;
-    let (org, workspace, person, compute) = (
-        Uuid::new_v4(),
-        Uuid::new_v4(),
-        Uuid::new_v4(),
-        Uuid::new_v4(),
-    );
+    let (org, workspace, person) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let subject = Subject {
         org_id: org,
         workspace_id: WorkspaceId::from_uuid(workspace),
@@ -215,15 +210,8 @@ fn the_two_workspace_tokens_carry_their_kinds_claims_and_no_other() -> TestResul
     };
     let key = VerifyingKey::from_sec1_bytes(&signer.public_key())?;
     let mut ids = Vec::new();
-    // The lives in seconds, not the constants: 15 minutes for a driver's token, 5 for the page's.
-    for (minted, compute_id, life) in [
-        (signer.compute_token(subject, now)?, None, 15 * 60),
-        (
-            signer.statement_token(subject, compute, now)?,
-            Some(compute),
-            5 * 60,
-        ),
-    ] {
+    for _ in 0..2 {
+        let minted = signer.compute_token(subject, now)?;
         let parts: Vec<&str> = minted.token.expose().split('.').collect();
         let [header, claims, signature] = parts.as_slice() else {
             return Err(format!("not a compact JWS: {} parts", parts.len()).into());
@@ -233,9 +221,10 @@ fn the_two_workspace_tokens_carry_their_kinds_claims_and_no_other() -> TestResul
         assert_eq!(part(header)?["kid"], signer.kid());
         let claims = part(claims)?;
         let iat = claims["iat"].as_u64().ok_or("iat")?;
-        let exp = iat + life;
+        // In seconds, not the constant.
+        let exp = iat + 15 * 60;
         let jti = claims["jti"].as_str().ok_or("jti")?.to_owned();
-        let mut want = json!({
+        let want = json!({
             "iss": "platform",
             "aud": format!("krishiv:ws:{}", WorkspaceId::from_uuid(workspace)),
             "sub": person.to_string(),
@@ -246,9 +235,6 @@ fn the_two_workspace_tokens_carry_their_kinds_claims_and_no_other() -> TestResul
             "exp": exp,
             "jti": jti,
         });
-        if let Some(id) = compute_id {
-            want["compute_id"] = json!(id);
-        }
         assert_eq!(claims, want);
         assert_eq!(minted.expires_at.as_second(), i64::try_from(exp)?);
         ids.push(jti);

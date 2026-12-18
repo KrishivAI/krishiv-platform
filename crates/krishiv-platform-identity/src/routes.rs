@@ -28,6 +28,7 @@ use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use krishiv_platform_api::{ApiJson, ApiRouter, Audit, HttpError, MountError, RouteEntry};
 use krishiv_platform_store::clock::{Clock, SystemClock};
+use krishiv_platform_store::owned::OwnedKind;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable, write_record,
 };
@@ -75,6 +76,7 @@ pub struct AuthApi {
     passkeys: Option<Arc<PasskeyParty>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
     compute_tokens: Option<(Arc<dyn ComputeRun>, SignerSlot)>,
+    owned: Arc<Vec<OwnedKind>>,
 }
 
 impl AuthApi {
@@ -95,6 +97,7 @@ impl AuthApi {
             passkeys: None,
             setup_compute: None,
             compute_tokens: None,
+            owned: Arc::new(Vec::new()),
         }
     }
 
@@ -106,11 +109,20 @@ impl AuthApi {
         self
     }
 
-    /// The same state with what [`crate::compute_token`]'s routes need: who may run on a compute, and the place the
-    /// signer is put in; without them those routes answer `503`.
+    /// The same state with what [`crate::compute_token`]'s route needs: who may run on a compute, and the place the
+    /// signer is put in; without them it answers `503`.
     #[must_use]
     pub fn with_compute_tokens(mut self, run: Arc<dyn ComputeRun>, signer: SignerSlot) -> Self {
         self.compute_tokens = Some((run, signer));
+        self
+    }
+
+    /// The same state with the kinds of object a principal owns, as the modules register them
+    /// ([`krishiv_platform_store::owned`]): `GET /org/people/{p}/owned` lists them and `:deactivate`'s
+    /// `reassign_to` moves them. Without any the list is empty and a reassign moves nothing.
+    #[must_use]
+    pub fn with_owned_kinds(mut self, kinds: impl IntoIterator<Item = OwnedKind>) -> Self {
+        self.owned = Arc::new(kinds.into_iter().collect());
         self
     }
 
@@ -171,7 +183,7 @@ impl AuthApi {
         self.clock.now()
     }
 
-    /// What [`crate::compute_token`]'s routes need, when the install has it.
+    /// What [`crate::compute_token`]'s route needs, when the install has it.
     pub(crate) fn compute_tokens(&self) -> Option<(&dyn ComputeRun, &SignerSlot)> {
         self.compute_tokens
             .as_ref()
@@ -195,6 +207,11 @@ impl AuthApi {
     /// The console's device page (RFC 8628 `verification_uri`) at [`Self::origin`].
     pub(crate) fn device_page(&self) -> String {
         format!("{}/device", self.origin())
+    }
+
+    /// The registered owned kinds.
+    pub(crate) fn owned_kinds(&self) -> &[OwnedKind] {
+        &self.owned
     }
 
     /// The routes' rate limits.
@@ -230,6 +247,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &auth::KEYS,
         &auth::OIDC_BEGIN,
         &auth::OIDC_CALLBACK,
+        &auth::INVITATION,
         &auth::DEVICE,
         &auth::TOKEN,
     ]
@@ -251,7 +269,8 @@ where
         .mount(&auth::METHODS, oidc_sign_in::methods)?
         .mount(&auth::KEYS, keys)?
         .mount(&auth::OIDC_BEGIN, oidc_sign_in::begin)?
-        .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)
+        .mount(&auth::OIDC_CALLBACK, oidc_callback::callback)?
+        .mount(&auth::INVITATION, crate::invitation::get)
         .and_then(crate::device_routes::mount_auth)
 }
 
@@ -755,7 +774,9 @@ fn sign_in_refusal(error: SignInError) -> HttpError {
     }
 }
 
-/// A store failure: `unavailable` when the database cannot be reached (retry), `internal` otherwise.
+/// A store failure: `unavailable` when the database cannot be reached, or ended the transaction on a deadlock
+/// (`40P01`) or a serialization failure (`40001`), which two crossing changes can meet and a retry gets past (both
+/// retry); `internal` otherwise.
 pub(crate) fn store_failure(error: &StoreError) -> HttpError {
     let unreachable = matches!(
         error,
@@ -763,11 +784,26 @@ pub(crate) fn store_failure(error: &StoreError) -> HttpError {
             sqlx::Error::PoolTimedOut | sqlx::Error::Io(_) | sqlx::Error::PoolClosed
         )
     );
+    let crossed = match error {
+        StoreError::Database(sqlx::Error::Database(d)) => {
+            matches!(d.code().as_deref(), Some("40P01" | "40001"))
+        }
+        _ => false,
+    };
     if unreachable {
         HttpError(
             ApiError::new(ErrorCode::Unavailable, "The database cannot be reached.")
                 .with_hint("Retry later.")
                 .with_cause(krishiv_platform_api::store_cause(error)),
+        )
+    } else if crossed {
+        HttpError(
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "Another change to the same people or objects ran at the same time.",
+            )
+            .with_hint("Retry the request.")
+            .with_cause(krishiv_platform_api::store_cause(error)),
         )
     } else {
         internal(krishiv_platform_api::store_cause(error))

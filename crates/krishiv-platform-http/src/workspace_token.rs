@@ -11,6 +11,9 @@
 //! | `kind` `sandbox`, `profile`, `sandbox_id` | no | no | yes | yes |
 //! | `job` | no | no | no | yes |
 //!
+//! A Git operation's sandbox holds no workspace token: it runs on no compute, and the Git module's own routes are all
+//! it calls.
+//!
 //! The table holds by construction: the fields are private, each kind has one constructor, and only
 //! [`WorkspaceClaims::sandbox`] sets a sandbox's claims, so a verifier may read "`kind` is there" as "this is a
 //! sandbox's identity". `iss`, `iat`, `exp` and `jti` are the signer's to add. No token carries the role `operator`,
@@ -30,7 +33,8 @@ pub const ROLE_USER: &str = "user";
 /// The `kind` of a sandbox's identity token.
 pub const KIND_SANDBOX: &str = "sandbox";
 
-/// The workspace audience: `krishiv:ws:<workspace id>`.
+/// The audience of every compute of a workspace: `krishiv:ws:<workspace id>` and nothing after it. An engine compares
+/// the whole text; the gateway and MCP, which are other surfaces, have audiences with a suffix.
 #[must_use]
 pub fn workspace_audience(workspace: WorkspaceId) -> String {
     format!("krishiv:ws:{workspace}")
@@ -47,9 +51,9 @@ pub struct Subject {
     pub principal_id: Uuid,
 }
 
-/// The attempt of a job's task a `task` sandbox runs (the attempt's key).
+/// The attempt of a job's task a `task` sandbox runs (the attempt's key). A reader ignores a field it does not know:
+/// the next release may add one, and the two run side by side during an upgrade.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JobAttempt {
     /// The job.
     pub job_id: Uuid,
@@ -68,8 +72,7 @@ pub struct JobAttempt {
 pub enum SandboxRun {
     /// A notebook kernel, as the person it belongs to.
     Session,
-    /// A job's attempt, as the job's `run_as` principal. The sandbox of a Git operation is a `task` sandbox too, but
-    /// holds no workspace token: what it may do is on the Git module's internal routes only.
+    /// A job's attempt, as the job's `run_as` principal.
     Task(JobAttempt),
 }
 
@@ -169,10 +172,13 @@ mod tests {
         }
     }
 
+    /// The text an engine is configured with: a literal, so that a change of the id's form fails here.
+    const AUDIENCE: &str = "krishiv:ws:ws_00000000000000000000000002";
+
     /// The claims every kind has; each test adds its own and compares the whole object, so a claim too many fails.
     fn base() -> Value {
         json!({
-            "aud": format!("krishiv:ws:{}", WorkspaceId::from_uuid(WS)),
+            "aud": AUDIENCE,
             "sub": WHO.to_string(),
             "org_id": ORG,
             "workspace_id": WS,
@@ -186,6 +192,14 @@ mod tests {
             to.extend(from);
         }
         claims
+    }
+
+    #[test]
+    fn an_attempt_with_a_field_of_a_later_release_is_read() -> Result<(), Box<dyn Error>> {
+        let mut text = serde_json::to_value(attempt())?;
+        text["added_later"] = json!(1);
+        assert_eq!(serde_json::from_value::<JobAttempt>(text)?, attempt());
+        Ok(())
     }
 
     #[test]
@@ -219,16 +233,17 @@ mod tests {
 
     #[test]
     fn a_run_token_carries_its_attempt() -> Result<(), Box<dyn Error>> {
-        let mut run = with(json!({
-            "compute_id": COMPUTE, "kind": "sandbox", "profile": "task", "sandbox_id": SANDBOX,
-        }));
-        run["job"] = json!({
-            "job_id": Uuid::from_u128(6), "job_run_id": Uuid::from_u128(7), "task_key": "load",
-            "task_repair_pass": 1, "task_attempt": 2,
-        });
+        let run = SandboxRun::Task(attempt());
         let claims =
-            WorkspaceClaims::sandbox(subject(), COMPUTE, SANDBOX, SandboxRun::Task(attempt()));
-        assert_eq!(serde_json::to_value(claims)?, run);
+            serde_json::to_value(WorkspaceClaims::sandbox(subject(), COMPUTE, SANDBOX, run))?;
+        let want = json!({
+            "compute_id": COMPUTE, "kind": "sandbox", "profile": "task", "sandbox_id": SANDBOX,
+            "job": {
+                "job_id": Uuid::from_u128(6), "job_run_id": Uuid::from_u128(7), "task_key": "load",
+                "task_repair_pass": 1, "task_attempt": 2,
+            },
+        });
+        assert_eq!(claims, with(want));
         Ok(())
     }
 }

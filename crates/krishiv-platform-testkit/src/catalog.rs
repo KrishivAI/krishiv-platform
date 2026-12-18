@@ -326,7 +326,18 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
         table: "objects",
         privilege: "UPDATE (updated_at)",
-        why: "the trash purge's row lock before a folder purge, FOR UPDATE (catalog.md section 10)",
+        why: "the trash purge's row lock before it deletes a row, its files and its grants, FOR UPDATE (catalog.md \
+              section 10)",
+    },
+    XorgGrant {
+        table: "schemas",
+        privilege: "UPDATE (updated_at)",
+        why: "the trash purge's row lock before it deletes a row and its grants, FOR UPDATE (catalog.md section 10)",
+    },
+    XorgGrant {
+        table: "catalogs",
+        privilege: "UPDATE (updated_at)",
+        why: "the trash purge's row lock before it deletes a row and its grants, FOR UPDATE (catalog.md section 10)",
     },
     XorgGrant {
         table: "outbox",
@@ -774,6 +785,27 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "api_tokens",
         &["org_id", "id", "principal_id", "expires_at"],
     ),
+    // The secret's hash and the client id stay out.
+    (
+        "agent_credentials",
+        &["org_id", "id", "agent_id", "expires_at"],
+    ),
+    // Never the summary, the target or the payload.
+    (
+        "proposals",
+        &[
+            "org_id",
+            "workspace_id",
+            "id",
+            "kind",
+            "state",
+            "expires_at",
+            "apply_by",
+            "lease_until",
+            "lease_epoch",
+        ],
+    ),
+    ("context_items", &["org_id", "workspace_id", "id"]),
     (
         "device_requests",
         &["org_id", "id", "principal_id", "expires_at"],

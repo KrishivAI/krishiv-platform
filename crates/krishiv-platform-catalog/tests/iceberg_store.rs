@@ -5,7 +5,9 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::sync::{Arc, Mutex};
 
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use krishiv_platform_catalog::iceberg::address::{CatalogRef, PageToken};
@@ -13,11 +15,37 @@ use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::store::{
     self, CatalogRow, LIST_ROUND, LIST_ROUNDS, SchemaRow, TableRow, WorkspaceLookup, Writer,
 };
+use krishiv_platform_catalog::trash::BoxFuture;
+use krishiv_platform_catalog::{Level, PurgeHook, Trash};
+use krishiv_platform_store::StoreError;
 use krishiv_platform_testkit::TestDb;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const WEEK_MICROS: i64 = 7 * 24 * 3600 * 1_000_000;
+
+/// What the hooks were told: organization, workspace, level and id.
+#[derive(Default)]
+struct Purged(Mutex<Vec<(Uuid, Uuid, Level, Uuid)>>);
+
+impl PurgeHook for Purged {
+    fn purged<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        org_id: Uuid,
+        workspace_id: Uuid,
+        level: Level,
+        id: Uuid,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            self.0
+                .lock()
+                .map_err(|_| StoreError::Refused("poisoned".into()))?
+                .push((org_id, workspace_id, level, id));
+            Ok(())
+        })
+    }
+}
 
 /// An organization with one workspace and its `workspace`, `users` and `system` catalogs.
 struct Ws {
@@ -321,7 +349,7 @@ async fn a_namespace_lives_and_drops_by_the_iceberg_rules() -> TestResult {
     tx.commit().await?;
     let t = table(&w, now.id, "orders", "iceberg", true, "live").await?;
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
-    let refused = store::drop_schema(&mut tx, &catalog, &now, WEEK_MICROS).await;
+    let refused = store::drop_schema(&mut tx, w.writer(), &catalog, &now, WEEK_MICROS).await;
     assert!(
         matches!(refused, Err(IcebergError::NamespaceNotEmpty(_))),
         "{refused:?}"
@@ -330,20 +358,24 @@ async fn a_namespace_lives_and_drops_by_the_iceberg_rules() -> TestResult {
         .bind(t)
         .execute(&mut *tx)
         .await?;
-    store::drop_schema(&mut tx, &catalog, &now, WEEK_MICROS).await?;
+    store::drop_schema(&mut tx, w.writer(), &catalog, &now, WEEK_MICROS).await?;
     assert!(
         store::find_schema(&mut tx, catalog.id, "sales")
             .await?
             .is_none()
     );
     let trash: bool = sqlx::query_scalar(
-        "SELECT purge_after - deleted_at = interval '7 days' FROM schemas WHERE id = $1",
+        "SELECT purge_after - deleted_at = interval '7 days' AND deleted_by = $2 FROM schemas WHERE id = $1",
     )
     .bind(now.id)
+    .bind(w.writer().principal)
     .fetch_one(&mut *tx)
     .await?;
-    assert!(trash, "purge_after is fixed at the drop");
-    let gone = store::drop_schema(&mut tx, &catalog, &now, WEEK_MICROS).await;
+    assert!(
+        trash,
+        "purge_after and who dropped it are fixed at the drop"
+    );
+    let gone = store::drop_schema(&mut tx, w.writer(), &catalog, &now, WEEK_MICROS).await;
     assert!(
         matches!(gone, Err(IcebergError::NoSuchNamespace(_))),
         "{gone:?}"
@@ -401,6 +433,9 @@ async fn namespace_pages_count_after_the_filter_and_skip_hidden_names() -> TestR
     }
     assert_eq!(seen, ["a", "b", "c", "d", "e"]);
     assert_eq!(pages, 3, "the last page holds one and ends without a token");
+    // A full page with only the hidden `secret` behind it is the last one.
+    let page = store::list_schemas(&mut tx, w.catalog, None, 5, &visible).await?;
+    assert_eq!((page.items.len(), page.next), (5, None));
     Ok(())
 }
 
@@ -530,28 +565,36 @@ async fn tables_list_find_rename_and_drop() -> TestResult {
         .ok_or("moved")?;
     assert_eq!((moved.id, moved.name.as_str()), (managed, "Orders2"));
 
-    // A managed table goes to the trash; an external one's rows go, files untouched.
-    store::drop_table(&mut tx, &catalog, &moved, WEEK_MICROS).await?;
-    let soft: bool = sqlx::query_scalar("SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1")
-        .bind(managed)
-        .fetch_one(&mut *tx)
-        .await?;
+    // A managed table goes to the trash; an external one's rows go, files untouched, and the hooks are told of
+    // the deleted one only.
+    let hook = Arc::new(Purged::default());
+    let trash = Trash::default().with_hook(hook.clone());
+    store::drop_table(&mut tx, &trash, w.writer(), &catalog, &moved, WEEK_MICROS).await?;
+    let soft: bool = sqlx::query_scalar(
+        "SELECT deleted_at IS NOT NULL AND deleted_by = $2 FROM objects WHERE id = $1",
+    )
+    .bind(managed)
+    .bind(w.writer().principal)
+    .fetch_one(&mut *tx)
+    .await?;
     assert!(soft);
     let ext = store::find_table(&mut tx, sales.id, "ext")
         .await?
         .ok_or("ext")?;
-    store::drop_table(&mut tx, &catalog, &ext, WEEK_MICROS).await?;
+    store::drop_table(&mut tx, &trash, w.writer(), &catalog, &ext, WEEK_MICROS).await?;
     let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM tables WHERE object_id = $1")
         .bind(external)
         .fetch_one(&mut *tx)
         .await?;
     assert_eq!(rows, 0);
-    let again = store::drop_table(&mut tx, &catalog, &ext, WEEK_MICROS).await;
+    let again = store::drop_table(&mut tx, &trash, w.writer(), &catalog, &ext, WEEK_MICROS).await;
     assert!(
         matches!(again, Err(IcebergError::NoSuchTable(_))),
         "{again:?}"
     );
     tx.commit().await?;
+    let told = hook.0.lock().map_err(|_| "poisoned")?.clone();
+    assert_eq!(told, [(w.org, w.ws, Level::Object, external)]);
     Ok(())
 }
 
@@ -573,7 +616,7 @@ async fn a_rename_into_a_schema_dropped_meanwhile_is_refused() -> TestResult {
         .ok_or("target")?;
     assert_eq!(seen.id, target.id);
     let mut b = w.db.store.workspace(w.org, w.ws).await?;
-    store::drop_schema(&mut b, &catalog, &target, WEEK_MICROS).await?;
+    store::drop_schema(&mut b, w.writer(), &catalog, &target, WEEK_MICROS).await?;
     b.commit().await?;
     let refused = store::rename_table(&mut a, &catalog, &orders, &seen, "orders").await;
     assert!(

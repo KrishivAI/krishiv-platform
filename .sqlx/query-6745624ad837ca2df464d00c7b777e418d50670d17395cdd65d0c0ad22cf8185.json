@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, url, flight_sql_url FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
+  "query": "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, url, flight_sql_url, trusts_install_root FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,17 @@
             "name": "flight_sql_url"
           }
         }
+      },
+      {
+        "ordinal": 8,
+        "name": "trusts_install_root",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "trusts_install_root"
+          }
+        }
       }
     ],
     "parameters": {
@@ -107,8 +118,9 @@
       false,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "4cbe6d812795ba6dec6fa41051eb6444191849270b53b50dd091119c3617b390"
+  "hash": "6745624ad837ca2df464d00c7b777e418d50670d17395cdd65d0c0ad22cf8185"
 }
