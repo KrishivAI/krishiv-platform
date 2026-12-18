@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 # The KrishivCompute smoke test on a kind cluster: the generated CRD, a sample
 # object and the operator's Pod and Service against a live API server with Pod Security `restricted`
 # (.github/scripts/k8s-smoke.sh, the same script the SK8 cluster on krishiv1 runs). GitHub-hosted only: a cluster
@@ -59,7 +59,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/kind" "$RUNNER_TEMP/bin/kubectl"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Cluster
-        run: kind create cluster --name krishiv-smoke --wait 5m
+        run: kind create cluster --image "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5" --name krishiv-smoke --wait 5m
       - name: Smoke test
         run: .github/scripts/k8s-smoke.sh
       - name: Cluster state on failure

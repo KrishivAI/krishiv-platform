@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The member's engine settings, fail closed. Pure: the object, what the API
 //! server answered about its `engineConfigRef` ConfigMap and the operator's configuration in, the engine's
 //! `--conf KEY=VALUE` arguments or a refusal out.

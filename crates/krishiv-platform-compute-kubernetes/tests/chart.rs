@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! What the `krishiv` chart promises about this crate's kind, checked against its template text (no `helm` here: the
 //! rendered-chart tests run on a cluster):
 //!

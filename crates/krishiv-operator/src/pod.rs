@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The one Pod and the one Service of a `KrishivCompute` object. Pure: the object and the operator's configuration in,
 //! the two objects out; the reconcile loop creates them.
 //!

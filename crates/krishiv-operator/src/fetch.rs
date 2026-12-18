@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The unpack of `krishiv-operator fetch`: one pass over a
 //! zstd-compressed tar stream that hashes, decompresses and unpacks it into a staging directory in `env`, and
 //! renames the staging directory into place only when the stream has ended and its sha-256 is `archiveSha256`.

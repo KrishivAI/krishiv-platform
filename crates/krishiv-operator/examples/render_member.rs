@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Prints a sample `KrishivCompute` object, then its settings ConfigMap and the Pod and Service
 //! [`krishiv_operator::pod::build`] makes for it, as one JSON `List`: the cluster smoke test applies the object and
 //! server-side dry-runs the other three (`kubectl apply -f - --dry-run=server`) in a namespace enforcing Pod Security

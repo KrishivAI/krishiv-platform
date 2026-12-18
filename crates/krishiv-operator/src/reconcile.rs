@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! One reconcile pass of one object, pure: the object and what the API server
 //! answered about its Pod in, the new `status` and the one call to make out. The loop around it reads the Pod **by
 //! name from the API server** (never the watch cache, D1 a), writes the status, then makes the call.

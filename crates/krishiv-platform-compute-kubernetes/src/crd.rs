@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `KrishivCompute` kind, `compute.krishiv.ai/v1alpha1` (TA2.5): one object per member.
 //!
 //! `platformd` writes only `spec` (server-side apply, field manager [`FIELD_MANAGER`]); the operator writes only

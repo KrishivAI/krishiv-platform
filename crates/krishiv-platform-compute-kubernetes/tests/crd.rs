@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The committed CRD is current (TA2.6: generated from the Rust types, committed in the CRD chart, regenerated
 //! and compared by CI). A change to `crd.rs` that changes the schema fails here until the file is regenerated:
 //!

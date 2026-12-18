@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # The KrishivCompute smoke test against a live cluster (and the GitHub-hosted `kubernetes` workflow): the generated CRD
 # applies with no warning, a sample object is accepted by its schema, and the Pod and Service

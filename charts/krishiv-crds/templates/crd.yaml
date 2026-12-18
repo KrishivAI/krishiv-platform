@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Copyright 2026 Krishiv authors
+# Copyright 2026 Krishiv AI
 #
 # Emits the generated CRD (files/krishivcomputes.yaml, from crates/krishiv-platform-compute-kubernetes/src/crd.rs)
 # after one check: a CRD already in the cluster with a higher `krishiv.ai/crd-revision` is never replaced, since an

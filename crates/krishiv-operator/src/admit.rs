@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The first step of a reconcile: whether the operator looks at an object at all, and whether it takes
 //! its spec. Pure: the object and the configuration in, a [`Decision`] out; the reconcile loop writes `status`.
 //!

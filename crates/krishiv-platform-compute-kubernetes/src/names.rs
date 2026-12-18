@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! Names of the objects made for one member.
 //!
 //! Kubernetes names must be DNS labels and TA4.11's ids hold `_`, so a name is never the id: it is `m-` and the

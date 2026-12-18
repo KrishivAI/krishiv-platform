@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The `kubernetes` compute backend: a member is one `KrishivCompute` object.
 //!
 //! - [`crd`]: the kind (TA2.5), shared with the operator (`krishiv-operator`), which owns only it (OD2).
