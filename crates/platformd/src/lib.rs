@@ -24,10 +24,13 @@ mod mounts;
 pub mod object_store;
 pub mod probe;
 pub mod program_engine;
+pub mod s3_transport;
 pub mod serve;
 pub mod setup;
 mod statement_access;
 pub mod status;
+pub mod volume_access;
+pub mod volume_files;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 
@@ -40,6 +43,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
+    entries.extend(krishiv_platform_catalog::volumes::route::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.push(&krishiv_platform_records::history::OBJECT_HISTORY);
     entries.extend(krishiv_platform_dashboards::routes::entries());

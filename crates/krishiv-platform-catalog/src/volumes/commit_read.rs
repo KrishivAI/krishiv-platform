@@ -10,7 +10,7 @@
 //! meanwhile it does nothing and the commit goes on, where the token decides.
 
 use krishiv_platform_ext::storage::{ObjectStat, Prefix, StorageBackend, StorageError};
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -286,7 +286,7 @@ pub(crate) async fn adopt_as_head(
     Ok(())
 }
 
-/// The adoption's `file_versions` row: an `outside` one with the object's `ETag`, version id and checksum, or a
+/// The adoption's `file_versions` row: an `outside` one with the object's `ETag`, version id, checksum and size, or a
 /// `delete` one with no object. Both are done (`copied`): the store already holds what they record.
 async fn insert_version(
     conn: &mut PgConnection,
@@ -298,8 +298,8 @@ async fn insert_version(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO file_versions (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key, \
-                                    copied_etag, store_version_id, checksum) \
-         SELECT org_id, workspace_id, $2, id, $3, $4, true, 'copied', $5, $6, $7, $8 \
+                                    copied_etag, store_version_id, checksum, size) \
+         SELECT org_id, workspace_id, $2, id, $3, $4, true, 'copied', $5, $6, $7, $8, $9 \
          FROM volume_files WHERE id = $1",
     )
     .bind(file_id)
@@ -310,6 +310,7 @@ async fn insert_version(
     .bind(found.map(|f| f.etag.as_str()))
     .bind(found.and_then(|f| f.version_id.as_deref()))
     .bind(found.and_then(|f| f.checksum_sha256.as_deref()))
+    .bind(found.map(|f| i64::try_from(f.size).unwrap_or(i64::MAX)))
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -365,6 +366,22 @@ pub async fn commit_checked<B: StorageBackend>(
     at: &Target,
     max_size: Option<u64>,
 ) -> Result<Committed, CommitError> {
+    let (tx, committed) = commit_open(store, backend, at, max_size).await?;
+    tx.commit().await?;
+    Ok(committed)
+}
+
+/// [`commit_checked`] with its last transaction still open, so a route stores its answer with the change; dropped,
+/// nothing is committed and the handle stays open.
+///
+/// # Errors
+/// As [`commit_checked`].
+pub async fn commit_open<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    max_size: Option<u64>,
+) -> Result<(TenantTx, Committed), CommitError> {
     let Target {
         org_id,
         workspace_id,
@@ -394,6 +411,5 @@ pub async fn commit_checked<B: StorageBackend>(
     }
     let mut tx = store.workspace(org_id, workspace_id).await?;
     let committed = handles::commit(&mut tx, file_id, handle_id, &staged.as_staged()).await?;
-    tx.commit().await?;
-    Ok(committed)
+    Ok((tx, committed))
 }

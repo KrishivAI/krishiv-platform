@@ -13,6 +13,7 @@
 //!   position and the removal of old rows.
 //! - [`listen`]: wake-ups from `LISTEN` for a loop that crosses organizations, with its own timer beside them.
 //! - [`records`]: the records tables' housekeeping work (the denial counter sweeps, the day partitions).
+//! - [`settings`]: the workspace settings that more than one module reads.
 
 pub mod clock;
 mod error;
@@ -24,6 +25,7 @@ pub mod outbox;
 pub mod queue;
 pub mod records;
 pub mod roles;
+pub mod settings;
 mod store;
 
 pub use error::StoreError;

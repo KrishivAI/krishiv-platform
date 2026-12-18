@@ -9,7 +9,9 @@ use krishiv_platform_catalog::volumes::FilePath;
 use krishiv_platform_catalog::volumes::commit_read;
 use krishiv_platform_catalog::volumes::copy_mark::{COPY_MARK, CopyKeys, MarkedVersion};
 use krishiv_platform_catalog::volumes::copy_worker::{CopyError, Step, copy_next};
+use krishiv_platform_catalog::volumes::files;
 use krishiv_platform_catalog::volumes::handles::{self, Cut, Handle, MAX_LIFETIME};
+use krishiv_platform_catalog::volumes::versions;
 use krishiv_platform_ext::storage::checksum::base64;
 use krishiv_platform_ext::storage::sigv4::Method;
 use krishiv_platform_ext::storage::{
@@ -164,6 +166,29 @@ impl Vol {
         )
         .await?;
         Ok(h)
+    }
+
+    /// Deletes the file at [`PATH`] with its current token.
+    async fn delete(&self) -> TestResult {
+        let path = FilePath::new(PATH)?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let file = files::find(&mut tx, self.volume, &path)
+            .await?
+            .ok_or("no file")?;
+        files::delete(&mut tx, self.volume, &path, file.version_token, self.person).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The file's `delete_done`.
+    async fn delete_done(&self, file: Uuid) -> Result<bool, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(
+            sqlx::query_scalar("SELECT delete_done FROM volume_files WHERE id = $1")
+                .bind(file)
+                .fetch_one(&mut *tx)
+                .await?,
+        )
     }
 
     async fn step<L: Lake>(&self, lake: &L, file: Uuid) -> Result<Step, CopyError> {
@@ -630,14 +655,15 @@ async fn a_pending_version_without_its_staging_object_is_an_error() -> TestResul
 }
 
 #[tokio::test]
-async fn rename_and_delete_versions_are_not_moved_yet() -> TestResult {
+async fn a_rename_version_is_not_moved_yet() -> TestResult {
     let (v, f) = (volume().await?, Folder::new());
     let one = v.save(&f, b"one", false).await?;
     v.step(&f, one.file_id).await?;
     let mut tx = v.db.store.workspace(v.org, v.ws).await?;
     sqlx::query(
-        "INSERT INTO file_versions (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key) \
-         SELECT org_id, workspace_id, gen_random_uuid(), id, 2, 'delete', true, 'pending', $2 \
+        "INSERT INTO file_versions \
+             (org_id, workspace_id, id, file_id, version_seq, kind, kept, state, store_key, source_key) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 2, 'rename', false, 'pending', 'w/v/1/new', $2 \
          FROM volume_files WHERE id = $1",
     )
     .bind(one.file_id)
@@ -647,9 +673,222 @@ async fn rename_and_delete_versions_are_not_moved_yet() -> TestResult {
     tx.commit().await?;
     let r = v.step(&f, one.file_id).await;
     assert!(
-        matches!(&r, Err(CopyError::Unsupported { kind }) if kind == "delete"),
+        matches!(&r, Err(CopyError::Unsupported { kind }) if kind == "rename"),
         "{r:?}"
     );
+    Ok(())
+}
+
+/// A file deleted before its first copy: the copy lands first, then the path is cleared. The store keeps no
+/// versions, so the bytes are in `.versions/`, named on the save's row for an undelete.
+async fn a_delete_clears_the_path<L: Lake>(v: &Vol, lake: &L) -> TestResult {
+    let file = v.save(lake, b"one", false).await?.file_id;
+    v.delete().await?;
+    assert_eq!(
+        v.step(lake, file).await?,
+        Step::Copied {
+            seq: 1,
+            own_copy: false
+        }
+    );
+    assert!(!v.delete_done(file).await?);
+    assert_eq!(
+        v.step(lake, file).await?,
+        Step::Deleted {
+            seq: 2,
+            removed: true
+        }
+    );
+    assert_eq!(lake.bytes(PATH_KEY).await?, None);
+    let kept = format!("w/v/1/.versions/{file}/s1");
+    assert_eq!(lake.bytes(&kept).await?.as_deref(), Some(&b"one"[..]));
+    assert_eq!(
+        v.versions(file).await?,
+        vec![
+            row("save", "copied", Some(&kept)),
+            row("delete", "copied", None)
+        ]
+    );
+    assert!(v.delete_done(file).await?);
+    let (_, etag, seq, deleted) = v.file(file).await?;
+    assert_eq!((etag, seq, deleted), (None, 2, true));
+    assert_eq!(v.step(lake, file).await?, Step::Idle);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delete_clears_the_path_on_a_folder() -> TestResult {
+    a_delete_clears_the_path(&volume().await?, &Folder::new()).await
+}
+
+#[tokio::test]
+async fn minio_a_delete_clears_the_path() -> TestResult {
+    a_delete_clears_the_path(&volume().await?, &S3::new().await?).await
+}
+
+/// A volume without versions has no restore and no undelete: its bytes go with the path, and no version is listed.
+#[tokio::test]
+async fn a_delete_on_a_volume_without_versions_keeps_no_bytes() -> TestResult {
+    let v = volume().await?;
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    sqlx::query("UPDATE volumes SET versions = false WHERE object_id = $1")
+        .bind(v.volume)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let f = Folder::new();
+    let file = v.save(&f, b"one", false).await?.file_id;
+    v.delete().await?;
+    v.step(&f, file).await?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Deleted {
+            seq: 2,
+            removed: true
+        }
+    );
+    assert_eq!(f.bytes(PATH_KEY).await?, None);
+    let kept = format!("w/v/1/.versions/{file}/s1");
+    assert_eq!(f.bytes(&kept).await?, None);
+    assert_eq!(
+        v.versions(file).await?,
+        vec![row("save", "copied", None), row("delete", "copied", None)]
+    );
+    let mut tx = v.db.store.workspace(v.org, v.ws).await?;
+    let path = FilePath::new(PATH)?;
+    let page = versions::deleted_at(&mut tx, v.volume, &path, None, 9).await?;
+    let [gone] = page.files.as_slice() else {
+        return Err(format!("{page:?}").into());
+    };
+    assert_eq!(gone.file_id, file);
+    assert!(gone.versions.versions.is_empty(), "{gone:?}");
+    Ok(())
+}
+
+/// The worker was killed after the store's delete, or an engine deleted the object: nothing is left to remove.
+#[tokio::test]
+async fn a_delete_of_an_object_already_gone_is_done() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let file = v.save(&f, b"one", false).await?.file_id;
+    v.step(&f, file).await?;
+    v.delete().await?;
+    f.remove(PATH_KEY)?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Deleted {
+            seq: 2,
+            removed: false
+        }
+    );
+    assert!(v.delete_done(file).await?);
+    assert_eq!(v.file(file).await?.1, None);
+    Ok(())
+}
+
+/// An engine wrote the path after the delete: not this file's object, so it stays.
+#[tokio::test]
+async fn a_delete_leaves_an_object_written_since() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let file = v.save(&f, b"one", false).await?.file_id;
+    v.step(&f, file).await?;
+    v.delete().await?;
+    f.put(PATH_KEY, b"engine")?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Deleted {
+            seq: 2,
+            removed: false
+        }
+    );
+    assert_eq!(f.bytes(PATH_KEY).await?.as_deref(), Some(&b"engine"[..]));
+    assert_eq!(v.file(file).await?.1, None);
+    Ok(())
+}
+
+/// The object adopted behind the delete (nobody saw it) is left, and the row names it for an undelete.
+#[tokio::test]
+async fn a_delete_leaves_the_object_adopted_behind_it() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let file = v.save(&f, b"one", false).await?.file_id;
+    f.put(PATH_KEY, b"engine")?;
+    v.delete().await?;
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Adopted {
+            seq: 1,
+            delete: false
+        }
+    );
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Deleted {
+            seq: 2,
+            removed: false
+        }
+    );
+    assert_eq!(f.bytes(PATH_KEY).await?.as_deref(), Some(&b"engine"[..]));
+    let engine = f
+        .backend
+        .stat(&Prefix::key(PATH_KEY)?)
+        .await?
+        .ok_or("gone")?;
+    assert_eq!(v.file(file).await?.1, Some(engine.etag));
+    assert!(v.delete_done(file).await?);
+    Ok(())
+}
+
+/// A later pending save went over the adopted object, so the delete removes that save's copy.
+#[tokio::test]
+async fn a_delete_removes_the_copy_that_replaced_an_adopted_object() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let file = v.save(&f, b"one", false).await?.file_id;
+    v.save(&f, b"two", false).await?;
+    f.put(PATH_KEY, b"engine")?;
+    v.delete().await?;
+    assert!(matches!(
+        v.step(&f, file).await?,
+        Step::Adopted { seq: 1, .. }
+    ));
+    assert!(matches!(
+        v.step(&f, file).await?,
+        Step::Copied { seq: 2, .. }
+    ));
+    assert_eq!(
+        v.step(&f, file).await?,
+        Step::Deleted {
+            seq: 3,
+            removed: true
+        }
+    );
+    assert_eq!(f.bytes(PATH_KEY).await?, None);
+    let kept = format!("w/v/1/.versions/{file}/s2");
+    assert_eq!(f.bytes(&kept).await?.as_deref(), Some(&b"two"[..]));
+    Ok(())
+}
+
+/// A new file at a deleted file's path waits for the delete: copied before it, the old bytes would be taken for an
+/// outside write and become the new file's head.
+#[tokio::test]
+async fn a_new_file_waits_for_the_delete_at_its_path() -> TestResult {
+    let (v, f) = (volume().await?, Folder::new());
+    let old = v.save(&f, b"old", false).await?.file_id;
+    v.step(&f, old).await?;
+    v.delete().await?;
+    let new = v.save(&f, b"new", false).await?.file_id;
+    assert_ne!(old, new);
+    v.delete().await?;
+    assert_eq!(v.step(&f, new).await?, Step::Blocked { seq: 1, by: old });
+    assert_eq!(f.bytes(PATH_KEY).await?.as_deref(), Some(&b"old"[..]));
+    // The old file's delete is older than the new one's, so it does not wait in turn.
+    assert!(matches!(
+        v.step(&f, old).await?,
+        Step::Deleted { removed: true, .. }
+    ));
+    assert!(matches!(
+        v.step(&f, new).await?,
+        Step::Copied { seq: 1, .. }
+    ));
+    assert_eq!(f.bytes(PATH_KEY).await?.as_deref(), Some(&b"new"[..]));
     Ok(())
 }
 

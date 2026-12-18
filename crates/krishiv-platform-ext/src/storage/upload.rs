@@ -127,8 +127,8 @@ pub(super) async fn upload_key(
 }
 
 impl<T: S3Transport> S3Store<T> {
-    fn part_request(&self, full: &Prefix, upload_id: &str, part: u16) -> HttpRequest {
-        let mut http = self.request(Method::Put, Some(full.as_str()));
+    /// `http`, a `PUT` of the object's key, as the `UploadPart` of part `part`.
+    fn as_part(mut http: HttpRequest, upload_id: &str, part: u16) -> HttpRequest {
         http.query = vec![
             ("partNumber".to_owned(), part.to_string()),
             ("uploadId".to_owned(), upload_id.to_owned()),
@@ -189,7 +189,8 @@ impl<T: S3Transport> S3Store<T> {
             });
         }
         let full = self.in_bucket(key)?;
-        let mut http = self.part_request(&full, upload_id, part.number);
+        let put = self.public_request(Method::Put, full.as_str())?;
+        let mut http = Self::as_part(put, upload_id, part.number);
         http.headers
             .push(("content-length".to_owned(), part.size.to_string()));
         http.headers.push((
@@ -230,7 +231,8 @@ impl<T: S3Transport> S3Store<T> {
         const OP: &str = "UploadPart";
         check_parts(key, &[part])?;
         let full = self.in_bucket(key)?;
-        let mut http = self.part_request(&full, upload_id, part);
+        let put = self.request(Method::Put, Some(full.as_str()));
+        let mut http = Self::as_part(put, upload_id, part);
         let checksum_sha256 = checksum::base64(&Sha256::digest(&body));
         http.headers
             .push(("x-amz-checksum-sha256".to_owned(), checksum_sha256.clone()));

@@ -15,6 +15,12 @@ console = []
 
 [dependencies]
 axum = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
 jiff = { workspace = true }
 krishiv-platform-access = { workspace = true }
 krishiv-platform-api = { workspace = true }
@@ -25,6 +31,7 @@ krishiv-platform-engine-client = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-identity = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
+krishiv-platform-outbound = { workspace = true }
 krishiv-platform-records = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
@@ -32,14 +39,17 @@ krishiv-platform-tenancy = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde_json = { workspace = true }
 rustix = { workspace = true }
+rustls = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
 axum = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
+krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
 krishiv-platform-types = { workspace = true }
 rustls = { workspace = true }

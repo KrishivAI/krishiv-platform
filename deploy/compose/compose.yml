@@ -7,13 +7,16 @@
 # install.sh carries the rendered file's SHA-256 and checks it before use (I2).
 #
 # Ports are published on 127.0.0.1 only: 8470 public (console, API, MCP), 8471 ops (/livez, /readyz,
-# /metrics). The compute-internal listener (8472) and the computes' own ports stay on the platformd
-# container's loopback. Every service has a healthcheck, so `docker compose up --wait` returns once
-# all are healthy.
+# /metrics), 8473 the object store, which browsers on this machine send a volume's files to and read them from (each
+# URL is signed for one object and for minutes; platformd passes no file's content on). The compute-internal listener (8472) and the
+# computes' own ports stay on the platformd container's loopback (TA4.19). Every service has a
+# healthcheck, so `docker compose up --wait` returns once all are healthy.
 #
 # Behind a reverse proxy, set KRISHIV_PUBLIC_TRUSTED_PROXIES, KRISHIV_PUBLIC_TRUSTED_NETWORKS and KRISHIV_CONSOLE_URL on
 # platformd. Without the first two all callers share one address, and one caller's requests can lock sign-in for
-# everyone for 10 minutes (docs/reference/reverse-proxy.md).
+# everyone for 10 minutes (docs/reference/reverse-proxy.md). Volumes' uploads and downloads then also need an address
+# of the object store that browsers reach: KRISHIV_OBJECT_STORE_PUBLIC_URL on platformd, and the console's origin in
+# MINIO_API_CORS_ALLOW_ORIGIN on minio. Until it is set they are refused.
 name: krishiv
 
 services:
@@ -32,7 +35,12 @@ services:
       KRISHIV_DATABASE_POSITION_URL_FILE: /run/secrets/database_position_url
       KRISHIV_DATABASE_HOUSEKEEPING_URL_FILE: /run/secrets/database_housekeeping_url
       KRISHIV_OBJECT_STORE_URL: http://minio:9000
+      # The same store as this machine's browsers reach it (the minio service's port below).
+      KRISHIV_OBJECT_STORE_PUBLIC_URL: http://localhost:8473
       KRISHIV_OBJECT_STORE_BUCKET: krishiv
+      # platformd makes the bucket when it is not there. Only for this file's own minio: in a store of yours, make the
+      # bucket with your own rules and take this line out.
+      KRISHIV_OBJECT_STORE_MAKE_BUCKET: "true"
       KRISHIV_OBJECT_STORE_CREDENTIALS_FILE: /run/secrets/object_store
       # Managed tables (the Iceberg catalog's commits, the samples) on the platformd volume (storage.md section 3.1).
       # One platformd per database: a second one's start ends a running samples install as failed (retryable), so
@@ -119,6 +127,10 @@ services:
       MINIO_ROOT_USER_FILE: /run/secrets/minio_user
       MINIO_ROOT_PASSWORD_FILE: /run/secrets/minio_password
       MINIO_BROWSER: "off"
+      # The only page that may call the store from a browser: the console's origin, never `*` (MinIO's default).
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:8470
+    ports:
+      - "127.0.0.1:8473:9000"
     volumes:
       - krishiv-minio:/data
     secrets:

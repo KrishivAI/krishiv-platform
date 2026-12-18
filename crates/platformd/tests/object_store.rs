@@ -8,7 +8,8 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use platformd::object_store::{
-    BUCKET, CREDENTIALS_FILE, DEFAULT_REGION, ObjectStoreConfig, REGION, URL,
+    BUCKET, CREDENTIALS_FILE, DEFAULT_REGION, MAKE_BUCKET, ObjectStoreConfig, PUBLIC_URL, REGION,
+    URL,
 };
 use platformd::serve::ServeError;
 
@@ -86,6 +87,112 @@ fn the_compose_settings_are_read() -> TestResult {
     let config = read(&vars)?.ok_or("no store")?;
     assert_eq!(config.endpoint, "https://s3.eu-west-1.amazonaws.com");
     assert_eq!(config.region, "eu-west-1");
+    Ok(())
+}
+
+#[test]
+fn the_public_address_is_read_as_the_endpoint_is() -> TestResult {
+    let creds = good_credentials()?;
+    let mut vars = compose(&creds);
+    let config = read(&vars)?.ok_or("no store")?;
+    assert_eq!(config.public_endpoint, None);
+    vars.insert(PUBLIC_URL, "https://files.example.com:9443/".to_owned());
+    let config = read(&vars)?.ok_or("no store")?;
+    assert_eq!(config.endpoint, "http://minio:9000");
+    assert_eq!(
+        config.public_endpoint.as_deref(),
+        Some("https://files.example.com:9443")
+    );
+    vars.insert(PUBLIC_URL, "http://[::1]:9000".to_owned());
+    let config = read(&vars)?.ok_or("no store")?;
+    assert_eq!(config.public_endpoint.as_deref(), Some("http://[::1]:9000"));
+    // Nothing that could end a directive of the console's policy header or add a source to it.
+    for bad in [
+        "",
+        "files.example.com",
+        "https://a;b",
+        "https://a,b",
+        "https://*",
+        "https://a b",
+        "https://a/b",
+    ] {
+        vars.insert(PUBLIC_URL, bad.to_owned());
+        let text = refusal(read(&vars))?;
+        assert!(text.starts_with(PUBLIC_URL), "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn people_get_only_an_address_they_can_reach() -> TestResult {
+    const HERE: &str = "http://localhost:8470";
+    const AWAY: &str = "https://console.example.com";
+    const S3: &str = "https://s3.eu-west-1.amazonaws.com";
+    const MINIO: &str = "http://minio:9000";
+    const LOCAL: &str = "http://localhost:8473";
+    let creds = good_credentials()?;
+    // The endpoint, the public address as set, the console's origin, and what URLs are signed for.
+    for (url, public, console, want) in [
+        // A name of the install's own network, and nothing set: no address, wherever the console is.
+        (MINIO, None, HERE, None),
+        (MINIO, None, AWAY, None),
+        ("http://minio.krishiv.svc:9000", None, AWAY, None),
+        ("http://minio.krishiv.svc.cluster.local", None, AWAY, None),
+        ("http://host.docker.internal:9000", None, HERE, None),
+        // An address anyone resolves needs no second one.
+        (S3, None, AWAY, Some(S3)),
+        (
+            "http://10.0.0.5:9000",
+            None,
+            AWAY,
+            Some("http://10.0.0.5:9000"),
+        ),
+        // Loopback serves the machine itself only, also when it is set.
+        (
+            "http://127.0.0.1:9000",
+            None,
+            HERE,
+            Some("http://127.0.0.1:9000"),
+        ),
+        ("http://127.0.0.1:9000", None, AWAY, None),
+        ("http://[::1]:9000", None, AWAY, None),
+        ("http://[::ffff:127.0.0.1]:9000", None, AWAY, None),
+        ("http://0.0.0.0:9000", None, AWAY, None),
+        (MINIO, Some(LOCAL), HERE, Some(LOCAL)),
+        (MINIO, Some(LOCAL), "http://[::1]:8470", Some(LOCAL)),
+        (MINIO, Some(LOCAL), AWAY, None),
+        // A name that is set is taken as it is: an office network may have names without a dot.
+        (MINIO, Some("https://files"), AWAY, Some("https://files")),
+    ] {
+        let mut vars = compose(&creds);
+        vars.insert(URL, url.to_owned());
+        if let Some(public) = public {
+            vars.insert(PUBLIC_URL, public.to_owned());
+        }
+        let config = read(&vars)?.ok_or("no store")?;
+        assert_eq!(
+            config.public_address(console),
+            want,
+            "{url} {public:?} {console}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_bucket_is_made_only_where_the_install_says_so() -> TestResult {
+    let creds = good_credentials()?;
+    let mut vars = compose(&creds);
+    assert!(!read(&vars)?.ok_or("no store")?.make_bucket);
+    for (text, want) in [("true", true), ("false", false)] {
+        vars.insert(MAKE_BUCKET, text.to_owned());
+        assert_eq!(read(&vars)?.ok_or("no store")?.make_bucket, want);
+    }
+    for bad in ["", "1", "yes", "TRUE"] {
+        vars.insert(MAKE_BUCKET, bad.to_owned());
+        let text = refusal(read(&vars))?;
+        assert!(text.starts_with(MAKE_BUCKET), "{text}");
+    }
     Ok(())
 }
 
