@@ -4265,7 +4265,7 @@ export interface components {
       /** @description Whether each person has a row of their own (`isolate: per-user`). */
       per_person: boolean;
       owner: components["schemas"]["ProjectPrincipal"] | null;
-      /** @description The deployment in force: of the caller's own row on a per-person target. Null before the first. */
+      /** @description The id of the current deployment: of the caller's own row on a per-person target. It may still be applying, or have ended partly applied or cancelled. Null before the first. */
       current_deployment: string | null;
       /**
        * Format: int64
@@ -4297,7 +4297,7 @@ export interface components {
     ProjectTargetPerson: {
       /** @description Who. */
       person: components["schemas"]["ProjectPrincipal"];
-      /** @description Their deployment in force. */
+      /** @description The id of their current deployment, which may still be applying or have ended partly applied or cancelled. */
       current_deployment: string | null;
     };
     /** @description A deployment of a target. */
@@ -4306,7 +4306,7 @@ export interface components {
       id: string;
       /** @description `sha256:` and the hash of the bundle. */
       version: string;
-      /** @description The deployment in force before it. */
+      /** @description The version (`sha256:…`) of the deployment before it, not its id. Null for the first. */
       previous: string | null;
       /** @description `applying`, `done`, `partial`, `cancelled` or `superseded`. */
       state: string;
@@ -4334,7 +4334,7 @@ export interface components {
       id: string;
       /** @description `sha256:` and the hash of the bundle. */
       version: string;
-      /** @description The deployment in force before it. */
+      /** @description The version (`sha256:…`) of the deployment before it, not its id. Null for the first. */
       previous: string | null;
       /** @description `applying`, `done`, `partial`, `cancelled` or `superseded`. */
       state: string;

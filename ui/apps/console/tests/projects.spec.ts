@@ -26,6 +26,9 @@ test("from Jobs to a target and the deployment that failed, then to its job", as
   await expect(dev).toContainText("You have not deployed it");
   await expect(dev).toContainText("2 people");
   await expect(dev).toContainText("1 no longer active");
+  // The newest one ended partly applied: the list knows only that there is one, so it claims no success.
+  await expect(list.getByRole("row").filter({ hasText: "sales / prod" })).toContainText("Has a deployment");
+  await expect(list.locator(".k-badge--ok")).toHaveCount(0);
   await list.getByRole("link", { name: "sales / prod" }).click();
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("sales, target prod");
@@ -77,6 +80,18 @@ test("an admin opens another person's row, and the person stays in the links", a
 test("jobs that run as someone no longer active are warned of", async ({ page }) => {
   await open(page, PROD_PAGE, { [PROD_API]: { json: { ...PROD, current: { ...PARTIAL, run_as: RAVI } } } });
   await expect(page.locator(".k-callout--warn")).toContainText("Ravi Iyer is no longer active");
+});
+
+test("the version before is text, and the deployment a rollback went back to is a link", async ({ page }) => {
+  const back = { json: { ...DETAIL, rollback_to: "pdep_1" } };
+  await open(page, `${PROD_PAGE}/deployments/pdep_3`, { [`${PROD_API}/deployments/pdep_3`]: back });
+  const facts = page.locator(".jb-facts");
+  await expect(facts).toContainText("The version before it: b2b2b2b2b2b2");
+  await expect(facts.getByRole("link")).toHaveCount(1);
+  await expect(facts.getByRole("link", { name: "The deployment it went back to" })).toHaveAttribute(
+    "href",
+    /\/targets\/prod\/deployments\/pdep_1$/,
+  );
 });
 
 test("a deployment being applied says how far it is, and reads again until it ends", async ({ page }) => {

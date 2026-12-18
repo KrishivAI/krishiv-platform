@@ -13,7 +13,7 @@ const VERSIONS = ["a1", "b2", "c3", "d4"].map((pair) => `sha256:${pair.repeat(32
 export const deployment = (n: number, extra: Record<string, unknown> = {}) => ({
   id: `pdep_${n}`,
   version: VERSIONS[n - 1],
-  previous: n > 1 ? `pdep_${n - 1}` : null,
+  previous: n > 1 ? VERSIONS[n - 2] : null,
   state: "done",
   outcome: "done",
   stored: true,

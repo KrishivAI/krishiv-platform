@@ -10,7 +10,7 @@
   "took": "Took {took}",
   "progress": "{done} of {total} applied",
   "endedAs": "Ended as: {state}",
-  "previous": "The deployment before it",
+  "previous": "The version before it: {version}",
   "rollbackTo": "The deployment it went back to",
   "failureTitle": "What failed",
   "failureNoText": "The server gave no reason.",

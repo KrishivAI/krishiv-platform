@@ -10,7 +10,7 @@
   "took": "[Töök {took} ···]",
   "progress": "[{done} öf {total} ápplîéd ········]",
   "endedAs": "[Éñdéd áš: {state} ·····]",
-  "previous": "[Thé déplöýméñt béföré ît ········]",
+  "previous": "[Thé véršîöñ béföré ît: {version} ···········]",
   "rollbackTo": "[Thé déplöýméñt ît wéñt báçk tö ··········]",
   "failureTitle": "[Whát fáîléd ···]",
   "failureNoText": "[Thé šérvér gávé ñö réášöñ. ·········]",

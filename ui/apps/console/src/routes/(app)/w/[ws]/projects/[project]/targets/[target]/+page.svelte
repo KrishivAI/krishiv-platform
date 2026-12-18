@@ -210,7 +210,7 @@
                   </td>
                   <td data-label={m.colDeployed()}>
                     {#if p.current_deployment}
-                      <span class="k-badge k-badge--ok">{m.deployed()}</span>
+                      <span class="k-badge">{m.deployed()}</span>
                     {:else}
                       <span class="jb-quiet">{m.notDeployed()}</span>
                     {/if}

@@ -17,7 +17,7 @@ export const ended = (values: { time: string | number }): string => msg("deploym
 export const took = (values: { took: string | number }): string => msg("deployment", "took", "Took {took}", values);
 export const progress = (values: { done: string | number; total: string | number }): string => msg("deployment", "progress", "{done} of {total} applied", values);
 export const endedAs = (values: { state: string | number }): string => msg("deployment", "endedAs", "Ended as: {state}", values);
-export const previous = (): string => msg("deployment", "previous", "The deployment before it");
+export const previous = (values: { version: string | number }): string => msg("deployment", "previous", "The version before it: {version}", values);
 export const rollbackTo = (): string => msg("deployment", "rollbackTo", "The deployment it went back to");
 export const failureTitle = (): string => msg("deployment", "failureTitle", "What failed");
 export const failureNoText = (): string => msg("deployment", "failureNoText", "The server gave no reason.");

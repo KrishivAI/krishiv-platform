@@ -15482,7 +15482,7 @@
             ]
           },
           "current_deployment": {
-            "description": "The deployment in force: of the caller's own row on a per-person target. Null before the first.",
+            "description": "The id of the current deployment: of the caller's own row on a per-person target. It may still be applying, or have ended partly applied or cancelled. Null before the first.",
             "type": ["string", "null"]
           },
           "people": {
@@ -15559,7 +15559,7 @@
             "description": "Who."
           },
           "current_deployment": {
-            "description": "Their deployment in force.",
+            "description": "The id of their current deployment, which may still be applying or have ended partly applied or cancelled.",
             "type": ["string", "null"]
           }
         },
@@ -15578,7 +15578,7 @@
             "type": "string"
           },
           "previous": {
-            "description": "The deployment in force before it.",
+            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
             "type": ["string", "null"]
           },
           "state": {
@@ -15658,7 +15658,7 @@
             "type": "string"
           },
           "previous": {
-            "description": "The deployment in force before it.",
+            "description": "The version (`sha256:…`) of the deployment before it, not its id. Null for the first.",
             "type": ["string", "null"]
           },
           "state": {

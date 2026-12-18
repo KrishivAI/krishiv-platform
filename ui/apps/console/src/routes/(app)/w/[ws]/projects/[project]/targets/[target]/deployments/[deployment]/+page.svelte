@@ -147,7 +147,7 @@
       {#if d.state === "superseded" && d.outcome !== "done"}
         <li>{m.endedAs({ state: deploymentView(d, d.outcome).word })}</li>
       {/if}
-      {#if d.previous}<li>{@render other(d.previous, m.previous())}</li>{/if}
+      {#if d.previous}<li>{m.previous({ version: shortVersion(d.previous) })}</li>{/if}
       {#if d.rollback_to}<li>{@render other(d.rollback_to, m.rollbackTo())}</li>{/if}
     </ul>
     {#if !d.stored}<p class="jb-quiet">{m.filesRemoved()}</p>{/if}

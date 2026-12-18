@@ -70,7 +70,7 @@
               </td>
               <td data-label={m.colDeployed()}>
                 {#if t.current_deployment}
-                  <span class="k-badge k-badge--ok">{m.deployed()}</span>
+                  <span class="k-badge">{m.deployed()}</span>
                 {:else}
                   <span class="jb-quiet">{t.per_person ? m.notDeployedByYou() : m.notDeployed()}</span>
                 {/if}

@@ -11,9 +11,9 @@ export const intro = (values: { ws: string | number }): string => msg("projects"
 export const listLabel = (): string => msg("projects", "listLabel", "List of projects and their targets");
 export const colTarget = (): string => msg("projects", "colTarget", "Target");
 export const colOwner = (): string => msg("projects", "colOwner", "Owner");
-export const colDeployed = (): string => msg("projects", "colDeployed", "Deployed");
+export const colDeployed = (): string => msg("projects", "colDeployed", "Deployment");
 export const colPeople = (): string => msg("projects", "colPeople", "People");
-export const deployed = (): string => msg("projects", "deployed", "Deployed");
+export const deployed = (): string => msg("projects", "deployed", "Has a deployment");
 export const notDeployed = (): string => msg("projects", "notDeployed", "Not deployed yet");
 export const perPerson = (): string => msg("projects", "perPerson", "One for each person");
 export const shared = (): string => msg("projects", "shared", "Shared");

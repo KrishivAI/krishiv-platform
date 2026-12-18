@@ -133,7 +133,7 @@ const PAGES: {
     path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
     ready: "Deployment c3c3c3c3c3c3",
     longReady: /c3c3c3c3c3c3/,
-    controls: 21,
+    controls: 20,
   },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
