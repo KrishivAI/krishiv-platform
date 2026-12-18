@@ -1,2 +1,2 @@
-- Added (in progress): sandboxes, the isolated places where a workspace's Python sessions and job tasks run, with the
-  `local-process` and `docker` backends, limits on size and lifetime, and egress rules.
+- Internal: the sandbox backend interface, the choice of a backend by policy and profile, the frames of the agent inside a
+  sandbox, and how other modules ask for a sandbox. No backend yet: nothing a user can run changes.

@@ -1,0 +1,260 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! How a module of `platformd` gets a sandbox: the jobs runner one for each Python task attempt, the kernel service
+//! one for each notebook session. The sandbox manager implements [`SandboxService`]; its callers meet it here,
+//! because module crates never depend on each other.
+//!
+//! A caller asks for a sandbox, [keeps](SandboxService::keep) it while it wants it, and stops it. Nothing a caller
+//! does or fails to do leaves a sandbox behind: one that is not kept ends with its lease.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+use jiff::Timestamp;
+use krishiv_platform_sandbox_backend::{End, Endpoint, Image, Mount, Profile, SandboxSize};
+use krishiv_platform_types::{
+    ApiError, OrgId, PersonId, RunId, SandboxId, Secret, ServicePrincipalId, WorkspaceId,
+};
+use krishiv_sandbox_protocol::FileName;
+use uuid::Uuid;
+
+/// How long a sandbox lives after its last keep.
+pub const LEASE: Duration = Duration::from_secs(120);
+
+/// How often a caller keeps a sandbox it wants.
+pub const KEEP_EVERY: Duration = Duration::from_secs(30);
+
+/// Whose rights a sandbox's code has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SandboxOwner {
+    /// A person: a notebook's reader, or a job that runs as one.
+    Person(PersonId),
+    /// A service principal a job runs as.
+    ServicePrincipal(ServicePrincipalId),
+}
+
+/// The object a sandbox was made for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum RequestedBy {
+    /// A notebook.
+    Notebook(Uuid),
+    /// One attempt of a run's task.
+    Run {
+        /// The run.
+        run: RunId,
+        /// The task's key in the job.
+        task: String,
+        /// The attempt, from 1.
+        attempt: u32,
+    },
+}
+
+/// A request for a sandbox.
+#[derive(Debug, Clone)]
+pub struct CreateSandbox {
+    /// The organization.
+    pub org: OrgId,
+    /// The workspace.
+    pub workspace: WorkspaceId,
+    /// Whose rights its code has.
+    pub owner: SandboxOwner,
+    /// What it is for.
+    pub requested_by: RequestedBy,
+    /// Its profile, which fixes its network and its limits: a caller cannot name either.
+    pub profile: Profile,
+    /// Its size.
+    pub size: SandboxSize,
+    /// Its image; the workspace's own without one.
+    pub image: Option<Image>,
+    /// The command of a [`Profile::Task`]. A session has none.
+    pub command: Option<Vec<String>>,
+    /// Variables of its code. **Never a secret**: the row and the backend hold them in the clear.
+    pub env: BTreeMap<String, String>,
+    /// Folders put into it. The caller has checked that the owner may read (and write) them.
+    pub mounts: Vec<Mount>,
+    /// Secrets, as files of the identity directory. They go to the sandbox over its control channel only: no
+    /// backend, row or log sees them. A name of [`FileName::PLATFORM`] is refused.
+    pub secret_files: BTreeMap<FileName, Secret>,
+    /// A task's timeout. The profile's hard limit caps it.
+    pub deadline: Option<Duration>,
+}
+
+/// Where a sandbox is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SandboxState {
+    /// Written, and not yet taken by a backend.
+    Requested,
+    /// A backend makes it.
+    Starting,
+    /// Its agent answers. A task's command runs, or has ended and its end is about to be recorded.
+    Running,
+    /// It is being ended.
+    Stopping,
+    /// It has ended. Final.
+    Destroyed,
+    /// No backend may run it, or a limit is reached. Final.
+    Refused,
+    /// It did not start. It is being cleaned up.
+    Failed,
+}
+
+impl SandboxState {
+    /// Whether it will not change any more.
+    #[must_use]
+    pub const fn is_final(self) -> bool {
+        matches!(self, Self::Destroyed | Self::Refused)
+    }
+}
+
+/// Why the platform ended a sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StopReason {
+    /// Nothing used it for its idle limit.
+    Idle,
+    /// The profile's hard limit.
+    Lifetime,
+    /// The task's [`CreateSandbox::deadline`].
+    Deadline,
+    /// Nobody kept it.
+    Lease,
+    /// Its owner, or the module that made it, stopped it.
+    Owner,
+    /// An admin stopped it, or its owner lost the right to it.
+    Admin,
+    /// The backend lost it.
+    BackendLost,
+}
+
+/// A sandbox as its caller sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxView {
+    /// Its id.
+    pub id: SandboxId,
+    /// Its state.
+    pub state: SandboxState,
+    /// Where its agent listens, once running.
+    pub endpoint: Option<Endpoint>,
+    /// How its code ended. `None` while it runs, **and on a finished sandbox whose end nobody recorded**: a task
+    /// attempt without an end has failed, and its exit code is not known.
+    pub end: Option<End>,
+    /// Why the platform ended it; `None` when its code ended by itself.
+    pub stop: Option<StopReason>,
+    /// When it ended.
+    pub finished_at: Option<Timestamp>,
+}
+
+/// The future a [`SandboxService`] answers with.
+pub type SandboxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, ApiError>> + Send + 'a>>;
+
+/// The sandbox manager, as the modules of `platformd` call it. The callers have checked the access of whoever asked
+/// them; the manager checks the limits and the policy.
+pub trait SandboxService: Send + Sync + 'static {
+    /// Make a sandbox. The answer comes as soon as it is written down, in [`SandboxState::Requested`]; it runs
+    /// later, or is refused.
+    ///
+    /// # Errors
+    /// `invalid_request` for a request that cannot be right, and the store's errors.
+    fn create(&self, request: CreateSandbox) -> SandboxFuture<'_, SandboxView>;
+
+    /// Say that the sandbox is still wanted: it lives for [`LEASE`] from now. Call it every [`KEEP_EVERY`].
+    ///
+    /// # Errors
+    /// `not_found`, and `not_ready` for one that is ending or has ended.
+    fn keep(&self, org: OrgId, id: SandboxId) -> SandboxFuture<'_, ()>;
+
+    /// The sandbox as it is now.
+    ///
+    /// # Errors
+    /// `not_found`.
+    fn get(&self, org: OrgId, id: SandboxId) -> SandboxFuture<'_, SandboxView>;
+
+    /// End the sandbox. `Ok` means the end is on its way; stopping one that has ended changes nothing.
+    ///
+    /// # Errors
+    /// `not_found`.
+    fn stop(&self, org: OrgId, id: SandboxId, reason: StopReason) -> SandboxFuture<'_, ()>;
+}
+
+impl fmt::Debug for dyn SandboxService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SandboxService")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krishiv_platform_types::{ErrorCode, PlatformId};
+
+    /// A manager that refuses every create, to hold the trait as its callers do.
+    struct Refuses;
+
+    impl SandboxService for Refuses {
+        fn create(&self, _: CreateSandbox) -> SandboxFuture<'_, SandboxView> {
+            Box::pin(async { Err(ApiError::new(ErrorCode::InvalidRequest, "no")) })
+        }
+        fn keep(&self, _: OrgId, _: SandboxId) -> SandboxFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn get(&self, _: OrgId, id: SandboxId) -> SandboxFuture<'_, SandboxView> {
+            Box::pin(async move {
+                Ok(SandboxView {
+                    id,
+                    state: SandboxState::Requested,
+                    endpoint: None,
+                    end: None,
+                    stop: None,
+                    finished_at: None,
+                })
+            })
+        }
+        fn stop(&self, _: OrgId, _: SandboxId, _: StopReason) -> SandboxFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_module_holds_the_manager_as_an_object_and_a_request_prints_no_secret()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let manager: std::sync::Arc<dyn SandboxService> = std::sync::Arc::new(Refuses);
+        let request = CreateSandbox {
+            org: OrgId::from_uuid(Uuid::nil()),
+            workspace: WorkspaceId::from_uuid(Uuid::nil()),
+            owner: SandboxOwner::Person(PersonId::from_uuid(Uuid::nil())),
+            requested_by: RequestedBy::Run {
+                run: RunId::from_uuid(Uuid::nil()),
+                task: "load".into(),
+                attempt: 1,
+            },
+            profile: Profile::Task,
+            size: SandboxSize {
+                cpu_millis: 1000,
+                memory_bytes: 1 << 30,
+                disk_bytes: 1 << 30,
+            },
+            image: None,
+            command: Some(vec!["python".into()]),
+            env: BTreeMap::new(),
+            mounts: Vec::new(),
+            secret_files: BTreeMap::from([("db".parse()?, Secret::new("hunter2"))]),
+            deadline: Some(Duration::from_secs(60)),
+        };
+        assert!(!format!("{request:?}").contains("hunter2"));
+        assert!(manager.create(request).await.is_err());
+        let (org, id) = (
+            OrgId::from_uuid(Uuid::nil()),
+            SandboxId::from_uuid(Uuid::nil()),
+        );
+        let view = manager.get(org, id).await.map_err(|e| format!("{e:?}"))?;
+        assert!(!view.state.is_final());
+        Ok(())
+    }
+
+    #[test]
+    fn a_missed_keep_does_not_end_a_sandbox() {
+        assert!(LEASE >= KEEP_EVERY * 3);
+    }
+}

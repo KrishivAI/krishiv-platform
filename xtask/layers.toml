@@ -38,6 +38,9 @@ krishiv-platform-access = 3
 krishiv-platform-mcp = 3
 # The compute backend interface and its conformance suite (layer 2): no store, no sqlx.
 krishiv-platform-compute-backend = 1
+# The sandbox backend interface, and the frames of the agent inside every sandbox (an Apache-2.0 island).
+krishiv-platform-sandbox-backend = 1
+krishiv-sandbox-protocol = 1
 # The records collector: no store, no database role [AU-R15].
 krishiv-platform-collector = 1
 krishiv-platform-compute-conformance = 2
