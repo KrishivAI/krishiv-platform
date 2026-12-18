@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The audit search over HTTP on the test Postgres: who sees which records and fields, the filters, the pages, and the
 //! record that a read of what others did leaves. The access decision of the routes is the access crate's; here every
 //! request is let in, and [`Admin`] answers whether the caller is an admin.

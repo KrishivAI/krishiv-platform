@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The audit search (OP-1 3b: the audit spec's rows "Search audit", "Organization audit" and "One
 //! record"): `GET /api/v1/w/{ws}/audit`, `GET /api/v1/org/audit`, and one record of each by its id.
 //!

@@ -49,8 +49,13 @@ impl FromStr for AuditRecordId {
             if day.len() != 8 || !day.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
+            // Year 0 is a valid civil date here but not a day the database takes: no record has it.
+            let year: i16 = day.get(..4)?.parse().ok()?;
+            if year < 1 {
+                return None;
+            }
             let day = Date::new(
-                day.get(..4)?.parse().ok()?,
+                year,
                 day.get(4..6)?.parse().ok()?,
                 day.get(6..)?.parse().ok()?,
             )
@@ -396,6 +401,7 @@ mod tests {
             "aud_20261212",
             "aud_20261212_",
             "aud_20261332_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
+            "aud_00000101_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
             "aud_2026121_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
             "aud_+0261212_0b4f9c3e-1d2a-4c5b-8e6f-7a8b9c0d1e2f",
             "aud_20261212_0B4F9C3E-1D2A-4C5B-8E6F-7A8B9C0D1E2F",
