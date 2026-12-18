@@ -562,9 +562,17 @@ async fn an_agent_is_not_made_by_a_non_admin_or_for_an_owner_who_cannot_answer_f
         .await?;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
 
+    // The request knows no other kind of owner.
     for owner in [
         json!({"kind": "service_principal", "id": ServicePrincipalId::from_uuid(bot).to_string()}),
         json!({"kind": "agent", "id": first.wire}),
+    ] {
+        let refused = w
+            .call(&t, "POST", BASE, None, Some(body(owner.clone())))
+            .await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{owner}");
+    }
+    for owner in [
         person(Uuid::new_v4()),
         // A person's id under the other kind.
         team(zoe),

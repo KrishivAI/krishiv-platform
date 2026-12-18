@@ -682,6 +682,10 @@ async fn delete(
 }
 
 /// `POST /api/v1/org/agents/{agent}:transfer`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler takes one argument per extractor"
+)]
 async fn transfer(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
@@ -1042,6 +1046,10 @@ async fn list_admitted(
 }
 
 /// `POST /api/v1/w/{ws}/agents`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler takes one argument per extractor"
+)]
 async fn admit(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,

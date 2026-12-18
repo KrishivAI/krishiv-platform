@@ -19,7 +19,8 @@
 
 use jiff::Timestamp;
 use krishiv_platform_agent::api::{
-    Agent, AgentCredential, AgentState, ChangeAgent, CreateAgent, NewCredential,
+    Agent, AgentCredential, AgentOwner, AgentOwnerKind, AgentState, ChangeAgent, CreateAgent,
+    NewCredential,
 };
 use krishiv_platform_agent::suspension::{ResumeRefused, Standing, held_by, may_resume};
 use krishiv_platform_api::IfMatch;
@@ -415,27 +416,18 @@ fn software(text: Option<&str>) -> Result<Option<String>, Refused> {
 async fn owner(
     conn: &mut PgConnection,
     org_id: Uuid,
-    owner: &PrincipalRef,
+    owner: &AgentOwner,
 ) -> Result<Result<Uuid, Refused>, StoreError> {
-    let (id, kind) = match owner.kind {
-        PrincipalKind::Person => (
-            owner.id.parse::<PersonId>().ok().map(|id| id.as_uuid()),
-            "person",
-        ),
-        PrincipalKind::Team => (
-            owner.id.parse::<TeamId>().ok().map(|id| id.as_uuid()),
-            "team",
-        ),
-        PrincipalKind::ServicePrincipal | PrincipalKind::Agent => {
-            return Ok(Err(invalid("owner", "Must be a person or a team.")));
-        }
+    let id = match owner.kind {
+        AgentOwnerKind::Person => owner.id.parse::<PersonId>().ok().map(|id| id.as_uuid()),
+        AgentOwnerKind::Team => owner.id.parse::<TeamId>().ok().map(|id| id.as_uuid()),
     };
     let found: Option<Uuid> = sqlx::query_scalar(
         "SELECT id FROM principals WHERE org_id = $1 AND id = $2 AND kind = $3 AND state = 'active' FOR SHARE",
     )
     .bind(org_id)
     .bind(id)
-    .bind(kind)
+    .bind(owner.kind.as_str())
     .fetch_optional(&mut *conn)
     .await?;
     Ok(found.ok_or_else(|| {
@@ -566,7 +558,7 @@ pub async fn transfer(
     conn: &mut PgConnection,
     org_id: Uuid,
     id: ServicePrincipalId,
-    to: &PrincipalRef,
+    to: &AgentOwner,
 ) -> Outcome<(Agent, bool)> {
     // The owner's row before the agent's, as a deactivation takes them.
     let owner = owner(conn, org_id, to).await?;
