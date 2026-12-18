@@ -87,14 +87,14 @@
   <h2 id="jc-runs">{cm.runsTitle()}</h2>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={cm.runsLabel()}>
-    <table class="k-grid">
+    <table class="k-grid k-grid--cards">
       <thead><tr><th>{cm.colWhat()}</th><th>{cm.runA()}</th><th>{cm.runB()}</th></tr></thead>
       <tbody>
         {#if f.job}
           <tr class="jc-changed">
             <td class="lead">{cm.job()} {@render changed()}</td>
-            <td>{c.a.job_name}</td>
-            <td>{c.b.job_name}</td>
+            <td data-label={cm.runA()}>{c.a.job_name}</td>
+            <td data-label={cm.runB()}>{c.b.job_name}</td>
           </tr>
         {/if}
         <tr class:jc-changed={f.outcome}>
@@ -104,7 +104,7 @@
           </td>
           {#each [c.a, c.b] as r, i (i)}
             {@const v = runStateView(r.state)}
-            <td><span class={badgeClass(v.tone)}>{v.word}</span></td>
+            <td data-label={i === 0 ? cm.runA() : cm.runB()}><span class={badgeClass(v.tone)}>{v.word}</span></td>
           {/each}
         </tr>
         <tr class:jc-changed={f.version}>
@@ -112,24 +112,24 @@
             {cm.version()}
             {#if f.version}{@render changed()}{/if}
           </td>
-          <td>{c.a.job_version ?? cm.deleted()}</td>
-          <td>{c.b.job_version ?? cm.deleted()}</td>
+          <td data-label={cm.runA()}>{c.a.job_version ?? cm.deleted()}</td>
+          <td data-label={cm.runB()}>{c.b.job_version ?? cm.deleted()}</td>
         </tr>
         <tr>
           <td class="lead">{cm.queued()}</td>
-          <td>{time(c.a.queued_at)}</td>
-          <td>{time(c.b.queued_at)}</td>
+          <td data-label={cm.runA()}>{time(c.a.queued_at)}</td>
+          <td data-label={cm.runB()}>{time(c.b.queued_at)}</td>
         </tr>
         <tr>
           <td class="lead">{cm.took()}</td>
-          <td>{tookText(runTook(c.a, now))}</td>
-          <td>{tookText(runTook(c.b, now))}</td>
+          <td data-label={cm.runA()}>{tookText(runTook(c.a, now))}</td>
+          <td data-label={cm.runB()}>{tookText(runTook(c.b, now))}</td>
         </tr>
         {#each c.parameters as p (p.field)}
           <tr class="jc-changed">
             <td class="lead">{cm.parameter({ name: p.field })} {@render changed()}</td>
-            <td class="jc-value">{text(p.a)}</td>
-            <td class="jc-value">{text(p.b)}</td>
+            <td class="jc-value" data-label={cm.runA()}>{text(p.a)}</td>
+            <td class="jc-value" data-label={cm.runB()}>{text(p.b)}</td>
           </tr>
         {/each}
       </tbody>
@@ -184,7 +184,7 @@
                 <td data-label={cm.took()}>{@render pair(t.a, t.b, (x) => tookText(x.duration_ms))}</td>
                 <td data-label={cm.colRows()}>{@render pair(t.a, t.b, (x) => count(x.rows_written))}</td>
                 <td data-label={cm.colRead()}>{@render pair(t.a, t.b, (x) => bytes(x.bytes_scanned))}</td>
-                <td data-label={cm.colCode()}>
+                <td class="jc-code" data-label={cm.colCode()}>
                   {#if code}<a href="#jc-definition">{cm.codeChanged()}</a>
                   {:else}{code === undefined ? cm.codeUnknown() : cm.codeSame()}{/if}
                 </td>
@@ -194,7 +194,7 @@
         </table>
       </div>
     {/if}
-    <p class="jb-quiet">
+    <p class="jb-quiet jc-rule">
       {f.tasks === 0 ? cm.noneDiffer() : cm.differCount({ n: f.tasks, total: c.tasks.length })}
       {cm.sameRule()}
     </p>
