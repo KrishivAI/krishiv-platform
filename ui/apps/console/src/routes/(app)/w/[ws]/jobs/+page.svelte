@@ -77,6 +77,7 @@
       <p class="sub">{m.intro({ ws })}</p>
     </div>
     <div class="actions">
+      <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/schedule", { ws })}>{m.scheduleLink()}</a>
       <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/jobs/new", { ws })}>{m.newJob()}</a>
     </div>
   </div>

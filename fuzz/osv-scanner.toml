@@ -1,0 +1,9 @@
+# osv-scanner reads this beside fuzz/Cargo.lock (the root osv-scanner.toml covers the root lock file only).
+
+[[IgnoredVulns]]
+# "chrono is unmaintained" (informational, every version). As in the root lock file, chrono is locked only by a weak
+# feature of serde_with (webauthn-rs, through krishiv-platform-identity): `cargo tree -i chrono --target all` in fuzz/
+# prints nothing, so it is never built.
+id = "RUSTSEC-2026-0543"
+effectiveUntil = 2027-03-06T00:00:00Z
+reason = "chrono is locked by a weak feature of serde_with (webauthn-rs) and never built; informational (unmaintained)"
