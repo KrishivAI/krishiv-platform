@@ -3,8 +3,9 @@
 // A volume's Files tab on the files API's draft shapes: one level by prefix (`delimiter=/`: the server's folders and files), and an upload as it
 // plans it: the console declares each part's size and SHA-256, `PUT`s each part to its own URL (the store's public
 // address, which the policy header's `connect-src` names) with exactly the headers given and no cookie, then
-// `:complete` with each part's `ETag`. The URLs end before a large file is sent over a slow line, so a refused part asks
-// the open upload for new ones and goes on; anything that fails sends `:abort`, so nothing of the upload stays.
+// `:complete` with each part's `ETag`. The URLs end before a large file is sent over a slow line, so a part refused
+// or left without an answer asks the open upload for new ones and goes on; anything that fails sends `:abort`, so
+// nothing of the upload stays.
 import { api, ApiError, body, putPart } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { keys } from "#lib/query.ts";
@@ -216,29 +217,41 @@ export async function uploadFile(
   for (const part of parts) {
     const bytes = file.slice(from, from + part.size);
     let res: Response | undefined;
+    let held: CompletedPart | undefined;
     try {
-      res = await put(part.number, bytes);
+      // `fetch` fails with a TypeError when there is no answer to read: a store that refuses a large part may close the
+      // connection while the bytes are still being sent.
+      res = await put(part.number, bytes).catch((e: unknown) => {
+        if (e instanceof TypeError) return undefined;
+        throw e;
+      });
       // 403: the part URLs' time is over (they are all signed at the start). Once a part, for new ones.
-      if (res.status === 403) {
-        urls = body(
+      if (res === undefined || res.status === 403) {
+        const open = body(
           await api.GET("/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}", { params: { path: { ws, vol, handle } } }),
-        ).missing;
-        res = await put(part.number, bytes);
+        );
+        urls = open.missing;
+        // Stored after all: only the answer was lost.
+        held = open.stored.find((p) => p.number === part.number);
+        if (held === undefined) res = await put(part.number, bytes);
       }
     } catch (e) {
       await abort();
       throw new UploadFailed("part", e);
     }
-    if (!res.ok) {
-      await abort();
-      throw new UploadFailed("part", undefined, res.status);
+    if (held === undefined) {
+      if (!res?.ok) {
+        await abort();
+        throw new UploadFailed("part", undefined, res?.status);
+      }
+      const etag = res.headers.get("etag");
+      if (etag === null || etag === "") {
+        await abort();
+        throw new UploadFailed("no_etag");
+      }
+      held = { number: part.number, etag };
     }
-    const etag = res.headers.get("etag");
-    if (etag === null || etag === "") {
-      await abort();
-      throw new UploadFailed("no_etag");
-    }
-    stored.push({ number: part.number, etag });
+    stored.push(held);
     from += part.size;
     options.onProgress?.(from);
   }
