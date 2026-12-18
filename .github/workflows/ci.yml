@@ -755,6 +755,8 @@ jobs:
         run: .github/scripts/private-terms-test.sh
       - name: PR base check cases
         run: .github/scripts/pr-base-test.sh
+      - name: sync-main cases
+        run: .github/scripts/sync-main-test.sh
       - name: public tree check cases
         run: .github/scripts/public-scrub-check-test.sh
       - name: third-party image scan cases
