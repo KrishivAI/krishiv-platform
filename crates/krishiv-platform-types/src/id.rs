@@ -304,6 +304,8 @@ ids! {
     ComputeId => "cmp", "compute";
     /// A budget of a workspace (CO-1; the prefix is ours).
     BudgetId => "bud", "budget";
+    /// A deployment of a project to a target. The prefix is ours.
+    ProjectDeploymentId => "dep", "project deployment";
 }
 
 #[cfg(test)]

@@ -315,7 +315,7 @@ fn write_files(folder: &Path, format: &str, marker: &str) -> TestResult {
     }
 }
 
-/// a person who may run on the compute reads no file of the workspace's folder by its path: not a table's they
+/// A person who may run on the compute reads no file of the workspace's folder by its path: not a table's they
 /// hold no grant on, not another person's, not a volume's, by any route of the SQL text.
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]

@@ -3380,7 +3380,8 @@
                   "volume",
                   "statement",
                   "compute",
-                  "budget"
+                  "budget",
+                  "project deployment"
                 ],
                 "type": "string"
               },

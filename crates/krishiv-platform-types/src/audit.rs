@@ -139,6 +139,12 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         audited_read: false,
         changes: OPERATION_STATE,
     },
+    AuditAction {
+        action: "project_deployment.download",
+        operations: &["get_project_deployment_bundle"],
+        audited_read: true,
+        changes: &[],
+    },
 ];
 
 /// The registry's entry for `action`, if it has one.
