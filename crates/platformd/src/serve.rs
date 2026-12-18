@@ -61,6 +61,7 @@ use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::console::{Console, ConsoleError};
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
@@ -582,6 +583,10 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
+    entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
+    entries.extend(krishiv_platform_identity::service_principal_routes::entries());
+    entries.extend(krishiv_platform_identity::team_routes::entries());
+    entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
@@ -776,7 +781,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     .with_clock(Arc::clone(&clock))
     .with_setup_compute(Arc::new(SetupComputes::new(computes.clone())))
     .with_mcp_signer(Arc::clone(&mcp_signer))
-    .with_origin(config.console_url.as_str());
+    .with_origin(config.console_url.as_str())
+    // Each module's owned kinds: `/org/people/{p}/owned` and `:deactivate`'s reassign.
+    .with_owned_kinds(
+        krishiv_platform_catalog::OWNED_KINDS
+            .iter()
+            .chain(krishiv_platform_computes::OWNED_KINDS)
+            .copied(),
+    );
     // The passkey relying party is the console's host (WebAuthn's RP id, no port) at the console's origin. A console
     // address WebAuthn refuses (an IP address) leaves the passkey routes answering `503`; the rest still serves.
     let auth = match Party::new(&rp_id(&config.console_url), &config.console_url, "Krishiv") {
@@ -800,11 +812,22 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             authenticate,
         ))
         .access(Arc::new(RoleCheck::new(store.clone())))
+        .denials(
+            Denials::new(store.clone(), Arc::clone(&clock)).settings(
+                krishiv_platform_tenancy::settings::KEYS
+                    .iter()
+                    .map(|(key, ..)| *key),
+            ),
+        )
         .idempotency(Idempotency::new(store.clone(), clock))
         .mount_version()?
         .mount_audit_actions()?;
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
+    let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
+    let router = krishiv_platform_identity::team_routes::mount(router)?;
+    let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
     let router = krishiv_platform_tenancy::mount(router)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;

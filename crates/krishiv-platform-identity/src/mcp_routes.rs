@@ -25,9 +25,10 @@ use axum::extract::connect_info::ConnectInfo;
 use axum::http::header::LOCATION;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
-use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::audit::{self, Object, write_record};
+use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, McpClientId, PlatformId, Secret, SupportId, WorkspaceId};
 use sqlx::PgConnection;
 use url::Url;
@@ -218,32 +219,61 @@ async fn get_consent(
 async fn decide(
     State(api): State<AuthApi>,
     signed_in: Option<Extension<Signed>>,
-    support: Option<Extension<SupportId>>,
+    recorder: Recorder,
     peer: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     ApiJson(body): ApiJson<ClientDecision>,
 ) -> Result<Response, HttpError> {
-    let context = Context::new(signed(signed_in)?, &headers, peer, support);
+    let context = Context::new(signed(signed_in)?, &headers, peer, recorder);
     let Some(session) = context.signed.session() else {
         return Err(session_required());
     };
+    let mut attempt = context.attempt(&api).await?;
+    let made = decided(&api, &context, session.as_uuid(), attempt.tx(), &body).await;
+    // The record of a failure names no client: the request may name one that is not there.
+    let object = Object {
+        kind: "mcp_client",
+        id: None,
+        name: None,
+    };
+    let (asked, code) = context
+        .end(attempt, &me::CLIENT_DECIDE, object, &[], made)
+        .await?;
+    let outcome = match &code {
+        Some(code) => ("code", code.expose()),
+        None => ("error", "access_denied"),
+    };
+    let to = answered(asked.redirect, &[outcome], body.request.state.as_deref());
+    Ok(ApiJson(ClientDecided {
+        redirect_to: Secret::new(String::from(to)),
+    })
+    .into_response())
+}
+
+/// The change of [`decide`] in `tx`: the checks, the code of an allowed request and the record.
+async fn decided<'a>(
+    api: &AuthApi,
+    context: &Context,
+    session: Uuid,
+    tx: &mut TenantTx,
+    body: &'a ClientDecision,
+) -> Result<(Asked<'a>, Option<Secret>), HttpError> {
     let (org_id, principal) = (context.signed.org_id, context.signed.principal_id);
-    let mut tx = open(&api, org_id).await?;
-    let asked = checked(&api, &mut tx, org_id, &body.request)
+    let asked = checked(api, tx, org_id, &body.request)
         .await
         .map_err(Fault::shown)?;
     let code = if body.allow {
         // Read beside the transaction, which is the organization's: the code's redeem asks again.
-        usable(&api, org_id, asked.workspace, principal).await?;
+        usable(api, org_id, asked.workspace, principal).await?;
         let consent = Consent {
             client: asked.client.id,
             redirect_uri: asked.redirect_uri,
             challenge: asked.challenge,
             workspace: asked.workspace.as_uuid(),
             principal,
-            session: session.as_uuid(),
+            session,
         };
-        let code = mcp_sign_in::issue_code(&mut tx, org_id, &consent)
+        let code = mcp_sign_in::issue_code(tx, org_id, &consent)
             .await
             .map_err(|e| device_failure(DeviceError::Credential(e)))?;
         // The session ended, or the client was removed, since the request was read.
@@ -255,7 +285,7 @@ async fn decide(
     let workspace = asked.workspace.to_string();
     context
         .record(
-            &mut tx,
+            tx,
             &me::CLIENT_DECIDE,
             Object {
                 kind: "mcp_client",
@@ -268,16 +298,7 @@ async fn decide(
             ],
         )
         .await?;
-    commit(tx).await?;
-    let outcome = match &code {
-        Some(code) => ("code", code.expose()),
-        None => ("error", "access_denied"),
-    };
-    let to = answered(asked.redirect, &[outcome], body.request.state.as_deref());
-    Ok(ApiJson(ClientDecided {
-        redirect_to: Secret::new(String::from(to)),
-    })
-    .into_response())
+    Ok((asked, code))
 }
 
 /// A request that passed every check.

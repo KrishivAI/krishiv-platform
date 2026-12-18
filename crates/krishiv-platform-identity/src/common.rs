@@ -77,7 +77,8 @@ pub const REQUEST_NOT_HASHED: &[&str] = &["add_totp_finish", "change_my_password
 
 /// The `operationId`s of the `Public` `POST` routes whose answer carries a secret: the frame never keys them, as no
 /// `Public` entry is keyed (see the module documentation).
-pub const PUBLIC_SECRET_ANSWERS: &[&str] = &["issue_cli_token", "start_device_sign_in"];
+pub const PUBLIC_SECRET_ANSWERS: &[&str] =
+    &["issue_cli_token", "issue_mcp_token", "start_device_sign_in"];
 
 /// What the request presented, as the authentication layer found it: the routes that make or remove a credential
 /// refuse a token (see the module documentation).

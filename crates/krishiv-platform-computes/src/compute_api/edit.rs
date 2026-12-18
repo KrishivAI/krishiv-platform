@@ -23,11 +23,11 @@
 //! `cancelled`. A workspace whose MCP compute it is (`workspace_agent_settings.default_mcp_compute_id`) names
 //! none after it.
 //!
-//! **Not here yet:** the `compute.update` and `compute.delete` audit records (AU-T5's helper, as for the actions);
-//! refusal of a delete while a job, pipeline or notebook default names the compute (`KRISHIV_COMPUTE_IN_USE` with
-//! the names): none of the three is stored on main yet, so nothing names a compute. Each check comes with its
-//! table: jobs.md` J1 (O11a, phase 2), pipelines with `pipelines.md` L1 (O15a, phase 3), a notebook's default
-//! compute with `notebooks.md`' notebook session (Fable a0f785a75, finding 7).
+//! Each writes its audit record in the change's transaction; a `PATCH`'s names the fields whose value changed.
+//!
+//! **Not here yet:** refusal of a delete while a job, pipeline or notebook default names the compute
+//! (`KRISHIV_COMPUTE_IN_USE` with the names): none of the three is stored on main yet, so nothing names a compute.
+//! Each check comes with its table.
 
 use axum::Extension;
 use axum::body::Bytes;
@@ -35,15 +35,18 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
+use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::operation::Outcome;
 use krishiv_platform_api::{Caller, HttpError, IfMatch};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::ApiError;
+use krishiv_platform_store::records::audit::Change;
+use krishiv_platform_types::{ApiError, ComputeId, PlatformId};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::act::find;
+use super::audit::{attempted, record};
 use super::create::{
     bad_field, engine_setting, idle_timeout, limits, present, refused_field, registered_idle,
 };
@@ -116,6 +119,27 @@ struct Current {
     limits: Value,
     url: Option<String>,
     flight_sql_url: Option<String>,
+    trusts_install_root: bool,
+}
+
+/// The editable columns as a record writes them, in the registry's order.
+type Shown = [(&'static str, Option<String>); 7];
+
+impl Current {
+    fn shown(&self) -> Shown {
+        [
+            ("idle_timeout", self.idle_timeout.map(|s| s.to_string())),
+            ("engine_setting", Some(self.engine_setting.clone())),
+            ("profile", Some(self.profile.clone())),
+            ("limits", Some(self.limits.to_string())),
+            ("url", self.url.clone()),
+            ("flight_sql_url", self.flight_sql_url.clone()),
+            (
+                "trusts_install_root",
+                Some(self.trusts_install_root.to_string()),
+            ),
+        ]
+    }
 }
 
 /// The caller's access to the named compute: its id with `MANAGE`; `404` when absent or hidden, `403` without
@@ -133,7 +157,7 @@ async fn managed(
         .await
         .map_err(HttpError)?;
     if !rights.contains(&Privilege::Use) {
-        return Err(HttpError(ApiError::not_found()));
+        return Err(HttpError(ApiError::hidden()));
     }
     if !rights.contains(&Privilege::Manage) {
         return Err(HttpError(ApiError::permission_denied(
@@ -157,7 +181,8 @@ async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError>
     .await
     .map_err(internal)?;
     let row = sqlx::query!(
-        "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, url, flight_sql_url \
+        "SELECT generation, backend, profile, idle_timeout, engine_setting, limits, url, flight_sql_url, \
+                trusts_install_root \
          FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL FOR UPDATE",
         key.org_id,
         key.workspace_id,
@@ -176,6 +201,7 @@ async fn lock(tx: &mut TenantTx, key: &ComputeKey) -> Result<Current, HttpError>
         limits: row.limits,
         url: row.url,
         flight_sql_url: row.flight_sql_url,
+        trusts_install_root: row.trusts_install_root,
     })
 }
 
@@ -207,6 +233,7 @@ pub(super) async fn patch(
     State(api): State<ComputeApi>,
     caught: Option<Extension<Caller>>,
     path: Result<Path<(String, String)>, PathRejection>,
+    recorder: Recorder,
     if_match: IfMatch,
     body: Bytes,
 ) -> Result<Response, HttpError> {
@@ -231,7 +258,7 @@ pub(super) async fn patch(
         compute_id,
     };
     let task_api = api.clone();
-    tokio::spawn(async move { write_patch(&task_api, &key, &if_match, patch).await })
+    tokio::spawn(async move { write_patch(&task_api, &recorder, &key, &if_match, patch).await })
         .await
         .map_err(|e| internal(during("the change's handler: ", &e)))??;
     one(&api, &caller, workspace_id, &name, Some(compute_id)).await
@@ -239,20 +266,39 @@ pub(super) async fn patch(
 
 async fn write_patch(
     api: &ComputeApi,
+    recorder: &Recorder,
     key: &ComputeKey,
     if_match: &IfMatch,
     patch: Patch,
 ) -> Result<(), HttpError> {
-    let mut tx = api
+    let tx = api
         .store
         .workspace(key.org_id, key.workspace_id)
         .await
         .map_err(internal)?;
-    let current = lock(&mut tx, key).await?;
+    let id = ComputeId::from_uuid(key.compute_id).to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = write_patch_in(attempt.tx(), api, recorder, key, if_match, patch).await;
+    attempt
+        .end(recorder, &super::PATCH, &attempted(Some(&id), None), made)
+        .await
+}
+
+/// The change, in its transaction.
+async fn write_patch_in(
+    tx: &mut TenantTx,
+    api: &ComputeApi,
+    recorder: &Recorder,
+    key: &ComputeKey,
+    if_match: &IfMatch,
+    patch: Patch,
+) -> Result<(), HttpError> {
+    let current = lock(tx, key).await?;
     if_match.check(generation(&current)?)?;
     if patch.is_empty() {
-        return tx.rollback().await.map_err(internal);
+        return Ok(());
     }
+    let shown = current.shown();
     let before = Profile::parse(&current.profile).map_err(internal)?;
     let after = match patch.profile.flatten().as_deref() {
         None => before,
@@ -325,9 +371,23 @@ async fn write_patch(
         Some(None) => None,
         None => current.flight_sql_url,
     };
+    let written = Current {
+        generation: current.generation,
+        backend: current.backend,
+        profile: after.as_str().to_owned(),
+        idle_timeout: idle,
+        engine_setting: engine,
+        limits: limits_after,
+        url,
+        flight_sql_url,
+        trusts_install_root: patch
+            .trusts_install_root
+            .flatten()
+            .unwrap_or(current.trusts_install_root),
+    };
     sqlx::query!(
         "UPDATE computes SET profile = $4, idle_timeout = $5, engine_setting = $6, limits = $7, url = $8, \
-                flight_sql_url = $9, trusts_install_root = coalesce($10, trusts_install_root), \
+                flight_sql_url = $9, trusts_install_root = $10, \
                 health_ok = health_ok AND NOT $11, \
                 health_checked_at = CASE WHEN $11 THEN NULL ELSE health_checked_at END, \
                 health_reason = CASE WHEN $11 THEN NULL ELSE health_reason END, \
@@ -336,19 +396,32 @@ async fn write_patch(
         key.org_id,
         key.workspace_id,
         key.compute_id,
-        after.as_str(),
-        idle,
-        engine,
-        limits_after,
-        url,
-        flight_sql_url,
-        patch.trusts_install_root.flatten(),
+        written.profile,
+        written.idle_timeout,
+        written.engine_setting,
+        written.limits,
+        written.url,
+        written.flight_sql_url,
+        written.trusts_install_root,
         new_address,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(internal)?;
-    tx.commit().await.map_err(internal)
+    let now = written.shown();
+    let changes: Vec<Change<'_>> = shown
+        .iter()
+        .zip(&now)
+        .filter(|((_, before), (_, after))| before != after)
+        .map(|((field, before), (_, after))| Change {
+            field,
+            before: before.as_deref(),
+            after: after.as_deref(),
+            secret: false,
+        })
+        .collect();
+    record(recorder, tx, &super::PATCH, key, &changes, &[]).await?;
+    Ok(())
 }
 
 /// `DELETE /api/v1/w/{ws}/computes/{compute}`.
@@ -356,6 +429,7 @@ pub(super) async fn delete(
     State(api): State<ComputeApi>,
     caught: Option<Extension<Caller>>,
     path: Result<Path<(String, String)>, PathRejection>,
+    recorder: Recorder,
     if_match: IfMatch,
 ) -> Result<StatusCode, HttpError> {
     let caller = caller(caught)?;
@@ -367,7 +441,7 @@ pub(super) async fn delete(
         workspace_id,
         compute_id,
     };
-    tokio::spawn(async move { write_delete(&api, &key, &if_match).await })
+    tokio::spawn(async move { write_delete(&api, &recorder, &key, &if_match).await })
         .await
         .map_err(|e| internal(during("the delete's handler: ", &e)))??;
     Ok(StatusCode::NO_CONTENT)
@@ -375,15 +449,31 @@ pub(super) async fn delete(
 
 async fn write_delete(
     api: &ComputeApi,
+    recorder: &Recorder,
     key: &ComputeKey,
     if_match: &IfMatch,
 ) -> Result<(), HttpError> {
-    let mut tx = api
+    let tx = api
         .store
         .workspace(key.org_id, key.workspace_id)
         .await
         .map_err(internal)?;
-    let current = lock(&mut tx, key).await?;
+    let id = ComputeId::from_uuid(key.compute_id).to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = write_delete_in(attempt.tx(), recorder, key, if_match).await;
+    attempt
+        .end(recorder, &super::DELETE, &attempted(Some(&id), None), made)
+        .await
+}
+
+/// The delete, in its transaction.
+async fn write_delete_in(
+    tx: &mut TenantTx,
+    recorder: &Recorder,
+    key: &ComputeKey,
+    if_match: &IfMatch,
+) -> Result<(), HttpError> {
+    let current = lock(tx, key).await?;
     if_match.check(generation(&current)?)?;
     let held = sqlx::query_scalar!(
         "SELECT operation_id FROM compute_claims \
@@ -392,15 +482,15 @@ async fn write_delete(
         key.workspace_id,
         key.compute_id,
     )
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await
     .map_err(internal)?
     .flatten();
     if let Some(op) = held {
-        operations::finish_open(&mut tx, key.workspace_id, op, &Outcome::Cancelled)
+        operations::finish_open(tx, key, op, &Outcome::Cancelled)
             .await
             .map_err(internal)?;
-        operations::clear(&mut tx, key).await.map_err(internal)?;
+        operations::clear(tx, key).await.map_err(internal)?;
     }
     sqlx::query!(
         "UPDATE computes SET deleted_at = now(), desired_state = 'stopped', stop_reason = 'Delete', \
@@ -410,7 +500,7 @@ async fn write_delete(
         key.workspace_id,
         key.compute_id,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(internal)?;
     sqlx::query!(
@@ -420,7 +510,7 @@ async fn write_delete(
         key.workspace_id,
         key.compute_id,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(internal)?;
     // The workspace's MCP compute no longer names it.
@@ -431,7 +521,7 @@ async fn write_delete(
         key.workspace_id,
         key.compute_id,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(internal)?;
     // Nor does an agent's own default: a call of it that names no compute uses the workspace's again.
@@ -442,16 +532,15 @@ async fn write_delete(
         key.workspace_id,
         key.compute_id,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await
     .map_err(internal)?;
+    record(recorder, tx, &super::DELETE, key, &[], &[]).await?;
     // Due at once, past a pass in flight, with the loops woken; the router's rows say `deleted` at this commit
-    // (Fable a0f785a75).
-    start::wake(&mut tx, key)
+    // (absent from that moment).
+    start::wake(tx, key)
         .await
         .map_err(|e| internal(during("the delete's wake: ", &e)))?;
-    router_table::publish(&mut tx, key)
-        .await
-        .map_err(internal)?;
-    tx.commit().await.map_err(internal)
+    router_table::publish(tx, key).await.map_err(internal)?;
+    Ok(())
 }

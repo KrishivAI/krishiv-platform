@@ -65,6 +65,12 @@ impl IntoResponse for HttpError {
 #[derive(Debug, Clone)]
 struct Pending(ApiError);
 
+/// The error `response` carries, for a layer inside [`frame`]; `None` for any other answer.
+#[must_use]
+pub fn answered_error(response: &Response) -> Option<&ApiError> {
+    response.extensions().get::<Pending>().map(|p| &p.0)
+}
+
 /// What a caller sent as its own request id or trace context at a public root: kept, never
 /// adopted, and only when well formed. In the request's extensions beside its [`SupportId`] and [`TraceContext`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

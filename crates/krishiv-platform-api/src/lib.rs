@@ -8,10 +8,14 @@
 //!
 //! With the store: `Idempotency-Key` reserved then committed in the change's own transaction ([`idempotency`]),
 //! and operations for long work ([`operation`]).
+//!
+//! And what one module asks of another: a sandbox ([`sandboxes`]).
 
 pub mod access;
+pub mod audited;
 pub mod console;
 mod db;
+pub mod denials;
 pub mod forwarded;
 pub mod home;
 pub mod housekeeping;
@@ -21,6 +25,7 @@ pub mod operation_routes;
 pub mod page;
 mod router;
 pub mod run_as;
+pub mod sandboxes;
 pub mod serve;
 pub mod usage;
 
@@ -30,9 +35,9 @@ pub use krishiv_platform_http::{internal, openapi, trace};
 
 pub use db::{database_cause, not_a_workspace_id, store_cause, store_error, time_text};
 pub use krishiv_platform_http::{
-    AnswerCause, ApiForm, ApiJson, ApiQuery, Audit, BODY_LIMIT, CSRF_HEADER, Caller, CallerToken,
-    CapScope, ClientIds, Credential, DEFAULT_SQL_STATEMENTS, ETag, ErrorLine, ErrorLog,
-    FrameConfig, HttpError, IfMatch, Listener, Method, Metrics, OwnErrors, PathShape,
+    AnswerCause, ApiForm, ApiJson, ApiQuery, Audit, BODY_LIMIT, CSRF_HEADER, Caller, CallerClient,
+    CallerToken, CapScope, ClientIds, Credential, DEFAULT_SQL_STATEMENTS, ETag, ErrorLine,
+    ErrorLog, FrameConfig, HttpError, IfMatch, Listener, Method, Metrics, OwnErrors, PathShape,
     ProtocolErrors, QueryKind, QueryParam, REQUEST_DEADLINE, REQUEST_ID, Restricted, RouteEntry,
     RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED, STATE_CHANGING_GETS, Stability, Stage,
     TOKEN_SCOPE, TextParam, TokenCap, VersionField, frame, new_support_id,

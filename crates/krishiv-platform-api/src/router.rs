@@ -29,6 +29,7 @@ use krishiv_platform_types::{AUDIT_ACTIONS, ApiError, AuditAction};
 use serde::Serialize;
 
 use crate::access::{AccessCheck, Gate, gate, stage};
+use crate::denials::Denials;
 use crate::extract::ApiJson;
 use crate::idempotency::{Idempotency, idempotency};
 use crate::internal::{Check, InternalAuth, check};
@@ -205,6 +206,8 @@ pub struct ApiRouter<S> {
     internal: Option<Arc<dyn InternalAuth>>,
     /// The decision in front of every `Needs` entry (the access module's checker).
     access: Option<Arc<dyn AccessCheck>>,
+    /// The audit records of refused calls ([`ApiRouter::denials`]).
+    denials: Option<Denials>,
     /// [`ApiRouter::idempotency`] was called after a `POST` was mounted (that `POST` would have no keys).
     keys_after_mount: bool,
     /// The protocol routers inside the frame, by root ([`ApiRouter::protocol`]).
@@ -225,6 +228,7 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             authenticate: None,
             internal: None,
             access: None,
+            denials: None,
             keys_after_mount: false,
             protocols: Vec::new(),
         }
@@ -235,6 +239,14 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
     #[must_use]
     pub fn access(mut self, check: Arc<dyn AccessCheck>) -> Self {
         self.access = Some(check);
+        self
+    }
+
+    /// Records every refused call of an entry mounted after this one ([`crate::denials`]). Without it a refusal
+    /// leaves no audit record (a listener with no store).
+    #[must_use]
+    pub fn denials(mut self, denials: Denials) -> Self {
+        self.denials = Some(denials);
         self
     }
 
@@ -384,13 +396,17 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                 Gate {
                     entry,
                     check: Arc::clone(access),
+                    denials: self.denials.clone(),
                 },
                 gate,
             ));
         }
         // Outside the access check: a restricted session is refused (or seen as none) before any decision.
         if entry.listener == Listener::Public {
-            single = single.route_layer(axum::middleware::from_fn_with_state(entry, stage));
+            single = single.route_layer(axum::middleware::from_fn_with_state(
+                (entry, self.denials.clone()),
+                stage,
+            ));
         }
         if matches!(
             entry.listener,
