@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The records that every served operation which changes something leaves, read from the tables of a served platform:
 //! an allowed call leaves as many as the registry says ([`AuditRecords`]), a refused call one `denied` and a failed
 //! call one `failed`. An operation a test has no request for is named in a list here, whose length is part of its

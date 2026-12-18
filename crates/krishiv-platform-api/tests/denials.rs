@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Copyright 2026 Krishiv authors
+// Copyright 2026 Krishiv AI
 //! The audit record of a refused call through the frame on a real Postgres: one for a refusal of the access check, of the token's limits, of the sign-in stage and
 //! of the handler, committed before the answer.
 
