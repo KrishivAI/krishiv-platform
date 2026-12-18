@@ -16,6 +16,7 @@ pub mod device;
 pub mod device_routes;
 pub mod field_schema;
 pub mod jose;
+pub mod mcp_sign_in;
 pub mod me;
 pub mod oidc_callback;
 pub mod oidc_client;
