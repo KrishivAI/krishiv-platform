@@ -1,6 +1,24 @@
 {
   "components": {
     "schemas": {
+      "AddedPerson": {
+        "description": "The answer of an add: the person and the invitation's code.",
+        "properties": {
+          "invitation": {
+            "$ref": "#/components/schemas/OneUseCode",
+            "description": "The invitation."
+          },
+          "person": {
+            "$ref": "#/components/schemas/Person",
+            "description": "The `pending` person."
+          }
+        },
+        "required": [
+          "person",
+          "invitation"
+        ],
+        "type": "object"
+      },
       "AlertKind": {
         "anyOf": [
           {
@@ -1328,6 +1346,17 @@
         "description": "The kinds of credential (`credentials.kind`).",
         "x-krishiv-open": true
       },
+      "Deactivate": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no\n`reassign_to`).",
+        "properties": {
+          "reassign_to": {
+            "description": "The person or unmanaged service principal that becomes owner of everything the person owns; without it the\nobjects keep their owner.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Deprecated": {
         "description": "A deprecated operation.",
         "properties": {
@@ -1979,6 +2008,85 @@
         "description": "How idle time is known.",
         "x-krishiv-open": true
       },
+      "Invitation": {
+        "description": "An invitation or a reset code, as its page shows it.",
+        "properties": {
+          "email": {
+            "description": "The address, masked (`a***@example.com`).",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the code ends (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "inviter": {
+            "description": "The inviter's name.",
+            "type": "string"
+          },
+          "methods": {
+            "$ref": "#/components/schemas/SignInMethods",
+            "description": "What `:accept` will take."
+          },
+          "organization": {
+            "description": "The organization's name.",
+            "type": "string"
+          },
+          "purpose": {
+            "$ref": "#/components/schemas/InvitationPurpose",
+            "description": "Whether the code is an invitation or an admin's reset."
+          },
+          "workspaces": {
+            "description": "The workspaces the invitation adds the person to, with the role in each.",
+            "items": {
+              "$ref": "#/components/schemas/InvitedWorkspace"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "organization",
+          "inviter",
+          "email",
+          "expires_at",
+          "methods"
+        ],
+        "type": "object"
+      },
+      "InvitationPurpose": {
+        "anyOf": [
+          {
+            "enum": [
+              "invite",
+              "reset"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What an invitation's code is for (`invitations.kind`): the page words a reset as a reset, never as \"you were\nadded\".",
+        "x-krishiv-open": true
+      },
+      "InvitedWorkspace": {
+        "description": "A workspace an invitation adds the person to.",
+        "properties": {
+          "name": {
+            "description": "The workspace's name.",
+            "type": "string"
+          },
+          "role": {
+            "description": "The role there (`admin`, `member`, `viewer`, or a custom role's name).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "role"
+        ],
+        "type": "object"
+      },
       "IssuedToken": {
         "description": "The CLI's token.",
         "properties": {
@@ -2587,6 +2695,100 @@
         },
         "type": "object"
       },
+      "Member": {
+        "description": "A member of a team or of a workspace.",
+        "properties": {
+          "added_at": {
+            "description": "When it was added (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "description": "A person's address.",
+            "type": "string"
+          },
+          "id": {
+            "description": "The principal's id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/PrincipalRef",
+            "description": "The principal."
+          }
+        },
+        "required": [
+          "id",
+          "principal",
+          "name",
+          "added_at"
+        ],
+        "type": "object"
+      },
+      "Named": {
+        "additionalProperties": false,
+        "description": "The body that makes or renames a team, a service principal or an organization (a merge patch for a rename).",
+        "properties": {
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "NewMember": {
+        "additionalProperties": false,
+        "description": "The body that adds a member.",
+        "properties": {
+          "principal": {
+            "description": "The principal's id: a person or a service principal for a team; also a team for a workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "principal"
+        ],
+        "type": "object"
+      },
+      "NewOidcProvider": {
+        "additionalProperties": false,
+        "description": "The body that adds an OIDC provider.",
+        "properties": {
+          "client_id": {
+            "description": "The client id.",
+            "type": "string"
+          },
+          "client_secret_ref": {
+            "description": "The client secret's reference: `env:NAME` (the variable `KRISHIV_PLATFORM_OIDC_SECRET_<organization id,\n32 hex>_<NAME>`) or `file:NAME` (the file `<NAME>` in the organization's directory under the install's\nsecrets directory); `NAME` is 1 to 64 ASCII letters, digits or `_`.",
+            "type": "string"
+          },
+          "issuer": {
+            "description": "The issuer.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name the sign-in page shows.",
+            "type": "string"
+          },
+          "owns_email_domains": {
+            "description": "The provider owns its address domains; `false` when absent.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "issuer",
+          "client_id",
+          "client_secret_ref"
+        ],
+        "type": "object"
+      },
       "NewPasskey": {
         "additionalProperties": false,
         "description": "`POST /api/v1/me/credentials/passkey:finish`: the authenticator's answer and, optionally, the passkey's name.",
@@ -2644,6 +2846,25 @@
         "required": [
           "challenge_id",
           "credential"
+        ],
+        "type": "object"
+      },
+      "NewPerson": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/org/people`: adds a `pending` person and makes an invitation.",
+        "properties": {
+          "email": {
+            "description": "The address.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "email"
         ],
         "type": "object"
       },
@@ -2733,6 +2954,55 @@
         ],
         "type": "object"
       },
+      "OidcProvider": {
+        "description": "An organization's OIDC provider.",
+        "properties": {
+          "client_id": {
+            "description": "The client id.",
+            "type": "string"
+          },
+          "client_secret_ref": {
+            "description": "The client secret's reference, never the secret: `env:NAME` (the variable\n`KRISHIV_PLATFORM_OIDC_SECRET_<organization id, 32 hex>_<NAME>`) or `file:NAME` (the file `<NAME>` in\nthe organization's directory under the install's secrets directory); `NAME` is 1 to 64 ASCII letters,\ndigits or `_`.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether the sign-in page offers it.",
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/components/schemas/OidcProviderId",
+            "description": "Its id."
+          },
+          "issuer": {
+            "description": "The issuer.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name the sign-in page shows.",
+            "type": "string"
+          },
+          "owns_email_domains": {
+            "description": "Marked by an organization admin: the provider owns its address domains, so a token without\n`email_verified` still binds a pending person (Entra and Okta tenants). Never for a\nprovider with open registration.",
+            "type": "boolean"
+          },
+          "version": {
+            "description": "Raised by every change; the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "issuer",
+          "client_id",
+          "client_secret_ref",
+          "owns_email_domains",
+          "enabled",
+          "version"
+        ],
+        "type": "object"
+      },
       "OidcProviderId": {
         "description": "A oidc provider id.",
         "examples": [
@@ -2740,6 +3010,53 @@
         ],
         "pattern": "^idp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
+      },
+      "OidcProviderPatch": {
+        "additionalProperties": false,
+        "description": "`PATCH /api/v1/org/oidc-providers/{provider}` (a JSON merge patch). Disabling the only provider of an\norganization admin under `oidc_only` is `409 admins_would_lose_access`.",
+        "properties": {
+          "client_secret_ref": {
+            "description": "The new client secret's reference, in one of the forms `NewOidcProvider` takes: `env:NAME` or `file:NAME`.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "On or off.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "The new name.",
+            "type": "string"
+          },
+          "owns_email_domains": {
+            "description": "Whether the provider owns its address domains.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "OneUseCode": {
+        "description": "A one-use code shown once to the admin: an invitation or a reset.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The code, shown once."
+          },
+          "expires_at": {
+            "description": "When it ends (RFC 3339), 7 days on.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The page that takes it."
+          }
+        },
+        "required": [
+          "code",
+          "url",
+          "expires_at"
+        ],
+        "type": "object"
       },
       "Operation": {
         "description": "An operation as the API answers it.",
@@ -2880,6 +3197,34 @@
         ],
         "type": "object"
       },
+      "OwnedObject": {
+        "description": "One object a person owns.",
+        "properties": {
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Its kind (`job`, `compute`).",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/WorkspaceId",
+            "description": "The workspace it is in."
+          }
+        },
+        "required": [
+          "workspace",
+          "kind",
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
       "PageToken": {
         "description": "An opaque page token, as the server wrote it.",
         "type": "string"
@@ -2985,6 +3330,148 @@
         ],
         "type": "object"
       },
+      "Person": {
+        "description": "A person of the organization.",
+        "properties": {
+          "created_at": {
+            "description": "When the person was added (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "email": {
+            "description": "The address.",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/PersonId",
+            "description": "Its id."
+          },
+          "last_sign_in_at": {
+            "description": "When the person last signed in (RFC 3339; `principals.last_sign_in_at`, set by every session opened); absent\nbefore the first.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name.",
+            "type": "string"
+          },
+          "needs_reset": {
+            "description": "Whether the person has no credential the organization's setting accepts and needs a reset.",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/PersonState",
+            "description": "The state."
+          },
+          "teams": {
+            "description": "The teams the person is a member of, by name.",
+            "items": {
+              "$ref": "#/components/schemas/TeamRef"
+            },
+            "type": "array"
+          },
+          "version": {
+            "description": "Raised by every change; the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaces": {
+            "description": "The workspaces the person is a member of in their own right (not through a team), by name, with the role.",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRole"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "email",
+          "state",
+          "needs_reset",
+          "version",
+          "created_at",
+          "teams",
+          "workspaces"
+        ],
+        "type": "object"
+      },
+      "PersonId": {
+        "description": "A person id.",
+        "examples": [
+          "usr_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^usr_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "PersonPatch": {
+        "additionalProperties": false,
+        "description": "`PATCH /api/v1/org/people/{person}` (a JSON merge patch).",
+        "properties": {
+          "name": {
+            "description": "The new name.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "PersonState": {
+        "anyOf": [
+          {
+            "enum": [
+              "pending",
+              "active",
+              "deactivated"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A person's state (`principals.state`). There is no suspended state: a suspended person is `deactivated`.",
+        "x-krishiv-open": true
+      },
+      "PrincipalKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "person",
+              "team",
+              "service_principal",
+              "agent"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "The kinds of principal.",
+        "x-krishiv-open": true
+      },
+      "PrincipalRef": {
+        "description": "A principal by kind and id.",
+        "properties": {
+          "id": {
+            "description": "Its id, with the kind's prefix.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PrincipalKind",
+            "description": "Its kind."
+          },
+          "name": {
+            "description": "Its display name, where the answer carries one (a grant's grantee, an owner, a chain link), so a list\nshows it without a read per principal; absent where the caller already has it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
       "Privilege": {
         "anyOf": [
           {
@@ -3001,6 +3488,40 @@
         ],
         "description": "A right on a compute.",
         "x-krishiv-open": true
+      },
+      "ProviderCheck": {
+        "description": "One check of a provider's test.",
+        "properties": {
+          "check": {
+            "description": "What was checked (`discovery`, `key_set`).",
+            "type": "string"
+          },
+          "outcome": {
+            "description": "`ok`, or a reason word.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "ProviderTest": {
+        "description": "`POST /api/v1/org/oidc-providers/{provider}:test`.",
+        "properties": {
+          "checks": {
+            "description": "The checks, in the order run.",
+            "items": {
+              "$ref": "#/components/schemas/ProviderCheck"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks"
+        ],
+        "type": "object"
       },
       "QueryPhase": {
         "anyOf": [
@@ -3384,6 +3905,7 @@
                   "statement",
                   "compute",
                   "budget",
+                  "sandbox",
                   "project deployment"
                 ],
                 "type": "string"
@@ -3572,6 +4094,49 @@
       },
       "Secret": {
         "format": "password",
+        "type": "string"
+      },
+      "ServicePrincipal": {
+        "description": "A service principal.",
+        "properties": {
+          "created_at": {
+            "description": "When it was made (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deactivated": {
+            "description": "Whether it is deactivated (`:deactivate`): its tokens were deleted and it is denied everything until\n`:reactivate`.",
+            "type": "boolean"
+          },
+          "id": {
+            "$ref": "#/components/schemas/ServicePrincipalId",
+            "description": "Its id."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Raised by every change; the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "deactivated",
+          "version",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ServicePrincipalId": {
+        "description": "A service principal id.",
+        "examples": [
+          "sp_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^sp_[0-7][0-9a-hjkmnp-tv-z]{25}$",
         "type": "string"
       },
       "Session": {
@@ -3931,6 +4496,76 @@
         "description": "The request's support id: its W3C trace id, also in the `X-Request-Id` header.",
         "pattern": "^[0-9a-f]{32}$",
         "type": "string"
+      },
+      "Team": {
+        "description": "A team.",
+        "properties": {
+          "created_at": {
+            "description": "When it was made (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/components/schemas/TeamId",
+            "description": "Its id."
+          },
+          "member_count": {
+            "description": "How many people and service principals are its members (the rows of `GET …/teams/{team}/members`).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Its name, unique in the organization by its folded form.",
+            "type": "string"
+          },
+          "version": {
+            "description": "Raised by every change; the `ETag`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaces": {
+            "description": "The workspaces the team is a direct member of, by name, each with the strongest role bound to the team\nthere (`member` for none). A team never owns an object (an owner is a person or a service principal), so\nit has no `owned` list and its delete asks for no new owner.",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceRole"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "member_count",
+          "workspaces",
+          "version",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "TeamId": {
+        "description": "A team id.",
+        "examples": [
+          "team_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^team_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
+      },
+      "TeamRef": {
+        "description": "A team as a person's row names it.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TeamId",
+            "description": "Its id."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
       },
       "Theme": {
         "anyOf": [
@@ -4418,6 +5053,29 @@
         ],
         "type": "object"
       },
+      "WorkspaceRole": {
+        "description": "A workspace as a person's row names it, with the person's role there.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/WorkspaceId",
+            "description": "Its id."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "role": {
+            "description": "The strongest role bound there (`admin`, `operator`, `viewer`), or `member` for a member with none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "role"
+        ],
+        "type": "object"
+      },
       "WorkspaceState": {
         "anyOf": [
           {
@@ -4547,6 +5205,63 @@
           }
         },
         "summary": "The CLI's device flow: a device code and the code the person types on the device page."
+      }
+    },
+    "/api/v1/auth/invitations/{code}": {
+      "get": {
+        "operationId": "get_invitation",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Invitation"
+                }
+              }
+            },
+            "description": "The invitation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "An invitation or a reset code; unknown, used and expired codes answer the same `404`."
       }
     },
     "/api/v1/auth/methods": {
@@ -6440,6 +7155,490 @@
         }
       }
     },
+    "/api/v1/org/oidc-providers": {
+      "get": {
+        "operationId": "list_oidc_providers",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/OidcProvider"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The organization's OIDC providers, by name.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_oidc_provider",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOidcProvider"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcProvider"
+                }
+              }
+            },
+            "description": "The provider.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Adds an OIDC provider.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/oidc-providers/{provider}": {
+      "delete": {
+        "operationId": "delete_oidc_provider",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes an OIDC provider; its subjects stay bound. `409 admins_would_lose_access` under `oidc_only`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_oidc_provider",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcProvider"
+                }
+              }
+            },
+            "description": "The provider.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One OIDC provider.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "patch": {
+        "operationId": "update_oidc_provider",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OidcProviderPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OidcProvider"
+                }
+              }
+            },
+            "description": "The provider.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Changes an OIDC provider.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/oidc-providers/{provider}:test": {
+      "post": {
+        "operationId": "test_oidc_provider",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "provider",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderTest"
+                }
+              }
+            },
+            "description": "Each check's outcome.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Runs the provider's discovery and key-set fetch; changes nothing.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/org/operations/{op}": {
       "get": {
         "operationId": "get_org_operation",
@@ -6593,6 +7792,2254 @@
         "summary": "Cancels an organization's operation, where its kind allows it.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people": {
+      "get": {
+        "operationId": "list_people",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Person"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The organization's people, by name.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "add_person",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPerson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedPerson"
+                }
+              }
+            },
+            "description": "The person and the invitation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Adds a `pending` person and makes their invitation, shown once. A console session only: a token is `403 session_required`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}": {
+      "get": {
+        "operationId": "get_person",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            },
+            "description": "The person.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One person.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "patch": {
+        "operationId": "update_person",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            },
+            "description": "The person.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Renames a person.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}/owned": {
+      "get": {
+        "operationId": "list_person_owned",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order workspace, kind, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/OwnedObject"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What a person owns, for the reassignment of `:deactivate`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}/sessions:revoke-all": {
+      "post": {
+        "operationId": "revoke_person_sessions",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends another person's sessions and CLI tokens.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}:deactivate": {
+      "post": {
+        "operationId": "deactivate_person",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Deactivate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            },
+            "description": "The person.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deactivates a person: sessions, tokens and MCP token ids go; optionally moves what they own. The caller themself is `400 deactivate_self`, the last organization admin `409 last_admin`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}:reactivate": {
+      "post": {
+        "operationId": "reactivate_person",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Person"
+                }
+              }
+            },
+            "description": "The person.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a deactivated person active again; one who never accepted their invitation is `pending` again (reinvite them).",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/people/{person}:reinvite": {
+      "post": {
+        "operationId": "reinvite_person",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "person",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OneUseCode"
+                }
+              }
+            },
+            "description": "The invitation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/service-principals": {
+      "get": {
+        "operationId": "list_service_principals",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ServicePrincipal"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The organization's service principals, by name.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_service_principal",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Named"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            },
+            "description": "The service principal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a service principal.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/service-principals/{service_principal}": {
+      "delete": {
+        "operationId": "delete_service_principal",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a service principal with its tokens; one that still holds grants, role bindings or memberships, or owns objects, is `409 principal_in_use`. A deleted workspace does not count.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_service_principal",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            },
+            "description": "The service principal.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One service principal.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "patch": {
+        "operationId": "update_service_principal",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Named"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            },
+            "description": "The service principal.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Renames a service principal.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/service-principals/{service_principal}/tokens": {
+      "get": {
+        "operationId": "list_service_tokens",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Token"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A service principal's tokens, oldest first.",
+        "x-krishiv-needs": {
+          "resource_kind": "service_principal",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_service_token",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedToken"
+                }
+              }
+            },
+            "description": "The token.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a service token; its secret is in this answer only.",
+        "x-krishiv-needs": {
+          "resource_kind": "service_principal",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/service-principals/{service_principal}/tokens/{token}": {
+      "delete": {
+        "operationId": "delete_service_token",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends a service token.",
+        "x-krishiv-needs": {
+          "resource_kind": "service_principal",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/service-principals/{service_principal}:deactivate": {
+      "post": {
+        "operationId": "deactivate_service_principal",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            },
+            "description": "The service principal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deactivates a service principal: its tokens and MCP token ids are deleted, and the decision denies it whatever it holds; an already deactivated one is answered as it is, with no record.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/service-principals/{service_principal}:reactivate": {
+      "post": {
+        "operationId": "reactivate_service_principal",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "service_principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServicePrincipal"
+                }
+              }
+            },
+            "description": "The service principal.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a deactivated service principal active again; its old tokens stay deleted, so it needs a new one. An active one is answered as it is, with no record.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/teams": {
+      "get": {
+        "operationId": "list_teams",
+        "parameters": [
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Team"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The organization's teams, by name.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "create_team",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Named"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            },
+            "description": "The team.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes a team.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/teams/{team}": {
+      "delete": {
+        "operationId": "delete_team",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Deletes a team; its grants and bindings go with it.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_team",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            },
+            "description": "The team.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One team.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "patch": {
+        "operationId": "update_team",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Named"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            },
+            "description": "The team.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Renames a team.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/teams/{team}/members": {
+      "get": {
+        "operationId": "list_team_members",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Member"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "One page.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A team's members, by name.",
+        "x-krishiv-needs": {
+          "resource_kind": "team",
+          "verb": "manage"
+        }
+      },
+      "post": {
+        "operationId": "add_team_member",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMember"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            },
+            "description": "The member.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Adds a person or a service principal to a team.",
+        "x-krishiv-needs": {
+          "resource_kind": "team",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/teams/{team}/members/{principal}": {
+      "delete": {
+        "operationId": "remove_team_member",
+        "parameters": [
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "team",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "principal",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Takes a principal out of a team.",
+        "x-krishiv-needs": {
+          "resource_kind": "team",
           "verb": "manage"
         }
       }
