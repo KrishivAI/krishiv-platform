@@ -10,6 +10,7 @@
 //! - [`fetch`]: the environment fetch's unpack: hash, zstd and tar in one pass, hard counts, staged.
 //! - [`settings`]: the member's engine settings as `--conf` arguments, fail closed.
 //! - [`pod`]: the object's one Pod and one Service.
+//! - [`stage`]: `krishiv-operator stage`: the engine's Secret files copied into memory at mode `0400`.
 //! - [`reconcile`]: one pass of one object, pure: the new `status` and the one call to make.
 //!
 //! - [`cluster`], [`kube_cluster`]: the API calls, and kube-rs behind them.
@@ -28,3 +29,4 @@ pub mod pod;
 pub mod reconcile;
 pub mod run;
 pub mod settings;
+pub mod stage;

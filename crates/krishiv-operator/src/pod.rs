@@ -16,9 +16,12 @@
 //!   `max(init, sum of the others)`).
 //! - **Ephemeral volumes**: `env` is `unpackedBytes` plus 10%, rounded up; `spill` is `ephemeralStorageBytes`
 //!   less `env` and the collector's share.
-//! - **Secrets**: mounted as whole directories (never `subPath`, so a rewritten Secret reaches the Pod):
-//!   `materialRef` and `memberTokenRef` in the engine, `collectorTokenRef` in the collector only, `memberTokenRef`
-//!   in the fetch only.
+//! - **Secrets**: mounted as whole directories (never `subPath`): `materialRef` in the stage container only,
+//!   `memberTokenRef` in the stage and fetch containers, `collectorTokenRef` in the collector only.
+//! - **Stage**: the init container runs the operator's own image as `krishiv-operator stage` ([`crate::stage`]),
+//!   which copies `materialRef` and `memberTokenRef` into memory volumes the engine mounts read-only. The engine
+//!   never mounts a Secret, and a rotated Secret reaches it only in a new Pod. Its share is the collector's and
+//!   moves no sum.
 //! - **Kueue**: `spec.queueName` becomes the Pod's `kueue.x-k8s.io/queue-name` label; the admission gate is
 //!   Kueue's to add.
 //! - **Ready**: the kubelet's `httpGet` on the engine's admin port, [`READY_PATH`], over HTTPS: with the
@@ -72,6 +75,12 @@ pub const RUN_AS: i64 = 65_532;
 /// The fetch init container's name (only with an environment).
 pub const FETCH_CONTAINER: &str = "fetch";
 
+/// The stage init container's name.
+pub const STAGE_CONTAINER: &str = "stage";
+
+/// The size limit of each memory volume the stage fills: a Secret holds at most 1 MiB.
+const STAGED_BYTES: u64 = 2 << 20;
+
 /// The exit codes of `krishiv-operator fetch`, each read back as a reason word. Any
 /// other non-zero code is `EnvironmentFetchFailed`.
 pub mod fetch_exit {
@@ -85,14 +94,18 @@ pub mod fetch_exit {
 
 /// Mount paths inside the Pod.
 pub mod paths {
-    /// `materialRef`: certificate, key, verification keys and `client-ca.pem` (engine).
+    /// `materialRef`: certificate, key, verification keys and `client-ca.pem` (engine, staged copy).
     pub const IDENTITY: &str = "/var/run/krishiv/identity";
     /// The client certificates' anchor in [`IDENTITY`].
     pub const CLIENT_CA_FILE: &str = "client-ca.pem";
     /// The token's file in [`MEMBER_TOKEN`].
     pub const TOKEN_FILE: &str = "token";
-    /// `memberTokenRef` (engine, fetch).
+    /// `memberTokenRef` (engine's staged copy, fetch).
     pub const MEMBER_TOKEN: &str = "/var/run/krishiv/member-token";
+    /// The `materialRef` Secret as the stage container reads it.
+    pub const IDENTITY_SOURCE: &str = "/var/run/krishiv/source/identity";
+    /// The `memberTokenRef` Secret as the stage container reads it.
+    pub const MEMBER_TOKEN_SOURCE: &str = "/var/run/krishiv/source/member-token";
     /// `collectorTokenRef` (collector).
     pub const COLLECTOR_TOKEN: &str = "/var/run/krishiv/collector-token";
     /// `engineConfigRef` (engine, read-only).
@@ -233,11 +246,13 @@ pub fn build(
             ..Volume::default()
         },
         empty_dir("spill", spill_bytes),
+        memory_dir("identity-staged"),
+        memory_dir("member-token-staged"),
     ];
-    let mut init_containers = vec![collector(config, spec)];
+    let mut init_containers = vec![collector(config, spec), stage(config)];
     let mut engine_mounts = vec![
-        mount("identity", paths::IDENTITY, true),
-        mount("member-token", paths::MEMBER_TOKEN, true),
+        mount("identity-staged", paths::IDENTITY, true),
+        mount("member-token-staged", paths::MEMBER_TOKEN, true),
         mount("engine-config", paths::ENGINE_CONFIG, true),
         mount("spill", paths::SPILL, false),
     ];
@@ -417,6 +432,23 @@ fn collector(config: &OperatorConfig, spec: &KrishivComputeSpec) -> Container {
     }
 }
 
+fn stage(config: &OperatorConfig) -> Container {
+    Container {
+        name: STAGE_CONTAINER.to_owned(),
+        image: Some(config.operator_image().to_owned()),
+        args: Some(vec!["stage".to_owned()]),
+        volume_mounts: Some(vec![
+            mount("identity", paths::IDENTITY_SOURCE, true),
+            mount("member-token", paths::MEMBER_TOKEN_SOURCE, true),
+            mount("identity-staged", paths::IDENTITY, false),
+            mount("member-token-staged", paths::MEMBER_TOKEN, false),
+        ]),
+        resources: Some(resources(COLLECTOR)),
+        security_context: Some(restricted()),
+        ..Container::default()
+    }
+}
+
 /// The `restricted` Pod Security level's container settings, and a read-only root filesystem.
 fn restricted() -> SecurityContext {
     SecurityContext {
@@ -470,6 +502,18 @@ fn empty_dir(name: &str, limit: u64) -> Volume {
         empty_dir: Some(EmptyDirVolumeSource {
             medium: None,
             size_limit: Some(Quantity(limit.to_string())),
+        }),
+        ..Volume::default()
+    }
+}
+
+/// A volume in memory: what the stage writes never reaches the node's disk.
+fn memory_dir(name: &str) -> Volume {
+    Volume {
+        name: name.to_owned(),
+        empty_dir: Some(EmptyDirVolumeSource {
+            medium: Some("Memory".to_owned()),
+            size_limit: Some(Quantity(STAGED_BYTES.to_string())),
         }),
         ..Volume::default()
     }
@@ -647,7 +691,7 @@ fetch_max_entries = 1000
                     spec.init_containers
                         .iter()
                         .flatten()
-                        .filter(|c| c.name != "fetch"),
+                        .filter(|c| c.name != "fetch" && c.name != "stage"),
                 )
                 .collect();
             for (key, want) in [
@@ -706,8 +750,34 @@ fetch_max_entries = 1000
         };
         assert_eq!(
             mounts(&by_name("engine")),
-            ["identity", "member-token", "engine-config", "spill", "env"]
+            [
+                "identity-staged",
+                "member-token-staged",
+                "engine-config",
+                "spill",
+                "env"
+            ]
         );
+        assert_eq!(
+            mounts(&by_name("stage")),
+            [
+                "identity",
+                "member-token",
+                "identity-staged",
+                "member-token-staged"
+            ]
+        );
+        assert_eq!(by_name("stage").args, Some(vec!["stage".to_owned()]));
+        for name in ["identity-staged", "member-token-staged"] {
+            let medium = spec
+                .volumes
+                .iter()
+                .flatten()
+                .find(|v| v.name == name)
+                .and_then(|v| v.empty_dir.as_ref())
+                .and_then(|e| e.medium.as_deref());
+            assert_eq!(medium, Some("Memory"), "{name}");
+        }
         assert_eq!(mounts(&by_name("collector")), ["collector-token"]);
         assert_eq!(mounts(&by_name("fetch")), ["member-token", "env"]);
         let init: Vec<String> = spec
@@ -716,7 +786,7 @@ fetch_max_entries = 1000
             .flatten()
             .map(|c| c.name.clone())
             .collect();
-        assert_eq!(init, ["collector", "fetch"]);
+        assert_eq!(init, ["collector", "stage", "fetch"]);
         assert_eq!(
             by_name("collector").restart_policy.as_deref(),
             Some("Always")
@@ -754,7 +824,9 @@ fetch_max_entries = 1000
                 );
                 let writable = matches!(
                     (c.name.as_str(), vm.name.as_str()),
-                    ("engine", "spill") | ("fetch", "env")
+                    ("engine", "spill")
+                        | ("fetch", "env")
+                        | ("stage", "identity-staged" | "member-token-staged")
                 );
                 assert_eq!(vm.read_only, Some(!writable), "{} {}", c.name, vm.name);
             }

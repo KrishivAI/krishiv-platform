@@ -1,0 +1,178 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! `krishiv-operator stage`: the init container that copies the engine's Secret files into memory volumes at mode
+//! `0400`. The engine refuses a `file:` secret that group or others may read, and a Secret volume of a non-root Pod
+//! is `root`'s, readable through `fsGroup` only. The copies belong to the uid the engine runs as, since this
+//! container runs as it too.
+//!
+//! The copy is made once, when the Pod starts: a rewritten Secret does not reach the engine, so a trust rotation
+//! restarts the Pod.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use crate::pod::paths;
+
+/// The most bytes of one file: the API server's limit on a whole Secret.
+pub const MAX_FILE_BYTES: u64 = 1 << 20;
+
+/// The `(Secret mount, memory volume)` directories of the stage container.
+pub const DIRS: [(&str, &str); 2] = [
+    (paths::IDENTITY_SOURCE, paths::IDENTITY),
+    (paths::MEMBER_TOKEN_SOURCE, paths::MEMBER_TOKEN),
+];
+
+/// Why a directory was not staged. No variant holds any byte of a file.
+#[derive(Debug, thiserror::Error)]
+pub enum StageError {
+    /// A file or directory could not be read or written.
+    #[error("{}: {source}", path.display())]
+    Io {
+        /// The file or directory.
+        path: PathBuf,
+        /// The system's error.
+        source: io::Error,
+    },
+    /// A file longer than [`MAX_FILE_BYTES`].
+    #[error("{}: longer than {MAX_FILE_BYTES} bytes", .0.display())]
+    TooLong(PathBuf),
+    /// The Secret mount holds no file.
+    #[error("{}: no file to stage", .0.display())]
+    Empty(PathBuf),
+}
+
+/// Copies every file of the Secret mount `from` into `to`, each mode `0400`.
+///
+/// A Secret mount holds its files in `..data`, a link the kubelet swaps as one when the Secret changes: it is
+/// resolved once, so a certificate and its key are always of the same version. A directory without it is read
+/// itself.
+///
+/// # Errors
+/// [`StageError`]: a file that cannot be read or written, one too long, or a mount without files.
+pub fn stage(from: &Path, to: &Path) -> Result<(), StageError> {
+    let io_at = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| StageError::Io { path, source }
+    };
+    let data = from.join("..data");
+    let dir = match fs::canonicalize(&data) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => from.to_path_buf(),
+        Err(e) => return Err(io_at(&data)(e)),
+    };
+    let mut staged = 0_usize;
+    for entry in fs::read_dir(&dir).map_err(io_at(&dir))? {
+        let entry = entry.map_err(io_at(&dir))?;
+        let name = entry.file_name();
+        if name.as_encoded_bytes().starts_with(b"..") {
+            continue;
+        }
+        let source = entry.path();
+        if !fs::metadata(&source).map_err(io_at(&source))?.is_file() {
+            continue;
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&source)
+            .and_then(|f| f.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes))
+            .map_err(io_at(&source))?;
+        if bytes.len() as u64 > MAX_FILE_BYTES {
+            return Err(StageError::TooLong(source));
+        }
+        let target = to.join(&name);
+        // A copy left by an earlier run is read-only, so it is removed rather than rewritten.
+        match fs::remove_file(&target) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_at(&target)(e)),
+            _ => {}
+        }
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o400)
+            .open(&target)
+            .and_then(|mut f| f.write_all(&bytes))
+            .map_err(io_at(&target))?;
+        staged += 1;
+    }
+    if staged == 0 {
+        return Err(StageError::Empty(from.to_path_buf()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+
+    type Res = Result<(), Box<dyn std::error::Error>>;
+
+    /// A directory laid out as the kubelet mounts a Secret.
+    fn secret_mount(files: &[(&str, &str)]) -> Result<tempfile::TempDir, io::Error> {
+        let dir = tempfile::tempdir()?;
+        let version = dir.path().join("..2026_12_18");
+        fs::create_dir(&version)?;
+        symlink("..2026_12_18", dir.path().join("..data"))?;
+        for (name, body) in files {
+            fs::write(version.join(name), body)?;
+            symlink(Path::new("..data").join(name), dir.path().join(name))?;
+        }
+        Ok(dir)
+    }
+
+    fn listed(dir: &Path) -> Result<Vec<String>, io::Error> {
+        let mut names = fs::read_dir(dir)?
+            .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
+            .collect::<Result<Vec<_>, io::Error>>()?;
+        names.sort();
+        Ok(names)
+    }
+
+    #[test]
+    fn each_file_is_copied_as_a_file_only_its_owner_reads() -> Res {
+        let from = secret_mount(&[("cert.pem", "c"), ("key.pem", "k")])?;
+        let to = tempfile::tempdir()?;
+        stage(from.path(), to.path())?;
+        // A second run replaces the read-only copies.
+        stage(from.path(), to.path())?;
+        assert_eq!(listed(to.path())?, ["cert.pem", "key.pem"]);
+        for (name, body) in [("cert.pem", "c"), ("key.pem", "k")] {
+            let path = to.path().join(name);
+            let meta = fs::symlink_metadata(&path)?;
+            assert!(meta.is_file(), "{name}");
+            assert_eq!(meta.permissions().mode() & 0o777, 0o400, "{name}");
+            assert_eq!(fs::read_to_string(&path)?, body);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_directory_without_data_is_read_itself() -> Res {
+        let from = tempfile::tempdir()?;
+        fs::write(from.path().join("token"), "t")?;
+        let to = tempfile::tempdir()?;
+        stage(from.path(), to.path())?;
+        assert_eq!(listed(to.path())?, ["token"]);
+        Ok(())
+    }
+
+    #[test]
+    fn an_empty_mount_and_a_file_too_long_are_refused() -> Res {
+        let to = tempfile::tempdir()?;
+        let empty = secret_mount(&[])?;
+        assert!(matches!(
+            stage(empty.path(), to.path()),
+            Err(StageError::Empty(_))
+        ));
+        let long = "x".repeat(usize::try_from(MAX_FILE_BYTES)? + 1);
+        let from = secret_mount(&[("token", &long)])?;
+        assert!(matches!(
+            stage(from.path(), to.path()),
+            Err(StageError::TooLong(_))
+        ));
+        assert!(listed(to.path())?.is_empty());
+        Ok(())
+    }
+}
