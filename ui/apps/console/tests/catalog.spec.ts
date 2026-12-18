@@ -86,9 +86,11 @@ const undropped = (id: string, kind: string, full_name: string, restored_childre
   version: 4,
 });
 
-const refusal = (status: number, code: string) => ({
+const refusal = (status: number, code: string, errorClass?: string) => ({
   status,
-  json: { error: { code, message: code, support_id: `stub-${status}` } },
+  json: {
+    error: { code, ...(errorClass ? { class: errorClass } : {}), message: code, support_id: `stub-${status}` },
+  },
 });
 
 const row = (page: Page, name: string) =>
@@ -270,7 +272,11 @@ test.describe("recover a dropped schema", () => {
   });
 
   for (const [why, answer, text] of [
-    ["409 past the safety stop", refusal(409, "KRISHIV_PURGE_TOO_LARGE"), /^This is too much to delete at once/],
+    [
+      "409 past the safety stop",
+      refusal(409, "conflict", "KRISHIV_PURGE_TOO_LARGE"),
+      /^This is too much to delete at once/,
+    ],
     ["403 for files", refusal(403, "permission_denied"), /^Only a workspace admin can delete this now/],
   ] as const) {
     test(`a refused purge (${why}) says why on the row, which stays`, async ({ page }) => {
