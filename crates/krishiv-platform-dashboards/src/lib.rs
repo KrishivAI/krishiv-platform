@@ -12,6 +12,7 @@ pub mod alert;
 pub mod api;
 pub mod diff;
 pub mod document;
+pub mod judge;
 pub mod planned;
 pub mod project;
 pub mod routes;
