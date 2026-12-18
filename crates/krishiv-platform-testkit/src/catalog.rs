@@ -630,6 +630,16 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (updated_at)",
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
     },
+    XorgGrant {
+        table: "sandbox_intervals",
+        privilege: "INSERT",
+        why: "the sandbox meter opened in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
+    },
+    XorgGrant {
+        table: "sandbox_intervals",
+        privilege: "UPDATE (ended_at)",
+        why: "the sandbox meter closed in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
+    },
 ];
 
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
@@ -715,6 +725,35 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         privilege: "UPDATE",
         columns: &["position", "updated_at", "member_ended_at", "final_at"],
         why: "the batch's position, the final batch and the interval close (AU-T2)",
+    },
+    XorgColumnGrant {
+        table: "sandboxes",
+        privilege: "UPDATE",
+        columns: &[
+            "state",
+            "state_since",
+            "stop_reason",
+            "problem_class",
+            "problem",
+            "end_kind",
+            "end_value",
+            "finished_at",
+            "backend",
+            "backend_ref",
+            "channel_endpoint",
+            "isolation",
+            "spec_hash",
+            "control_key_id",
+            "local_uid",
+            "last_activity_at",
+            "check_at",
+            "claim_owner",
+            "claim_until",
+            "claim_epoch",
+            "version",
+            "updated_at",
+        ],
+        why: "the sandbox manager's claim and the fenced writes of a pass (sandboxes.md sections 3.1, 3.2, 10)",
     },
 ];
 
@@ -837,6 +876,20 @@ pub const CROSS_ORG_UNIQUE: &[CrossOrgUnique] = &[
         index: "workspaces_region_endpoint_label",
         columns: &["region", "endpoint_label"],
         predicate: None,
+    },
+    // A sandbox's id keys its backend object and its control credential, and the orphan sweep looks a row up by it.
+    CrossOrgUnique {
+        table: "sandboxes",
+        index: "sandboxes_id",
+        columns: &["id"],
+        predicate: None,
+    },
+    // Two sandboxes of one local user could read each other's files, whichever organizations they belong to.
+    CrossOrgUnique {
+        table: "sandboxes",
+        index: "sandboxes_local_uid",
+        columns: &["local_uid"],
+        predicate: Some("(local_uid IS NOT NULL)"),
     },
 ];
 

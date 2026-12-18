@@ -2281,6 +2281,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-sandboxes"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "hmac",
+ "jiff 0.2.46",
+ "krishiv-platform-api",
+ "krishiv-platform-sandbox-backend",
+ "krishiv-platform-store",
+ "krishiv-platform-testkit",
+ "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "krishiv-platform-store"
 version = "0.1.0"
 dependencies = [

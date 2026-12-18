@@ -31,6 +31,7 @@ pub mod people;
 pub mod picker;
 pub mod profile;
 pub mod routes;
+pub mod sandbox_key;
 pub mod secret_ref;
 pub mod session;
 pub mod setup;

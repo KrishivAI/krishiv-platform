@@ -246,6 +246,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
     let workspace_tables = workspace_tables(&db).await?;
@@ -300,6 +301,15 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+
+/// One row of every workspace table of the sandbox manager.
+const SANDBOX_WORKSPACE_ROWS: &str = "\
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, \
+        memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', {p}, '{}', 1, 1, 1, '{}', now(), now()); \
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, \
+        disk_bytes, started_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', 1, 1, 1, now())";
 
 /// One row of every workspace table of the dashboards module, owned by the principal `{p}`.
 const DASHBOARD_WORKSPACE_ROWS: &str = "\
@@ -457,6 +467,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
     ("object_versions", "org_id", "note = 'renamed'"),
+    ("sandboxes", "org_id", "version = 2"),
+    ("sandbox_intervals", "org_id", "profile = 'renamed'"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),
