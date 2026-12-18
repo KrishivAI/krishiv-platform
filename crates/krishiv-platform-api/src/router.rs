@@ -22,9 +22,11 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::handler::Handler;
 use axum::http::uri::PathAndQuery;
-use axum::http::{HeaderName, HeaderValue, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, MethodRouter, Route, on};
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use krishiv_platform_types::{AUDIT_ACTIONS, ApiError, AuditAction};
 use serde::Serialize;
 
@@ -407,6 +409,16 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
                 check,
             ));
         }
+        // Outermost, so a refusal of the checks above says it too.
+        let deprecation = deprecation_headers(entry);
+        if !deprecation.is_empty() {
+            single = single.route_layer(axum::middleware::map_response(
+                move |mut response: Response| {
+                    response.headers_mut().extend(deprecation.clone());
+                    std::future::ready(response)
+                },
+            ));
+        }
         let methods = match self.routes.remove(&path) {
             Some(methods) => methods.merge(single),
             None => single,
@@ -567,6 +579,31 @@ async fn mark_preview(mut response: Response) -> Response {
         .headers_mut()
         .insert(STABILITY, HeaderValue::from_static("preview"));
     response
+}
+
+/// The `Deprecation` (RFC 9745) and `Sunset` (RFC 8594) headers of a deprecated entry; empty for any other.
+/// The sunset is the last second of its day, UTC. The route table has already refused a day that is no date.
+fn deprecation_headers(entry: &RouteEntry) -> HeaderMap {
+    let at = |day: &str, hour, minute, second| {
+        day.parse::<Date>()
+            .ok()?
+            .at(hour, minute, second, 0)
+            .to_zoned(TimeZone::UTC)
+            .ok()
+    };
+    let mut headers = HeaderMap::new();
+    if let Some(on) = entry.deprecated_on.and_then(|day| at(day, 0, 0, 0))
+        && let Ok(value) = HeaderValue::try_from(format!("@{}", on.timestamp().as_second()))
+    {
+        headers.insert("deprecation", value);
+    }
+    if let Some(sunset) = entry.sunset_at.and_then(|day| at(day, 23, 59, 59))
+        && let Ok(value) =
+            HeaderValue::try_from(sunset.strftime("%a, %d %b %Y %H:%M:%S GMT").to_string())
+    {
+        headers.insert("sunset", value);
+    }
+    headers
 }
 
 /// The path the router sees for an entry: an action's `{prefix}:{verb}` becomes `{prefix}/-/{verb}`.

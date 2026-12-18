@@ -39,3 +39,21 @@ test("a list is read to its last page", async () => {
   for await (const item of paginate(async (token) => pages[token ?? "first"])) items.push(item);
   assert.deepEqual(items, [1, 2, 3]);
 });
+
+test("a deprecated operation is warned of once, on an error too", async (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  let status = 200;
+  const krishiv = createKrishivClient({
+    baseUrl: "http://127.0.0.1:1/",
+    token: "secret-token",
+    fetch: async () =>
+      new Response("{}", { status, headers: { Deprecation: "@1797552000", Sunset: "Fri, 31 Dec 2027 23:59:59 GMT" } }),
+  });
+  await krishiv.GET("/api/v1/me");
+  status = 410;
+  await assert.rejects(krishiv.GET("/api/v1/me"), ApiError);
+  assert.deepEqual(
+    warn.mock.calls.map((c) => c.arguments[0]),
+    ["krishiv: GET /api/v1/me is deprecated and stops working after Fri, 31 Dec 2027 23:59:59 GMT"],
+  );
+});
