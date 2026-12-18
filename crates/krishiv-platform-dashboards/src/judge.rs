@@ -189,12 +189,12 @@ pub struct Standing {
     pub state_since: i64,
     /// Since when the condition holds.
     pub holds_since: Option<i64>,
-    /// The condition's event is open: it triggered, and no evaluation has seen it end.
-    pub event_open: bool,
+    /// It triggered, and no evaluation has seen the condition end. The condition's event is open for as long.
+    pub firing: bool,
 }
 
 impl Standing {
-    /// Where the alert stands after an evaluation at `now`. The event opens when `event_open` turns true and closes
+    /// Where the alert stands after an evaluation at `now`. The event opens when `firing` turns true and closes
     /// when it turns false: an error or missing data never closes one, because neither says that the problem ended.
     #[must_use]
     pub fn after(self, alert: &Alert, found: Result<Finding, Unreadable>, now: i64) -> Self {
@@ -214,14 +214,14 @@ impl Standing {
         if !holds {
             return Self {
                 holds_since: None,
-                event_open: false,
+                firing: false,
                 ..self.to(State::Ok, now)
             };
         }
         let since = self.holds_since.unwrap_or(now);
         let long_enough =
             now.saturating_sub(since) >= i64::from(alert.for_seconds).saturating_mul(1_000_000);
-        let triggered = self.event_open || long_enough;
+        let triggered = self.firing || long_enough;
         let state = if triggered {
             State::Triggered
         } else {
@@ -229,7 +229,7 @@ impl Standing {
         };
         Self {
             holds_since: Some(since),
-            event_open: triggered,
+            firing: triggered,
             ..self.to(state, now)
         }
     }
@@ -379,14 +379,14 @@ mod tests {
         state: State::Pending,
         state_since: 0,
         holds_since: None,
-        event_open: false,
+        firing: false,
     };
     const HOLDS: Result<Finding, Unreadable> = Ok(Finding::Holds { observed: None });
     const NOT: Result<Finding, Unreadable> = Ok(Finding::Not { observed: None });
     const S: i64 = 1_000_000;
 
     fn seen(s: Standing) -> (State, i64, Option<i64>, bool) {
-        (s.state, s.state_since, s.holds_since, s.event_open)
+        (s.state, s.state_since, s.holds_since, s.firing)
     }
 
     #[test]
@@ -414,7 +414,7 @@ mod tests {
             state: State::Triggered,
             state_since: 0,
             holds_since: Some(0),
-            event_open: true,
+            firing: true,
         };
         let error = open.after(&a, Err(Unreadable::NoColumn), S);
         assert_eq!(seen(error), (State::Error, S, Some(0), true));
@@ -423,6 +423,23 @@ mod tests {
         // The event never ended, so the alert is triggered at once and does not wait again.
         let again = empty.after(&a, HOLDS, 3 * S);
         assert_eq!(seen(again), (State::Triggered, 3 * S, Some(3 * S), true));
+    }
+
+    #[test]
+    fn an_alert_that_never_fired_is_ok_again_after_an_error() {
+        let a = alert(60, OnNoData::NoData);
+        let error = NEW.after(&a, Err(Unreadable::NoColumn), S);
+        assert_eq!(seen(error), (State::Error, S, None, false));
+        // The condition holds and still waits: that is no reason to go on showing the error.
+        let waits = error.after(&a, HOLDS, 2 * S);
+        assert_eq!(seen(waits), (State::Ok, 2 * S, Some(2 * S), false));
+        // An error keeps the time since when it holds; missing data does not.
+        let error = waits.after(&a, Err(Unreadable::TooLarge), 3 * S);
+        assert_eq!(seen(error), (State::Error, 3 * S, Some(2 * S), false));
+        let empty = waits.after(&a, Ok(Finding::NoData), 3 * S);
+        assert_eq!(seen(empty), (State::NoData, 3 * S, None, false));
+        let waits = empty.after(&a, HOLDS, 4 * S);
+        assert_eq!(seen(waits), (State::Ok, 4 * S, Some(4 * S), false));
     }
 
     #[test]

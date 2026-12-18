@@ -389,7 +389,7 @@ pub async fn restore<D: Document + Clone>(
 
 /// How a write keeps its version.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Keep {
+pub(crate) enum Keep {
     /// In the author's newest row when that was first written under a minute ago, else in a row of its own.
     Fold,
     /// In a row of its own.
@@ -425,7 +425,7 @@ async fn write<D: Document + Clone>(
     keep_version(
         conn,
         (org_id, workspace_id),
-        D::KIND,
+        D::KIND.word(),
         id,
         &json,
         (author, note),
@@ -716,10 +716,10 @@ async fn lock_live(
 /// minute ago, otherwise adds row `n + 1`. The object's row lock (taken by the caller) orders concurrent saves; the
 /// statements run after it is granted, so they see the previous save's rows and `statement_timestamp()` is later
 /// than its stamp.
-async fn keep_version(
+pub(crate) async fn keep_version(
     conn: &mut PgConnection,
     (org_id, workspace_id): (Uuid, Uuid),
-    kind: Kind,
+    kind: &str,
     id: Uuid,
     json: &str,
     (author, note): (Uuid, Option<&str>),
@@ -753,7 +753,7 @@ async fn keep_version(
         )
         .bind(org_id)
         .bind(workspace_id)
-        .bind(kind.word())
+        .bind(kind)
         .bind(id)
         .bind(json)
         .bind(author)
@@ -790,7 +790,7 @@ async fn check_references<D: Document>(
     }
 }
 
-fn check_note(note: Option<&str>) -> Result<(), StoreError> {
+pub(crate) fn check_note(note: Option<&str>) -> Result<(), StoreError> {
     if note.is_some_and(|n| n.chars().count() > MAX_NOTE_CHARS) {
         return Err(StoreError::Note);
     }
@@ -798,6 +798,6 @@ fn check_note(note: Option<&str>) -> Result<(), StoreError> {
 }
 
 /// A stored version or `n`, always positive (the tables' checks).
-fn version_of(stored: i64) -> u64 {
+pub(crate) fn version_of(stored: i64) -> u64 {
     u64::try_from(stored).unwrap_or_default()
 }

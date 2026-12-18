@@ -476,19 +476,30 @@ impl std::fmt::Debug for Dashboards {
 /// The list's query.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ListQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+pub(crate) struct ListQuery {
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
     created_by: Option<String>,
-    name: Option<String>,
+    pub(crate) name: Option<String>,
+}
+
+impl ListQuery {
+    /// Whether the caller asks for their own objects only.
+    pub(crate) fn mine(&self) -> Result<bool, ApiError> {
+        match self.created_by.as_deref() {
+            None => Ok(false),
+            Some("me") => Ok(true),
+            Some(_) => Err(bad_field("created_by", "is `me`")),
+        }
+    }
 }
 
 /// The versions list's query.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PageQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+pub(crate) struct PageQuery {
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// The diff's query.
@@ -561,7 +572,7 @@ pub(crate) fn refused(error: StoreError) -> ApiError {
     }
 }
 
-fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
     text.parse::<WorkspaceId>()
         .map(|ws| ws.as_uuid())
         .map_err(|_| {
@@ -569,7 +580,7 @@ fn workspace_of(text: &str) -> Result<Uuid, ApiError> {
         })
 }
 
-fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
+pub(crate) fn signed_in(caller: Option<Extension<Caller>>) -> Result<Caller, ApiError> {
     caller
         .map(|Extension(c)| c)
         .ok_or_else(|| ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
@@ -592,7 +603,7 @@ pub(crate) fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiErro
 }
 
 /// A principal's API form; one with no row reads as a person.
-fn author(id: Uuid, kind: Option<&str>) -> ObjectAuthor {
+pub(crate) fn author(id: Uuid, kind: Option<&str>) -> ObjectAuthor {
     let text = match kind {
         Some("service") => ServicePrincipalId::from_uuid(id).to_string(),
         _ => PersonId::from_uuid(id).to_string(),
@@ -636,14 +647,14 @@ fn version_of(row: &VersionRow) -> Result<ObjectVersion, ApiError> {
 }
 
 /// Cuts `rows` to a page of `size`; whether there are more.
-fn cut<T>(rows: &mut Vec<T>, size: u32) -> bool {
+pub(crate) fn cut<T>(rows: &mut Vec<T>, size: u32) -> bool {
     let room = usize::try_from(size).unwrap_or(usize::MAX);
     let more = rows.len() > room;
     rows.truncate(room);
     more
 }
 
-fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
+pub(crate) fn page<T>(items: Vec<T>, next: Option<PageToken>) -> Page<T> {
     match next {
         Some(token) => Page::with_next(items, token),
         None => Page::last(items),
@@ -682,8 +693,19 @@ impl Dashboards {
         kind: store::Kind,
         ws: Uuid,
     ) -> Result<bool, ApiError> {
+        self.holds_on(caller, verb, kind.word(), ws).await
+    }
+
+    /// [`Self::holds`] for a kind by its word.
+    pub(crate) async fn holds_on(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        kind: &'static str,
+        ws: Uuid,
+    ) -> Result<bool, ApiError> {
         let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
-        self.holds.holds(caller, verb, kind.word(), &params).await
+        self.holds.holds(caller, verb, kind, &params).await
     }
 
     pub(crate) async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
@@ -758,7 +780,7 @@ impl Dashboards {
     }
 
     /// Whether the caller may read every saved query of the workspace; asked before the transaction.
-    async fn reads_queries(&self, caller: &Caller, ws: Uuid) -> Result<bool, ApiError> {
+    pub(crate) async fn reads_queries(&self, caller: &Caller, ws: Uuid) -> Result<bool, ApiError> {
         self.holds(caller, "read", store::Kind::SavedQuery, ws)
             .await
     }
@@ -803,11 +825,7 @@ impl Dashboards {
         raw: Option<&str>,
     ) -> Result<Page<ObjectSummary>, ApiError> {
         let size = PageSize::new(query.page_size)?.get();
-        let mine = match query.created_by.as_deref() {
-            None => false,
-            Some("me") => true,
-            Some(_) => return Err(bad_field("created_by", "is `me`")),
-        };
+        let mine = query.mine()?;
         let filters = filters_of(raw);
         let now = jiff::Timestamp::now();
         let after = match &query.page_token {
