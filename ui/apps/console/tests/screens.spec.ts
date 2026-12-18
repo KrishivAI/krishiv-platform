@@ -113,6 +113,7 @@ const PAGES: Screen[] = [
   },
   { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
   { name: "job-edit", path: "/w/acme/jobs/daily_device_stats/edit", ready: "Edit daily_device_stats", at: NOW },
+  { name: "notebook", path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices" },
 ];
 
 for (const { name, path, ready, at, part, reads = [], overrides } of PAGES) {
