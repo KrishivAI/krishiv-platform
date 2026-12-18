@@ -67,6 +67,18 @@ pub enum OperationState {
 }
 
 impl OperationState {
+    /// Its name, as the API and the tables write it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Running => "running",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
     fn from_db(text: &str) -> Result<Self, ApiError> {
         match text {
             "pending" => Ok(Self::Pending),
@@ -314,6 +326,38 @@ pub async fn get(tx: &mut TenantTx, scope: Scope, id: OperationId) -> Result<Ope
     row.ok_or_else(ApiError::not_found)?.into_operation()
 }
 
+/// The principal who started the operation `id` of `scope`.
+///
+/// # Errors
+/// `404 not_found` when there is none; `500 internal` when the store refuses.
+pub(crate) async fn started_by(
+    tx: &mut TenantTx,
+    scope: Scope,
+    id: OperationId,
+) -> Result<Uuid, ApiError> {
+    match scope {
+        Scope::Workspace(workspace_id) => {
+            sqlx::query_scalar!(
+                "SELECT created_by FROM operations WHERE workspace_id = $1 AND id = $2",
+                workspace_id,
+                id.as_uuid(),
+            )
+            .fetch_optional(&mut **tx)
+            .await
+        }
+        Scope::Organization => {
+            sqlx::query_scalar!(
+                "SELECT created_by FROM org_operations WHERE id = $1",
+                id.as_uuid(),
+            )
+            .fetch_optional(&mut **tx)
+            .await
+        }
+    }
+    .map_err(sql_error)?
+    .ok_or_else(ApiError::not_found)
+}
+
 /// Moves a `pending` operation to `running`.
 ///
 /// # Errors
@@ -424,7 +468,8 @@ pub async fn finish(
 
 /// Cancels the operation `id` of `scope` for principal `by`, by its kind's rule ([`CancelRule`]): a `pending`
 /// one of a [`CancelRule::WhilePending`] kind becomes `cancelled` when `by` started it. The row is locked first, so a cancel and a start of the
-/// same operation never both win.
+/// same operation never both win. The second part of the answer is the state it left, `None` when it was cancelled
+/// already: that call changed nothing.
 ///
 /// # Errors
 /// `404 not_found` when there is none; `403 permission_denied` when its rule lets only its starter cancel it and
@@ -437,7 +482,7 @@ pub async fn cancel(
     id: OperationId,
     by: Uuid,
     rule_of: impl Fn(&str) -> CancelRule,
-) -> Result<Operation, ApiError> {
+) -> Result<(Operation, Option<OperationState>), ApiError> {
     let row = match scope {
         Scope::Workspace(workspace_id) => sqlx::query!(
             "SELECT kind, state, created_by FROM operations WHERE workspace_id = $1 AND id = $2 FOR UPDATE",
@@ -467,7 +512,7 @@ pub async fn cancel(
     }
     match (rule, state) {
         // Cancelled already (a retry without a key): the answer is the operation, as the first one was.
-        (_, OperationState::Cancelled) => get(tx, scope, id).await,
+        (_, OperationState::Cancelled) => Ok((get(tx, scope, id).await?, None)),
         (_, s) if s.is_finished() => Err(ApiError::new(
             ErrorCode::NotReady,
             "The operation has already ended.",
@@ -480,7 +525,10 @@ pub async fn cancel(
             ErrorCode::NotReady,
             "The operation is running; this kind cannot be cancelled once started.",
         )),
-        (CancelRule::WhilePending, _) => finish(tx, scope, id, &Outcome::Cancelled).await,
+        (CancelRule::WhilePending, left) => {
+            let ended = finish(tx, scope, id, &Outcome::Cancelled).await?;
+            Ok((ended, Some(left)))
+        }
     }
 }
 

@@ -45,7 +45,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit there).
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
       # The default branch, whatever the event: never the PR's head.

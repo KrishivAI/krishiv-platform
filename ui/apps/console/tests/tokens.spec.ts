@@ -139,18 +139,22 @@ test("a refused create reads the organization's longest again, so a lowered one 
   await expect(page.getByLabel("Name")).toHaveValue("ci");
 });
 
+const listReads = (stubs: Awaited<ReturnType<typeof open>>) =>
+  stubs.sent.filter((s) => s.method === "GET" && s.path === "/api/v1/me/tokens").length;
+
 test("Revoke asks once, naming the token, then sends the DELETE", async ({ page }) => {
   const stubs = await open(page);
   await page.getByRole("button", { name: "Revoke old-notebook" }).click();
   const dialog = page.getByRole("dialog", { name: "Revoke old-notebook?" });
   await expect(dialog).toContainText("Anything using it stops working at once.");
+  const readsBefore = listReads(stubs);
   await dialog.getByRole("button", { name: "Revoke" }).click();
   await expect(page.getByText("old-notebook is revoked.")).toBeVisible();
   expect(stubs.sent.filter((s) => s.method === "DELETE").map((s) => s.path)).toEqual([
     "/api/v1/me/tokens/tok_01jde6x3rgf8xsrbaebxn7q34b",
   ]);
-  // The list is read again after the revoke.
-  expect(stubs.sent.filter((s) => s.method === "GET" && s.path === "/api/v1/me/tokens").length).toBeGreaterThan(1);
+  // The list is read again after the revoke. The page sends that read after it shows the message, so wait for it.
+  await expect.poll(() => listReads(stubs)).toBeGreaterThan(readsBefore);
 });
 
 test("no tokens: the empty state points to krishiv login for laptops", async ({ page }) => {

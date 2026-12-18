@@ -12,6 +12,7 @@ use krishiv_platform_types::{ApiError, Parameters, StatementId};
 use uuid::Uuid;
 
 use crate::Caller;
+use crate::audited::Recorder;
 
 /// One statement to start. Its `Debug` leaves the text out.
 #[derive(Clone, PartialEq)]
@@ -32,14 +33,14 @@ impl fmt::Debug for StartStatement {
 }
 
 /// Statements for one compute.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct StartStatements<'a> {
     /// The workspace.
     pub workspace_id: Uuid,
     /// The compute's name; the workspace's default compute when absent.
     pub compute: Option<&'a str>,
-    /// The request's support id, which a refusal's audit record carries.
-    pub support: Option<&'a str>,
+    /// What a refusal's audit record takes from the request.
+    pub recorder: &'a Recorder,
     /// The statements.
     pub statements: Vec<StartStatement>,
 }

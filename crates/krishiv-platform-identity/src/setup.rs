@@ -181,16 +181,24 @@ pub(crate) fn valid_name(what: &str, name: &str) -> Result<String, String> {
 }
 
 fn checked_email(email: &str) -> Result<(String, String), SetupError> {
+    valid_email(email).map_err(|problem| SetupError::Invalid {
+        field: "email",
+        problem,
+    })
+}
+
+/// An address trimmed and in NFC with its `email_key`; the refusal's text when it is longer than
+/// [`MAX_EMAIL_BYTES`], has no `@` between characters, or holds a space or control character.
+pub(crate) fn valid_email(email: &str) -> Result<(String, String), String> {
     let email = nfc(email.trim());
     let at = email.find('@');
     let ok = email.len() <= MAX_EMAIL_BYTES
         && at.is_some_and(|i| i > 0 && i + 1 < email.len())
         && !email.chars().any(|c| c.is_whitespace() || c.is_control());
     if !ok {
-        return Err(SetupError::Invalid {
-            field: "email",
-            problem: format!("email is an address of at most {MAX_EMAIL_BYTES} bytes"),
-        });
+        return Err(format!(
+            "email is an address of at most {MAX_EMAIL_BYTES} bytes"
+        ));
     }
     // The one-address rule compares one key (section 2 rule 3, D 6).
     let key = krishiv_platform_types::names::email_key(&email);

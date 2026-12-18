@@ -174,6 +174,20 @@ pub(crate) fn changelog(root: &Path, args: &[String]) -> Outcome {
     Ok(())
 }
 
+/// `frozen-migrations --base REF`: the PR only adds migrations; it changes, renames or deletes none of the base's.
+pub(crate) fn frozen_migrations(root: &Path, args: &[String]) -> Outcome {
+    let base = flag(args, "--base")?;
+    let names = diff(
+        root,
+        base,
+        &["--name-only", "--no-renames", "--diff-filter=a"],
+    )?;
+    let paths: Vec<&str> = names.lines().collect();
+    policy::frozen_migrations(&paths)?;
+    println!("frozen-migrations: ok");
+    Ok(())
+}
+
 /// `cla --pr FILE --commits FILE --signed FILE --allow FILE`: `--pr` is the API's `pulls/{n}` JSON (its opener and
 /// commit count), `--commits` its `pulls/{n}/commits`. Prints the status description; fails when not covered.
 pub(crate) fn cla(args: &[String]) -> Outcome {

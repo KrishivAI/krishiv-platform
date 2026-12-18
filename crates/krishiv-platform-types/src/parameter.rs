@@ -36,8 +36,6 @@ pub enum ParamType {
     Array(Box<ParamType>),
 }
 
-
-
 /// One parameter's value, already checked against its type.
 #[derive(Clone, PartialEq)]
 pub enum ParamValue {

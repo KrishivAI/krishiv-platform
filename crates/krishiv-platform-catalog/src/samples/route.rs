@@ -26,8 +26,10 @@
 //! no check on those objects beyond their being empty of anyone else's: they are the sample's, made by the
 //! install for the workspace.
 //!
-//! **Not here yet:** the `sample.install` audit record (the one-record-per-change helper, AU-T5, as for
-//! `operation.cancel`); the `onboarding.changed` event when it ends.
+//! **Audit:** a click that is taken leaves a `sample.install` record with the operation's id, also when it answers
+//! with the install in flight; the operation's end leaves its own, whoever ends it (the run or the sweep).
+//!
+//! **Not here yet:** the `onboarding.changed` event when it ends.
 
 use std::sync::Arc;
 
@@ -36,6 +38,7 @@ use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder, record_operation_end};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
@@ -43,6 +46,7 @@ use krishiv_platform_api::operation_routes::{no_fields, signed_in, workspace_of}
 use krishiv_platform_api::{
     ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry, new_support_id,
 };
+use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, OperationId, PlatformId, WorkspaceId};
@@ -147,15 +151,54 @@ impl Samples {
         &self,
         caller: Caller,
         workspace_id: Uuid,
-        reservation: Option<&Reservation>,
+        (recorder, reservation): (&Recorder, Option<&Reservation>),
     ) -> Result<Response, ApiError> {
+        let tx = self.begin(caller, workspace_id).await?;
+        let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
+        let made = self
+            .install_in(attempt.tx(), caller, workspace_id, (recorder, reservation))
+            .await;
+        let workspace = WorkspaceId::from_uuid(workspace_id).to_string();
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: WorkspaceId::KIND.name,
+                id: Some(&workspace),
+                name: None,
+            },
+            changes: &[],
+            details: &[],
+            compute_id: None,
+        };
+        let (answer, operation, prior) = attempt
+            .end(recorder, &SAMPLES_INSTALL, &on, made.map_err(HttpError))
+            .await
+            .map_err(|e| e.0)?;
+        if let Some(prior) = prior {
+            let run = self.clone();
+            tokio::spawn(async move {
+                run.run(caller, workspace_id, operation.as_uuid(), prior)
+                    .await;
+            });
+        }
+        Ok(answer.into_response())
+    }
+
+    /// The accept, in its transaction: the answer, its operation and, when this request started it, what a failed
+    /// install left to remove.
+    async fn install_in(
+        &self,
+        tx: &mut TenantTx,
+        caller: Caller,
+        workspace_id: Uuid,
+        (recorder, reservation): (&Recorder, Option<&Reservation>),
+    ) -> Result<(StoredAnswer, OperationId, Option<Option<Installed>>), ApiError> {
         let scope = Scope::Workspace(workspace_id);
-        let mut tx = self.begin(caller, workspace_id).await?;
-        let found = record::lock(&mut tx, workspace_id)
+        let found = record::lock(tx, workspace_id)
             .await
             .map_err(|e| internal(db_cause(e)))?;
         let installed = match &found {
-            Some(r) if r.state == State::Installed => record::live(&mut tx, r.made.as_ref())
+            Some(r) if r.state == State::Installed => record::live(tx, r.made.as_ref())
                 .await
                 .map_err(|e| internal(db_cause(e)))?,
             _ => false,
@@ -169,13 +212,13 @@ impl Samples {
             }
             Some(r) if r.state == State::Installing => {
                 let id = OperationId::from_uuid(r.operation_id);
-                (operation::get(&mut tx, scope, id).await?, None)
+                (operation::get(tx, scope, id).await?, None)
             }
             found => {
                 let prior = found.and_then(|r| r.made);
-                taken(&mut tx, prior.as_ref()).await?;
+                taken(tx, prior.as_ref()).await?;
                 let made = operation::create(
-                    &mut tx,
+                    tx,
                     caller.org_id,
                     scope,
                     KIND,
@@ -184,7 +227,7 @@ impl Samples {
                 )
                 .await?;
                 record::claim(
-                    &mut tx,
+                    tx,
                     caller.org_id,
                     workspace_id,
                     made.id.as_uuid(),
@@ -195,6 +238,27 @@ impl Samples {
                 (made, Some(prior))
             }
         };
+        recorder
+            .record(
+                tx,
+                &SAMPLES_INSTALL,
+                &Changed {
+                    table: RecordTable::Workspace,
+                    object: Object {
+                        kind: WorkspaceId::KIND.name,
+                        id: Some(&WorkspaceId::from_uuid(workspace_id).to_string()),
+                        name: None,
+                    },
+                    changes: &[],
+                    details: &[
+                        ("operation", &operation.id.to_string()),
+                        ("state", "accepted"),
+                    ],
+                    compute_id: None,
+                },
+            )
+            .await
+            .map_err(|e| e.0)?;
         let body = serde_json::to_value(&operation)
             .map_err(|_| internal("an operation's answer does not serialise".into()))?;
         let location = format!(
@@ -203,15 +267,8 @@ impl Samples {
             operation.id
         );
         let answer = StoredAnswer::new(StatusCode::ACCEPTED, body).location(location);
-        idempotency::commit(tx, reservation, &answer).await?;
-        if let Some(prior) = prior {
-            let run = self.clone();
-            tokio::spawn(async move {
-                run.run(caller, workspace_id, operation.id.as_uuid(), prior)
-                    .await;
-            });
-        }
-        Ok(answer.into_response())
+        idempotency::store_answer(tx, reservation, &answer).await?;
+        Ok((answer, operation.id, prior))
     }
 
     /// The install's run: start the operation, remove what a failed install made, install, then end the row and
@@ -363,9 +420,11 @@ impl Samples {
         let scope = Scope::Workspace(workspace_id);
         match operation::finish(&mut tx, scope, OperationId::from_uuid(operation_id), &ended).await
         {
-            Ok(_) => {}
+            Ok(operation) => {
+                record_operation_end(&mut tx, scope, &operation, &ended, None).await?;
+            }
             // Already ended (a sweep, or an earlier try whose commit was answered with an error).
-            Err(e) if e.code() == ErrorCode::Conflict || e.code() == ErrorCode::NotFound => {}
+            Err(e) if e.code() == ErrorCode::NotReady || e.code() == ErrorCode::NotFound => {}
             Err(e) => return Err(e),
         }
         tx.commit().await.map_err(|e| internal(db_cause(e)))
@@ -381,7 +440,7 @@ impl Samples {
             .begin(caller, workspace_id)
             .await
             .map_err(|e| e.to_string())?;
-        remove(&mut tx, prior, self.state.trash_micros)
+        remove(&mut tx, prior, caller.principal_id, self.state.trash_micros)
             .await
             .map_err(|e| e.to_string())?;
         tx.commit().await.map_err(|e| e.to_string())
@@ -491,6 +550,7 @@ where
         &SAMPLES_INSTALL,
         move |caller: Option<Extension<Caller>>,
               Path(ws): Path<String>,
+              recorder: Recorder,
               IdempotentRequest(reservation): IdempotentRequest,
               body: Bytes| async move {
             let caller = signed_in(caller).map_err(HttpError)?;
@@ -499,7 +559,7 @@ where
             // A task of its own: a dropped request cannot split the claim from the run's spawn.
             let run = samples.clone();
             tokio::spawn(async move {
-                run.install(caller, workspace_id, reservation.as_ref())
+                run.install(caller, workspace_id, (&recorder, reservation.as_ref()))
                     .await
             })
             .await
