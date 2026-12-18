@@ -15,7 +15,7 @@
 //!   deleted agent's row stays with `deleted_at`, until then. Every read here leaves a deleted agent out.
 //!
 //! **Locks.** The principal's row first, then each workspace's permission version in id order, as in
-//! [`crate::principal_state`].
+//! `principal_state`.
 
 use jiff::Timestamp;
 use krishiv_platform_agent::api::{
