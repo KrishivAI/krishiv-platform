@@ -24,7 +24,7 @@ import {
 const PAGES: {
   path: string;
   ready: string;
-  longReady?: string;
+  longReady?: string | RegExp;
   controls: number;
   part?: string;
   overrides?: Overrides;
@@ -46,12 +46,12 @@ const PAGES: {
   },
   { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
   { path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login", controls: 2 },
-  { path: "/w/acme", ready: "Home", controls: 14 },
+  { path: "/w/acme", ready: "Home", controls: 15 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   {
     path: "/w/acme/onboarding",
     ready: "Set up with your agent",
-    controls: 24,
+    controls: 25,
     // With the right to create a connection, so the connection form's entry is audited too.
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
@@ -60,27 +60,27 @@ const PAGES: {
       },
     },
   },
-  { path: "/w/acme/computes", ready: "Computes", controls: 23 },
+  { path: "/w/acme/computes", ready: "Computes", controls: 24 },
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
-    controls: 21,
+    controls: 22,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 27 },
-  { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 21, part: "#advisor-h" },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
+  { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 22, part: "#advisor-h" },
   {
     path: "/w/acme/computes/etl-m?tab=workload",
     ready: "etl-m",
     longReady: "etl-m",
-    controls: 19,
+    controls: 20,
     part: "#workload-h",
   },
-  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
-  { path: "/w/acme/access", ready: "Access", controls: 30 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 23 },
-  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 19 },
-  { path: "/w/acme/settings", ready: "Settings", controls: 19 },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
+  { path: "/w/acme/access", ready: "Access", controls: 31 },
+  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 24 },
+  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
+  { path: "/w/acme/settings", ready: "Settings", controls: 20 },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 25 },
@@ -95,7 +95,27 @@ const PAGES: {
     controls: 17,
   },
   { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
-  { path: "/w/acme/sql", ready: "SQL editor", controls: 21 },
+  { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 21 },
+  {
+    path: "/w/acme/jobs/daily_device_stats",
+    ready: "daily_device_stats",
+    longReady: "daily_device_stats",
+    controls: 23,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/runs/run_212",
+    ready: "Run run_212",
+    longReady: /run_212/,
+    controls: 22,
+  },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 31 },
+  {
+    path: "/w/acme/jobs/daily_device_stats/edit",
+    ready: "Edit daily_device_stats",
+    longReady: /daily_device_stats/,
+    controls: 49,
+  },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
 const LONG_TEXT_WIDTHS = [390, 1440];
