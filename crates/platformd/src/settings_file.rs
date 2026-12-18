@@ -49,11 +49,11 @@ mod tests {
 
     /// What a file with `text` gives.
     fn read(text: &str) -> Result<Result<Settings, String>, std::io::Error> {
-        let path = std::env::temp_dir().join(format!("platformd-{}.toml", uuid::Uuid::now_v7()));
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("platformd.toml");
         std::fs::write(&path, text)?;
         let named = path.display().to_string();
         let got = Settings::from_vars(|name| (name == SETTINGS_FILE).then(|| named.clone()));
-        std::fs::remove_file(&path)?;
         Ok(got.map_err(|e| e.to_string()))
     }
 

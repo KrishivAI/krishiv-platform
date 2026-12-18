@@ -70,7 +70,7 @@ pub struct PendingOperation {
     pub kind: Option<OperationKind>,
     /// Until when a `:start` waits for a start slot (`compute_claims.operation_deadline`).
     pub deadline: Option<Timestamp>,
-    /// Its progress says that it waits for a start slot ([`queued`]).
+    /// Its progress says that it waits for a start slot (the `queued` progress).
     pub queued: bool,
 }
 

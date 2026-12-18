@@ -1122,7 +1122,7 @@ impl Fenced {
         Ok(Turn::Admitted)
     }
 
-    /// [`Fenced::end_asked`] for a turn an earlier transaction found dead, decided again here: a request may have
+    /// `Fenced::end_asked` for a turn an earlier transaction found dead, decided again here: a request may have
     /// attached to it since. `false` when the entry lives again (it may have got its slot here) or began another turn;
     /// the next pass plans it.
     ///
