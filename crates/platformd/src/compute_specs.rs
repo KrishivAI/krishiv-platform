@@ -102,7 +102,8 @@ pub struct PlatformSpecs {
     sizes: SizeList,
     certificate: Arc<ProgramCertificate>,
     credentials: Arc<dyn MemberCredentials>,
-    issued: Mutex<HashMap<MemberId, Issued>>,
+    /// Each member's certificate, under the fingerprint of the server-certificate CA in its chain.
+    issued: Mutex<HashMap<MemberId, (String, Issued)>>,
     /// With [`PlatformSpecs::with_catalogs`]: the store the workspace's name and catalogs are read from, and the
     /// wiring. `None`: a member declares no catalog.
     catalogs: Option<(Store, CatalogWiring)>,
@@ -204,7 +205,7 @@ impl PlatformSpecs {
         Ok(made.settings)
     }
 
-    fn authority(&self) -> &Authority {
+    fn authority(&self) -> Arc<Authority> {
         self.certificate.authority()
     }
 
@@ -217,11 +218,15 @@ impl PlatformSpecs {
         program_tls(&self.certificate, member)
     }
 
-    /// The member's server certificate, issued when there is none here or less than [`RENEW_LEFT`] of it is left.
+    /// The member's server certificate, issued when there is none here, less than [`RENEW_LEFT`] of it is left or
+    /// its chain carries a server-certificate CA that was renewed since.
     fn member_certificate(&self, member: MemberId) -> Result<Issued, BackendError> {
         let now = SystemTime::now();
+        let authority = self.authority();
+        let issuer = authority.server_ca_sha256().map_err(unavailable)?;
         let mut issued = self.issued.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(current) = issued.get(&member)
+        if let Some((under, current)) = issued.get(&member)
+            && *under == issuer
             && current
                 .not_after
                 .duration_since(now)
@@ -229,14 +234,13 @@ impl PlatformSpecs {
         {
             return Ok(current.clone());
         }
-        let fresh = self
-            .authority()
+        let fresh = authority
             .issue_member_server(&server_name(member), now)
             .map_err(unavailable)?;
         // A certificate past its end belongs to a member that is gone (a running one is renewed 14 days before):
         // its key is dropped here, so the map holds the members of the last 30 days at most.
-        issued.retain(|_, held| held.not_after > now);
-        issued.insert(member, fresh.clone());
+        issued.retain(|_, (_, held)| held.not_after > now);
+        issued.insert(member, (issuer, fresh.clone()));
         Ok(fresh)
     }
 
