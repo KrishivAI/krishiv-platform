@@ -556,9 +556,9 @@ async fn the_runner_stops_an_earlier_attempts_query_and_session() -> TestResult 
     };
     let runner = runner(&db, &engine);
     engine.lock().never_closes = true;
-    assert!(!runner.stop(&confirm).await);
+    assert!(!runner.stop(&confirm.holder, &confirm.work).await);
     engine.lock().never_closes = false;
-    assert!(runner.stop(&confirm).await);
+    assert!(runner.stop(&confirm.holder, &confirm.work).await);
     assert_eq!(
         engine.calls()[2..],
         ["cancel true", "close", "cancel true", "close"]

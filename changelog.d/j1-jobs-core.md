@@ -31,3 +31,5 @@
   jobs run.
 - Internal: a job carries its last 10 runs (`recent_runs`), a job's and a run's principals carry their `name`, and the API
   documents name the query parameters of the jobs, runs and fires routes. Not yet served by `platformd`.
+- Internal: a run that takes longer than its job's `timeout_seconds` ends `timed_out`, and an engine session that a task
+  left open is closed. Not yet served by `platformd`.

@@ -3,18 +3,21 @@
 //! The loops of one copy: what calls the passes of [`crate::trigger`],
 //! [`crate::dispatch`] and [`crate::reaper`], and runs what they hand to this copy.
 //!
-//! [`Loops::serve`] runs two tasks until it is told to stop:
+//! [`Loops::serve`] runs three tasks until it is told to stop:
 //! - **Trigger**, every [`Periods::trigger`].
 //! - **Dispatch and the Reaper**, every [`Periods::dispatch`] (and at once when a run became ready) and every
 //!   [`Periods::reaper`]. They are one task because both fill the same executor slots: one after the other, neither
 //!   counts a slot the other is about to use.
+//! - **The Sweeper**, every [`Periods::sweeper`]: the runs past their timeout, then the session closes still owed. A
+//!   compute that does not answer holds up its own closes only, and a pass starts no close once it took a whole period:
+//!   what is left waits for the next pass, so the timeouts are late by one close ([`CLOSE`]) at most.
 //!
 //! Every attempt this copy holds runs in its own task, with the [`TaskRunner`] of its kind. An attempt of a kind with no
 //! runner is never claimed here.
 //!
-//! **The stop.** The pass that runs is finished, the attempts are dropped where they are, and their leases are given
-//! back, so another copy goes on at its next Reaper pass and does not wait for the lease to lapse. Nothing is stopped in
-//! an engine: the next holder follows the same work.
+//! **The stop.** The pass that runs is finished (the Sweeper's closes are dropped: they can be repeated), the attempts
+//! are dropped where they are, and their leases are given back, so another copy goes on at its next Reaper pass and does
+//! not wait for the lease to lapse. Nothing is stopped in an engine: the next holder follows the same work.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -28,16 +31,17 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use tokio::sync::watch;
 use tokio::task::{Id, JoinError, JoinSet};
-use tokio::time::{MissedTickBehavior, interval, sleep, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use uuid::Uuid;
 
 use crate::dispatch::{Claim, Dispatch, EXECUTOR_SLOTS, WORKSPACE_RUNNING};
 use crate::executor::Executor;
 use crate::metrics::waiting;
 use crate::model::TaskKind;
-use crate::reaper::{Confirm, Confirmed, Reaper, Taken};
+use crate::reaper::{Confirm, Confirmed, Reaper, Taken, Work};
 use crate::scheduler::{AttemptKey, Holder, RENEW_EVERY, RUN_READY, database_now};
-use crate::{dispatch, reaper, trigger};
+use crate::sweeper::{CLOSE, CLOSING, Owed, Sweeper};
+use crate::{dispatch, reaper, sweeper, trigger};
 
 /// The future a [`TaskRunner`] call answers with.
 pub type RunnerFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -51,9 +55,10 @@ pub trait TaskRunner: Send + Sync + 'static {
     /// the lease and writes the end. The future may be dropped at any point: the next holder goes on.
     fn run<'a>(&'a self, claim: &'a Claim) -> RunnerFuture<'a, ()>;
 
-    /// Stops the work an earlier attempt left; `true` once all of it is confirmed gone. It is called again until then,
-    /// and an answer that takes longer than [`RENEW_EVERY`] counts as `false`.
-    fn stop<'a>(&'a self, confirm: &'a Confirm) -> RunnerFuture<'a, bool>;
+    /// Stops the `work` an ended attempt of `holder` left; `true` once all of it is confirmed gone. It is called again
+    /// until then, also by several copies at once. An answer that takes longer than [`RENEW_EVERY`] (before a retry) or
+    /// [`CLOSE`] (the Sweeper's) counts as `false`.
+    fn stop<'a>(&'a self, holder: &'a Holder, work: &'a Work) -> RunnerFuture<'a, bool>;
 }
 
 /// How often the loops run.
@@ -65,6 +70,8 @@ pub struct Periods {
     pub dispatch: Duration,
     /// The Reaper's, and the wait before work that is not gone is asked for again.
     pub reaper: Duration,
+    /// The Sweeper's.
+    pub sweeper: Duration,
 }
 
 impl Default for Periods {
@@ -73,6 +80,7 @@ impl Default for Periods {
             trigger: Duration::from_secs(1),
             dispatch: Duration::from_secs(1),
             reaper: Duration::from_secs(5),
+            sweeper: Duration::from_secs(60),
         }
     }
 }
@@ -90,6 +98,14 @@ pub enum Report<'a> {
     Confirm(&'a AttemptKey, &'a StoreError),
     /// The task of an attempt panicked; the attempt's lease lapses and it is taken over.
     Panicked(&'a AttemptKey, &'a JoinError),
+    /// The Sweeper's pass over the runs past their timeout.
+    Sweeper(&'a sweeper::Pass),
+    /// The closes still owed were not read; the next pass reads them again.
+    Owed(&'a StoreError),
+    /// A confirmed close was not recorded; the next pass closes the session again.
+    Closed(&'a AttemptKey, &'a StoreError),
+    /// The task that closed one compute's sessions panicked; the next pass goes on.
+    ClosePanicked(&'a JoinError),
     /// The waiting runs were not counted; the metric keeps its last numbers.
     Waiting(&'a StoreError),
     /// A lease was not given back at the stop; it lapses.
@@ -218,7 +234,8 @@ impl Loops {
         tokio::join!(
             signal,
             self.trigger(wait(stopped.clone())),
-            self.attempts(wait(stopped.clone()))
+            self.attempts(wait(stopped.clone())),
+            self.sweeps(wait(stopped.clone()))
         );
     }
 
@@ -346,9 +363,12 @@ impl Loops {
             let mut gone = false;
             loop {
                 gone = gone
-                    || timeout(RENEW_EVERY.unsigned_abs(), runner.stop(&confirm))
-                        .await
-                        .unwrap_or(false);
+                    || timeout(
+                        RENEW_EVERY.unsigned_abs(),
+                        runner.stop(&confirm.holder, &confirm.work),
+                    )
+                    .await
+                    .unwrap_or(false);
                 match reaper.confirm(&confirm, gone).await {
                     Ok(Confirmed::Waiting) => {}
                     Ok(Confirmed::Ready | Confirmed::Cancelled | Confirmed::TakenOver) => return,
@@ -357,6 +377,94 @@ impl Loops {
                 sleep(copy.periods.reaper).await;
             }
         });
+    }
+
+    async fn sweeps(&self, stop: impl Future<Output = ()>) {
+        let mut stop = std::pin::pin!(stop);
+        let kinds = self.kinds();
+        let sweeper = Sweeper {
+            store: &self.store,
+            kinds: &kinds,
+            metrics: &self.metrics,
+        };
+        let mut tick = interval(self.periods.sweeper);
+        tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                () = &mut stop => return,
+                _ = tick.tick() => {}
+            }
+            (self.observe)(Report::Sweeper(&sweeper.time_out().await));
+            // After the timeouts, so the sessions of the runs it ended are closed in the same pass.
+            tokio::select! {
+                biased;
+                () = &mut stop => return,
+                () = self.close_owed(&sweeper) => {}
+            }
+        }
+    }
+
+    /// Closes the sessions still owed, one after the other on each compute and [`CLOSING`] computes at a time. None is
+    /// started later than one period after the closes began: the next pass reads what is owed then, in another order.
+    async fn close_owed(&self, sweeper: &Sweeper<'_>) {
+        let began = Instant::now();
+        let owed = match sweeper.owed().await {
+            Ok(owed) => owed,
+            Err(e) => return (self.observe)(Report::Owed(&e)),
+        };
+        let mut computes: HashMap<Option<Uuid>, Vec<Owed>> = HashMap::new();
+        for owed in owed {
+            computes.entry(owed.work.compute_id).or_default().push(owed);
+        }
+        let mut closing = JoinSet::new();
+        for owed in computes.into_values() {
+            if closing.len() >= CLOSING {
+                self.close_ended(closing.join_next().await);
+            }
+            if began.elapsed() >= self.periods.sweeper {
+                break;
+            }
+            let copy = self.clone();
+            closing.spawn(async move { copy.close_on_compute(owed, began).await });
+        }
+        while let Some(ended) = closing.join_next().await {
+            self.close_ended(Some(ended));
+        }
+    }
+
+    fn close_ended(&self, ended: Option<Result<(), JoinError>>) {
+        if let Some(Err(e)) = ended {
+            (self.observe)(Report::ClosePanicked(&e));
+        }
+    }
+
+    /// Closes the sessions of one compute. After one close with no answer in [`CLOSE`] the rest wait for the next pass,
+    /// which takes them in another order; so do those not started when the pass that `began` then took a period.
+    async fn close_on_compute(&self, owed: Vec<Owed>, began: Instant) {
+        let kinds = self.kinds();
+        let sweeper = Sweeper {
+            store: &self.store,
+            kinds: &kinds,
+            metrics: &self.metrics,
+        };
+        for owed in owed {
+            let Some(runner) = self.runner(owed.kind) else {
+                continue;
+            };
+            match timeout(CLOSE, runner.stop(&owed.holder, &owed.work)).await {
+                Ok(true) => {
+                    if let Err(e) = sweeper.closed(&owed).await {
+                        (self.observe)(Report::Closed(&owed.work.attempt, &e));
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => return,
+            }
+            if began.elapsed() >= self.periods.sweeper {
+                return;
+            }
+        }
     }
 
     /// Drops the attempts and gives their leases back. An attempt that ended in between is not this copy's any more.
