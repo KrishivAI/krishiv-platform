@@ -1152,3 +1152,94 @@ async fn an_installed_sample_whose_tables_were_dropped_installs_again() -> TestR
     assert_eq!(new_tables.len(), tpch::TABLES.len());
     Ok(())
 }
+
+/// Every audit record of the workspace, oldest first: `[action, outcome, reason_class]` with its object's kind and id,
+/// its details and its changes.
+async fn audit(w: &Ws) -> Result<Vec<Value>, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('record', jsonb_build_array(action, outcome, reason_class), \
+                'principal', principal_id, 'object', jsonb_build_array(object_kind, object_id), \
+                'compute', compute_id, 'changes', changes, 'details', details)::text \
+         FROM audit_records ORDER BY at",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+}
+
+/// The records' action, outcome, reason and `details.state`, all of the operation `op`.
+fn of_operation(all: &[Value], op: &str) -> Vec<Value> {
+    all.iter()
+        .filter(|r| r["details"]["operation"] == op)
+        .map(|r| serde_json::json!([r["record"], r["details"]["state"]]))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_install_leaves_a_record_at_its_accept_and_one_at_its_end() -> TestResult {
+    let w = Ws::new().await?;
+    let broken = Memory {
+        missing: Some("orders"),
+        ..Memory::default()
+    };
+    let samples = Samples::new(w.state(&broken), Arc::new(broken.clone()));
+    let (_, _, _, failed) = post(&app(&w, &samples)?, w.ws, None, "").await?;
+    runs(&samples, 1).await?;
+    let memory = Memory::default();
+    let samples = Samples::new(w.state(&memory), Arc::new(memory.clone()));
+    let app = app(&w, &samples)?;
+    // The second is a replay.
+    let (_, _, _, done) = post(&app, w.ws, Some("k"), "").await?;
+    runs(&samples, 1).await?;
+    post(&app, w.ws, Some("k"), "").await?;
+    // Refused: it is installed.
+    let (status, ..) = post(&app, w.ws, None, "").await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+
+    let all = audit(&w).await?;
+    assert_eq!(all.len(), 5, "{all:#?}");
+    assert_eq!(
+        all[4]["record"],
+        serde_json::json!(["sample.install", "failed", "conflict"])
+    );
+    let accepted = serde_json::json!([["sample.install", "allowed", null], "accepted"]);
+    assert_eq!(
+        of_operation(&all, failed["id"].as_str().ok_or("an id")?),
+        [
+            accepted.clone(),
+            serde_json::json!([["sample.install", "failed", FAILED_CLASS], "failed"])
+        ]
+    );
+    assert_eq!(
+        of_operation(&all, done["id"].as_str().ok_or("an id")?),
+        [
+            accepted,
+            serde_json::json!([["sample.install", "allowed", null], "succeeded"])
+        ]
+    );
+    for r in &all {
+        let ws = WorkspaceId::from_uuid(w.ws).to_string();
+        assert_eq!(r["object"], serde_json::json!(["workspace", ws]));
+        assert!(r["principal"].is_string(), "{r}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweep_records_the_end_of_an_install_once() -> TestResult {
+    let w = Ws::new().await?;
+    let op = krishiv_platform_types::OperationId::from_uuid(claimed(&w).await?).to_string();
+    for _ in 0..2 {
+        sweep(&w.db.store, 0).await?;
+    }
+    assert_eq!(
+        of_operation(&audit(&w).await?, &op),
+        [serde_json::json!([
+            ["sample.install", "failed", FAILED_CLASS],
+            "failed"
+        ])]
+    );
+    Ok(())
+}

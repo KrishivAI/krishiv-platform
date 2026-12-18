@@ -12,6 +12,7 @@
 //! operation are already ended, and what it made is named for the retry's removal. A run whose own ending
 //! transaction keeps failing (the route retries it) also leaves its row for this sweep.
 
+use krishiv_platform_api::audited::record_operation_end;
 use krishiv_platform_api::new_support_id;
 use krishiv_platform_api::operation::{self, Outcome, Scope};
 use krishiv_platform_store::{Store, StoreError};
@@ -93,14 +94,13 @@ async fn end(
     };
     if open {
         let support_id = new_support_id().to_string();
-        operation::finish(
-            &mut tx,
-            scope,
-            id,
-            &Outcome::Failed(failure(FAILED_CLASS, &support_id)),
-        )
-        .await
-        .map_err(SweepError::Operation)?;
+        let outcome = Outcome::Failed(failure(FAILED_CLASS, &support_id));
+        let ended = operation::finish(&mut tx, scope, id, &outcome)
+            .await
+            .map_err(SweepError::Operation)?;
+        record_operation_end(&mut tx, scope, &ended, &outcome, None)
+            .await
+            .map_err(SweepError::Operation)?;
     }
     tx.commit().await?;
     Ok(true)
