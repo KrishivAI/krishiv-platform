@@ -1,0 +1,1 @@
+- Internal: the dashboards module starts: the dashboard document and its validation.

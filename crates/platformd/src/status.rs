@@ -16,13 +16,12 @@ use std::time::Duration;
 use krishiv_platform_store::onboarding::setup_done;
 use krishiv_platform_store::{Store, StoreConfig};
 
+use crate::init::{DEFAULT_CONSOLE_URL, InitError};
 use crate::probe::{self, ProbeError};
 use crate::serve::{
     APP_URL_FILE, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, ServeError, XORG_URL_FILE, database_url,
 };
 
-/// The console's address on the one-machine forms (A7).
-pub const CONSOLE: &str = "http://localhost:8470";
 /// The default workspace's MCP address on the one-machine forms, `None` (`"mcp":null`) while `serve` mounts no MCP
 /// router. This release has no MCP-audience token issuer (A5), so an address here would only lead an agent to
 /// `401`s it cannot get past; agent sign-in over MCP comes with that issuer (`http://localhost:8470/w/default/mcp`
@@ -144,6 +143,8 @@ pub struct StatusLine {
     pub reasons: Vec<&'static str>,
     /// The setup state.
     pub setup: Setup,
+    /// The address people open in the browser: `KRISHIV_CONSOLE_URL`, or the one-machine forms' address.
+    pub console: String,
 }
 
 impl StatusLine {
@@ -171,7 +172,7 @@ impl StatusLine {
             line,
             ",\"setup\":{},\"console\":{},\"mcp\":{},\"telemetry\":{}}}",
             text(self.setup.as_str()),
-            text(CONSOLE),
+            text(&self.console),
             MCP.map_or_else(|| "null".to_owned(), text),
             text(TELEMETRY)
         );
@@ -232,13 +233,20 @@ pub fn store(var: impl Fn(&str) -> Option<String>) -> Result<Store, ServeError> 
     }))
 }
 
-/// The whole line: `/readyz` at `ops` (or why there is no address), the host's reasons, then `setup`.
+/// The whole line: `/readyz` at `ops` (or why there is no address), the host's reasons, `setup`, then `console`
+/// ([`crate::config::console_url`]). A console address `serve` would refuse to start with goes to `note`, and the
+/// line keeps the default, since its readers need an address there.
 pub async fn line(
     args: &Args,
     ops: Result<SocketAddr, ProbeError>,
     store: Result<Store, ServeError>,
+    console: Result<String, InitError>,
     note: impl Fn(&str),
 ) -> StatusLine {
+    let console = console.unwrap_or_else(|e| {
+        note(&e.to_string());
+        DEFAULT_CONSOLE_URL.to_owned()
+    });
     let answer = match ops {
         Ok(addr) => probe::ready(addr, probe::PROBE_TIMEOUT).await,
         Err(e) => Err(e),
@@ -253,6 +261,7 @@ pub async fn line(
         form: args.form,
         reasons,
         setup: setup(store, note).await,
+        console,
     }
 }
 
@@ -330,6 +339,7 @@ mod tests {
             form: Form::Compose,
             reasons: vec![],
             setup: Setup::Pending,
+            console: DEFAULT_CONSOLE_URL.to_owned(),
         };
         assert_eq!(
             line.to_json(),
@@ -338,9 +348,10 @@ mod tests {
         line.reasons = vec![NOT_READY, PUBLIC_PORT_NOT_LOOPBACK];
         line.setup = Setup::Unknown;
         line.form = Form::Binary;
+        line.console = "https://console.example.com".to_owned();
         assert_eq!(
             line.to_json(),
-            r#"{"version":"0.1.0","form":"binary","ready":false,"reasons":["not_ready","public_port_not_loopback"],"setup":"unknown","console":"http://localhost:8470","mcp":null,"telemetry":"off"}"#
+            r#"{"version":"0.1.0","form":"binary","ready":false,"reasons":["not_ready","public_port_not_loopback"],"setup":"unknown","console":"https://console.example.com","mcp":null,"telemetry":"off"}"#
         );
         let parsed: serde_json::Value = serde_json::from_str(&line.to_json()).unwrap_or_default();
         assert_eq!(parsed["ready"], serde_json::json!(false));

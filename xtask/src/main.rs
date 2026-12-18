@@ -13,6 +13,7 @@ mod licensing;
 mod lints;
 mod logging;
 mod metrics_reference;
+mod openapi_compat;
 mod policy;
 mod policy_cmd;
 mod release;
@@ -31,7 +32,8 @@ const USAGE: &str = "usage: cargo xtask <layering | workspace-lints | file-size 
                      pr-size --base REF | changes --base REF | changelog --base REF | \
                      cla --pr FILE --commits FILE --signed FILE --allow FILE | \
                      security-review --paths FILE --changed FILE --head SHA --evidence FILE [--repo DIR --base REV] | \
-                     install-bundle --release FILE --out DIR>";
+                     install-bundle --release FILE --out DIR | \
+                     openapi-compat [--released DIR] [--today YYYY-MM-DD]>";
 
 fn main() -> ExitCode {
     // The command line names a subcommand and its files; no security decision reads it (argv[0] is skipped).
@@ -71,6 +73,7 @@ fn main() -> ExitCode {
             .and_then(|()| licensing::Licensing::load(&root))
             .and_then(|l| l.check_headers(&root).and_then(|()| l.closed_guard(&root)))
             .and_then(|()| generated::generated(&root, &[])),
+        "openapi-compat" => run_openapi_compat(&root, rest.to_vec()),
         _ => Err(vec![USAGE.to_owned()]),
     };
     match result {
@@ -216,6 +219,40 @@ fn run_layering(root: &Path, metadata: &str) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(errors)
+    }
+}
+
+/// `openapi-compat`: `openapi.json` against the released documents in `--released` (default
+/// `target/released-openapi`, which CI fills from the release assets), with `openapi-exceptions.toml`.
+fn run_openapi_compat(root: &Path, args: Vec<String>) -> Result<(), Vec<String>> {
+    let mut released = root.join("target/released-openapi");
+    let mut today = openapi_compat::today();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        match (arg.as_str(), args.next()) {
+            ("--released", Some(dir)) => released = PathBuf::from(dir),
+            ("--today", Some(date)) => today = date,
+            _ => return Err(vec![USAGE.to_owned()]),
+        }
+    }
+    let history = openapi_compat::load_released(&released)?;
+    let text = std::fs::read_to_string(root.join("openapi.json"))
+        .map_err(|e| vec![format!("openapi.json: {e}")])?;
+    let current: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| vec![format!("openapi.json: {e}")])?;
+    let exceptions = openapi_compat::Exceptions::load(&root.join("openapi-exceptions.toml"))?;
+    let findings = openapi_compat::check(&history, &current, &today, &exceptions);
+    if findings.is_empty() {
+        match history.last() {
+            Some(r) => println!(
+                "openapi-compat: ok against {}.{}.{}",
+                r.version.0, r.version.1, r.version.2
+            ),
+            None => println!("openapi-compat: ok (no released document yet)"),
+        }
+        Ok(())
+    } else {
+        Err(findings)
     }
 }
 

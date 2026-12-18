@@ -245,6 +245,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(IDENTITY_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(CATALOG_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
     let workspace_tables = workspace_tables(&db).await?;
@@ -299,6 +300,15 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ({org}, {ws}, 'run_code', 'off'); \
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
+
+/// One row of every workspace table of the dashboards module, owned by the principal `{p}`.
+const DASHBOARD_WORKSPACE_ROWS: &str = "\
+    INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
+    INSERT INTO dashboards (org_id, workspace_id, id, name, document, created_by) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
+    INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
+    VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p})";
 
 /// The catalog's organization table (CT-T1): an old name of the workspace `{ws}`, held 90 days.
 const CATALOG_ORG_ROWS: &str = "\
@@ -444,6 +454,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("workspace_settings", "org_id", "value = 'renamed'"),
     ("mcp_token_ids", "org_id", "client_id = 'renamed'"),
     ("sample_installs", "org_id", "updated_at = now()"),
+    ("saved_queries", "org_id", "version = 2"),
+    ("dashboards", "org_id", "version = 2"),
+    ("object_versions", "org_id", "note = 'renamed'"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),

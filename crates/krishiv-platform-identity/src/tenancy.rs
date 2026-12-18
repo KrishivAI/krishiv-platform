@@ -10,7 +10,6 @@ use krishiv_platform_api::{Audit, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
 use crate::common::{ORG_ADMIN, ORG_USE, Setting, SettingValue, WS_ADMIN, WS_USE};
-use crate::org::Named;
 
 /// The caller's organization.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -96,7 +95,7 @@ pub static ORG_UPDATE: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "update_organization",
     summary: "Renames the organization.",
-    request: Some(schema::<Named>),
+    request: Some(schema::<OrgNamed>),
     answers: &[Answer::json(
         200,
         "The organization.",
@@ -134,7 +133,7 @@ pub static WORKSPACE_CREATE: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "create_workspace",
     summary: "Makes a workspace: an operation of the organization root.",
-    request: Some(schema::<Named>),
+    request: Some(schema::<WorkspaceNamed>),
     answers: &[Answer::json(202, "The operation.", schema::<Operation>)],
 });
 
@@ -169,7 +168,7 @@ pub static WORKSPACE_UPDATE: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "update_workspace",
     summary: "Renames a workspace; a reserved name is `400 KRISHIV_NAME_RESERVED`.",
-    request: Some(schema::<Named>),
+    request: Some(schema::<WorkspaceNamed>),
     answers: &[Answer::json(200, "The workspace.", schema::<Workspace>)],
 });
 
@@ -266,4 +265,66 @@ pub(crate) fn entries() -> [&'static RouteEntry; 11] {
         &SETTING,
         &SETTING_PUT,
     ]
+}
+
+/// The names `krishiv-platform-tenancy`'s `names::RESERVED` refuses, in lower case: the schema of a workspace name
+/// leaves them out (a test there keeps the two lists equal).
+pub const RESERVED_WORKSPACE_NAMES: &[&str] = &[
+    "system",
+    "admin",
+    "users",
+    "default",
+    "krishiv",
+    "workspace",
+    "me",
+];
+
+/// The body that renames the organization: the same wire shape as the other name bodies (one `name`), with the
+/// organization name's rules in its schema.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrgNamed {
+    /// The organization's name.
+    #[schema(schema_with = crate::field_schema::org_name)]
+    pub name: String,
+}
+
+/// The body that makes or renames a workspace: the same wire shape as the other name bodies (one `name`), with the
+/// workspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceNamed {
+    /// The workspace's name.
+    #[schema(schema_with = workspace_name)]
+    pub name: String,
+}
+
+fn workspace_name() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+    // A reserved name in any case: every letter as either case, so the schema needs no case-insensitive flag.
+    let reserved: Vec<serde_json::Value> = RESERVED_WORKSPACE_NAMES
+        .iter()
+        .map(|name| {
+            let any_case: String = name
+                .chars()
+                .map(|c| format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()))
+                .collect();
+            serde_json::json!({"pattern": format!("^{any_case}$")})
+        })
+        .collect();
+    let mut not = reserved;
+    // The form of an id, whatever the prefix: letters, `_`, then 26 characters of the id alphabet in either case.
+    not.push(serde_json::json!({"pattern": "^[A-Za-z]+_[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{26}$"}));
+    serde_json::from_value(serde_json::json!({
+        "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id \
+                        and not a reserved name.",
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
+        // `not` under `krishiv-platform-http`'s `NOT_MARK`: utoipa's model drops a bare `not`, the document renames it.
+        "x-krishiv-not": {"anyOf": not},
+    }))
+    .unwrap_or_else(|_| {
+        utoipa::openapi::RefOr::T(utoipa::openapi::schema::Schema::Object(
+            utoipa::openapi::schema::Object::new(),
+        ))
+    })
 }

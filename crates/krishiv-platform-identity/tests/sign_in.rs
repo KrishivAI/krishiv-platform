@@ -95,6 +95,11 @@ async fn refusals_are_failures_and_open_nothing() -> TestResult {
 
     let unknown = attempt(&db, org, "bo@example.com", PASSWORD).await?;
     assert_eq!(failure(&unknown), Some((None, Failure::UnknownAddress)));
+    // A NUL cannot reach Postgres text (it was a 500 in the live scan): the address is unknown.
+    let nul = attempt(&db, org, "\0", PASSWORD).await?;
+    assert_eq!(failure(&nul), Some((None, Failure::UnknownAddress)));
+    let nul_inside = attempt(&db, org, "asha@example.com\0", PASSWORD).await?;
+    assert_eq!(failure(&nul_inside), Some((None, Failure::UnknownAddress)));
     let wrong = attempt(&db, org, "asha@example.com", "not the password").await?;
     assert_eq!(failure(&wrong), Some((Some(asha), Failure::WrongPassword)));
 

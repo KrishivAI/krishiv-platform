@@ -76,6 +76,19 @@ describe("summaryOf", () => {
     expect(summaryOf(record({}), undefined, () => undefined).mine).toBe(false);
   });
 
+  it("cancels by the statement only a live query of my own console statement", () => {
+    // A live row has no client tags: the console's statement reads as other there.
+    const live = { phase: "live", state: "running", source: "other", statement_id: "stmt_1" } as const;
+    expect(row(live).cancel_by).toBe("stmt_1");
+    expect(row({ ...live, statement_id: null }).cancel_by).toBeNull();
+    expect(row({ ...live, phase: "history", state: "finished" }).cancel_by).toBeNull();
+    // Someone else's, mine only as the actor, an MCP statement (the route takes the owner's console ones alone).
+    expect(row({ ...live, principal_id: "usr_priya" }).cancel_by).toBeNull();
+    expect(row({ ...live, principal_id: "sp_bot", actor_id: "usr_asha" }).cancel_by).toBeNull();
+    expect(row({ ...live, source: "agent" }).cancel_by).toBeNull();
+    expect(summaryOf(record(live), undefined, () => undefined).cancel_by).toBeNull();
+  });
+
   it("takes a source this console does not know as other, and a null text as empty", () => {
     const r = row({ source: "spark_shell", statement_text: null });
     expect(r.source).toBe("other");
