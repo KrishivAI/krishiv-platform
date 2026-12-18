@@ -1,8 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! What every journey step shares.
+//! What every journey step shares: an install with an admin, a running `serve`, and requests to it.
 
 use std::error::Error;
+use std::net::SocketAddr;
+use std::time::Duration;
+
+use axum::body::Body;
+use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
+use hyper_util::rt::TokioIo;
+use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::token::{self, Expiry, NewRow};
+use krishiv_platform_identity::{TokenKind, TokenScope};
+use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{PlatformId as _, WorkspaceId};
+use platformd::serve::{ServeConfig, ServeError, start};
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use uuid::Uuid;
 
 /// The result of a journey test.
 pub(crate) type Step = Result<(), Box<dyn Error>>;
@@ -11,4 +30,266 @@ pub(crate) type Step = Result<(), Box<dyn Error>>;
 /// the same PR, so the run lists the skeleton and the gate does not fail on it.
 pub(crate) fn pending(pr: &str, what: &str) -> Step {
     Err(format!("not built yet ({pr}): {what}").into())
+}
+
+/// One answer of the API.
+pub(crate) struct Answer {
+    pub(crate) status: StatusCode,
+    pub(crate) headers: HeaderMap,
+    pub(crate) body: Value,
+}
+
+impl Answer {
+    /// The body, when the status is the expected one.
+    pub(crate) fn expect(self, status: StatusCode) -> Result<Value, Box<dyn Error>> {
+        if self.status != status {
+            return Err(format!("expected {status}, got {}: {}", self.status, self.body).into());
+        }
+        Ok(self.body)
+    }
+}
+
+/// An install with one organization, one workspace and its admin, and a running `serve`.
+pub(crate) struct Install {
+    db: TestDb,
+    org: Uuid,
+    workspace: Uuid,
+    /// The admin's console session cookie, `name=value`.
+    session: String,
+    /// The admin's token.
+    pub(crate) admin: String,
+    /// The workspace's public id.
+    pub(crate) ws: String,
+    public: SocketAddr,
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<Result<(), ServeError>>,
+}
+
+impl Install {
+    /// Sets up the install and starts `serve` on a free port.
+    pub(crate) async fn start() -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let mut tx = db.store.cross_organization().await?;
+        let identity = init_identity(&mut tx, Uuid::new_v4(), None, None).await?;
+        let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+        tx.commit().await?;
+        let made = redeem(
+            &db.store,
+            &SetupRequest {
+                code: &link.secret,
+                organization: Some("Acme"),
+                name: "Asha Rao",
+                email: "asha@example.com",
+                password: "a long enough password",
+            },
+        )
+        .await?;
+        let (org, person) = (made.org_id, made.principal_id);
+        let ws = made.workspace_id.ok_or("setup makes a workspace")?;
+        made.tx.commit().await?;
+
+        let mut tx = db.store.organization(org).await?;
+        let created = token::create(
+            &mut tx,
+            org,
+            &NewRow {
+                kind: TokenKind::Personal,
+                principal_id: person,
+                name: "journey",
+                scope: TokenScope::Write,
+                expiry: Expiry::Longest,
+                workspaces: &[],
+            },
+        )
+        .await?
+        .map_err(|r| format!("the token is made: {r:?}"))?;
+        tx.commit().await?;
+
+        let any: SocketAddr = "127.0.0.1:0".parse()?;
+        let started = start(&ServeConfig {
+            app: db.options(Role::App),
+            cross_org: db.options(Role::CrossOrg),
+            position: db.options(Role::Position),
+            housekeeping: db.options(Role::Housekeeping),
+            public: any,
+            ops: any,
+            object_store: None,
+            console_dir: None,
+            forwarded: None,
+            console_url: "https://console.krishiv.test".to_owned(),
+            programs_socket: None,
+            compute_internal: None,
+            authority_dir: None,
+            computes: None,
+            storage_root: None,
+            samples_dir: None,
+        })
+        .await?;
+        let public = started.public_addr()?;
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(started.run(async move {
+            let _ = stopped.await;
+        }));
+        let mut install = Self {
+            db,
+            org,
+            workspace: ws,
+            session: String::new(),
+            admin: created.text.expose().to_owned(),
+            ws: WorkspaceId::from_uuid(ws).to_string(),
+            public,
+            stop,
+            task,
+        };
+        let signed_in = install
+            .send(
+                Method::POST,
+                "/api/v1/auth/password",
+                Some(&json!({ "email": "asha@example.com", "password": "a long enough password" })),
+                &[(header::ORIGIN, "https://console.krishiv.test")],
+            )
+            .await?;
+        let cookie = signed_in
+            .headers
+            .get(header::SET_COOKIE)
+            .ok_or_else(|| format!("no session cookie: {}", signed_in.body))?
+            .to_str()?;
+        install.session = cookie.split(';').next().ok_or("a cookie")?.to_owned();
+        // Organization writes need a second sign-in step. Enrolling one takes a browser's passkey, so the test skips
+        // it: its own session is marked as fully signed in.
+        sqlx::query("UPDATE sessions SET stage = 'full'")
+            .execute(&mut install.db.connect_admin().await?)
+            .await?;
+        Ok(install)
+    }
+
+    /// Ages every kept version by two minutes, so the next save adds a version: a save by the same author within a
+    /// minute of the last one replaces it.
+    pub(crate) async fn age_history(&self) -> Step {
+        let mut tx = self.db.store.workspace(self.org, self.workspace).await?;
+        sqlx::query("UPDATE object_versions SET started_at = started_at - interval '2 minutes'")
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Stops `serve`.
+    pub(crate) async fn stop(self) -> Step {
+        let _ = self.stop.send(());
+        tokio::time::timeout(Duration::from_secs(30), self.task).await???;
+        Ok(())
+    }
+
+    /// One request with a bearer token; `if_match` is sent when given.
+    pub(crate) async fn call(
+        &self,
+        token: &str,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        if_match: Option<&str>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let bearer = format!("Bearer {token}");
+        let mut with = vec![(header::AUTHORIZATION, bearer.as_str())];
+        if let Some(tag) = if_match {
+            with.push((header::IF_MATCH, tag));
+        }
+        self.send(method, path, body, &with).await
+    }
+
+    /// One request from the admin's console session: some routes refuse a token.
+    pub(crate) async fn console(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        if_match: Option<&str>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        let mut with = vec![
+            (header::COOKIE, self.session.as_str()),
+            (header::ORIGIN, "https://console.krishiv.test"),
+            (HeaderName::from_static("x-krishiv-csrf"), "1"),
+        ];
+        if let Some(tag) = if_match {
+            with.push((header::IF_MATCH, tag));
+        }
+        self.send(method, path, body, &with).await
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+        with: &[(HeaderName, &str)],
+    ) -> Result<Answer, Box<dyn Error>> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(header::HOST, "localhost")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("Idempotency-Key", Uuid::new_v4().to_string());
+        for (name, value) in with {
+            request = request.header(name, *value);
+        }
+        let request = request.body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
+        let stream = TcpStream::connect(self.public).await?;
+        let (mut sender, connection) =
+            hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+        let connection = tokio::spawn(connection);
+        let answer = sender.send_request(request).await?;
+        let status = answer.status();
+        let headers = answer.headers().clone();
+        let bytes = axum::body::to_bytes(Body::new(answer.into_body()), 1 << 20).await?;
+        connection.abort();
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes)?
+        };
+        Ok(Answer {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    /// A request as the admin, without `If-Match`.
+    pub(crate) async fn admin(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
+        self.call(&self.admin, method, path, body, None).await
+    }
+
+    /// A new service principal with a token and no grant or role; answers its id and the token.
+    pub(crate) async fn service_principal(
+        &self,
+        name: &str,
+    ) -> Result<(String, String), Box<dyn Error>> {
+        let made = self
+            .console(
+                Method::POST,
+                "/api/v1/org/service-principals",
+                Some(&json!({ "name": name })),
+                None,
+            )
+            .await?
+            .expect(StatusCode::CREATED)?;
+        let id = made["id"].as_str().ok_or("a principal id")?.to_owned();
+        let token = self
+            .console(
+                Method::POST,
+                &format!("/api/v1/org/service-principals/{id}/tokens"),
+                Some(&json!({ "name": "journey", "scope": "write" })),
+                None,
+            )
+            .await?
+            .expect(StatusCode::CREATED)?;
+        let text = token["secret"].as_str().ok_or("a token text")?.to_owned();
+        Ok((id, text))
+    }
 }

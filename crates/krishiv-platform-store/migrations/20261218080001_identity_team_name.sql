@@ -6,3 +6,4 @@
 SET lock_timeout = '5s';
 
 CREATE UNIQUE INDEX principals_team_name ON principals (org_id, name_key) WHERE kind = 'team';
+-- local renumber: see #51/#52 clash
