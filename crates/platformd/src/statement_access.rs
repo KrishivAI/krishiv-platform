@@ -99,6 +99,60 @@ impl DecisionStatements {
         Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now)
     }
 
+    /// The answer to `RUN` as [`StatementAccess::run`] gives it, but nothing is recorded: for a caller that asks
+    /// the same question again and again, and records only the first refusal.
+    pub(crate) async fn may_run(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> Result<RunDecision, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, workspace_id)
+            .await
+            .map_err(|e| failure(&e))?;
+        let Some((decision, path)) = decide_in(&mut tx, caller, workspace_id, compute_id)
+            .await
+            .map_err(|e| failure(&e))?
+        else {
+            return Ok(RunDecision::Hidden);
+        };
+        run_decision(&decision, &path)
+    }
+
+    /// Whether `caller` is active and holds `RUN` on the workspace's computes at large, so on one that nobody
+    /// owns: a workspace role, directly or through a team, or a grant on the workspace.
+    pub(crate) async fn runs_in(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<bool, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, workspace_id)
+            .await
+            .map_err(|e| failure(&e))?;
+        let path = compute_path(workspace_id, Uuid::nil(), Uuid::nil());
+        let nodes: Vec<Node> = path.iter().map(|named| named.node.clone()).collect();
+        let mut decided = decide_many_in(
+            &mut tx,
+            workspace_id,
+            caller.principal_id,
+            Verb::Run,
+            &[nodes.as_slice()],
+        )
+        .await
+        .map_err(|e| failure(&e))?;
+        let Some(decision) = decided.pop() else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            run_decision(&decision, &path)?,
+            RunDecision::Allowed
+        ))
+    }
+
     /// The answer to `RUN` for `caller` on the compute `compute_id` of `workspace_id`; hidden when the compute
     /// is gone (deleted since the route found it). A denial's record is written and committed with the decision.
     async fn decide(
