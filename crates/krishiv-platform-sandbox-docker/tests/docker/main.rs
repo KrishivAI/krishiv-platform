@@ -238,6 +238,7 @@ impl Docker {
                 probe_image: None,
                 socket: socket(),
                 proxy: None,
+                wall_ports: Vec::new(),
             },
             image: image().await?,
             control: authority.role(MANAGER),

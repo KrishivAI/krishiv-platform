@@ -15,7 +15,7 @@ use krishiv_platform_egress::wanted::{Applied, Policy, Wanted};
 use krishiv_platform_sandbox_backend::{
     AllowedHost, BootstrapCredential, Egress, EgressEnforcement, Image, InCellEndpoint,
     IngressRole, InstallId, IpRange, Isolation, Mount, MountSource, ObservedState, Profile,
-    SandboxBackend, SandboxError, SandboxSize, SandboxSpec,
+    SandboxBackend, SandboxError, SandboxSize, SandboxSpec, label,
 };
 use krishiv_platform_sandbox_docker::engine::{
     ContainerInfo, ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo, HostName,
@@ -49,12 +49,31 @@ struct State {
     end_file: Option<Vec<u8>>,
     /// What a container prints that ends at once; `None` for one that stays.
     prints: Option<(i64, String)>,
+    /// What the check of the firewall prints; `None` for one that never ends.
+    dials: Option<(i64, String)>,
     pools_used_up: bool,
     no_gateway: bool,
     proxy: Proxy,
+    /// The last network of each of these names had no way out; also after its removal.
     internal: BTreeSet<String>,
     /// The networks in which a container can have an address of its choice.
     fixed: BTreeSet<String>,
+}
+
+impl State {
+    fn printed_by(&self, name: &str) -> Option<(i64, String)> {
+        let made = self.created.iter().rev().find(|spec| spec.name == name);
+        if made.is_some_and(dials) {
+            self.dials.clone()
+        } else {
+            self.prints.clone()
+        }
+    }
+}
+
+/// It is the check of the firewall.
+fn dials(spec: &ContainerSpec) -> bool {
+    spec.argv.get(1).is_some_and(|word| word == "dial")
 }
 
 /// What the program in the proxy's container does, without the network.
@@ -203,6 +222,8 @@ impl Engine for Fake {
         };
         if spec.internal {
             state.internal.insert(spec.name.clone());
+        } else {
+            state.internal.remove(&spec.name);
         }
         if spec.fixed_addresses {
             state.fixed.insert(spec.name.clone());
@@ -264,7 +285,6 @@ impl Engine for Fake {
             assert!(!(runs && open), "{name}: the proxy still serves it");
         }
         state.networks.remove(name);
-        state.internal.remove(name);
         state.fixed.remove(name);
         Ok(())
     }
@@ -292,7 +312,7 @@ impl Engine for Fake {
 
     async fn start(&self, name: &str) -> Result<(), EngineError> {
         let mut state = self.state();
-        let prints = state.prints.clone();
+        let prints = state.printed_by(name);
         let joined = state.containers.get(name).map(|held| &held.info.addresses);
         let mut joined = joined.into_iter().flat_map(BTreeMap::keys);
         if joined.any(|network| network != name && !state.networks.contains_key(network)) {
@@ -384,11 +404,10 @@ impl Engine for Fake {
         }
     }
 
-    async fn output(&self, _: &str, _: usize) -> Result<String, EngineError> {
+    async fn output(&self, name: &str, _: usize) -> Result<String, EngineError> {
         Ok(self
             .state()
-            .prints
-            .clone()
+            .printed_by(name)
             .map_or_else(String::new, |(_, text)| text))
     }
 }
@@ -456,6 +475,7 @@ fn config() -> DockerConfig {
         }),
         socket: PathBuf::from("/var/run/docker.sock"),
         proxy: None,
+        wall_ports: Vec::new(),
     }
 }
 
@@ -1179,4 +1199,159 @@ async fn the_proxy_of_another_install_is_not_used() {
     let got = backend.create(&with_way_out(&other)).await;
     refused(got, "belongs to another install");
     assert_eq!(fake.open_ids(), [key(&spec)]);
+}
+
+/// An engine and a config with a check of two ports, which prints `prints`.
+fn walled(prints: &str) -> (Fake, DockerConfig) {
+    let (fake, mut config) = proxied();
+    config.wall_ports = vec![80, 5432];
+    fake.state().dials = Some((0, prints.to_owned()));
+    (fake, config)
+}
+
+const CLOSED: &str = "80=timeout 5432=unreachable\n";
+
+fn checks(fake: &Fake) -> usize {
+    fake.state()
+        .created
+        .iter()
+        .filter(|spec| dials(spec))
+        .count()
+}
+
+async fn separates(backend: &DockerSandboxes<Fake>) -> bool {
+    let separates = backend.capabilities().await.separates_customer_code;
+    assert_eq!(separates, backend.separation_limit().is_none());
+    separates
+}
+
+#[tokio::test]
+async fn a_machine_closed_to_sandboxes_separates_customer_code() {
+    let (fake, config) = walled(CLOSED);
+    let backend = open(&fake, &config).await;
+    assert!(separates(&backend).await);
+    assert!(fake.is_empty(), "the check leaves nothing");
+    {
+        let state = fake.state();
+        let check = state.created.first().expect("the check");
+        let gateway = Ipv4Addr::LOCALHOST.to_string();
+        let agent = config.agent.display().to_string();
+        assert_eq!(check.argv, [&agent, "dial", &gateway, "80", "5432"]);
+        assert_eq!(check.network.as_ref(), Some(&check.name));
+        assert!(state.internal.contains(&check.name), "no way out");
+    }
+    backend.create(&spec(&config)).await.expect("a sandbox");
+}
+
+#[tokio::test]
+async fn without_ports_nothing_is_checked_and_nothing_claimed() {
+    let (fake, mut config) = walled(CLOSED);
+    config.wall_ports = Vec::new();
+    let backend = open(&fake, &config).await;
+    assert!(!separates(&backend).await);
+    backend.create(&spec(&config)).await.expect("a sandbox");
+    assert_eq!(checks(&fake), 0);
+}
+
+#[tokio::test]
+async fn an_open_machine_gets_no_new_sandbox() {
+    for (code, prints, part) in [
+        (0, "80=timeout 5432=refused", "port 5432"),
+        (0, "80=connected 5432=timeout", "port 80"),
+        (0, "80=timeout", "unclear"),
+        (3, CLOSED, "failed"),
+    ] {
+        let (fake, config) = walled(prints);
+        fake.state().dials = Some((code, prints.to_owned()));
+        let backend = open(&fake, &config).await;
+        assert!(!separates(&backend).await, "{prints}");
+        refused(backend.create(&spec(&config)).await, part);
+        assert!(fake.is_empty(), "{prints}");
+    }
+}
+
+#[tokio::test]
+async fn a_check_that_cannot_be_made_closes_nothing_and_says_why() {
+    let (fake, mut config) = walled(CLOSED);
+    config.proxy = None;
+    let backend = open(&fake, &config).await;
+    assert!(!separates(&backend).await);
+    refused(backend.create(&spec(&config)).await, "no egress proxy");
+
+    let (fake, mut config) = walled(CLOSED);
+    config.probe_image = None;
+    let backend = open(&fake, &config).await;
+    refused(backend.create(&spec(&config)).await, "no image is set");
+
+    let (fake, config) = walled(CLOSED);
+    fake.state().no_gateway = true;
+    let backend = open(&fake, &config).await;
+    refused(backend.create(&spec(&config)).await, "no gateway");
+    assert!(fake.is_empty());
+
+    let (fake, config) = walled(CLOSED);
+    fake.state().pools_used_up = true;
+    let backend = open(&fake, &config).await;
+    let got = backend.create(&spec(&config)).await;
+    assert!(
+        matches!(got, Err(SandboxError::LimitReached { .. })),
+        "{got:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_that_never_ends_is_given_up_and_leaves_nothing() {
+    let (fake, config) = walled(CLOSED);
+    fake.state().dials = None;
+    let backend = open(&fake, &config).await;
+    assert!(!separates(&backend).await);
+    refused(backend.create(&spec(&config)).await, "no answer");
+    assert!(fake.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn sandboxes_made_together_share_a_check_and_later_ones_get_their_own() {
+    let (fake, config) = walled(CLOSED);
+    let backend = open(&fake, &config).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let (one, two) = (spec(&config), spec(&config));
+    let (first, second) = tokio::join!(backend.create(&one), backend.create(&two));
+    first.expect("a sandbox");
+    second.expect("a sandbox");
+    assert_eq!(checks(&fake), 2, "one at opening, one for both");
+
+    // The firewall opens: what runs stays, and nothing new is made.
+    fake.state().dials = Some((0, "80=connected 5432=timeout".to_owned()));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    backend.create(&one).await.expect("it runs already");
+    assert_eq!(checks(&fake), 2, "no check for a sandbox that runs");
+    refused(backend.create(&spec(&config)).await, "port 80");
+    assert_eq!(checks(&fake), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_machine_is_checked_again_without_a_new_sandbox() {
+    let (fake, config) = walled(CLOSED);
+    let backend = open(&fake, &config).await;
+    fake.state().dials = Some((0, "80=refused 5432=timeout".to_owned()));
+    tokio::time::sleep(Duration::from_mins(16)).await;
+    assert!(!separates(&backend).await);
+}
+
+#[tokio::test]
+async fn opening_removes_the_old_network_of_a_check() {
+    let (fake, config) = walled(CLOSED);
+    let at = |age| Some(Timestamp::now() - SignedDuration::from_mins(age));
+    for (name, age) in [("krishiv-sbx-probe-old", 60), ("krishiv-sbx-probe-new", 1)] {
+        let network = NetworkInfo {
+            name: name.to_owned(),
+            gateway: None,
+            labels: [(label::INSTALL.to_owned(), config.install.0.to_string())].into(),
+            created_at: at(age),
+        };
+        fake.state().networks.insert(name.to_owned(), network);
+    }
+    open(&fake, &config).await;
+    let left: Vec<_> = fake.state().networks.keys().cloned().collect();
+    assert_eq!(left, ["krishiv-sbx-probe-new"]);
 }
