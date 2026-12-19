@@ -2662,11 +2662,13 @@ name = "krishiv-platform-outbound"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "hmac",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
  "rustls",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -2767,6 +2769,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -3552,6 +3555,7 @@ name = "platformd"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "http",
  "jiff 0.2.46",
  "krishiv-platform-access",
  "krishiv-platform-api",
@@ -3559,6 +3563,7 @@ dependencies = [
  "krishiv-platform-computes",
  "krishiv-platform-engine-client",
  "krishiv-platform-ext",
+ "krishiv-platform-http",
  "krishiv-platform-identity",
  "krishiv-platform-mcp",
  "krishiv-platform-outbound",
