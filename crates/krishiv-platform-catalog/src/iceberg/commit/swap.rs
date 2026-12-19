@@ -27,6 +27,7 @@ use uuid::Uuid;
 use crate::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal, admit};
 use crate::iceberg::commit::hooks::HookRefusal;
 use crate::iceberg::commit::requirements::CommitFailed;
+use crate::iceberg::commit::stats::{CommitStats, Moved};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::store::Writer;
 use crate::iceberg::trace::{self, Act, By, Subject};
@@ -82,6 +83,8 @@ pub struct TableSwap {
     pub last: bool,
     /// Hook (f)'s tracking epoch.
     pub tracking_epoch: Option<i64>,
+    /// What the new head of `main` says of the data; `None` when the head did not change.
+    pub stats: Option<CommitStats>,
 }
 
 /// A commit of one table, or of several in one transaction.
@@ -218,6 +221,9 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
         let swapped = swap_one(&mut tx, table).await?;
         log(&mut tx, commit, table, swapped.seq).await?;
         audit(&mut tx, commit, table, &swapped).await?;
+        if let Some(stats) = &table.stats {
+            record_stats(&mut tx, commit, table.table_id, swapped.seq, stats).await?;
+        }
         let total = added.entry(table.schema_id).or_default();
         *total = total.saturating_add(table.added_bytes);
     }
@@ -435,6 +441,39 @@ async fn audit(
         None => (Act::CommitTable, swapped.seq),
     };
     trace::done(tx, by, act, &subject, version, &facts).await?;
+    Ok(())
+}
+
+/// The `table_commit_stats` row of one table whose head of `main` changed.
+async fn record_stats(
+    tx: &mut TenantTx,
+    commit: &Commit,
+    table_id: Uuid,
+    seq: i64,
+    stats: &CommitStats,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, moved, format_version, \
+         operation, total_records, added_records, deleted_records, total_position_deletes, total_equality_deletes, \
+         total_bytes, inconsistent) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+    )
+    .bind(commit.org_id)
+    .bind(commit.workspace_id)
+    .bind(table_id)
+    .bind(seq)
+    .bind(stats.snapshot_id)
+    .bind(stats.moved.map(Moved::as_str))
+    .bind(stats.format_version)
+    .bind(&stats.operation)
+    .bind(stats.total_records)
+    .bind(stats.added_records)
+    .bind(stats.deleted_records)
+    .bind(stats.total_position_deletes)
+    .bind(stats.total_equality_deletes)
+    .bind(stats.total_bytes)
+    .bind(stats.inconsistent)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

@@ -156,6 +156,7 @@ impl Ws {
             write_id: None,
             last: false,
             tracking_epoch: None,
+            stats: None,
         }
     }
 

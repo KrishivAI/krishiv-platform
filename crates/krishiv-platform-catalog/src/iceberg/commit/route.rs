@@ -41,6 +41,7 @@ use crate::iceberg::commit::hooks::{self, HookInput, TableFacts, Writer};
 use crate::iceberg::commit::location::TableLocation;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::requirements::{Requirement, check_all};
+use crate::iceberg::commit::stats;
 use crate::iceberg::commit::swap::{self, Commit, Recheck, Refused, TableSwap, TxFuture};
 use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
@@ -350,6 +351,7 @@ pub(crate) async fn run(
             write_id: None,
             last: false,
             tracking_epoch: passed.tracking_epoch,
+            stats: stats::of(&old, &new),
         }],
     };
     let task = tokio::spawn(write_and_swap(
