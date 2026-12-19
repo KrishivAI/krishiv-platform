@@ -15210,6 +15210,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "How long to wait for a running statement to end, in seconds.",
+            "in": "query",
+            "name": "wait_timeout",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 30,
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -15278,6 +15290,15 @@
             "in": "path",
             "name": "statement",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`; none for the first page.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
             "schema": {
               "type": "string"
             }
