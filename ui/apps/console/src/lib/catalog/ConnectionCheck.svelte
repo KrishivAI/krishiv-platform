@@ -7,7 +7,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/external.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { keys } from "#lib/query.ts";
+  import { catalogKeys as keys } from "./keys.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";

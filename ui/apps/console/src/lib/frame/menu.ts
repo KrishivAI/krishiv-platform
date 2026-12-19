@@ -3,7 +3,7 @@
 // The menus of the frame: the workspace menu in the page map's order, each entry shown only when the capability report
 // names it (hidden means absent, X8), paths under `/w/{ws}`; the organization menu, shown whole to an organization
 // administrator and not at all to anyone else, paths under `/org`.
-import { keys } from "#lib/query.ts";
+import { frameKeys as keys } from "#lib/frame-query.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
 /** A palette command. */
@@ -46,7 +46,7 @@ export const NEW_MENU: readonly NewEntry[] = [
 
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
- * an area whose page ships in a later release (files, jobs, pipelines, audit): its entry
+ * an area whose page ships in a later release (files, pipelines, audit): its entry
  * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
  */
 export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
@@ -55,13 +55,18 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "sql",
   "computes",
   "queries",
+  "jobs",
   "access",
   "usage",
   "settings",
 ]);
 
-/** The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). */
-export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "compute", "table", "connection"]);
+/**
+ * The "+ New" kinds whose page this console build has (see `WORKSPACE_PAGES`). "table" (Table from a file) has its
+ * page but not its entry: the engine cannot read a volume's file yet, so the page would only lead to an error. Add it
+ * here, with the link on a volume's file rows, when the server loads a file into a table through a route of its own.
+ */
+export const NEW_PAGES: ReadonlySet<string> = new Set(["query", "job", "compute", "connection"]);
 
 /** The entries a capability report allows, in menu order; an id this console does not know is skipped. */
 export function allowed<T>(entries: readonly T[], ids: readonly string[] | undefined, id: (e: T) => string): T[] {

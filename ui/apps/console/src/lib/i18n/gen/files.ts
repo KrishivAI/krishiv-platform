@@ -32,8 +32,6 @@ export const filesFailedComplete = (): string => msg("files", "filesFailedComple
 export const filesUploadAgain = (): string => msg("files", "filesUploadAgain", "Upload again");
 export const filesUploadsLabel = (): string => msg("files", "filesUploadsLabel", "Uploads");
 export const filesActions = (): string => msg("files", "filesActions", "Actions");
-export const filesMakeTable = (): string => msg("files", "filesMakeTable", "Make a table");
-export const filesMakeTableOf = (values: { file: string | number }): string => msg("files", "filesMakeTableOf", "Make a table from {file}", values);
 export const filesDownload = (values: { name: string | number }): string => msg("files", "filesDownload", "Download {name}", values);
 export const filesDownloadShort = (): string => msg("files", "filesDownloadShort", "Download");
 export const filesDownloadFolderStore = (): string => msg("files", "filesDownloadFolderStore", "This volume's storage gives out no download links. Copy the file with krishiv fs cp.");

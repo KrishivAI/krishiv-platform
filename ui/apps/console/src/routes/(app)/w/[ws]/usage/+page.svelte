@@ -14,7 +14,7 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { keys } from "#lib/query.ts";
+  import { usageKeys as keys } from "#lib/usage/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";

@@ -14,7 +14,7 @@
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as s from "#lib/i18n/gen/states.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import { keys } from "#lib/query.ts";
+  import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -200,7 +200,7 @@
       {#await import("./FilesView.svelte")}
         <Loading />
       {:then { default: FilesView }}
-        <FilesView {ws} vol={o.id} name={o.name} fullName={o.full_name} />
+        <FilesView {ws} vol={o.id} name={o.name} />
       {/await}
     {:else if tab === "columns"}
       {#if (o.columns ?? []).length === 0}
@@ -301,19 +301,18 @@
     display: flex;
     gap: var(--space-2);
   }
+  /* Five tabs fit one row of a 360 px phone with less padding. Longer words (another language) still wrap rather than
+     scroll out of sight. */
   @media (max-width: 767px) {
     .o-tabs {
       flex-wrap: wrap;
+    }
+    .o-tabs .k-tab {
+      padding: 0 6px;
     }
   }
   .o-panel {
     margin-top: var(--space-4);
-  }
-  /* Five tabs do not fit a phone: they wrap to a second row instead of scrolling out of sight (as a compute's). */
-  @media (max-width: 767px) {
-    .o-tabs {
-      flex-wrap: wrap;
-    }
   }
   .o-masked {
     margin-left: var(--space-2);

@@ -272,7 +272,32 @@ async fn write_change_record(
 /// each retention delete step shared ([`crate::records::retention`]), so a hold that commits during a step is seen by
 /// the statements after it and a step never deletes under a hold placed while it ran. A lock key, not a row lock: the
 /// cross-organization role the deletes run as may not lock `organizations` rows.
-pub(crate) const HOLD_LOCK: &str = "krishiv.legal_hold:";
+const HOLD_LOCK: &str = "krishiv.legal_hold:";
+
+/// Takes the [`HOLD_LOCK`] of an organization with the advisory-lock function named: the key is written once, so the
+/// two sides cannot drift apart.
+macro_rules! hold_lock {
+    ($tx:expr, $function:tt, $org:expr) => {
+        sqlx::query!(
+            "SELECT " + $function + "(hashtextextended($1 || $2::text::uuid::text, 0)) AS locked",
+            HOLD_LOCK,
+            $org,
+        )
+        .fetch_one(&mut *$tx)
+        .await
+        .map(|_| ())
+    };
+}
+
+/// A placement's side of the [`HOLD_LOCK`]: exclusive, until the transaction ends.
+async fn lock_holds(tx: &mut PgConnection, org: &str) -> Result<(), StoreError> {
+    Ok(hold_lock!(tx, "pg_advisory_xact_lock", org)?)
+}
+
+/// A retention delete step's side of the [`HOLD_LOCK`]: shared, until the transaction ends.
+pub(crate) async fn share_holds(tx: &mut PgConnection, org: &str) -> Result<(), StoreError> {
+    Ok(hold_lock!(tx, "pg_advisory_xact_lock_shared", org)?)
+}
 
 /// The principal a change is made by: the record's.
 fn set_by<'a>(who: &AuditRecord<'a>) -> Result<&'a str, StoreError> {
@@ -495,13 +520,7 @@ pub async fn place_hold(
     if !lock_holder(tx, &scope).await? {
         return Ok(None);
     }
-    sqlx::query!(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1 || $2::text::uuid::text, 0)) AS locked",
-        HOLD_LOCK,
-        scope.org,
-    )
-    .fetch_one(&mut **tx)
-    .await?;
+    lock_holds(tx, &scope.org).await?;
     savepoint(tx, CHANGE).await?;
     let set_at_us = sqlx::query_scalar!(
         r#"INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1::text::uuid, $2, $3, $4)
@@ -568,6 +587,7 @@ pub async fn lift_hold(
     .fetch_optional(&mut **tx)
     .await?
     else {
+        savepoint(tx, "RELEASE SAVEPOINT records_change").await?;
         return Ok(Lifted::NotFound);
     };
     let hold = Hold {

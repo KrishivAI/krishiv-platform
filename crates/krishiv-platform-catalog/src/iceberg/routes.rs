@@ -17,13 +17,14 @@
 //!
 //! **Not here yet, and each is owed before `platformd` mounts this router** (it mounts it once its [`Gate`]
 //! exists over the decision function, ID1-6):
-//! - the audit record of each write and of each denial (each `403`), with the decision's chain (the writer is
-//!   AU-T4b's, so [`View::may`] answers the decision then, not a `bool`);
-//! - the audited read of another person's personal schema: `loadNamespace`, `HEAD` and the table list of a schema
-//!   whose `personal_of` is not the caller (AU-T4b's writer);
-//! - the events `schema.created`, `object.altered`, `object.dropped`, `object.renamed` of the four writes (the
-//!   outbox's event writer);
+//! - the decision's chain in the record of a refused write: [`View::may`] answers
+//!   the decision then, not a `bool`;
+//! - the audited read of another person's personal schema: `loadNamespace`, `HEAD` and the table list
+//!   of a schema whose `personal_of` is not the caller (AU-T4b's writer);
 //! - the request metrics, which read [`IcebergState::truncated_lists`] (OBS-A).
+//!
+//! Every write of a namespace or a table leaves an audit record and an event, and its refusal a record, as a load's
+//! refusal does (`trace.rs`).
 //!
 //! Later rows: a table's register; keys (CT-T3b). A commit is [`crate::iceberg::commit::route`], a load
 //! [`crate::iceberg::load`], a create [`crate::iceberg::create_table`].
@@ -48,6 +49,7 @@ use krishiv_platform_api::{
     store_cause,
 };
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, SupportId};
 use serde::Serialize;
@@ -66,10 +68,13 @@ use crate::iceberg::gate::{Gate, Kind, Object, Verb, View};
 use crate::iceberg::load::load_table;
 use crate::iceberg::register::register_table;
 use crate::iceberg::store::{self, CatalogRow, SchemaRow, TableRow, Writer};
+use crate::iceberg::trace::{self, Act, Subject};
 use crate::iceberg::wire::{
     CreateNamespaceRequest, ErrorModel, ErrorResponse, ListNamespacesResponse, ListTablesResponse,
     NamespaceResponse, RenameTableRequest, TableIdentifier, UpdateNamespacePropertiesRequest,
 };
+use crate::trash::Trash;
+use crate::{Name, NameLevel};
 
 /// The protocol's root on `platformd`'s host.
 pub const ROOT: &str = "/iceberg";
@@ -147,6 +152,8 @@ pub struct IcebergState {
     pub commits: Arc<dyn Commits>,
     /// How long a dropped namespace or managed table stays in the trash, in microseconds.
     pub trash_micros: i64,
+    /// The trash, whose hooks run when an external table is deleted.
+    pub trash: Trash,
     /// Where a `5xx`'s cause goes (the answer never carries it).
     pub failures: FailureLog,
     /// Lists that ended at the rounds' bound with no visible row. The request metrics read it when they come
@@ -157,6 +164,8 @@ pub struct IcebergState {
     pub notices: NoticeLog,
     /// The bounds of a commit (`updateTable`).
     pub commit_limits: CommitLimits,
+    /// Whose minutes the refusals are counted in.
+    pub clock: Arc<dyn Clock>,
 }
 
 impl std::fmt::Debug for IcebergState {
@@ -170,6 +179,13 @@ impl std::fmt::Debug for IcebergState {
 }
 
 impl IcebergState {
+    /// With the program's trash, its hooks registered.
+    #[must_use]
+    pub fn with_trash(mut self, trash: Trash) -> Self {
+        self.trash = trash;
+        self
+    }
+
     /// The state with the open edition's trash period, failures and notices in the program's log
     /// ([`frame_failure_log`], [`event_notice_log`]) and a new counter.
     #[must_use]
@@ -179,10 +195,12 @@ impl IcebergState {
             gate,
             commits,
             trash_micros: OPEN_TRASH_MICROS,
+            trash: Trash::default(),
             failures: frame_failure_log(),
             truncated_lists: Arc::new(AtomicU64::new(0)),
             notices: event_notice_log(),
             commit_limits: CommitLimits::default(),
+            clock: Arc::new(SystemClock),
         }
     }
 
@@ -222,22 +240,8 @@ impl IcebergState {
             Err(error) => error,
         };
         let status = error.status();
-        let store_failure = match &error {
-            IcebergError::ObjectStore(message) => Some(message),
-            _ => None,
-        };
-        if status >= 500 || store_failure.is_some() {
-            // The kind, and of the store's failures their own value-free cause; of an object store's message only
-            // its length (its text can name a key, and a key such as `payroll.parquet` has an id's form).
-            let mut cause = Cause::new("").words(error.kind());
-            match &error {
-                IcebergError::Store(e) => cause = cause.words(": ").cause(&database_cause(e)),
-                IcebergError::Transaction(e) => cause = cause.words(": ").cause(&store_cause(e)),
-                _ => {}
-            }
-            if let Some(message) = store_failure {
-                cause = cause.words(": object store: ").length_of(message);
-            }
+        if status >= 500 || matches!(error, IcebergError::ObjectStore(_)) {
+            let cause = log_cause(&error);
             (self.failures)(&ErrorLine {
                 support_id: support_id.to_owned(),
                 status,
@@ -253,6 +257,18 @@ impl IcebergState {
             response.headers_mut().insert(REQUEST_ID, value);
         }
         response
+    }
+}
+
+/// What a log may hold of `error`: the kind, and of the store's failures their own value-free cause; of an object
+/// store's message only its length (its text can name a key, and a key such as `payroll.parquet` has an id's form).
+pub(crate) fn log_cause(error: &IcebergError) -> Cause {
+    let cause = Cause::new("").words(error.kind());
+    match error {
+        IcebergError::Store(e) => cause.words(": ").cause(&database_cause(e)),
+        IcebergError::Transaction(e) => cause.words(": ").cause(&store_cause(e)),
+        IcebergError::ObjectStore(message) => cause.words(": object store: ").length_of(message),
+        _ => cause,
     }
 }
 
@@ -535,6 +551,48 @@ impl Scope {
     }
 }
 
+/// What a call asks for, for the record of its refusal.
+pub(crate) struct Asked {
+    pub(crate) act: Act,
+    pub(crate) verb: Verb,
+    pub(crate) subject: Subject,
+}
+
+impl Scope {
+    fn by<'a>(&self, support_id: &'a str) -> trace::By<'a> {
+        trace::By {
+            writer: self.writer,
+            token: self.token(),
+            support_id,
+        }
+    }
+
+    /// The refusal `refused` of a write, once its record is committed; or why it could not be recorded. It takes the
+    /// scope: a refused call reads and writes nothing more.
+    pub(crate) async fn refused(
+        self,
+        state: &IcebergState,
+        support_id: &str,
+        asked: &Asked,
+        refused: IcebergError,
+    ) -> IcebergError {
+        let by = self.by(support_id);
+        let recorded = trace::denied(
+            self.tx,
+            by,
+            asked.act,
+            &asked.subject,
+            verb_name(asked.verb),
+            state.clock.now(),
+        )
+        .await;
+        match recorded {
+            Ok(()) => refused,
+            Err(e) => e.into(),
+        }
+    }
+}
+
 fn verb_name(verb: Verb) -> &'static str {
     match verb {
         Verb::Use => "USE",
@@ -672,22 +730,41 @@ async fn create_namespace(
     prefix: Result<Path<String>, PathRejection>,
     request: Result<Json<CreateNamespaceRequest>, JsonRejection>,
 ) -> Response {
+    let support_id = support_id.to_string();
     let result = async {
         let (caller, cap) = caller(caught)?;
         let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
         let request = body(request)?;
         let name = namespace_from_levels(&request.namespace)?;
-        scope.require(
+        if let Err(no) = scope.require(
             Verb::Create(Kind::Schema),
             Object::Catalog(&scope.catalog),
             "creating a namespace in this catalog",
-        )?;
+        ) {
+            let asked = Asked {
+                act: Act::CreateSchema,
+                verb: Verb::Create(Kind::Schema),
+                subject: Subject::catalog(&scope.catalog),
+            };
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
         let row = store::create_schema(
             &mut scope.tx,
             scope.writer,
             &scope.catalog,
             &name,
             request.properties,
+        )
+        .await?;
+        let version = store::schema_version(&mut scope.tx, row.id).await?;
+        let by = scope.by(&support_id);
+        trace::done(
+            &mut scope.tx,
+            by,
+            Act::CreateSchema,
+            &Subject::schema(&scope.catalog, &row),
+            version,
+            &[],
         )
         .await?;
         scope.tx.commit().await?;
@@ -697,7 +774,7 @@ async fn create_namespace(
         }))
     }
     .await;
-    state.answer_as(&support_id.to_string(), result)
+    state.answer_as(&support_id, result)
 }
 
 async fn load_namespace(
@@ -743,25 +820,50 @@ async fn drop_namespace(
     caught: Caught,
     segments: Result<Path<(String, String)>, PathRejection>,
 ) -> Response {
+    let support_id = support_id.to_string();
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let mut scope = open(&state, caller, &cap, &prefix).await?;
         let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
-        scope.require(
+        if let Err(no) = scope.require(
             Verb::Manage,
             Object::Schema {
                 catalog: &scope.catalog,
                 schema: &schema,
             },
             "dropping this namespace",
-        )?;
-        store::drop_schema(&mut scope.tx, &scope.catalog, &schema, state.trash_micros).await?;
+        ) {
+            let asked = Asked {
+                act: Act::DropSchema,
+                verb: Verb::Manage,
+                subject: Subject::schema(&scope.catalog, &schema),
+            };
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
+        let version = store::drop_schema(
+            &mut scope.tx,
+            scope.writer,
+            &scope.catalog,
+            &schema,
+            state.trash_micros,
+        )
+        .await?;
+        let by = scope.by(&support_id);
+        trace::done(
+            &mut scope.tx,
+            by,
+            Act::DropSchema,
+            &Subject::schema(&scope.catalog, &schema),
+            version,
+            &[("in_trash", true.into())],
+        )
+        .await?;
         scope.tx.commit().await?;
         Ok(no_content())
     }
     .await;
-    state.answer_as(&support_id.to_string(), result)
+    state.answer_as(&support_id, result)
 }
 
 async fn update_properties(
@@ -771,20 +873,28 @@ async fn update_properties(
     segments: Result<Path<(String, String)>, PathRejection>,
     request: Result<Json<UpdateNamespacePropertiesRequest>, JsonRejection>,
 ) -> Response {
+    let support_id = support_id.to_string();
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let mut scope = open(&state, caller, &cap, &prefix).await?;
         let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
         let request = body(request)?;
-        scope.require(
+        if let Err(no) = scope.require(
             Verb::Manage,
             Object::Schema {
                 catalog: &scope.catalog,
                 schema: &schema,
             },
             "changing this namespace's properties",
-        )?;
+        ) {
+            let asked = Asked {
+                act: Act::UpdateSchema,
+                verb: Verb::Manage,
+                subject: Subject::schema(&scope.catalog, &schema),
+            };
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
         let answer = store::update_schema_properties(
             &mut scope.tx,
             &scope.catalog,
@@ -793,11 +903,25 @@ async fn update_properties(
             request.removals,
         )
         .await?;
+        let version = store::schema_version(&mut scope.tx, schema.id).await?;
+        let by = scope.by(&support_id);
+        trace::done(
+            &mut scope.tx,
+            by,
+            Act::UpdateSchema,
+            &Subject::schema(&scope.catalog, &schema),
+            version,
+            &[
+                ("properties_set", answer.updated.len().into()),
+                ("properties_removed", answer.removed.len().into()),
+            ],
+        )
+        .await?;
         scope.tx.commit().await?;
         Ok(json(answer))
     }
     .await;
-    state.answer_as(&support_id.to_string(), result)
+    state.answer_as(&support_id, result)
 }
 
 async fn list_tables(
@@ -869,13 +993,14 @@ async fn drop_table(
 ) -> Response {
     // `purgeRequested` is accepted and purges nothing: a managed table goes to the trash, an external one loses
     // only its row (SK3 finding 2).
+    let support_id = support_id.to_string();
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace, name) = path(segments)?;
         let mut scope = open(&state, caller, &cap, &prefix).await?;
         let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
         let table = scope.table(&schema, &name).await?;
-        scope.require(
+        if let Err(no) = scope.require(
             Verb::Manage,
             Object::Table {
                 catalog: &scope.catalog,
@@ -883,13 +1008,38 @@ async fn drop_table(
                 table: &table,
             },
             "dropping this table",
-        )?;
-        store::drop_table(&mut scope.tx, &scope.catalog, &table, state.trash_micros).await?;
+        ) {
+            let asked = Asked {
+                act: Act::DropTable,
+                verb: Verb::Manage,
+                subject: Subject::table(&scope.catalog, &schema, &table),
+            };
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
+        let version = store::drop_table(
+            &mut scope.tx,
+            &state.trash,
+            scope.writer,
+            &scope.catalog,
+            &table,
+            state.trash_micros,
+        )
+        .await?;
+        let by = scope.by(&support_id);
+        trace::done(
+            &mut scope.tx,
+            by,
+            Act::DropTable,
+            &Subject::table(&scope.catalog, &schema, &table),
+            version,
+            &[("in_trash", table.managed.into())],
+        )
+        .await?;
         scope.tx.commit().await?;
         Ok(no_content())
     }
     .await;
-    state.answer_as(&support_id.to_string(), result)
+    state.answer_as(&support_id, result)
 }
 
 async fn rename_table(
@@ -899,6 +1049,7 @@ async fn rename_table(
     prefix: Result<Path<String>, PathRejection>,
     request: Result<Json<RenameTableRequest>, JsonRejection>,
 ) -> Response {
+    let support_id = support_id.to_string();
     let result = async {
         let (caller, cap) = caller(caught)?;
         let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
@@ -907,7 +1058,7 @@ async fn rename_table(
             .schema(&namespace_from_levels(&request.source.namespace)?)
             .await?;
         let table = scope.table(&from, &request.source.name).await?;
-        scope.require(
+        if let Err(no) = scope.require(
             Verb::Manage,
             Object::Table {
                 catalog: &scope.catalog,
@@ -915,19 +1066,33 @@ async fn rename_table(
                 table: &table,
             },
             "renaming this table",
-        )?;
+        ) {
+            let asked = Asked {
+                act: Act::RenameTable,
+                verb: Verb::Manage,
+                subject: Subject::table(&scope.catalog, &from, &table),
+            };
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
         let to = scope
             .schema(&namespace_from_levels(&request.destination.namespace)?)
             .await?;
-        scope.require(
+        if let Err(no) = scope.require(
             Verb::Create(Kind::Table),
             Object::Schema {
                 catalog: &scope.catalog,
                 schema: &to,
             },
             "moving a table into this namespace",
-        )?;
-        store::rename_table(
+        ) {
+            let asked = Asked {
+                act: Act::RenameTable,
+                verb: Verb::Create(Kind::Table),
+                subject: Subject::schema(&scope.catalog, &to),
+            };
+            return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
+        let version = store::rename_table(
             &mut scope.tx,
             &scope.catalog,
             &table,
@@ -935,11 +1100,25 @@ async fn rename_table(
             &request.destination.name,
         )
         .await?;
+        let name = Name::new(NameLevel::Object, &request.destination.name)?;
+        let by = scope.by(&support_id);
+        trace::done(
+            &mut scope.tx,
+            by,
+            Act::RenameTable,
+            &Subject::table(&scope.catalog, &from, &table),
+            version,
+            &[(
+                "new_name",
+                trace::table_name(&scope.catalog, &to, &name.name).into(),
+            )],
+        )
+        .await?;
         scope.tx.commit().await?;
         Ok(no_content())
     }
     .await;
-    state.answer_as(&support_id.to_string(), result)
+    state.answer_as(&support_id, result)
 }
 
 #[cfg(test)]

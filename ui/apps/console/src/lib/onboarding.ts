@@ -5,7 +5,7 @@
 // commands to copy, built from the console's own origin.
 import { api, ApiError, body } from "./api/client";
 import type { components } from "./api/schema.gen";
-import { keys } from "./query";
+import { frameKeys as keys } from "./frame-query";
 
 export type Onboarding = components["schemas"]["Onboarding"];
 export type StepName = components["schemas"]["OnboardingStep"]["step"];
@@ -91,9 +91,9 @@ export const operationQuery = (ws: string, started: Operation | undefined) => ({
     query.state.status === "error" || ENDED.has(query.state.data?.state ?? "") ? false : 2_000,
 });
 
-export type SampleInstallState = "absent" | "installing" | "installed" | "present" | "failed";
+export type SampleInstallState = "absent" | "installing" | "installed" | "present" | "failed" | "unknown";
 
-/** Where an install of the sample is, from its request and its operation. */
+/** Where an install of the sample is, from its request and its operation; `unknown` when that cannot be read. */
 export function sampleInstallState(
   install: { isPending: boolean; error: unknown; data?: Operation },
   operation: { isError: boolean; data?: Operation },
@@ -107,8 +107,9 @@ export function sampleInstallState(
       : "failed";
   }
   if (!install.data) return "absent";
-  if (operation.isError) return "failed";
   const state = operation.data?.state ?? install.data.state;
   if (state === "succeeded") return "installed";
-  return ENDED.has(state) ? "failed" : "installing";
+  if (ENDED.has(state)) return "failed";
+  // The install may still run: only its operation could not be read.
+  return operation.isError ? "unknown" : "installing";
 }

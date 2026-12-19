@@ -11,7 +11,7 @@
   import { dataBytes } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/files.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { keys } from "#lib/query.ts";
+  import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import DeletedFiles from "./DeletedFiles.svelte";
   import {

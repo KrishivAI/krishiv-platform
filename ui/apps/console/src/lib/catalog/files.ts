@@ -9,7 +9,7 @@
 import { api, ApiError, body } from "#lib/api/client.ts";
 import { putPart } from "#lib/api/part.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { keys } from "#lib/query.ts";
+import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 
 export type FileEntry = components["schemas"]["FileEntry"];
 export type UploadPart = components["schemas"]["UploadPart"];

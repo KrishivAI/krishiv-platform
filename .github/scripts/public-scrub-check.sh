@@ -79,7 +79,7 @@ fi
 sed 's/[][\\.*^$+?(){}|]/\\&/g' "$work/fixed" >"$work/all"
 cat "$work/regex" >>"$work/all"
 # A term that matches the empty string (`re:x*`, `re:a|`) marks every line: a usage error too.
-if [ -s "$work/all" ] && printf '\n' | grep -E -i -q -f "$work/all"; then
+if [ -s "$work/all" ] && grep -E -i -q -f "$work/all" <<<""; then
   echo "public-scrub-check: a re: term matches the empty string" >&2
   exit 2
 fi
@@ -164,7 +164,23 @@ search() {
 }
 
 search private-repo -i -E 'krishiv[-_]internal'
-search home-path -E '/(home|Users)/[A-Za-z0-9._-]+(/|[[:space:]]|$)'
+# The home folder of GitHub's hosted runners is fixed and names nobody, so a file may name it, under the same rule as
+# private-terms.sh: only where it starts a path, and not on a line whose runner path holds `..`.
+home_path='/(home|Users)/[A-Za-z0-9._-]+(/|[[:space:]]|$)'
+not_runner() {
+  [[ $(sed -E '/home\/runner\/[^[:space:]]*\.\./!s#(^|[^A-Za-z0-9._/-])/+home/runner/#\1<runner-home>/#g' <<<"$1") =~ $home_path ]]
+}
+if [ -s "$work/present" ]; then
+  report home-path < <(xargs -0 grep -I -n -H -Z -E "$home_path" <"$work/present" 2>/dev/null \
+    | while IFS= read -r -d '' file && IFS= read -r rest; do
+      ! not_runner "${rest#*:}" || printf '%s\0%s\n' "$file" "$rest"
+    done || true)
+fi
+if [ -s "$work/targets" ]; then
+  link_report home-path < <(grep -n -E "$home_path" "$work/targets" 2>/dev/null | while IFS= read -r rest; do
+    ! not_runner "${rest#*:}" || printf '%s\n' "$rest"
+  done || true)
+fi
 search private-doc -E '(^|[^A-Za-z0-9_.-])(design/platform-[a-z-]+/|handoff[s]/|ops/[A-Za-z0-9._-]+)'
 search private-ref -E '(^|[^A-Za-z0-9_])ADRs? ?-?[0-9]{4}([^0-9]|$)'
 # A section sign counts unless the same line names a public standard.
@@ -173,9 +189,9 @@ public='(RFC ?[0-9]|W3C|WebAuthn|NIST|OWASP|SigV4|OAuth|OpenID|OpenAPI|ISO ?[0-9
 sect=$(printf '\302\247')
 if [ -s "$work/present" ]; then
   report private-ref < <(xargs -0 grep -I -n -H -Z -F "$sect" <"$work/present" 2>/dev/null \
-    | while IFS= read -r -d '' path && IFS= read -r rest; do
+    | while IFS= read -r -d '' file && IFS= read -r rest; do
       shopt -s nocasematch
-      [[ $rest =~ $public ]] || printf '%s\0%s\n' "$path" "$rest"
+      [[ $rest =~ $public ]] || printf '%s\0%s\n' "$file" "$rest"
     done || true)
 fi
 if [ -s "$work/targets" ]; then
@@ -191,14 +207,14 @@ fi
 # File paths themselves (a folder or file named after a private term or matching a generic pattern).
 for p in "${!hidden[@]}"; do
   printf '%s: private-term in the path\n' "$(show "$p")"
-  count[private-path]=$((${count[private-path]:-0} + 1))
+  count["private-path"]=$((${count["private-path"]:-0} + 1))
   hits=$((hits + 1))
 done
 while IFS= read -r p; do
   # A path already counted for a term is not counted again.
   [ -n "$p" ] && [ -z "${hidden[$p]+x}" ] || continue
   printf '%s: private-doc or private-repo in the path\n' "$(show "$p")"
-  count[private-path]=$((${count[private-path]:-0} + 1))
+  count["private-path"]=$((${count["private-path"]:-0} + 1))
   hits=$((hits + 1))
 done < <(tr '\0' '\n' <"$work/paths" | grep -i -E 'krishiv[-_]internal|(^|/)(handoff[s]|ops|design/platform-[a-z-]+)/' || true)
 

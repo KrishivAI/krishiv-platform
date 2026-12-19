@@ -18,16 +18,24 @@ Rules the checks hold (U5-U6):
 
 - **Policy:** `script-src 'self'` plus the hash of the fallback page's start script, `style-src 'self'`, nothing
   inline. `scripts/serve.js` stands in for platformd's serving until platformd serves the built files.
-  `patches/@sveltejs__kit@3.4.0.patch` removes the inline style of SvelteKit's route announcer; `src/app.css` hides
+  `patches/@sveltejs__kit@3.5.2.patch` removes the inline style of SvelteKit's route announcer; `src/app.css` hides
   it instead. A SvelteKit upgrade must carry the patch forward or the policy test fails.
-- **Network:** only `src/lib/api/client.ts` calls `fetch` (ESLint); it sends `X-Krishiv-Csrf` and turns the
-  error object into `ApiError`.
+- **Network:** only `client.ts`, `data-plane.ts` and `part.ts` in `src/lib/api/` call `fetch` (ESLint).
+  `client.ts` sends `X-Krishiv-Csrf` and turns the error object into `ApiError`.
 - **Text:** every visible string is a message in `messages/en/<area>.json` (keys camelCase, never built from
   pieces); the en-XA run fails on text that is not from the catalog. TA5.9 (c): Paraglide was not taken because
   its SDK fetches a plugin from a CDN at build time.
 - **Imports:** `#lib/*` (Node subpath imports; SvelteKit 3 deprecates `$lib`), with the file's extension.
 - **Pages:** a new route gets a U5 class in `budgets.json` and an entry in `tests/u6.spec.ts` and
   `tests/screens.spec.ts`.
+- **Screen sizes:** every change to a page is checked, light and dark, at the widths 360, 390, 768, 1024, 1280, 1440, 1920
+  and 2560 and on the wide screens 3440x1440, 3840x1600 and 5120x1440. The page gates (`tests/u6.spec.ts`) load every
+  page at all of them: nothing scrolls sideways, is off-screen, clipped or overlapping; the page is in the middle of its
+  area (left and right within 8 px) or fills it; tabs stay in one row; a line of text has at most about 100 characters.
+  Look at the rest yourself: backgrounds and rules run to the edges, icons and labels are centred, toolbars stay in one row
+  from 768 up. A data view (table, editor, results, plan, dashboard) may use the full width from 2560 up; forms and
+  settings keep a readable width, in the middle. A pull request that changes `ui/` carries the result of
+  `pnpm test:e2e:container`, or screenshots at these sizes; review does not pass without one of them.
 - **Test secrets:** a token, key or secret in a test or stub always has a plainly fake form, such as
   `kpat_example_example_example` or `ksat_example_example_example`, never random-looking characters. The `secrets` job scans
   every commit of a PR, so a realistic value that a later commit removes still fails it; only the owner may add a

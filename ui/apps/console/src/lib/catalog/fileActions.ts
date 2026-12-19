@@ -5,7 +5,7 @@
 // version the person saw (`if_version`), so a file written meanwhile is refused, never overwritten.
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { keys } from "#lib/query.ts";
+import { catalogKeys as keys } from "#lib/catalog/keys.ts";
 import type { FileEntry } from "./files.ts";
 
 export type FileVersionEntry = components["schemas"]["FileVersionEntry"];
