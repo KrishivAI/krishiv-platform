@@ -4,7 +4,7 @@
 //! callers whose certificate says so.
 
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::os::fd::{AsFd, OwnedFd};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -54,6 +54,7 @@ impl Listener {
             }
             Endpoint::Tls {
                 address,
+                toward,
                 certificate,
                 key,
                 client_ca,
@@ -62,6 +63,11 @@ impl Listener {
                 local_callers,
             } => {
                 let tls = Tls::new(&certificate, key.expose(), &client_ca, control, data)?;
+                let address = match toward {
+                    Some(neighbour) => own_address(neighbour, address.port())
+                        .map_err(|e| format!("the agent's own address: {e}"))?,
+                    None => address,
+                };
                 let listener = TcpListener::bind(address)
                     .await
                     .map_err(|e| format!("the address {address}: {e}"))?;
@@ -146,6 +152,21 @@ impl Caller {
     }
 }
 
+/// The address this machine would reach `neighbour` from. Nothing is sent: the kernel only looks up the way.
+fn own_address(neighbour: IpAddr, port: u16) -> io::Result<SocketAddr> {
+    let any: IpAddr = match neighbour {
+        IpAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        IpAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    let socket = UdpSocket::bind((any, 0))?;
+    socket.connect((neighbour, port))?;
+    let own = socket.local_addr()?.ip();
+    if own.is_unspecified() || is_local(neighbour, own) {
+        return Err(io::Error::other("the neighbour is this machine itself"));
+    }
+    Ok((own, port).into())
+}
+
 /// Whether a connection comes from the sandbox itself, by the address it came from and the one it came to. A sandbox with
 /// a second address of its own could still use that one: a backend gives it one only.
 fn is_local(peer: IpAddr, own: IpAddr) -> bool {
@@ -225,5 +246,10 @@ mod tests {
         assert!(!local("10.0.0.1", "10.0.0.2"));
         assert!(!local("::ffff:10.0.0.1", "::ffff:10.0.0.2"));
         assert!(!local("fd00::1", "fd00::2"));
+    }
+
+    #[test]
+    fn the_machine_itself_is_no_neighbour() {
+        assert!(own_address("127.0.0.1".parse().unwrap(), 7443).is_err());
     }
 }

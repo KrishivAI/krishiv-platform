@@ -91,7 +91,7 @@ async fn serve(config: AgentConfig, exe: PathBuf, registry: Arc<Registry>) -> Re
     rustix::process::set_child_subreaper(Some(rustix::process::getpid()))
         .map_err(system("the agent cannot become the parent of orphans"))?;
 
-    let record = Arc::new(Record::new(config.end_on_stdin)?);
+    let record = Arc::new(Record::new(&config)?);
     let deadline = Deadline::start(
         config.deadline_ms,
         Arc::clone(&registry),

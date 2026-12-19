@@ -242,6 +242,7 @@ impl Sandbox {
             helper: PathBuf::from(env!("CARGO_BIN_EXE_krishiv-sandbox-files")),
             cgroup: None,
             end_on_stdin: false,
+            end_file: None,
         };
         change(&mut config);
         std::fs::write(at("agent.json"), serde_json::to_vec(&config).unwrap()).unwrap();
