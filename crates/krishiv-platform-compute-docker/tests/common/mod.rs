@@ -48,6 +48,7 @@ pub(crate) fn spec(image: &str) -> MemberSpec {
         org_id: fresh(),
         workspace_id: fresh(),
         compute_id: fresh(),
+        owner_id: Uuid::from_u128(9),
         size: MemberSize {
             name: "small".into(),
             cpu_millis: 500,
