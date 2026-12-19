@@ -7,7 +7,8 @@
 //! (`state`), what is due on a sandbox at a moment (`due`), what it reaches (`network`) and the credential of its
 //! control channel (`credential`). `agent_tls` is the key by which it knows an agent over the network. `store` has
 //! every statement the manager runs, `seams` what other modules give it, and `backend` the backends as one type.
-//! `sandbox_api` is the public API, which reads sandboxes and stops them.
+//! `identity` makes the files that give a sandbox's code its rights. `sandbox_api` is the public API, which reads
+//! sandboxes and stops them.
 
 pub mod agent_tls;
 pub mod backend;
@@ -15,6 +16,7 @@ mod cause;
 pub mod credential;
 pub mod due;
 pub mod events;
+pub mod identity;
 pub mod manager;
 pub mod network;
 pub mod row;

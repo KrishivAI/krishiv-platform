@@ -13,8 +13,9 @@ use krishiv_platform_api::sandboxes::{
 };
 use krishiv_platform_sandbox_backend::{Endpoint, Profile, SandboxRef, SandboxSize};
 use krishiv_platform_store::StoreError;
-use krishiv_platform_types::{ComputeId, OperationId, PlatformId};
+use krishiv_platform_types::{ComputeId, JobId, OperationId, PlatformId, RunId};
 use krishiv_sandbox_protocol::End;
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -241,6 +242,60 @@ pub fn requested_by(by: &RequestedBy) -> Value {
     }
 }
 
+/// Reads back what [`requested_by`] wrote.
+pub(crate) fn parse_requested_by(value: &Value) -> Result<RequestedBy, StoreError> {
+    let stored = Stored::deserialize(value).map_err(|_| unreadable("requested_by", "a value"))?;
+    Ok(match stored {
+        Stored::Notebook { session } => RequestedBy::Notebook(session),
+        Stored::Run {
+            job,
+            run,
+            task,
+            repair_pass,
+            attempt,
+        } => RequestedBy::Run {
+            job,
+            run,
+            task,
+            repair_pass,
+            attempt,
+        },
+        Stored::GitOperation {
+            copy,
+            operation,
+            host,
+            port,
+        } => RequestedBy::GitOperation {
+            copy,
+            operation,
+            host,
+            port,
+        },
+    })
+}
+
+/// The JSON of [`requested_by`].
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Stored {
+    Notebook {
+        session: Uuid,
+    },
+    Run {
+        job: JobId,
+        run: RunId,
+        task: String,
+        repair_pass: u32,
+        attempt: u32,
+    },
+    GitOperation {
+        copy: Uuid,
+        operation: Uuid,
+        host: String,
+        port: u16,
+    },
+}
+
 /// The word of a profile in `sandboxes.profile`.
 #[must_use]
 pub const fn profile_word(profile: Profile) -> &'static str {
@@ -374,6 +429,38 @@ fn unreadable(what: &str, value: &str) -> StoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_it_is_for_reads_back() {
+        let id = Uuid::from_u128;
+        for by in [
+            RequestedBy::Notebook(id(1)),
+            RequestedBy::Run {
+                job: JobId::from_uuid(id(2)),
+                run: RunId::from_uuid(id(3)),
+                task: "load".to_owned(),
+                repair_pass: 1,
+                attempt: 2,
+            },
+            RequestedBy::GitOperation {
+                copy: id(4),
+                operation: id(5),
+                host: "git.example".to_owned(),
+                port: 443,
+            },
+        ] {
+            let stored = requested_by(&by);
+            assert_eq!(parse_requested_by(&stored).ok(), Some(by));
+        }
+        for other in [
+            json!({"kind": "app", "session": id(1)}),
+            json!({"kind": "notebook"}),
+            json!({"kind": "notebook", "session": id(1), "as": "x"}),
+            json!(null),
+        ] {
+            assert!(parse_requested_by(&other).is_err(), "{other}");
+        }
+    }
 
     #[test]
     fn every_end_and_endpoint_reads_back() {
