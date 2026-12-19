@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! What an outbox event takes away: the one reader of the
-//! five events that end a right, for every module that runs something for a principal (the sandbox manager, the
+//! events that end a right, for every module that runs something for a principal (the sandbox manager, the
 //! scheduler, the kernel service).
 //!
 //! | Event | Answer |
@@ -10,6 +10,7 @@
 //! | `principal.state_changed`, state `active` or `pending` | `None` |
 //! | `principal.state_changed`, a state this release does not know, or data it cannot read | [`Revocation::Recheck`] of the organization |
 //! | `membership.ended`, `grant.revoked`, `role.changed` | [`Revocation::Recheck`] of the event's workspace, or of the organization when it names none |
+//! | `workspace.deleted` | [`Revocation::Recheck`] of that workspace, which is the event's subject |
 //! | `team.member_removed` | [`Revocation::Recheck`] of the organization (a team's grants may be in any workspace) |
 //! | any other | `None` |
 //!
@@ -65,6 +66,12 @@ impl Revocation {
             "membership.ended" | "grant.revoked" | "role.changed" => Some(Self::Recheck {
                 org_id,
                 workspace_id,
+            }),
+            // An event of the organization: the workspace is its subject. Nobody may do anything in a deleted
+            // workspace, so every question asked again there is refused.
+            "workspace.deleted" => Some(Self::Recheck {
+                org_id,
+                workspace_id: Some(subject_id),
             }),
             "team.member_removed" => Some(Self::Recheck {
                 org_id,
@@ -138,6 +145,12 @@ mod tests {
         }
         // A team's grants may be in any workspace, whatever the event names.
         assert_eq!(of("team.member_removed", Some(WS), "{}"), recheck(None));
+    }
+
+    /// Its writer names no workspace: the deleted one is the subject.
+    #[test]
+    fn a_deleted_workspace_is_asked_again_alone() {
+        assert_eq!(of("workspace.deleted", None, "{}"), recheck(Some(SUBJECT)));
     }
 
     #[test]
