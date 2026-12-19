@@ -8,6 +8,7 @@ ignore = ["xtask"]
 
 # Allowed layer-3 to layer-3 edges, each `"from -> to"` with its reason: starts empty.
 l3_edges = [
+  "krishiv-platform-identity -> krishiv-platform-agent", # the agents' handlers use the shapes and rules of the agent crate, which has no tables code
   "krishiv-platform-tenancy -> krishiv-platform-identity", # TN1-1 handlers on the tenancy entries and shapes SH1-1 keeps in identity
 ]
 

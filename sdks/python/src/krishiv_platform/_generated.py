@@ -14,6 +14,44 @@ class AddedPerson(TypedDict):
     person: Required["Person"]
 
 
+class AdmitAgent(TypedDict):
+    """`POST /w/{ws}/agents`. The agent gets the role `viewer`, the only one an agent can hold."""
+
+    agent: Required["ServicePrincipalId"]
+
+
+class Agent(TypedDict):
+    """An agent."""
+
+    created_at: Required[str]
+    id: Required["ServicePrincipalId"]
+    name: Required[str]
+    owner: Required["PrincipalRef"]
+    purpose: Required[str]
+    software: NotRequired[str]
+    state: Required["AgentState"]
+    suspended_as: NotRequired["Standing"]
+    tokens_end_at: NotRequired[str]
+    version: Required[int]
+
+
+class AgentCredential(TypedDict):
+    """A credential, without its secret."""
+
+    client_id: Required[str]
+    created_at: Required[str]
+    expires_at: Required[str]
+    id: Required["AgentCredentialId"]
+    last_used_at: NotRequired[str]
+
+
+class AgentOwner(TypedDict):
+    """The owner a request names: an agent owns nothing, so only a person or a team."""
+
+    id: Required[str]
+    kind: Required["AgentOwnerKind"]
+
+
 class AuditActionInfo(TypedDict):
     """An audit action."""
 
@@ -58,6 +96,13 @@ class CatalogItem(TypedDict):
     name: Required[str]
     owner: Required[str]
     version: Required[int]
+
+
+class ChangeAgent(TypedDict):
+    """`PATCH /org/agents/{agent}`, with `If-Match`."""
+
+    purpose: NotRequired[str]
+    software: NotRequired[str]
 
 
 class CommitItem(TypedDict):
@@ -180,6 +225,21 @@ class ComputeSizeList(TypedDict):
     """The install's sizes."""
 
     items: Required[list["ComputeSize"]]
+
+
+class CreateAgent(TypedDict):
+    """`POST /org/agents`."""
+
+    name: Required[str]
+    owner: Required["AgentOwner"]
+    purpose: Required[str]
+    software: NotRequired[str]
+
+
+class CreateCredential(TypedDict):
+    """`POST /org/agents/{agent}/credentials`."""
+
+    expires_at: NotRequired[str]
 
 
 class CreatedToken(TypedDict):
@@ -470,6 +530,12 @@ class Named(TypedDict):
     """The body that makes or renames a team, a service principal or an organization (a merge patch for a rename)."""
 
     name: Required[str]
+
+
+class NewCredential(AgentCredential):
+    """The answer to a new credential: the only place its secret is ever shown."""
+
+    client_secret: Required["Secret"]
 
 
 class NewMember(TypedDict):
@@ -972,6 +1038,12 @@ class TokenRequest(TypedDict):
     redirect_uri: NotRequired[str]
 
 
+class TransferAgent(TypedDict):
+    """`POST /org/agents/{agent}:transfer`."""
+
+    owner: Required["AgentOwner"]
+
+
 class UndropAnswer(TypedDict):
     """`POST /{catalogs|schemas|objects}/{id}:undrop` answer: what came back."""
 
@@ -1042,6 +1114,12 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+AgentCredentialId: TypeAlias = str
+
+AgentOwnerKind: TypeAlias = Literal["person", "team"]
+
+AgentState: TypeAlias = Union[Literal["active", "suspended"], str]
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -1092,6 +1170,8 @@ SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
 
+Standing: TypeAlias = Union[Literal["owner", "org_admin"], str]
+
 StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_statements", "engine_lacks_compute_audience", "job_compute", "registered"], str]
 
 SupportId: TypeAlias = str
@@ -1122,11 +1202,19 @@ WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
 __all__ = [
     "OPERATIONS",
     "AddedPerson",
+    "AdmitAgent",
+    "Agent",
+    "AgentCredential",
+    "AgentCredentialId",
+    "AgentOwner",
+    "AgentOwnerKind",
+    "AgentState",
     "AuditActionInfo",
     "AuditActions",
     "AuditFieldInfo",
     "CatalogColumn",
     "CatalogItem",
+    "ChangeAgent",
     "CommitItem",
     "Compute",
     "ComputeCreate",
@@ -1136,6 +1224,8 @@ __all__ = [
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
+    "CreateAgent",
+    "CreateCredential",
     "CreatedToken",
     "Credential",
     "CredentialId",
@@ -1174,6 +1264,7 @@ __all__ = [
     "MePatch",
     "Member",
     "Named",
+    "NewCredential",
     "NewMember",
     "NewOidcProvider",
     "NewPasskey",
@@ -1235,6 +1326,7 @@ __all__ = [
     "SignIn",
     "SignInMethods",
     "SignInState",
+    "Standing",
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
@@ -1251,6 +1343,7 @@ __all__ = [
     "TokenKind",
     "TokenRequest",
     "TokenScope",
+    "TransferAgent",
     "UndropAnswer",
     "UndropRequest",
     "UsageBasis",
@@ -1271,10 +1364,13 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
+    "admit_agent": ("POST", "/api/v1/w/{ws}/agents"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_agent": ("POST", "/api/v1/org/agents"),
+    "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
@@ -1284,6 +1380,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
+    "delete_agent": ("DELETE", "/api/v1/org/agents/{agent}"),
+    "delete_agent_credential": ("DELETE", "/api/v1/org/agents/{agent}/credentials/{credential}"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
@@ -1294,6 +1392,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
@@ -1320,6 +1419,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "list_agent_credentials": ("GET", "/api/v1/org/agents/{agent}/credentials"),
+    "list_agents": ("GET", "/api/v1/org/agents"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
@@ -1338,6 +1439,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_table_commits": ("GET", "/api/v1/w/{ws}/tables/{id}/commits"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
+    "list_workspace_agents": ("GET", "/api/v1/w/{ws}/agents"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
@@ -1348,6 +1450,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
+    "remove_agent": ("DELETE", "/api/v1/w/{ws}/agents/{agent}"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
@@ -1367,9 +1470,11 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "start_device_sign_in": ("POST", "/api/v1/auth/device"),
     "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
+    "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "undrop_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:undrop"),
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
+    "update_agent": ("PATCH", "/api/v1/org/agents/{agent}"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
     "update_me": ("PATCH", "/api/v1/me"),
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),

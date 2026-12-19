@@ -48,6 +48,7 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// (a code) is not here: the record then names the caller or the place, and `platformd`'s `audit_registry` test lists
 /// those parameters.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
+    ("agent", "agent"),
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),
@@ -331,7 +332,7 @@ fn canonical(param: &str, text: &str) -> Option<String> {
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
-        "service_principal" => id::<ServicePrincipalId>(text),
+        "agent" | "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),
         "team" => id::<TeamId>(text),

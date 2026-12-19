@@ -24,7 +24,7 @@ use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{
-    AuditRecords, PlatformId as _, SessionId, TokenId, WorkspaceId, audit_action,
+    AuditRecords, PersonId, PlatformId as _, SessionId, TeamId, TokenId, WorkspaceId, audit_action,
 };
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
 use serde_json::{Value, json};
@@ -251,6 +251,8 @@ impl World {
     fn path(&self, entry: &RouteEntry, last: &str) -> String {
         let mut out = String::new();
         let mut rest = entry.path;
+        // A path with two objects is given both, with a space between them.
+        let mut values = last.split(' ');
         while let Some((before, after)) = rest.split_once('{') {
             let (name, tail) = after.split_once('}').unwrap_or((after, ""));
             out.push_str(before);
@@ -258,7 +260,7 @@ impl World {
             if name == "ws" && (tail.starts_with('/') || last.is_empty()) {
                 out.push_str(&WorkspaceId::from_uuid(self.ws).to_string());
             } else {
-                out.push_str(last);
+                out.push_str(values.next().unwrap_or(last));
             }
             rest = tail;
         }
@@ -286,7 +288,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 58;
+const OPERATIONS: usize = 66;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -437,18 +439,24 @@ const WITHOUT_ALLOWED: [&str; 6] = [
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 8] = [
+const WITHOUT_FAILED: [&str; 11] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
+    // `404` for an agent that is not there; else only an error of ours.
+    "admit_agent",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
+    // `404` for a credential that is not there; else only an error of ours.
+    "delete_agent_credential",
     // `404` for a session or a token that is not the caller's; else only an error of ours.
     "delete_my_session",
     "delete_my_token",
     // As `approve_device_request`.
     "deny_device_request",
+    // As `admit_agent`.
+    "remove_agent",
     // Fails only of an error of ours.
     "revoke_my_sessions",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
@@ -602,6 +610,52 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         stale("run_code", json!({"value": false})),
     )
     .await?;
+
+    // Agents, their credentials and the workspaces that admit them.
+    let owner = json!({"kind": "person", "id": PersonId::from_uuid(run.w.person).to_string()});
+    let reporter = json!({"name": "reporter", "owner": owner, "purpose": "Weekly numbers"});
+    let agent = run.made("create_agent", with("", reporter.clone())).await?;
+    let agent = text(&agent, "id")?;
+    run.fails("create_agent", with("", reporter)).await?;
+    run.made(
+        "update_agent",
+        with(&agent, json!({"purpose": "Daily numbers"})),
+    )
+    .await?;
+    run.fails("update_agent", stale(&agent, json!({"purpose": "None"})))
+        .await?;
+    let credential = run
+        .made("create_agent_credential", with(&agent, json!({})))
+        .await?;
+    let late = json!({"expires_at": "2001-01-01T00:00:00Z"});
+    run.fails("create_agent_credential", with(&agent, late))
+        .await?;
+    let credential = text(&credential, "id")?;
+    run.made(
+        "delete_agent_credential",
+        to(&format!("{agent} {credential}")),
+    )
+    .await?;
+    run.made("admit_agent", with("", json!({"agent": agent})))
+        .await?;
+    run.made("remove_agent", to(&agent)).await?;
+    let team = Uuid::now_v7();
+    let mut admin = run.w.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'team', 'Data', 'data')",
+    )
+    .bind(run.w.org)
+    .bind(team)
+    .execute(&mut admin)
+    .await?;
+    let to_team = json!({"owner": {"kind": "team", "id": TeamId::from_uuid(team).to_string()}});
+    run.made("transfer_agent", with(&agent, to_team)).await?;
+    // No person has the team's id.
+    let nobody = json!({"owner": {"kind": "person", "id": PersonId::from_uuid(team).to_string()}});
+    run.fails("transfer_agent", with(&agent, nobody)).await?;
+    run.fails("delete_agent", stale(&agent, Value::Null))
+        .await?;
+    run.made("delete_agent", to(&agent)).await?;
 
     // Computes, what runs on them and the operations they start.
     let etl = json!({"name": "etl", "size": "XS"});

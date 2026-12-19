@@ -2326,6 +2326,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "utoipa",
  "uuid",
 ]
 
@@ -2567,6 +2568,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hmac",
  "jiff 0.2.46",
+ "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-outbound",
  "krishiv-platform-store",

@@ -160,6 +160,14 @@ fn changed<'a>(object: Object<'a>, details: &'a [(&'a str, &'a str)]) -> Changed
     }
 }
 
+/// [`changed`], in the table of the transaction's workspace.
+fn changed_in_workspace<'a>(object: Object<'a>, details: &'a [(&'a str, &'a str)]) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Workspace,
+        ..changed(object, details)
+    }
+}
+
 /// The name a refused create asked for, when a record can hold it.
 pub(crate) fn asked_name(name: &str) -> Option<&str> {
     let held = !name.is_empty() && name.len() <= 255 && !name.contains(char::is_control);
@@ -203,6 +211,32 @@ impl Context {
         self.recorder
             .record(tx, entry, &changed(object, details))
             .await
+    }
+
+    /// [`Context::record`] in the audit table of the workspace `tx` is in.
+    pub(crate) async fn record_in_workspace(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+    ) -> Result<(), HttpError> {
+        self.recorder
+            .record(tx, entry, &changed_in_workspace(object, details))
+            .await
+    }
+
+    /// [`Context::end`] of a change in a workspace, whose audit table takes the failed record.
+    pub(crate) async fn end_in_workspace<T>(
+        &self,
+        attempt: Attempt,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+        made: Result<T, HttpError>,
+    ) -> Result<T, HttpError> {
+        let on = changed_in_workspace(object, details);
+        attempt.end(&self.recorder, entry, &on, made).await
     }
 
     /// Opens the transaction of a change; [`Context::end`] ends it.

@@ -7,9 +7,9 @@
 //!
 //! **A workspace's roles** (`role_bindings`): a `PUT` names every role the principal holds there after the call (`viewer`, `operator`, `admin`;
 //! `org_admin` is `400` on `roles`). The principal is a person who is a member of the workspace, a team, a service principal or an agent of the
-//! organization (`404` for an id that names none, `400` on `principal` for a person who is not a member) *(mine)*. **An agent never holds
-//! `admin`**: it gives `MANAGE` (rule 8's grant-time half, as `grant_write`): `400 KRISHIV_AGENT_GRANT_NOT_ALLOWED` and a denied
-//! `role_binding.set` record. The call locks the workspace's `workspace_permission_versions` row first, so two writers of one workspace's roles
+//! organization (`404` for an id that names none, `400` on `principal` for a person who is not a member) *(mine)*. **An agent's
+//! roles are not set here**: its admission to the workspace makes it a viewer and its removal ends that, with its tokens and grants, so every
+//! `PUT` that names one is `400 KRISHIV_AGENT_GRANT_NOT_ALLOWED` and a denied `role_binding.set` record. The call locks the workspace's `workspace_permission_versions` row first, so two writers of one workspace's roles
 //! never both write from a stale read; a call that changes nothing writes nothing more. A change raises the workspace's permission version,
 //! writes one `role_binding.set` record (details: the principal and its roles after the call) and one `role.changed` event (subject
 //! `workspace_permissions`, its sequence the new permission version), on which rule 8's cache drops the workspace's decisions.
@@ -265,15 +265,17 @@ impl RoleRoutes {
             entry,
             minute: denial_minute(self.clock.as_ref()),
         };
-        if matches!(scope, Scope::Workspace(_)) && kind == "agent" && wanted.contains(&Role::Admin)
-        {
+        if matches!(scope, Scope::Workspace(_)) && kind == "agent" {
             record.write(&mut tx, Some(AGENT_GRANT_NOT_ALLOWED)).await?;
             tx.commit().await.map_err(|e| failure(&e))?;
             return Err(ApiError::new(
                 ErrorCode::InvalidRequest,
-                "An agent is never given the admin role: it gives MANAGE.",
+                "An agent's roles are not set here: it is a viewer of each workspace it is admitted to.",
             )
-            .with_class(AGENT_GRANT_NOT_ALLOWED, None));
+            .with_class(AGENT_GRANT_NOT_ALLOWED, None)
+            .with_hint(
+                "Admit it with POST /api/v1/w/{ws}/agents, or remove it with DELETE /api/v1/w/{ws}/agents/{agent}.",
+            ));
         }
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
         let target = Target {

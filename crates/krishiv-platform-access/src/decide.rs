@@ -6,7 +6,8 @@
 //!
 //! **What it reads**, in one statement under the caller's organization (and the route's workspace, when the path
 //! names one): the principal's state, its organization admin role (`org_role_bindings`), and in the workspace its
-//! membership (`workspace_members`) and roles (`role_bindings`).
+//! membership (`workspace_members`) and roles (`role_bindings`). Of an agent only `viewer` counts: no row makes it an
+//! operator or an admin.
 //!
 //! **The rule**, in order:
 //! 1. A principal that is not `active` is denied, whatever it holds (section 4 rule 4, its first step).
@@ -150,12 +151,15 @@ impl RoleCheck {
         let row: (bool, bool, bool, bool, bool, Vec<String>, bool) = sqlx::query_as(
             "SELECT \
                coalesce((SELECT state = 'active' FROM principals WHERE id = $1), false), \
-               EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin'), \
+               coalesce((SELECT kind <> 'agent' FROM principals WHERE id = $1), false) \
+                 AND EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin'), \
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2), \
                EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL), \
                EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1), \
                coalesce((SELECT array_agg(role ORDER BY role) FROM role_bindings \
-                         WHERE workspace_id = $2 AND principal_id = $1), '{}'), \
+                         WHERE workspace_id = $2 AND principal_id = $1 \
+                           AND (role = 'viewer' OR EXISTS \
+                             (SELECT 1 FROM principals WHERE id = $1 AND kind <> 'agent'))), '{}'), \
                coalesce((SELECT kind <> 'agent' FROM principals WHERE id = $1), false) \
                  AND EXISTS (SELECT 1 FROM org_grants WHERE object_type = $3 AND object_id = $4 \
                    AND verb = 'MANAGE' AND kind = '' AND (grantee_id = $1 OR grantee_id IN \

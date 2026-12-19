@@ -365,8 +365,23 @@ pub async fn delete(
     .bind(team_id)
     .fetch_one(&mut **tx)
     .await?;
-    if admin > 0 {
-        return Ok(Err(Refused::InUse(vec!["org_role_bindings"])));
+    // A deleted agent counts too: its row, kept for the audit trail, still names its owner.
+    let owns: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM agents WHERE org_id = $1 AND owner_id = $2)",
+    )
+    .bind(org_id)
+    .bind(team_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let held: Vec<&'static str> = [
+        (admin > 0).then_some("org_role_bindings"),
+        owns.then_some("agents"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !held.is_empty() {
+        return Ok(Err(Refused::InUse(held)));
     }
     let members: Vec<Uuid> = sqlx::query_scalar(
         "DELETE FROM team_members WHERE org_id = $1 AND team_id = $2 RETURNING principal_id",
