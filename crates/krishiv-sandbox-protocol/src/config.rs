@@ -238,8 +238,9 @@ impl fmt::Debug for SandboxCommand {
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "test code")]
+
     use super::*;
 
     fn config() -> AgentConfig {
