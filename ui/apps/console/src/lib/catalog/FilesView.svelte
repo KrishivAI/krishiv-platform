@@ -3,15 +3,16 @@
 <!-- A volume's Files tab on the files API's shapes: the files by folder
      (`?prefix=` in the address), and up to 100 uploads at once, each planned, sent part by part to its own URL with
      no cookie, then completed; a failed one was aborted and offers "Upload again". Each file downloads from a link
-     asked for at its click (`read_file`). Loaded only when the tab opens, so the object page's chunk stays inside its
-     budget. -->
+     asked for at its click (`read_file`); renaming, moving, deleting and restoring are `FileChanges`. Loaded only when
+     the tab opens, so the object page's chunk stays inside its budget. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { dataBytes } from "#lib/format.ts";
-  import * as m from "#lib/i18n/gen/catalog.ts";
+  import { tabFiles } from "#lib/i18n/gen/catalog.ts";
+  import * as m from "#lib/i18n/gen/files.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -29,6 +30,7 @@
     UploadFailed,
     uploadFile,
   } from "./files.ts";
+  import FileChanges from "./FileChanges.svelte";
 
   let { ws, vol, name }: { ws: string; vol: string; name: string } = $props();
 
@@ -36,6 +38,8 @@
   let prefix = $state(cleanPrefix(page.url.searchParams.get("prefix")));
   const list = createInfiniteQuery(() => filesQuery(ws, vol, prefix));
   const level = $derived(levelOf(list.data?.pages ?? [], prefix));
+
+  let changes = $state<FileChanges>();
 
   function open(next: string) {
     prefix = next;
@@ -179,6 +183,9 @@
       <input class="f-input" type="file" multiple onchange={chosen} />
     </label>
     <span class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</span>
+    <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
+      {m.filesDeletedOpen()}
+    </button>
   </div>
   {#if tooMany}<p role="alert">{m.filesTooMany({ max: MAX_FILES_AT_ONCE })}</p>{/if}
 
@@ -204,6 +211,8 @@
     </ul>
   {/if}
 
+  <FileChanges bind:this={changes} {ws} {vol} {prefix} files={level.files} {dateText} />
+
   {#if downloadError}<p role="alert">{downloadError}</p>{/if}
 
   {#if list.isPending}
@@ -214,7 +223,7 @@
     <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">
-      <table class="k-grid k-grid--cards" aria-label={m.tabFiles()}>
+      <table class="k-grid k-grid--cards" aria-label={tabFiles()}>
         <thead>
           <tr>
             <th scope="col">{m.filesName()}</th><th scope="col">{m.filesSize()}</th><th scope="col">
@@ -232,24 +241,62 @@
               </td>
               <td class="f-muted" data-label={m.filesSize()}>{m.filesFolder()}</td>
               <td class="f-none"></td>
-              <td class="f-none"></td>
+              <td>
+                <div class="f-row">
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesRenameOf({ name: f })}
+                    onclick={() => changes?.move(`${prefix}${f}/`)}
+                  >
+                    {m.filesRename()}
+                  </button>
+                </div>
+              </td>
             </tr>
           {/each}
           {#each level.files as f (f.file_id)}
+            {@const name = f.path.slice(prefix.length)}
             <tr>
-              <td class="lead">{f.path.slice(prefix.length)}</td>
+              <td class="lead">{name}</td>
               <td data-label={m.filesSize()}>{dataBytes(f.size, locale())}</td>
               <td data-label={m.filesModified()}>{dateText(f.modified_at)}</td>
               <td>
-                <button
-                  class="k-btn k-btn--sm k-btn--ghost"
-                  type="button"
-                  aria-label={m.filesDownload({ name: f.path.slice(prefix.length) })}
-                  disabled={fetching !== undefined}
-                  onclick={() => download(f.path)}
-                >
-                  {m.filesDownloadShort()}
-                </button>
+                <div class="f-row">
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesDownload({ name })}
+                    disabled={fetching !== undefined}
+                    onclick={() => download(f.path)}
+                  >
+                    {m.filesDownloadShort()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesRenameOf({ name })}
+                    onclick={() => changes?.move(f.path, f)}
+                  >
+                    {m.filesRename()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesVersionsShow({ name })}
+                    onclick={() => changes?.versions(f)}
+                  >
+                    {m.filesVersions()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesDeleteOf({ name })}
+                    onclick={() => changes?.remove(f)}
+                  >
+                    {m.filesDelete()}
+                  </button>
+                </div>
               </td>
             </tr>
           {/each}
@@ -300,7 +347,13 @@
   .f-muted {
     color: var(--muted);
   }
-  /* A folder has no time and no download: no empty line on its card on a phone. */
+  /* A row's actions take a second line when they do not fit: nothing runs off the side. */
+  .f-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  /* A folder has no time: no empty line on its card on a phone. */
   @media (max-width: 767px) {
     .k-grid--cards td.f-none {
       display: none;

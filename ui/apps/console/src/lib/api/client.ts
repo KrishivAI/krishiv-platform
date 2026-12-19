@@ -90,13 +90,16 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   "POST /api/v1/w/{ws}/statements",
   "POST /api/v1/w/{ws}/samples:install",
   // The catalog pages' (draft shapes until served): an undrop restores one object, an upload
-  // start, end or abort changes one file once (the files API requires the key on all three).
+  // start, end or abort changes one file once (the files API requires the key on all three),
+  // a move or a restore moves or restores once.
   "POST /api/v1/w/{ws}/objects/{id}:undrop",
   "POST /api/v1/w/{ws}/schemas/{sch}:undrop",
   "POST /api/v1/w/{ws}/catalogs/{cat}:undrop",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
   "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:move",
+  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:restore",
   // External databases (draft shapes until served): each makes one thing.
   "POST /api/v1/w/{ws}/connections",
   "POST /api/v1/w/{ws}/catalogs",
