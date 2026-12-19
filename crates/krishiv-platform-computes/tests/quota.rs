@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::claims::ComputeKey;
-use krishiv_platform_computes::quota::Over;
+use krishiv_platform_computes::quota::{Over, Uncounted};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::{
     AskError, Asked, AskedStart, Outside, ask_resize, ask_start, ask_stop,
@@ -165,7 +165,8 @@ async fn every_workspace_counts_and_a_refusal_writes_nothing() -> TestResult {
         Some(Over {
             limit: 8,
             used: 8,
-            asked: 4
+            asked: 4,
+            uncounted: None
         })
     );
     assert_eq!(desired(&db, second).await?, before);
@@ -229,7 +230,8 @@ async fn a_resize_of_a_running_compute_is_held_to_the_limit_only_when_it_grows()
         Some(Over {
             limit: 8,
             used: 0,
-            asked: 16
+            asked: 16,
+            uncounted: None
         })
     );
     // Over a lowered limit a smaller size is still taken.
@@ -257,5 +259,56 @@ async fn the_seeded_sizes_are_the_shipped_list() -> TestResult {
     seeded.sort();
     shipped.sort();
     assert_eq!(seeded, shipped);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_queued_start_that_ended_no_longer_counts() -> TestResult {
+    let db = TestDb::new().await?;
+    let org = organization(&db).await?;
+    limit(&db, org, 8).await?;
+    let (a, b) = (compute(&db, org, "S").await?, compute(&db, org, "S").await?);
+    let mut admin = db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO compute_start_queue (org_id, workspace_id, compute_id, class, deadline, org_served, \
+         workspace_served, queued_at) VALUES ($1, $2, $3, 2, now() + interval '1 hour', 0, 0, now())",
+    )
+    .bind(a.org_id)
+    .bind(a.workspace_id)
+    .bind(a.compute_id)
+    .execute(&mut admin)
+    .await?;
+    assert!(
+        over(start(&db, b).await)?.is_some(),
+        "a waiting start counts"
+    );
+    sqlx::query("UPDATE compute_start_queue SET deadline = now() - interval '1 second'")
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(over(start(&db, b).await)?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_size_with_no_known_vcpus_is_named_and_fails_closed() -> TestResult {
+    let db = TestDb::new().await?;
+    let org = organization(&db).await?;
+    let (odd, known) = (
+        compute(&db, org, "huge").await?,
+        compute(&db, org, "S").await?,
+    );
+    limit(&db, org, 1000).await?;
+    let refused = over(start(&db, odd).await)?.ok_or("refused")?;
+    assert_eq!(refused.uncounted, Some(Uncounted::Asked("huge".to_owned())));
+    assert!(refused.message().contains("huge"), "{}", refused.message());
+
+    // One that runs already is not left out of the sum.
+    let mut tx = db.store.workspace(odd.org_id, odd.workspace_id).await?;
+    sqlx::query("UPDATE computes SET desired_state = 'running', stop_reason = NULL")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let refused = over(start(&db, known).await)?.ok_or("refused")?;
+    assert_eq!(refused.uncounted, Some(Uncounted::Running));
     Ok(())
 }

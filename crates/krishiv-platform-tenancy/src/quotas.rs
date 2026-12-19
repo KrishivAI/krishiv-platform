@@ -4,8 +4,8 @@
 //! organization, `PUT` for an organization admin of the open edition. Elsewhere the limits are the plan's, which the
 //! provider sets, so an admin cannot raise their own.
 //!
-//! The one quota today is `compute_vcpus`, the vCPUs running at once. `null` is no limit and keeps no row. The
-//! `ETag` is the row's version, `0` without one.
+//! The one quota today is `compute_vcpus`, the vCPUs running at once. `null` is no limit. The `ETag` is the row's
+//! version, `0` without one; removing a limit keeps the row, so that a version is never used twice.
 
 use axum::Extension;
 use axum::extract::{FromRef, State};
@@ -35,15 +35,27 @@ where
 }
 
 /// The stored limit and its version; `(None, 0)` without a row. `lock` holds the row until the transaction ends.
-async fn read(tx: &mut TenantTx) -> Result<(Option<i64>, i64), HttpError> {
-    let row = sqlx::query!(
-        "SELECT limit_value, version FROM org_quotas \
-         WHERE quota = 'compute_vcpus' AND holder_id IS NULL FOR UPDATE",
-    )
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(sql_error)?;
-    Ok(row.map_or((None, 0), |r| (Some(r.limit_value), r.version)))
+async fn read(tx: &mut TenantTx, lock: bool) -> Result<(Option<i64>, i64), HttpError> {
+    let row = if lock {
+        sqlx::query!(
+            "SELECT limit_value, version FROM org_quotas \
+             WHERE quota = 'compute_vcpus' AND holder_id IS NULL FOR UPDATE",
+        )
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_error)?
+        .map(|r| (r.limit_value, r.version))
+    } else {
+        sqlx::query!(
+            "SELECT limit_value, version FROM org_quotas \
+             WHERE quota = 'compute_vcpus' AND holder_id IS NULL",
+        )
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_error)?
+        .map(|r| (r.limit_value, r.version))
+    };
+    Ok(row.unwrap_or((None, 0)))
 }
 
 fn answer(compute_vcpus: Option<i64>, version: i64) -> Result<Response, HttpError> {
@@ -65,7 +77,7 @@ async fn get(
         .organization(caller.org_id)
         .await
         .map_err(store_error)?;
-    let (limit, version) = read(&mut tx).await?;
+    let (limit, version) = read(&mut tx, false).await?;
     tx.rollback().await.map_err(store_error)?;
     answer(limit, version)
 }
@@ -137,39 +149,28 @@ async fn put_in(
     if plan != "open" {
         return Err(denied("set the quotas of a plan"));
     }
-    let (before, version) = read(tx).await?;
+    let (before, version) = read(tx, true).await?;
     if_match.check(u64::try_from(version).map_err(out_of_range)?)?;
     if before == limit {
         return answer(before, version);
     }
-    let after = match limit {
-        None => {
-            sqlx::query!(
-                "DELETE FROM org_quotas WHERE quota = 'compute_vcpus' AND holder_id IS NULL"
-            )
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-            0
-        }
-        // The version is checked again: without a row there was nothing to lock.
-        Some(limit) => sqlx::query_scalar!(
-            "INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
-             VALUES ($1, $2, 'compute_vcpus', $3, 'vcpus') \
-             ON CONFLICT (org_id, quota, holder_kind, holder_id) DO UPDATE \
-             SET limit_value = EXCLUDED.limit_value, version = org_quotas.version + 1 \
-             WHERE org_quotas.version = $4 \
-             RETURNING version",
-            caller.org_id,
-            Uuid::now_v7(),
-            limit,
-            version,
-        )
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(sql_error)?
-        .ok_or_else(|| HttpError(ApiError::stale_version()))?,
-    };
+    // The version is checked again: without a row there was nothing to lock.
+    let after = sqlx::query_scalar!(
+        "INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+         VALUES ($1, $2, 'compute_vcpus', $3, 'vcpus') \
+         ON CONFLICT (org_id, quota, holder_kind, holder_id) DO UPDATE \
+         SET limit_value = EXCLUDED.limit_value, version = org_quotas.version + 1 \
+         WHERE org_quotas.version = $4 \
+         RETURNING version",
+        caller.org_id,
+        Uuid::now_v7(),
+        limit,
+        version,
+    )
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)?
+    .ok_or_else(|| HttpError(ApiError::stale_version()))?;
     let org = OrgId::from_uuid(caller.org_id).to_string();
     let text = |v: Option<i64>| v.map(|v| v.to_string());
     let (old, new) = (text(before), text(limit));

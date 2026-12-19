@@ -30,7 +30,7 @@
       "Left": []
     },
     "nullable": [
-      false,
+      true,
       false
     ]
   },

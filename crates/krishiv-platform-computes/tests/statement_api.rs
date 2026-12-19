@@ -1255,6 +1255,36 @@ async fn fill_start_queue(w: &World) -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_past_the_vcpu_quota_does_not_run() -> TestResult {
+    let w = World::new("stmtapiquota").await?;
+    let mut tx = w.db.store.organization(w.key.org_id).await?;
+    sqlx::query(
+        "INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) \
+         VALUES ($1, $1, 'compute_vcpus', 0, 'vcpus')",
+    )
+    .bind(w.key.org_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE computes SET size = 'S'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+    assert_eq!(
+        body["error"]["class"], "KRISHIV_COMPUTE_QUOTA_EXCEEDED",
+        "{body}"
+    );
+    assert!(w.engine.script().submitted.is_empty(), "never submitted");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestResult {
     let w = World::new("stmtapiqfull").await?;
     fill_start_queue(&w).await?;

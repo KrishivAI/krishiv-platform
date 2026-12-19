@@ -1774,8 +1774,12 @@ async fn an_admin_sets_and_removes_the_vcpu_limit_of_the_open_edition_only() -> 
             None,
         )
         .await?;
-    assert_eq!(removed.body, json!({"compute_vcpus": null, "version": 0}));
-    assert_eq!(f.count("SELECT count(*) FROM org_quotas").await?, 0);
+    assert_eq!(removed.body, json!({"compute_vcpus": null, "version": 3}));
+    // The next limit does not start at 1 again: an `ETag` from before the removal stays stale.
+    let old = f
+        .call(f.admin, "PUT", url, Some(eight.clone()), Some("\"1\""))
+        .await?;
+    assert_eq!(old.status, StatusCode::PRECONDITION_FAILED);
     let member = f
         .call(f.member().await?, "PUT", url, Some(eight.clone()), None)
         .await?;
