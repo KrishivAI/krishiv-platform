@@ -1,0 +1,13 @@
+-- no-transaction
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- Copyright 2026 Krishiv AI
+-- A service principal's name is unique in its organization by its fold, as a team's is: a second one of the same
+-- `name_key` is refused by this index, so two creates or renames that race cannot both land (the handler answers
+-- `409`). A delete removes the row, so the name is free again. People may share a name.
+--
+-- Built CONCURRENTLY so writes to principals go on during the build; that cannot run in a transaction, so this file
+-- is `-- no-transaction` (sqlx's marker, which must be its first line) and holds this one statement. A build that
+-- fails, over two equal names for one, leaves an INVALID index of this name, and the rerun then refuses with
+-- "already exists" rather than accept it: rename or delete one of the two, then
+-- `DROP INDEX CONCURRENTLY principals_service_name` and migrate again.
+CREATE UNIQUE INDEX CONCURRENTLY principals_service_name ON principals (org_id, name_key) WHERE kind = 'service';
