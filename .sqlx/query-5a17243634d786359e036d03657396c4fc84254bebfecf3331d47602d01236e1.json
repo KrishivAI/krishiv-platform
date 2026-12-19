@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sandboxes SET state = 'stopping', stop_reason = $4,\n             state_since = to_timestamp($5::bigint / 1000000.0), check_at = to_timestamp($5::bigint / 1000000.0),\n             version = version + 1, updated_at = to_timestamp($5::bigint / 1000000.0)\n         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('requested', 'starting', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "5a17243634d786359e036d03657396c4fc84254bebfecf3331d47602d01236e1"
+}

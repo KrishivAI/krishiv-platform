@@ -272,7 +272,9 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
     let workspace_tables = workspace_tables(&db).await?;
@@ -328,6 +330,15 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
     INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
     VALUES ({org}, {ws}, 'j', {p}, 'c', now() + interval '5 minutes')";
 
+/// One row of every workspace table of the sandbox manager.
+const SANDBOX_WORKSPACE_ROWS: &str = "\
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, \
+        memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', {p}, '{}', 1, 1, 1, '{}', now(), now()); \
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, \
+        disk_bytes, started_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', 1, 1, 1, now())";
+
 /// One row of every workspace table of the dashboards module, owned by the principal `{p}`.
 const DASHBOARD_WORKSPACE_ROWS: &str = "\
     INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) \
@@ -336,6 +347,14 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
     VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p})";
+
+/// One row of each webhook table, the endpoint owned by the principal `{p}`.
+const WEBHOOK_WORKSPACE_ROWS: &str = "\
+    INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, \
+    position, owner_id) \
+    VALUES ({org}, {ws}, {ws}, 'w', 'w', 'https://w', '{run.finished}', 'env:W', 0, {p}); \
+    INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) \
+    VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)";
 
 /// The catalog's organization table (CT-T1): an old name of the workspace `{ws}`, held 90 days.
 const CATALOG_ORG_ROWS: &str = "\
@@ -543,6 +562,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
     ("object_versions", "org_id", "note = 'renamed'"),
+    ("sandboxes", "org_id", "version = 2"),
+    ("sandbox_intervals", "org_id", "profile = 'renamed'"),
     ("project_storage", "org_id", "created_at = now()"),
     ("project_blobs", "org_id", "stored_at = now()"),
     ("projects", "org_id", "created_at = now()"),
@@ -554,6 +575,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("project_plans", "org_id", "made_at = now()"),
     ("project_deployment_resources", "org_id", "attempts = 1"),
     ("managed_objects", "org_id", "applied = '{}'"),
+    ("webhook_endpoints", "org_id", "version = 2"),
+    ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),

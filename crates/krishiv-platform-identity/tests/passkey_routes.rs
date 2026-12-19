@@ -720,6 +720,22 @@ async fn a_token_cannot_register_a_passkey() -> TestResult {
         "{}",
         twice.body
     );
+    // The refused finish left one failed record, and its ceremony stays used up.
+    let last = world.records("credential.enrol").await?.pop();
+    assert_eq!(
+        last,
+        Some((
+            "failed".to_owned(),
+            Some(passkey_routes::PASSKEY_REFUSED.to_owned()),
+            Some(json!({"kind": "passkey"})),
+        ))
+    );
+    let mut tx = world.db.store.organization(world.org).await?;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM passkey_ceremonies")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    assert_eq!(left, 0, "ceremonies left to use again");
     Ok(())
 }
 
@@ -747,6 +763,8 @@ async fn an_install_without_a_relying_party_answers_unavailable() -> TestResult 
     let methods = world.get("/api/v1/auth/methods").await?;
     assert_eq!(methods.status, StatusCode::OK, "{}", methods.body);
     assert_eq!(methods.body["passkey"], json!(false), "{}", methods.body);
+    // One database at a time: a test that alters the roles may be waiting for this one to end.
+    drop(world);
     let with = World::new(true).await?;
     let methods = with.get("/api/v1/auth/methods").await?;
     assert_eq!(methods.body["passkey"], json!(true), "{}", methods.body);

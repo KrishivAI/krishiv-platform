@@ -211,6 +211,29 @@ pub(crate) fn changelog_fragment(paths: &[&str]) -> Result<(), String> {
     }
 }
 
+/// The store's migrations, which sqlx applies in order.
+const MIGRATIONS: &str = "crates/krishiv-platform-store/migrations/";
+
+/// The migration rule: a migration that is on the base branch never changes, not even in a comment. sqlx keeps a
+/// checksum of the whole file, so a database that applied it refuses to migrate afterwards. Tests do not notice:
+/// they migrate empty databases. `paths` are the PR's paths other than added ones (a rename counts as deleted).
+pub(crate) fn frozen_migrations(paths: &[&str]) -> Result<(), Vec<String>> {
+    let errors: Vec<String> = paths
+        .iter()
+        .filter(|p| p.starts_with(MIGRATIONS))
+        .map(|p| {
+            format!(
+                "{p}: a migration on the base branch is frozen (sqlx checksum): restore it and add a new migration"
+            )
+        })
+        .collect();
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// Triggers a fork or anyone with an account can start: never on `vps2`.
 const STRANGER_TRIGGERS: &[&str] = &[
     "pull_request_target",
@@ -229,8 +252,9 @@ const STRANGER_TRIGGERS: &[&str] = &[
 /// runs on a GitHub-hosted runner (go-public, vps2 only for trusted branches). Compared whole, so an expression that
 /// only contains the comparison (and inverts it) is refused. It is a guard against our own mistakes: a fork's pull
 /// request runs the fork's workflow file, so the boundary against a hostile fork is the approval GitHub asks for
-/// outside contributors and the runner's job-started hook (`.github/runner/job-started.sh`).
-pub(crate) const SAME_REPO_GUARD: &str = "${{ github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
+/// outside contributors and the runner's job-started hook (`.github/runner/job-started.sh`). The merge queue runs on
+/// GitHub-hosted runners too: vps2 does one job at a time, and the queue drops an entry after two hours.
+pub(crate) const SAME_REPO_GUARD: &str = "${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
 
 /// The whole `runs-on` value of a light job of `ci.yml` on Celesto CI (a trial on a prepaid credit): a
 /// fork's pull request runs on a GitHub-hosted runner, as with [`SAME_REPO_GUARD`]; a trusted run (a pull request from
@@ -239,7 +263,7 @@ pub(crate) const SAME_REPO_GUARD: &str = "${{ github.event_name != 'pull_request
 /// vps2. The repository variable `KRISHIV_CELESTO` set to `off` sends every job back to exactly what
 /// [`SAME_REPO_GUARD`] gives: the credit has no fallback, and with none left a Celesto job stays queued. A stranger's
 /// job never runs on, or is billed to, a runner we pay for. Compared whole, like [`SAME_REPO_GUARD`].
-pub(crate) const CELESTO_GUARD: &str = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('[\"pull_request\",\"push\",\"merge_group\"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
+pub(crate) const CELESTO_GUARD: &str = "${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('[\"pull_request\",\"push\",\"merge_group\"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}";
 
 /// The part every Celesto runner label has (`celesto-memory` and the other sizes). Only [`CELESTO_GUARD`] may name one.
 const CELESTO_LABEL: &str = "celesto";
@@ -462,7 +486,10 @@ pub(crate) fn workflow_lint(file: &str, text: &str) -> Vec<String> {
                 || runner.contains("vps2")
                 || runner.contains("group")
             {
-                if !runner.contains("vps2") || runner.contains("group") {
+                // The guard's `merge_group` is an event name, not a runner group.
+                if runner != SAME_REPO_GUARD
+                    && (!runner.contains("vps2") || runner.contains("group"))
+                {
                     errors.push(format!(
                         "{at}: a self-hosted runner other than vps2 (`{}`)",
                         runner.trim()
