@@ -170,6 +170,13 @@ async fn a_repair_runs_what_failed_and_what_follows_it_and_keeps_the_rest() -> T
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
 
     let body = repaired(&db, w, Value::Null).await?;
+    let mut conn = db.connect_admin().await?;
+    let records: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', action, outcome, object_kind) FROM audit_records WHERE action = 'run.repair'",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    assert_eq!(records, ["run.repair allowed run"]);
     assert_eq!(
         (
             &body["state"],

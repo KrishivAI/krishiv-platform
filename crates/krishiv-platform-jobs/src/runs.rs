@@ -23,6 +23,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, schema};
 use krishiv_platform_api::page::{decode, encode, filters_of};
@@ -48,6 +49,7 @@ use crate::jobs::{
 };
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
 use crate::outcome;
+use crate::record::By;
 use crate::repair::REPAIR_RUN;
 use crate::scheduler::{ACTIVE, Actor, Holder, event, insert_root_attempts};
 
@@ -398,13 +400,14 @@ impl Jobs {
 
     async fn run_job(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         job: &str,
         key: Option<String>,
         body: &[u8],
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
+        let caller = by.caller;
         let body: RunJob = if body.trim_ascii().is_empty() {
             RunJob::default()
         } else {
@@ -499,6 +502,11 @@ impl Jobs {
             insert_root_attempts(&mut tx, caller.org_id, ws, id, row.version_id, &definition)
                 .await
                 .map_err(sql_error)?;
+            let run = RunId::from_uuid(id).to_string();
+            let trigger = TriggerKind::Manual.as_str();
+            let details = [("run_id", run.as_str()), ("trigger", trigger)];
+            by.job(&mut tx, &RUN_JOB, (row.id, &row.name), &[], &details)
+                .await?;
             id
         };
         let run = Self::find_run(&mut tx, run_id)
@@ -530,12 +538,13 @@ impl Jobs {
     /// Pauses (`paused`) or resumes the job: its flag and its triggers, one version up; no change when it is so.
     async fn set_paused(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         job: &str,
         paused: bool,
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
+        let caller = by.caller;
         let mut tx = self
             .store
             .workspace(caller.org_id, ws)
@@ -559,6 +568,9 @@ impl Jobs {
             .await
             .map_err(sql_error)?;
             Self::turn_triggers(&mut tx, row.id, !paused).await?;
+            let entry = if paused { &PAUSE_JOB } else { &RESUME_JOB };
+            by.job(&mut tx, entry, (row.id, &row.name), &[], &[])
+                .await?;
         }
         let id_text = JobId::from_uuid(row.id).to_string();
         let row = Self::find(&mut tx, &id_text, false)
@@ -576,11 +588,12 @@ impl Jobs {
 
     async fn cancel_run(
         &self,
-        caller: Caller,
+        by: By,
         ws: Uuid,
         run: &str,
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
+        let caller = by.caller;
         let mut tx = self
             .store
             .workspace(caller.org_id, ws)
@@ -597,12 +610,16 @@ impl Jobs {
                 "Cancelling this run needs RUN on its job.",
             ));
         }
-        let end = outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), id)
+        let (cancelled, end) = outcome::cancel(&mut tx, &holder(&caller, ws), actor(&caller), id)
             .await
             .map_err(store_error)?;
         let run = Self::find_run(&mut tx, id)
             .await?
             .ok_or_else(|| internal("the run just cancelled is not found"))?;
+        if cancelled {
+            by.run(&mut tx, &CANCEL_RUN, id, &[("job_id", &run.job_id)])
+                .await?;
+        }
         let answer = StoredAnswer::new(
             StatusCode::OK,
             serde_json::to_value(&run).map_err(|_| internal("a run does not serialize"))?,
@@ -975,13 +992,14 @@ where
         .mount(
             &RUN_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, job)): Path<(String, String)>,
                   headers: HeaderMap,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
-                run.run_job(caller, ws, &job, idempotency_key(&headers), &body, reservation)
+                run.run_job(by, ws, &job, idempotency_key(&headers), &body, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -989,12 +1007,13 @@ where
         .mount(
             &PAUSE_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, job)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 pause
-                    .set_paused(caller, ws, &job, true, reservation)
+                    .set_paused(by, ws, &job, true, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -1002,12 +1021,13 @@ where
         .mount(
             &RESUME_JOB,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, job)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 resume
-                    .set_paused(caller, ws, &job, false, reservation)
+                    .set_paused(by, ws, &job, false, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -1015,12 +1035,13 @@ where
         .mount(
             &CANCEL_RUN,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, run)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 cancel
-                    .cancel_run(caller, ws, &run, reservation)
+                    .cancel_run(by, ws, &run, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -1028,13 +1049,14 @@ where
         .mount(
             &REPAIR_RUN,
             move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
                   Path((ws, run)): Path<(String, String)>,
                   IdempotentRequest(reservation): IdempotentRequest,
                   body: Bytes| async move {
-                let caller = signed_in(caller).map_err(HttpError)?;
+                let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 repair
-                    .repair_run(caller, ws, &run, &body, reservation)
+                    .repair_run(by, ws, &run, &body, reservation)
                     .await
                     .map_err(HttpError)
             },

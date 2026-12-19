@@ -6,8 +6,8 @@
 //! [`pass`] finds the due triggers as the cross-organization role with no holder set, then [`fire`] takes one at a
 //! time under its holder's settings: it locks the trigger with the whole predicate repeated (`SKIP LOCKED`, so zero
 //! rows means "taken, or no longer due"), applies the overlap policy, inserts the run with its root attempts, moves
-//! `next_fire_at`, and writes the timeline rows and outbox events, all in that one transaction. A fire that fails
-//! leaves every other due trigger to fire.
+//! `next_fire_at`, and writes the timeline rows, the outbox events and the audit record of a run it starts, all in that
+//! one transaction. A fire that fails leaves every other due trigger to fire.
 //!
 //! **Missed fires.** Of the fires due since `next_fire_at`, only the latest inside [`CATCHUP`] runs; each earlier one
 //! is a `skipped` run with reason `missed_window`, at most [`MAX_MISSED_ROWS`] rows, and the rest are one
@@ -29,6 +29,7 @@ use crate::definition::{JobDefinition, TriggerDefinition};
 use crate::metrics::RunEnd;
 use crate::model::{AttemptState, OverlapPolicy, RunState, TriggerKind};
 use crate::outcome;
+use crate::record;
 use crate::runs::{ADMISSION, MAX_ACTIVE_RUNS};
 use crate::scheduler::{self, ACTIVE, Actor, Holder, insert_root_attempts};
 
@@ -441,6 +442,7 @@ impl JobOf {
                 &self.definition,
             )
             .await?;
+            record::fired(tx, key, &self.name, id).await?;
         }
         event(tx, key, id, "run.state", detail).await?;
         Ok(Some(id))
@@ -559,7 +561,7 @@ impl JobOf {
                 .bind(run)
                 .execute(&mut **tx)
                 .await?;
-                let end =
+                let (_, end) =
                     outcome::cancel(tx, &key.holder(), Actor::Loop("jobs.trigger"), run).await?;
                 run_ends.extend(end);
                 let active: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(

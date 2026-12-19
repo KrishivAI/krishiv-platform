@@ -393,6 +393,19 @@ pub async fn write_cross_org_record(
     write(tx, record).await
 }
 
+/// Writes `record` in the cross-organization role's transaction, for the holder whose settings that transaction has
+/// already: a background loop that acts under one organization's and workspace's settings. The record commits or rolls
+/// back with the caller's transaction.
+///
+/// # Errors
+/// As [`write_record`]; a [`RecordTable::Workspace`] record needs a workspace in the settings.
+pub async fn write_held_record(
+    tx: &mut CrossOrgTx,
+    record: &AuditRecord<'_>,
+) -> Result<Recorded, StoreError> {
+    write(tx, record).await
+}
+
 /// A failed sign-in with no organization: counted through `install_denial_count` (section 5.4: the install over
 /// all addresses, cap 1,000 a minute; the source address, cap 100; the address and the name tried, cap 10) and,
 /// when no cap is reached, written to `install_audit_records` in the same transaction, which this commits.
