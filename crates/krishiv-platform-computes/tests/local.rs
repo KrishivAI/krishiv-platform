@@ -70,6 +70,10 @@ impl Pause for Sleep {
     async fn pause(&self) {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+
+    fn start_refused(&self, step: &'static str, error: &BackendError) {
+        eprintln!("{step}: refused, tried again: {error}");
+    }
 }
 
 /// A test's own directory, removed when it ends.

@@ -507,7 +507,7 @@ async fn queue_start(
         && let Some(id) = held.operation_id
         && held.kind.as_deref() == Some(OperationKind::Start.as_str())
     {
-        operations::finish_open(tx, k.workspace_id, id, &why.outcome()).await?;
+        operations::finish_open(tx, k, id, &why.outcome()).await?;
         operations::clear(&mut *tx, k).await?;
     }
     if held.start_turn != Some(queued.turn) {

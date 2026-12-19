@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# The services the database and storage tests need, as ci.yml's `rust` job, the coverage run and the mutation run
+# start them: the job's own Postgres (with pgTAP) and MinIO, each in a container on a loopback port. It exports
+# KRISHIV_PLATFORM_TEST_*, PG_CONTAINER, PG_IMAGE, PG_PORT and MINIO_CONTAINER to the job's environment; the caller
+# removes the containers in an `if: always()` step.
+name: test-services
+description: a run-owned Postgres 16 with pgTAP and a MinIO for the platform tests
+runs:
+  using: composite
+  steps:
+    - name: Postgres for the database tests (TN0-1, PF0-8)
+      # A missing Postgres fails the tests, never skips them (testkit). vps2's runner user has rootless Docker;
+      # the container is this run's own, on a loopback port, and is removed in the last step.
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        if ! docker info >/dev/null 2>&1 && [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock" ]; then
+          DOCKER_HOST="unix://${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
+          export DOCKER_HOST
+          echo "DOCKER_HOST=$DOCKER_HOST" >> "$GITHUB_ENV"
+        fi
+        if ! docker info >/dev/null 2>&1; then
+          echo "::error::no Docker for the runner user on vps2: the store tests need a real Postgres"
+          exit 1
+        fi
+        # A cancelled run skips the last step and leaves its container and image: remove this job's leftovers older
+        # than a day (only ours, by name prefix).
+        cutoff=$(date -u -d '1 day ago' +%s)
+        docker ps -a --filter name=krishiv-platform-ci-pg- --format '{{.Names}}' | while read -r old; do
+          made=$(date -u -d "$(docker inspect -f '{{.Created}}' "$old")" +%s)
+          if [ "$made" -lt "$cutoff" ]; then docker rm -f "$old" >/dev/null 2>&1 || true; fi
+        done
+        # An image's age is its `krishiv-ci-made` label, not `Created`: the one `RUN` on a pinned base is a cache
+        # hit after the first build, and a cache hit keeps the first build's `Created`. Without the label: kept.
+        docker images --filter 'reference=krishiv-platform-ci-pg-*' --format '{{.Repository}}' | while read -r old; do
+          made=$(docker image inspect -f '{{index .Config.Labels "krishiv-ci-made"}}' "$old" 2>/dev/null || true)
+          case "$made" in '' | *[!0-9]*) continue ;; esac
+          if [ "$made" -lt "$cutoff" ]; then docker image rm "$old" >/dev/null 2>&1 || true; fi
+        done
+        # Our own server image (below) under an older key: removed a week after it was tagged, and built again when a
+        # branch still needs it. Its `Created` is the epoch it is built with, so the age is the tag's.
+        week=$(date -u -d '7 days ago' +%s)
+        docker images --filter 'reference=krishiv-platform-postgres' --format '{{.Repository}}:{{.Tag}}' | while read -r old; do
+          made=$(docker image inspect -f '{{json .Metadata.LastTagTime}}' "$old" 2>/dev/null | tr -d '"' || true)
+          [ -n "$made" ] && made=$(date -u -d "$made" +%s 2>/dev/null) || continue
+          if [ "$made" -lt "$week" ]; then docker image rm "$old" >/dev/null 2>&1 || true; fi
+        done
+        name="krishiv-platform-ci-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        echo "PG_CONTAINER=$name" >> "$GITHUB_ENV"
+        # The server is our own image (deploy/images/postgres-image.sh), built from this commit's files, as the release
+        # builds it; it stays on the runner under the digest of its files and its test. `base` is the official image it is
+        # made from; a bump changes the digest here and in postgres-packages.txt.
+        base="postgres:16@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8"
+        grep -qxF "base postgres@${base#*@}" deploy/images/postgres-packages.txt \
+          || { echo "::error::test-services and deploy/images/postgres-packages.txt name two postgres images"; exit 1; }
+        files=$(cat deploy/images/postgres-{image.sh,packages.txt,fixes.txt,image-test.sh} | sha256sum | cut -c1-16)
+        ours="krishiv-platform-postgres:$files"
+        if ! docker image inspect "$ours" > /dev/null 2>&1; then
+          # Kept for later runs only once its own test has passed.
+          CRANE="$(.github/scripts/ci-tool.sh crane)" SOURCE_DATE_EPOCH=0 deploy/images/postgres-image.sh \
+            "$RUNNER_TEMP/postgres-layout" "$ours-$GITHUB_RUN_ID" ci "$GITHUB_SHA" amd64
+          tar -C "$RUNNER_TEMP/postgres-layout" -c . | docker load
+          deploy/images/postgres-image-test.sh "$ours-$GITHUB_RUN_ID" \
+            || { docker image rm "$ours-$GITHUB_RUN_ID" > /dev/null; exit 1; }
+          docker tag "$ours-$GITHUB_RUN_ID" "$ours"
+          docker image rm "$ours-$GITHUB_RUN_ID" > /dev/null
+        fi
+        # pgTAP for the row-security suite (`crates/krishiv-platform-store/tests/pgtap.rs`, which fails without
+        # it), from the official image's own signed PGDG repository; the suite asserts version 1 or later. Installed
+        # in a first stage, since our image has no apt; only pgTAP's files (SQL, no library) are copied into the
+        # run-owned image, so the server under test is ours to the byte.
+        # Not pinned: PGDG's index carries only the newest build, so a pin would break the gate on their next
+        # release. The install layer is cached on the runner, so the versions are those of the first build until
+        # the cache is pruned; the version is printed so a change is visible in the log. The label gives each
+        # run's image its own id and the sweep above its real age.
+        image="$name-image"
+        echo "PG_IMAGE=$image" >> "$GITHUB_ENV"
+        docker build -q --label "krishiv-ci-made=$(date -u +%s)" -t "$image" - >/dev/null <<EOF
+        FROM $base AS pgtap
+        RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends postgresql-16-pgtap >/dev/null
+        FROM $ours
+        COPY --from=pgtap /usr/share/postgresql/16/extension/pgtap* /usr/share/postgresql/16/extension/
+        EOF
+        docker run --rm --entrypoint grep "$image" default_version /usr/share/postgresql/16/extension/pgtap.control
+        # fsync off: the data lives for this run only, and each test's DROP DATABASE waits for a checkpoint of all
+        # the run's databases (over 50 s, 2 or 3 tests past 60 s, on the lanes' server at load 15; 2026-12-02).
+        # Rootless Docker can pick a host port that is already in use ("bind: address already in use"): try again.
+        for try in 1 2 3; do
+          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=ci -p 127.0.0.1::5432 "$image" -c fsync=off >/dev/null && break
+          [ "$try" -lt 3 ] || exit 1
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          sleep 2
+        done
+        for _ in $(seq 1 60); do
+          docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break
+          sleep 1
+        done
+        docker exec "$name" pg_isready -U postgres -h 127.0.0.1
+        echo "PG_PORT=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')" >> "$GITHUB_ENV"
+        port=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')
+        echo "KRISHIV_PLATFORM_TEST_DATABASE_URL=postgres://postgres:ci@127.0.0.1:${port}/postgres" >> "$GITHUB_ENV"
+    - name: MinIO for the storage isolation tests (ST-T3)
+      # A missing MinIO fails the tests, never skips them (krishiv-platform-ext-tests). The run's own container on
+      # a loopback port, data on tmpfs, removed in the last step; Docker was found by the Postgres step.
+      shell: bash
+      run: | # zizmor: ignore[github-env]
+        cutoff=$(date -u -d '1 day ago' +%s)
+        docker ps -a --filter name=krishiv-platform-ci-minio- --format '{{.Names}}' | while read -r old; do
+          made=$(date -u -d "$(docker inspect -f '{{.Created}}' "$old")" +%s)
+          if [ "$made" -lt "$cutoff" ]; then docker rm -f "$old" >/dev/null 2>&1 || true; fi
+        done
+        name="krishiv-platform-ci-minio-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+        echo "MINIO_CONTAINER=$name" >> "$GITHUB_ENV"
+        # Pinned by digest (MinIO RELEASE.2026-11-09, Chainguard's build); a bump changes the digest here.
+        image="cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c"
+        # The same port collision as Postgres above: try again.
+        for try in 1 2 3; do
+          docker run -d --rm --name "$name" --tmpfs /data -p 127.0.0.1::9000 \
+            -e MINIO_ROOT_USER=minio-root -e MINIO_ROOT_PASSWORD=minio-root-secret "$image" server /data >/dev/null && break
+          [ "$try" -lt 3 ] || exit 1
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          sleep 2
+        done
+        port=$(docker port "$name" 9000/tcp | head -n1 | sed 's/.*://')
+        for _ in $(seq 1 60); do
+          curl -fsS "http://127.0.0.1:${port}/minio/health/live" >/dev/null 2>&1 && break
+          sleep 1
+        done
+        curl -fsS "http://127.0.0.1:${port}/minio/health/live" >/dev/null
+        {
+          echo "KRISHIV_PLATFORM_TEST_S3_ENDPOINT=http://127.0.0.1:${port}"
+          echo "KRISHIV_PLATFORM_TEST_S3_ACCESS_KEY=minio-root"
+          echo "KRISHIV_PLATFORM_TEST_S3_SECRET_KEY=minio-root-secret"
+        } >> "$GITHUB_ENV"

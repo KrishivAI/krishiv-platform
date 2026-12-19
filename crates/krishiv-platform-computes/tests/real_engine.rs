@@ -629,8 +629,15 @@ async fn a_replaced_group_document_limits_the_sessions_already_open() -> TestRes
         Arc::new(move |_| Ok(manager.clone())),
         Duration::from_secs(1),
     );
-    let acted = run(&as_manager, &submission(&server, "SELECT 1")).await;
-    assert!(!matches!(acted, Ok(Outcome::Rows(_))), "{acted:?}");
+    // The engine's own refusal; a transport error or another failure fails the test.
+    let acted = run(&as_manager, &submission(&server, "SELECT 1")).await?;
+    let Outcome::Failed(refused) = acted else {
+        return Err(format!("the manager acted for a caller: {acted:?}").into());
+    };
+    assert_eq!(
+        refused.class, "KRISHIV_AUTH_IMPERSONATION_DENIED",
+        "{refused:?}"
+    );
 
     // Without limits two statements run at once.
     let long =

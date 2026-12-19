@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+[package]
+name = "krishiv-operator"
+description = "The KrishivCompute operator: one Pod and one Service per object"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+k8s-openapi = { workspace = true }
+kube = { workspace = true }
+krishiv-platform-compute-backend = { workspace = true }
+krishiv-platform-compute-kubernetes = { workspace = true }
+ruzstd = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+thiserror = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+# The settings `platformd` writes for a member (`Authority::member_trust`), so the tests read the real keys.
+krishiv-platform-identity = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

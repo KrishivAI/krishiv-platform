@@ -18,6 +18,8 @@ use axum::middleware::Next;
 use axum::response::Response;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
@@ -32,7 +34,7 @@ use krishiv_platform_computes::statements::{
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{ApiError, PlatformId, StatementId, WorkspaceId};
+use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -54,6 +56,8 @@ struct Script {
     progress: Option<Progress>,
     pages: VecDeque<PageRead>,
     cancel: Option<CancelAnswer>,
+    /// A cancel tells the first that it has the target, then waits for the second before it answers.
+    hold_cancel: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
     /// The first submit waits for this before it answers.
     hold_first: Option<Arc<tokio::sync::Notify>>,
     /// Every submit gets no answer.
@@ -140,9 +144,16 @@ impl StatementEngine for Engine {
 
     fn cancel<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>> {
         Box::pin(async move {
-            let mut script = self.script();
-            script.cancelled.push(target.clone());
-            script.cancel.ok_or_else(|| NoAnswer("down".into()))
+            let (answer, hold) = {
+                let mut script = self.script();
+                script.cancelled.push(target.clone());
+                (script.cancel, script.hold_cancel.clone())
+            };
+            if let Some((has_it, answers)) = hold {
+                has_it.notify_one();
+                answers.notified().await;
+            }
+            answer.ok_or_else(|| NoAnswer("down".into()))
         })
     }
 }
@@ -191,7 +202,7 @@ impl StatementAccess for Access {
     fn run<'a>(
         &'a self,
         _caller: &'a Caller,
-        _support: Option<&'a str>,
+        _recorder: &'a Recorder,
         _workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
@@ -252,6 +263,7 @@ fn replica(
     mut api: StatementApi,
     start_poll: Duration,
     gate: Arc<Gate>,
+    denials: Denials,
 ) -> Result<Router, Box<dyn Error>> {
     api.start_poll = start_poll;
     api.row_poll = Duration::from_millis(20);
@@ -260,7 +272,8 @@ fn replica(
     let app = statement_api::mount(
         ApiRouter::<StatementApi>::new(table, Listener::Public)
             .authenticate(axum::middleware::from_fn(authenticate))
-            .access(gate),
+            .access(gate)
+            .denials(denials),
     )?
     .finish(api, FrameConfig::default())?;
     Ok(app)
@@ -275,7 +288,8 @@ impl World {
             self.engine.clone(),
             self.clock.clone(),
         );
-        self.app = replica(api, Duration::from_millis(20), self.gate.clone())?;
+        let denials = Denials::new(self.db.store.clone(), self.clock.clone());
+        self.app = replica(api, Duration::from_millis(20), self.gate.clone(), denials)?;
         Ok(())
     }
 
@@ -298,7 +312,8 @@ impl World {
             clock.clone(),
         );
         let metrics = Arc::clone(&api.metrics);
-        let app = replica(api, start_poll, gate.clone())?;
+        let denials = Denials::new(db.store.clone(), clock.clone());
+        let app = replica(api, start_poll, gate.clone(), denials)?;
         let engine_refs = Arc::strong_count(&engine);
         Ok(Self {
             db,
@@ -913,9 +928,8 @@ async fn a_start_that_lost_its_place_ends_its_statement_with_the_queues_class() 
     Ok(())
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestResult {
-    let w = World::new("stmtapiqfull").await?;
+/// 32 other computes of the workspace wait to start, so the queue takes no start of this one (`over_share`).
+async fn fill_start_queue(w: &World) -> TestResult {
     let mut admin = w.db.connect_admin().await?;
     sqlx::query(
         "WITH others AS ( \
@@ -933,10 +947,22 @@ async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestRes
     .bind(w.key.compute_id)
     .execute(&mut admin)
     .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestResult {
+    let w = World::new("stmtapiqfull").await?;
+    fill_start_queue(&w).await?;
     let (status, body) = w.run(select("SELECT 1"), Some("k")).await?;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
     assert_eq!(body["error"]["class"], "KRISHIV_COMPUTE_START_QUEUE_FULL");
     assert_eq!(body["error"]["details"]["reason"], "over_share", "{body}");
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("did not run") && message.contains("new Idempotency-Key"),
+        "a repeat with this key answers the refusal: {message}"
+    );
     assert!(w.metrics.render().contains(
         "krishiv_platform_admission_refused_total{class=\"interactive\",reason=\"over_share\"} 1\n"
     ));
@@ -948,6 +974,57 @@ async fn a_full_start_queue_answers_429_and_the_row_keeps_its_class() -> TestRes
         Some("KRISHIV_COMPUTE_START_QUEUE_FULL"),
         "{body}"
     );
+    assert!(
+        body.to_string().contains("new Idempotency-Key"),
+        "the stored refusal names a new key: {body}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeat_whose_member_is_recorded_is_answered_as_it_is_when_the_queue_is_full()
+-> TestResult {
+    let w = World::new("stmtapiqmember").await?;
+    let serving_member = serving(&w).await?;
+    w.engine.script().silent_submits = true;
+    let (_, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+    let id = id_of(&body)?;
+    for _ in 0..250 {
+        if !w.engine.script().submitted.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (state, recorded, ..) = w.stored(&id).await?;
+    assert_eq!(state, "pending");
+    assert!(
+        recorded.is_some(),
+        "the member was recorded before the submit"
+    );
+
+    // The compute stopped since and its start finds the queue full.
+    set_member_state(&w, serving_member, "stopped").await?;
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query("UPDATE computes SET desired_state = 'stopped' WHERE id = $1")
+        .bind(w.key.compute_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    fill_start_queue(&w).await?;
+
+    let (status, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the row as it is, never 429: {body}"
+    );
+    assert_eq!(body["state"], "pending", "it may have run: {body}");
+    let (state, _, class, _) = w.stored(&id).await?;
+    assert_eq!((state.as_str(), class), ("pending", None));
     Ok(())
 }
 
@@ -1262,6 +1339,144 @@ async fn cancel() -> TestResult {
     let (status, body) = w.result(&running, None).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["class"], "KRISHIV_STATEMENT_CANCELLED");
+    Ok(())
+}
+
+/// Every audit record of the world's workspace, oldest first: `[action, outcome, reason_class]` with its object's kind and id,
+/// its details and its changes.
+async fn audit(w: &World) -> Result<Vec<Value>, Box<dyn Error>> {
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonb_build_object('record', jsonb_build_array(action, outcome, reason_class), \
+                'principal', principal_id, 'object', jsonb_build_array(object_kind, object_id), \
+                'compute', compute_id, 'changes', changes, 'details', details)::text \
+         FROM audit_records ORDER BY at",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    rows.iter().map(|r| Ok(serde_json::from_str(r)?)).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_leaves_one_record_when_it_takes_effect() -> TestResult {
+    let w = World::new("stmtapicancelaudit").await?;
+    // Never submitted: ended here. The second cancel finds it ended and leaves nothing.
+    let (_, body) = w.run(select("SELECT 1"), None).await?;
+    let pending = id_of(&body)?;
+    for _ in 0..2 {
+        w.cancel(&pending).await?;
+    }
+    // Running: a failed record when the engine does not answer, an allowed one when it has the cancel.
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let (_, body) = w.run(select("SELECT 1"), None).await?;
+    let running = id_of(&body)?;
+    w.state_until(&running, |b| b["state"] == "running").await?;
+    let (status, _) = w.cancel(&running).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    w.engine.script().cancel = Some(CancelAnswer::Cancelled);
+    for _ in 0..2 {
+        let (status, _) = w.cancel(&running).await?;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let all = audit(&w).await?;
+    let objects: Vec<_> = all.iter().map(|r| r["object"].clone()).collect();
+    assert_eq!(
+        objects,
+        [
+            serde_json::json!(["statement", pending]),
+            serde_json::json!(["statement", running]),
+            serde_json::json!(["statement", running])
+        ],
+        "{all:#?}"
+    );
+    let compute = ComputeId::from_uuid(w.key.compute_id).to_string();
+    let ends = [
+        serde_json::json!(["query.cancel", "allowed", null]),
+        serde_json::json!(["query.cancel", "failed", "unavailable"]),
+        serde_json::json!(["query.cancel", "allowed", null]),
+    ];
+    for (r, end) in all.iter().zip(&ends) {
+        assert_eq!(&r["record"], end);
+        assert_eq!(r["compute"], compute.as_str());
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_cancel_that_the_engine_has_is_still_recorded() -> TestResult {
+    let w = World::new("stmtapicanceldrop").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let (_, body) = w.run(select("SELECT 1"), None).await?;
+    let id = id_of(&body)?;
+    w.state_until(&id, |b| b["state"] == "running").await?;
+    let (has_it, answers) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    {
+        let mut script = w.engine.script();
+        script.cancel = Some(CancelAnswer::Cancelled);
+        script.hold_cancel = Some((has_it.clone(), answers.clone()));
+    }
+    // The client goes away once the engine has the cancel: the request's future is dropped.
+    tokio::select! {
+        answer = w.cancel(&id) => return Err(format!("answered early: {answer:?}").into()),
+        () = has_it.notified() => {}
+    }
+    answers.notify_one();
+    let mut all = Vec::new();
+    for _ in 0..200 {
+        all = audit(&w).await?;
+        if !all.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(all.len(), 1, "{all:#?}");
+    assert_eq!(all[0]["record"], json!(["query.cancel", "allowed", null]));
+    assert_eq!(all[0]["object"], json!(["statement", id]));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_of_an_expired_or_foreign_statement_is_recorded_a_missing_one_is_not() -> TestResult
+{
+    let w = World::new("stmtapicancelmiss").await?;
+    let (_, body) = w.run(select("SELECT 1"), None).await?;
+    let id = id_of(&body)?;
+    w.cancel(&id).await?;
+    let missing = StatementId::from_uuid(Uuid::now_v7()).to_string();
+    let mut answers = Vec::new();
+    for (id, who) in [(&id, Uuid::new_v4()), (&missing, w.principal)] {
+        let path = format!("/api/v1/w/{}/statements/{id}:cancel", w.ws());
+        let (status, mut body) = w.call("POST", &path, None, Some(who), None).await?;
+        body["error"]["support_id"] = Value::Null;
+        answers.push((status, body));
+    }
+    assert_eq!(answers[0], answers[1]);
+    assert_eq!(answers[0].0, StatusCode::NOT_FOUND);
+    w.clock.advance(RESULT_LIFE + SignedDuration::from_secs(10));
+    let (status, body) = w.cancel(&id).await?;
+    assert_eq!(status, StatusCode::GONE, "{body}");
+
+    let all = audit(&w).await?;
+    let records: Vec<_> = all.iter().map(|r| &r["record"]).collect();
+    assert_eq!(
+        records,
+        [
+            &json!(["query.cancel", "allowed", null]),
+            &json!(["query.cancel", "denied", "permission_denied"]),
+            &json!(["query.cancel", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
+        ]
+    );
+    assert!(all.iter().all(|r| r["object"] == json!(["statement", id])));
     Ok(())
 }
 

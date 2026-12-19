@@ -19,8 +19,9 @@
 //! snapshot's ([`EndFence`]), so a pass that lost the race to a new ask (of either kind) ends nothing.
 
 use jiff::Timestamp;
-use krishiv_platform_api::new_support_id;
-use krishiv_platform_api::operation::{self, Outcome, Scope};
+use krishiv_platform_api::audited::record_operation_end;
+use krishiv_platform_api::operation::{self, Operation, Outcome, Scope};
+use krishiv_platform_api::{new_support_id, store_error};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, OperationId, PlatformId};
 use uuid::Uuid;
@@ -171,7 +172,7 @@ pub async fn end(
         tx.rollback().await?;
         return Ok(answer);
     }
-    finish_open(&mut tx, key.workspace_id, id, outcome).await?;
+    finish_open(&mut tx, key, id, outcome).await?;
     clear(&mut tx, key).await?;
     tx.commit().await?;
     Ok(EndAnswer::Ended)
@@ -241,25 +242,56 @@ fn unwritten(e: &ApiError) -> StoreError {
     StoreError::Refused(format!("a compute operation's progress: {}", e.message()))
 }
 
+/// Ends the open operation `id` of the compute and writes the audit record of its end, for the principal who started
+/// it, after clearing its [`queued`] progress. Every end of a compute's operation comes through here.
+///
+/// # Errors
+/// As [`operation::finish`] and [`record_operation_end`].
+pub(crate) async fn finish(
+    tx: &mut TenantTx,
+    key: &ComputeKey,
+    id: OperationId,
+    outcome: &Outcome,
+) -> Result<Operation, ApiError> {
+    unqueue(tx, key.workspace_id, id.as_uuid())
+        .await
+        .map_err(store_error)?;
+    let operation = operation::finish(tx, Scope::Workspace(key.workspace_id), id, outcome).await?;
+    // The column may name an operation that is none of a compute's (see [`PendingOperation::kind`]).
+    if OperationKind::of(&operation.kind).is_none() {
+        return Ok(operation);
+    }
+    let name = sqlx::query_scalar!(
+        "SELECT name FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        key.org_id,
+        key.workspace_id,
+        key.compute_id,
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(|e| store_error(StoreError::from(e)))?;
+    record_operation_end(
+        tx,
+        Scope::Workspace(key.workspace_id),
+        &operation,
+        outcome,
+        Some(&name),
+    )
+    .await?;
+    Ok(operation)
+}
+
 /// Ends `id` when it has not ended (one removed or ended already is left as it is).
 ///
 /// # Errors
 /// The database.
 pub(crate) async fn finish_open(
     tx: &mut TenantTx,
-    workspace_id: Uuid,
+    key: &ComputeKey,
     id: Uuid,
     outcome: &Outcome,
 ) -> Result<(), StoreError> {
-    unqueue(tx, workspace_id, id).await?;
-    match operation::finish(
-        tx,
-        Scope::Workspace(workspace_id),
-        OperationId::from_uuid(id),
-        outcome,
-    )
-    .await
-    {
+    match finish(tx, key, OperationId::from_uuid(id), outcome).await {
         Ok(_) => Ok(()),
         Err(e) if matches!(e.code(), ErrorCode::NotReady | ErrorCode::NotFound) => Ok(()),
         Err(e) => Err(StoreError::Refused(format!(

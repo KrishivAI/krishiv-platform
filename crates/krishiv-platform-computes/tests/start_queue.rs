@@ -324,12 +324,16 @@ async fn a_share_that_comes_back_waits_behind_the_one_served_longer_ago() -> Tes
     }
     one_by_one(&db, 1, 1).await?;
     // It asks again as soon as it was served, and still takes every second slot only.
-    let mut served = 0;
+    let mut won = Vec::new();
     for _ in 0..8 {
         start(&db, &lone, 1).await?;
-        served += usize::from(one_by_one(&db, 1, 1).await? == [lone]);
+        won.push(one_by_one(&db, 1, 1).await? == [lone]);
     }
-    assert_eq!(served, 4);
+    assert_eq!(won.iter().filter(|w| **w).count(), 4, "{won:?}");
+    assert!(
+        won.windows(2).all(|pair| pair[0] != pair[1]),
+        "the slots alternate: {won:?}"
+    );
     Ok(())
 }
 

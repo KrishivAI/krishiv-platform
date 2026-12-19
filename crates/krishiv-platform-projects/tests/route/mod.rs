@@ -19,6 +19,7 @@ use tower::ServiceExt;
 
 use super::*;
 
+mod plan;
 mod reads;
 
 /// Every caller may use the workspace; `maker` may also make projects in it, and `admin` administers it.

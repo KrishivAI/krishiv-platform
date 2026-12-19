@@ -26,7 +26,7 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
-use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -562,6 +562,30 @@ pub async fn get(store: &Store, owner: &Owner, id: Uuid) -> Result<Option<Statem
     raw.map(Raw::statement).transpose()
 }
 
+/// Whether the console statement `id` of the workspace is there and another principal's: what hides it from `owner`.
+///
+/// # Errors
+/// A store failure.
+pub async fn belongs_to_another(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+) -> Result<bool, StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let there: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal <> $4 AND origin = 'console')",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(id)
+    .bind(owner.principal)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(there)
+}
+
 /// What [`submitting`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submitting {
@@ -684,8 +708,24 @@ pub async fn finish(
     end: &End,
     at: Timestamp,
 ) -> Result<bool, StoreError> {
-    let expires = later(at, RESULT_LIFE)?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let ended = finish_in(&mut tx, owner, id, end, at).await?;
+    tx.commit().await?;
+    Ok(ended)
+}
+
+/// [`finish`] in the caller's transaction, for an end that commits with something else.
+///
+/// # Errors
+/// As [`finish`].
+pub(crate) async fn finish_in(
+    tx: &mut TenantTx,
+    owner: &Owner,
+    id: Uuid,
+    end: &End,
+    at: Timestamp,
+) -> Result<bool, StoreError> {
+    let expires = later(at, RESULT_LIFE)?;
     let done = sqlx::query!(
         "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
              finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
@@ -702,13 +742,12 @@ pub async fn finish(
         at.as_microsecond(),
         expires.as_microsecond(),
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let ended = done.rows_affected() == 1;
     if ended {
-        record_ends(&mut tx, owner.org_id, owner.workspace_id, Ends::Ids(&[id])).await?;
+        record_ends(tx, owner.org_id, owner.workspace_id, Ends::Ids(&[id])).await?;
     }
-    tx.commit().await?;
     Ok(ended)
 }
 
@@ -791,7 +830,7 @@ impl NotRun {
                 "the compute got no turn to start in time: the statement did not run and is safe to run again"
             }
             Self::QueueFull => {
-                "too many computes wait to start: the statement did not run and is safe to run again later"
+                "too many computes wait to start: the statement did not run; send it again later with a new Idempotency-Key"
             }
         }
     }
@@ -850,8 +889,25 @@ pub async fn end_pending(
     at: Timestamp,
     which: Unsubmitted,
 ) -> Result<bool, StoreError> {
-    let expires = later(at, RESULT_LIFE)?;
     let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let ended = end_pending_in(&mut tx, owner, id, end, at, which).await?;
+    tx.commit().await?;
+    Ok(ended)
+}
+
+/// [`end_pending`] in the caller's transaction, for an end that commits with something else.
+///
+/// # Errors
+/// As [`end_pending`].
+pub(crate) async fn end_pending_in(
+    tx: &mut TenantTx,
+    owner: &Owner,
+    id: Uuid,
+    end: &End,
+    at: Timestamp,
+    which: Unsubmitted,
+) -> Result<bool, StoreError> {
+    let expires = later(at, RESULT_LIFE)?;
     let done = sqlx::query!(
         "UPDATE console_statements SET state = $5, error_class = $6, error = $7, \
              finished_at = to_timestamp($8::bigint / 1000000.0), updated_at = to_timestamp($8::bigint / 1000000.0), \
@@ -869,13 +925,12 @@ pub async fn end_pending(
         expires.as_microsecond(),
         which == Unsubmitted::Only,
     )
-    .execute(&mut *tx)
+    .execute(&mut **tx)
     .await?;
     let ended = done.rows_affected() == 1;
     if ended {
-        record_ends(&mut tx, owner.org_id, owner.workspace_id, Ends::Ids(&[id])).await?;
+        record_ends(tx, owner.org_id, owner.workspace_id, Ends::Ids(&[id])).await?;
     }
-    tx.commit().await?;
     Ok(ended)
 }
 
