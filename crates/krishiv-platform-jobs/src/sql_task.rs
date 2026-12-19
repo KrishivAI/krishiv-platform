@@ -8,7 +8,7 @@
 //! - **Ids before calls.** The session's id is in the claim, and each statement's query id is stored, under the fence,
 //!   before the statement is sent. A copy that takes the attempt over follows the same query under the same id.
 //! - **Where it starts.** At the first statement with no recorded outcome. The session is opened only while no statement
-//!   has one: later, a session that is not open has lost its state (`USE`, views, settings).
+//!   was sent: later, a session that is not open has lost its state (`USE`, views, settings).
 //! - **The lease.** It is renewed every [`Timing::renew_every`] while a call runs. Every call is made only while the last
 //!   successful renewal, counted from when it was **sent**, is younger than [`Timing::lease`] on a clock that also
 //!   counts suspended time. Past that, or when the fence no longer matches, the copy stops at once and cancels nothing:
@@ -16,14 +16,18 @@
 //! - **The end.** The last statement's outcome and the attempt's end are one commit. The session is closed after it; a
 //!   close that is not confirmed is left to the Sweeper, and a retry waits for it.
 //!
-//! **A session that is not open** ends the attempt with [`SESSION_LOST`]: `lost` when no statement has a recorded outcome,
-//! else `failed`, because a repeat would run the finished statements again. A statement whose end the engine cannot
-//! tell ends it `failed` ([`OUTCOME_UNKNOWN`]): the statement did run, so it is never repeated for free.
+//! **A statement is sent once.** Its stored id is the mark that it may have been sent: whoever finds the mark, and this copy
+//! after a call with no answer, only follows the query.
+//!
+//! **A session that is not open** ends the attempt with [`SESSION_LOST`]: `lost`, which is repeated for free, only when no
+//! statement was sent. A sent statement whose end is not known ends it `failed` ([`OUTCOME_UNKNOWN`]), and no retry of
+//! the task follows: the statement may have taken effect, or may still do so.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use krishiv_platform_api::task_session::{EngineAnswer, TaskSession, TaskSessions, TaskStatement};
@@ -44,7 +48,7 @@ use crate::scheduler::{Holder, LEASE, RENEW_EVERY};
 
 /// The engine no longer has the attempt's session.
 pub const SESSION_LOST: &str = "KRISHIV_JOB_SESSION_LOST";
-/// The engine ran a statement and cannot tell how it ended.
+/// A statement was sent and may or may not have taken effect.
 pub const OUTCOME_UNKNOWN: &str = "KRISHIV_JOB_STATEMENT_OUTCOME_UNKNOWN";
 /// The task's timeout passed.
 pub const TASK_TIMEOUT: &str = "KRISHIV_JOB_TASK_TIMEOUT";
@@ -265,7 +269,8 @@ impl Attempt<'_> {
             return Err(lost(started.ended).into());
         };
         let sessions = self.task.sessions;
-        if started.ended == 0 {
+        // Once a statement was sent the session is never opened again: a new one under the same id would be empty.
+        if started.query_ids.is_empty() {
             match self.engine(|| sessions.open(&session)).await? {
                 EngineAnswer::Done => {}
                 EngineAnswer::Failed { class, message } => {
@@ -275,6 +280,8 @@ impl Attempt<'_> {
             }
         }
         for (index, sql) in started.statements.iter().enumerate().skip(started.ended) {
+            // A statement this copy finds stored may have been sent: it is followed, never sent again.
+            let sent = AtomicBool::new(started.query_ids.get(index).is_some());
             let query_id = started
                 .query_ids
                 .get(index)
@@ -287,12 +294,17 @@ impl Attempt<'_> {
             };
             self.hold(Some(&statement)).await?;
             self.in_flight = Some(statement.query_id.clone());
-            let text = TaskStatement {
-                query_id: &statement.query_id,
-                sql,
-                parameters: &started.parameters,
-            };
-            let answer = self.engine(|| sessions.run(&session, text)).await?;
+            let answer = self
+                .engine(|| {
+                    let text = TaskStatement {
+                        query_id: &statement.query_id,
+                        sql,
+                        parameters: &started.parameters,
+                        follow: sent.swap(true, Ordering::Relaxed),
+                    };
+                    sessions.run(&session, text)
+                })
+                .await?;
             self.in_flight = None;
             match answer {
                 EngineAnswer::Done => {}
@@ -304,13 +316,12 @@ impl Attempt<'_> {
                     let end = End::Failed(Failure { class, message });
                     return Err(Stop::End(end, Some(failed)));
                 }
-                EngineAnswer::OutcomeUnknown => {
+                EngineAnswer::OutcomeUnknown { reason } => {
                     let end = End::Failed(Failure {
                         class: OUTCOME_UNKNOWN.to_owned(),
-                        message: format!(
-                            "statement {} ran, and the engine can no longer tell how it ended",
-                            index + 1
-                        ),
+                        message: reason.unwrap_or_else(|| {
+                            "the engine cannot tell how the statement ended".to_owned()
+                        }),
                     });
                     return Err(end.into());
                 }

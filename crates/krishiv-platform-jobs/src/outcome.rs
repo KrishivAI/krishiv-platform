@@ -28,7 +28,8 @@ use crate::definition::JobDefinition;
 use crate::metrics::{RunEnd, seconds};
 use crate::model::{AttemptState, RunIf, RunState, TaskKind, TriggerKind};
 use crate::scheduler::{
-    Actor, AttemptKey, HeldTx, Holder, Next, RUN_READY, after_attempt, event, stored,
+    Actor, AttemptKey, HeldTx, Holder, Next, RUN_READY, STATEMENT_ENDED, after_attempt, event,
+    stored,
 };
 
 /// How an attempt ended.
@@ -42,8 +43,8 @@ pub enum End {
     TimedOut(Failure),
     /// The run's cancel reached the task.
     Cancelled,
-    /// The work is gone and no statement of it has a recorded outcome. The task ends `failed` instead
-    /// when it was lost [`crate::scheduler::MAX_LOST`] times before.
+    /// The work is gone and no statement of it was sent. The task ends `failed` instead when one was, or when it was
+    /// lost [`crate::scheduler::MAX_LOST`] times before.
     Lost(Failure),
 }
 
@@ -161,8 +162,30 @@ pub(crate) struct Written {
     pub(crate) run_end: Option<RunEnd>,
 }
 
+/// The number of the attempt's last statement when it was sent and has no recorded end: it may have taken effect, or may
+/// still do so.
+async fn unsettled<T: HeldTx>(tx: &mut T, key: &AttemptKey) -> Result<Option<i32>, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT cardinality(a.query_ids) FROM task_attempts a \
+         WHERE a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 AND a.attempt = $4 \
+           AND cardinality(a.query_ids) > 0 \
+           AND NOT EXISTS (SELECT 1 FROM job_run_events e WHERE e.run_id = a.run_id AND e.kind = $5 \
+                             AND e.detail->>'query_id' = a.query_ids[cardinality(a.query_ids)])",
+    )
+    .bind(key.run_id)
+    .bind(&key.task_key)
+    .bind(stored(key.repair_pass))
+    .bind(stored(key.attempt))
+    .bind(STATEMENT_ENDED)
+    .fetch_optional(&mut **tx)
+    .await?)
+}
+
 /// Writes the outcome `end` of the attempt `key` and what follows from it. The caller checked its fence and holds the
 /// locks of the run and the attempt.
+///
+/// **An attempt with a statement whose end is not known gets no retry**, however it ended and whatever the task asks
+/// for: the retry could write the same rows beside it.
 pub(crate) async fn write<T: HeldTx>(
     tx: &mut T,
     holder: &Holder,
@@ -175,11 +198,15 @@ pub(crate) async fn write<T: HeldTx>(
     let definition = definition(tx, run.version).await?;
     let over = run.state.is_some_and(RunState::is_final);
     let (failed, lost) = earlier(tx, key).await?;
+    let unsettled = match end.failure() {
+        Some(_) => unsettled(tx, key).await?,
+        None => None,
+    };
     let next = match definition
         .as_ref()
         .and_then(|d| d.tasks.iter().find(|t| t.key == key.task_key))
     {
-        Some(task) if !run.cancel && !over => after_attempt(
+        Some(task) if !run.cancel && !over && unsettled.is_none() => after_attempt(
             end.state(),
             task.retries,
             failed,
@@ -193,7 +220,17 @@ pub(crate) async fn write<T: HeldTx>(
         (AttemptState::Lost, Next::TaskEnds) => AttemptState::Failed,
         (state, _) => state,
     };
-    let failure = end.failure();
+    let failure = end.failure().map(|f| Failure {
+        class: f.class.clone(),
+        message: match unsettled {
+            Some(n) => format!(
+                "{}. Statement {n} was sent and its end is not known: it may have taken effect or may still do so, so \
+                 the task is not tried again by itself",
+                f.message
+            ),
+            None => f.message.clone(),
+        },
+    });
     sqlx::query(
         "UPDATE task_attempts SET state = $5, error_class = $6, error_message = $7, ended_at = now(), \
                                   lease_expires_at = NULL \
@@ -204,12 +241,12 @@ pub(crate) async fn write<T: HeldTx>(
     .bind(stored(key.repair_pass))
     .bind(stored(key.attempt))
     .bind(state.as_str())
-    .bind(failure.map(|f| f.class.as_str()))
-    .bind(failure.map(|f| f.message.as_str()))
+    .bind(failure.as_ref().map(|f| f.class.as_str()))
+    .bind(failure.as_ref().map(|f| f.message.as_str()))
     .execute(&mut **tx)
     .await?;
     let mut detail = attempt_detail(key, state);
-    if let Some(failure) = failure {
+    if let Some(failure) = &failure {
         detail["error_class"] = json!(failure.class);
     }
     event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;

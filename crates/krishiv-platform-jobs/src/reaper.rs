@@ -331,8 +331,8 @@ impl Reaper<'_> {
     }
 
     /// Ends the attempt of `claim`, whose work cannot be found (`why`): `lost`, which uses none of the task's retries,
-    /// when no SQL statement of it has a recorded outcome; else `failed`, because a repeat would run the finished
-    /// statements again. Its retry, if one follows, waits for [`Reaper::confirm`].
+    /// when no SQL statement of it was sent; else `failed`. A statement whose end is not known allows no retry at all.
+    /// The retry, if one follows, waits for [`Reaper::confirm`].
     ///
     /// With [`Gone::Ended`] the attempt's engine session is still to be closed ([`crate::executor::Executor::session_closed`]).
     ///

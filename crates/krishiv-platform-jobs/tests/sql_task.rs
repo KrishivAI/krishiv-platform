@@ -18,6 +18,7 @@ use krishiv_platform_jobs::loops::TaskRunner as _;
 use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::reaper::{Gone, Reaper, Taken};
 use krishiv_platform_jobs::sql_task::{Left, SqlRunner, SqlTask, Timing};
+use krishiv_platform_jobs::sweeper::Sweeper;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use serde_json::{Value, json};
@@ -96,7 +97,7 @@ impl TaskSessions for Fake {
                     return EngineAnswer::SessionNotOpen;
                 }
                 let known = engine.ran.get(statement.query_id).cloned();
-                let verb = if known.is_some() { "follow" } else { "run" };
+                let verb = if statement.follow { "follow" } else { "run" };
                 let day = statement.parameters.get("day").map_or("", String::as_str);
                 engine.calls.push(format!("{verb} {}{day}", statement.sql));
                 let answer = match statement.sql {
@@ -104,7 +105,10 @@ impl TaskSessions for Fake {
                         class: "DIVIDE_BY_ZERO".to_owned(),
                         message: "why".to_owned(),
                     },
-                    "FORGET" => EngineAnswer::OutcomeUnknown,
+                    _ if statement.follow => EngineAnswer::OutcomeUnknown { reason: None },
+                    "FORGET" => EngineAnswer::OutcomeUnknown {
+                        reason: Some("STORAGE_ERROR: why".to_owned()),
+                    },
                     "RESTART" => {
                         engine.open.clear();
                         EngineAnswer::SessionNotOpen
@@ -115,8 +119,7 @@ impl TaskSessions for Fake {
                 engine
                     .ran
                     .insert(statement.query_id.to_owned(), answer.clone());
-                if engine.silent > 0 {
-                    engine.silent -= 1;
+                if statement.sql == "MUTE" && !statement.follow {
                     return EngineAnswer::NoAnswer;
                 }
                 answer
@@ -326,7 +329,7 @@ async fn a_failed_statement_ends_the_attempt_with_its_class() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_call_with_no_answer_is_made_again_under_the_same_id() -> TestResult {
+async fn an_open_with_no_answer_is_repeated_and_a_statement_is_only_followed() -> TestResult {
     let (db, w) = run(json!([statements("a", &["A"])])).await?;
     let engine = Fake::default();
     engine.lock().silent = 2;
@@ -335,51 +338,103 @@ async fn a_call_with_no_answer_is_made_again_under_the_same_id() -> TestResult {
     assert_eq!(engine.calls(), ["open", "open", "open", "run A", "close"]);
     assert_eq!(texts(&db, w, RUN).await?, ["succeeded t"]);
 
+    // `MUTE` gets no answer to its first call.
+    let (db, w) = run(json!([statements("a", &["MUTE"])])).await?;
+    let engine = Fake::default();
+    let a = claim_one(&db).await?;
+    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
+    assert_eq!(engine.calls(), ["open", "run MUTE", "follow MUTE", "close"]);
+    assert_eq!(texts(&db, w, RUN).await?, ["succeeded t"]);
+    Ok(())
+}
+
+/// A task of `sql` with two retries set.
+fn retried(sql: &[&str]) -> Value {
+    let mut task = statements("a", sql);
+    task["retries"] = json!(2);
+    task
+}
+
+#[tokio::test]
+async fn a_lost_session_is_repeated_for_free_only_before_a_statement_was_sent() -> TestResult {
     let (db, w) = run(json!([statements("a", &["A"])])).await?;
     let engine = Fake::default();
     let a = claim_one(&db).await?;
-    engine.lock().silent = 1;
+    let session = a.engine_session_id.ok_or("no session")?;
+    engine.lock().closed.insert(session);
+    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
+    let lost = "a 1 lost KRISHIV_JOB_SESSION_LOST";
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, [lost, "a 2 pending"]);
+    // The close is confirmed, so the repeat is ready, in a session of its own.
+    let again = claim_one(&db).await?;
+    assert_ne!(again.engine_session_id, a.engine_session_id);
+
+    for sql in [&["RESTART"][..], &["A", "RESTART"]] {
+        let (db, w) = run(json!([retried(sql)])).await?;
+        let engine = Fake::default();
+        let a = claim_one(&db).await?;
+        assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
+        let failed = "a 1 failed KRISHIV_JOB_SESSION_LOST";
+        assert_eq!(texts(&db, w, ATTEMPTS).await?, [failed], "{sql:?}");
+        assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_statement_whose_end_is_not_known_gets_no_retry_and_is_named() -> TestResult {
+    let (db, w) = run(json!([retried(&["A", "FORGET"])])).await?;
+    let engine = Fake::default();
+    let a = claim_one(&db).await?;
+    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 failed KRISHIV_JOB_STATEMENT_OUTCOME_UNKNOWN"]
+    );
+    assert_eq!(
+        texts(&db, w, "SELECT error_message FROM task_attempts").await?,
+        [
+            "STORAGE_ERROR: why. Statement 2 was sent and its end is not known: it may have taken effect or may still do \
+          so, so the task is not tried again by itself"
+        ]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_definite_failure_is_retried_once_the_session_is_closed() -> TestResult {
+    let mut a = retried(&["A", "FAIL"]);
+    a["retry_backoff_seconds"] = json!(0);
+    let (db, w) = run(json!([a])).await?;
+    let engine = Fake::default();
+    engine.lock().never_closes = true;
+    let a = claim_one(&db).await?;
+    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 failed DIVIDE_BY_ZERO", "a 2 pending"]
+    );
+    assert!(claim(&db).await?.is_empty(), "the old session may be open");
+    Ok(())
+}
+
+/// A copy stored the statement's id and died: whether it was sent is not known, so the next copy never sends it.
+#[tokio::test]
+async fn a_stored_statement_the_engine_does_not_know_is_not_sent() -> TestResult {
+    let (db, w) = run(json!([retried(&["A"])])).await?;
+    let engine = Fake::default();
+    let a = claim_one(&db).await?;
+    let session = a.engine_session_id.ok_or("no session")?;
+    engine.lock().open.insert(session);
     exec(
         &db,
         w,
         "UPDATE task_attempts SET query_ids = '{q}', statement_index = 0",
     )
     .await?;
-    engine.lock().ran.insert("q".to_owned(), EngineAnswer::Done);
     assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
-    assert_eq!(engine.calls(), ["open", "open", "follow A", "close"]);
-    assert_eq!(engine.lock().ran.len(), 1);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_lost_session_is_repeated_for_free_only_before_a_statement_ended() -> TestResult {
-    let (db, w) = run(json!([statements("a", &["RESTART"])])).await?;
-    let engine = Fake::default();
-    let a = claim_one(&db).await?;
-    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
-    let lost = "a 1 lost KRISHIV_JOB_SESSION_LOST";
-    assert_eq!(texts(&db, w, ATTEMPTS).await?, [lost, "a 2 pending"]);
-    assert!(texts(&db, w, STATEMENTS).await?.is_empty());
-    // The close is confirmed, so the repeat is ready, in a session of its own.
-    let again = claim_one(&db).await?;
-    assert_ne!(again.engine_session_id, a.engine_session_id);
-
-    let (db, w) = run(json!([statements("a", &["A", "RESTART"])])).await?;
-    let engine = Fake::default();
-    let a = claim_one(&db).await?;
-    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
-    let failed = "a 1 failed KRISHIV_JOB_SESSION_LOST";
-    assert_eq!(texts(&db, w, ATTEMPTS).await?, [failed]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_statement_whose_end_is_not_known_is_never_repeated_for_free() -> TestResult {
-    let (db, w) = run(json!([statements("a", &["FORGET"])])).await?;
-    let engine = Fake::default();
-    let a = claim_one(&db).await?;
-    assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
+    assert_eq!(engine.calls(), ["follow A", "close"]);
     assert_eq!(
         texts(&db, w, ATTEMPTS).await?,
         ["a 1 failed KRISHIV_JOB_STATEMENT_OUTCOME_UNKNOWN"]
@@ -481,7 +536,7 @@ async fn a_cancel_stops_the_statement_also_before_the_first_call() -> TestResult
 }
 
 #[tokio::test]
-async fn the_timeout_counts_from_the_attempts_start_and_an_unconfirmed_close_holds_the_retry()
+async fn the_timeout_counts_from_the_attempts_start_and_a_running_statement_gets_no_retry()
 -> TestResult {
     let mut a = statements("a", &["HANG"]);
     a["timeout_seconds"] = json!(60);
@@ -499,10 +554,9 @@ async fn the_timeout_counts_from_the_attempts_start_and_an_unconfirmed_close_hol
     assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
     assert_eq!(
         texts(&db, w, ATTEMPTS).await?,
-        ["a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT", "a 2 pending"]
+        ["a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT"]
     );
     assert_eq!(texts(&db, w, CLOSED).await?, ["false"]);
-    assert!(claim(&db).await?.is_empty(), "the old session may be open");
     Ok(())
 }
 
@@ -551,14 +605,22 @@ async fn the_runner_stops_an_earlier_attempts_query_and_session() -> TestResult 
         kinds: &[TaskKind::Sql],
         metrics: uncounted(),
     };
-    let Gone::Retry(confirm) = reaper.work_gone(&a, failure("GONE")).await? else {
-        return Err("no retry".into());
+    // The statement was sent, so no retry waits for its close: the close is the Sweeper's.
+    assert_eq!(reaper.work_gone(&a, failure("GONE")).await?, Gone::Ended);
+    let sweeper = Sweeper {
+        store: &db.store,
+        kinds: &[TaskKind::Sql],
+        metrics: uncounted(),
+    };
+    let owed = sweeper.owed().await?;
+    let [owed] = owed.as_slice() else {
+        return Err(format!("{owed:?}").into());
     };
     let runner = runner(&db, &engine);
     engine.lock().never_closes = true;
-    assert!(!runner.stop(&confirm.holder, &confirm.work).await);
+    assert!(!runner.stop(&owed.holder, &owed.work).await);
     engine.lock().never_closes = false;
-    assert!(runner.stop(&confirm.holder, &confirm.work).await);
+    assert!(runner.stop(&owed.holder, &owed.work).await);
     assert_eq!(
         engine.calls()[2..],
         ["cancel true", "close", "cancel true", "close"]

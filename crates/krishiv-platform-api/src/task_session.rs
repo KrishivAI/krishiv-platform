@@ -37,6 +37,8 @@ pub struct TaskStatement<'a> {
     pub sql: &'a str,
     /// The run's parameters, bound by name and never pasted into the text. A statement need not use them all.
     pub parameters: &'a BTreeMap<String, String>,
+    /// Only the first call for a statement sends it. `true` follows a query that was sent before and never starts one.
+    pub follow: bool,
 }
 
 /// The query id only: the text and the parameters may hold what a log must not.
@@ -53,7 +55,8 @@ impl fmt::Debug for TaskStatement<'_> {
 pub enum EngineAnswer {
     /// The session is open, or the statement succeeded.
     Done,
-    /// The engine refused the session, or the statement failed.
+    /// The engine refused the session, or the statement failed **and certainly wrote nothing**: a retry may follow. An
+    /// error that leaves a doubt is [`EngineAnswer::OutcomeUnknown`].
     Failed {
         /// The engine's error class.
         class: String,
@@ -63,24 +66,27 @@ pub enum EngineAnswer {
     /// The session is not open in the engine and is never opened again: it was closed, the engine restarted, or the
     /// compute is gone.
     SessionNotOpen,
-    /// The engine ran the statement and no longer knows how it ended.
-    OutcomeUnknown,
-    /// The engine did not answer. The same call may be made again.
+    /// The statement was sent, and whether it took effect is not known.
+    OutcomeUnknown {
+        /// The engine's error class and message when it gave one, with secrets masked.
+        reason: Option<String>,
+    },
+    /// The engine did not answer. The call may be made again; for a statement, only to follow it.
     NoAnswer,
 }
 
 /// The future a [`TaskSessions`] call answers with.
 pub type SessionFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The engine sessions of task attempts. **Every call may be repeated, also by another copy**, and a dropped future
-/// stops nothing in the engine.
+/// The engine sessions of task attempts. **Every call may be repeated, also by another copy**, except the one that sends
+/// a statement. A dropped future may stop the statement in the engine or leave it running: its end is then not known.
 pub trait TaskSessions: Send + Sync + 'static {
     /// Opens the session under its id. Opening one that is open answers [`EngineAnswer::Done`].
     fn open<'a>(&'a self, session: &'a TaskSession) -> SessionFuture<'a, EngineAnswer>;
 
-    /// Runs the statement to its end. **A query id runs at most once**: when the engine knows it already, this follows
-    /// the query and answers its end, and never starts it again ([`EngineAnswer::OutcomeUnknown`] when the end cannot be
-    /// told). It opens no session.
+    /// Sends the statement, or follows it ([`TaskStatement::follow`]), to its end. **A statement is sent at most once**:
+    /// an implementation never sends it again by itself, and a query to follow that the engine does not know is
+    /// [`EngineAnswer::OutcomeUnknown`]. It opens no session.
     fn run<'a>(
         &'a self,
         session: &'a TaskSession,

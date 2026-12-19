@@ -134,10 +134,12 @@ async fn two_copies_share_the_lapsed_attempts_and_a_copy_stops_at_its_slots() ->
     Ok(())
 }
 
+/// The statement may still commit after its copy is gone, so nothing may run beside it.
 #[tokio::test]
-async fn a_lost_attempts_retry_waits_until_its_work_is_gone() -> TestResult {
-    let (db, w) = run(json!([sql("a")])).await?;
-    let since = db_now(&db, w).await?;
+async fn a_lost_attempt_with_a_sent_statement_gets_no_retry() -> TestResult {
+    let mut task = sql("a");
+    task["retries"] = json!(2);
+    let (db, w) = run(json!([task])).await?;
     let first = claim_one(&db).await?;
     exec(
         &db,
@@ -145,11 +147,26 @@ async fn a_lost_attempts_retry_waits_until_its_work_is_gone() -> TestResult {
         "UPDATE task_attempts SET query_ids = '{q1}', statement_index = 0",
     )
     .await?;
+    let gone = reaper(&db, COPY).work_gone(&first, failure(LOST)).await?;
+    assert_eq!(gone, Gone::Ended);
+    assert_eq!(
+        texts(&db, w, ATTEMPTS).await?,
+        ["a 1 failed KRISHIV_JOB_LEASE_LOST"]
+    );
+    assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_attempts_retry_waits_until_its_work_is_gone() -> TestResult {
+    let (db, w) = run(json!([sql("a")])).await?;
+    let since = db_now(&db, w).await?;
+    let first = claim_one(&db).await?;
     let copy = reaper(&db, COPY);
     let confirm = held(copy.work_gone(&first, failure(LOST)).await?)?;
     assert_eq!(confirm.work.attempt, first.attempt);
     assert_eq!(confirm.work.open_session, first.engine_session_id);
-    assert_eq!(confirm.work.query_ids, ["q1"]);
+    assert!(confirm.work.query_ids.is_empty());
     assert_eq!(
         texts(&db, w, ATTEMPTS).await?,
         ["a 1 lost KRISHIV_JOB_LEASE_LOST", "a 2 waiting"]
