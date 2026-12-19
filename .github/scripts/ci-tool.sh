@@ -116,7 +116,7 @@ if spec=$(release "$tool"); then
   rm -rf "$out"
   mkdir -p "$out" "$cache"
   if [ ! -f "$archive" ] || ! echo "$sha  $archive" | sha256sum --check --status; then
-    curl -fsSL --proto '=https' -o "$out/fetched" "$url"
+    curl -fsSL --proto '=https' --connect-timeout 30 --retry 3 --retry-all-errors -o "$out/fetched" "$url"
     echo "$sha  $out/fetched" | sha256sum --check --quiet
     mv "$out/fetched" "$archive"
   fi

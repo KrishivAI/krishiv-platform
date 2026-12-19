@@ -155,7 +155,7 @@ pub(crate) fn is_docs(path: &str) -> bool {
         || path.starts_with("changelog.d/")
 }
 
-/// Classifies changed paths. An empty list (a push to `main`) runs everything.
+/// Classifies changed paths. An empty list (no pull request to compare with) runs everything.
 pub(crate) fn changes(paths: &[&str]) -> Changes {
     if paths.is_empty() {
         return Changes {

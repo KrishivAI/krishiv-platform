@@ -14,6 +14,7 @@
 
 use std::time::Duration;
 
+use krishiv_platform_engine_client::Parameters;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
 use serde_json::Value;
@@ -56,7 +57,7 @@ pub struct Target {
 }
 
 /// One statement to submit. Its `Debug` leaves the text out (the text is never logged: it can hold literals).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub struct Submission {
     /// Where, under which ids, and for whom.
     pub target: Target,
@@ -66,6 +67,8 @@ pub struct Submission {
     pub catalog: Option<String>,
     /// The session's current schema, if the request named one.
     pub schema: Option<String>,
+    /// The statement's parameters, checked (their `Debug` shows names and types, never values).
+    pub parameters: Parameters,
 }
 
 impl std::fmt::Debug for Submission {
@@ -75,6 +78,7 @@ impl std::fmt::Debug for Submission {
             .field("text_len", &self.text.len())
             .field("catalog", &self.catalog)
             .field("schema", &self.schema)
+            .field("parameters", &self.parameters)
             .finish()
     }
 }
