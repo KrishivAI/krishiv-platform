@@ -11,6 +11,10 @@
 //! root is refused, and the addresses inside Docker Desktop's virtual machine are not reachable. Images have to be
 //! there already; the backend never pulls.
 //!
+//! A sandbox with a way out is on an internal network too, with one other member: the egress proxy, a container
+//! that all sandboxes of the install share ([`EgressProxy`]). It lets through what the sandbox's rules allow and
+//! forwards the ports of the endpoints inside the cell. What it has to do is kept in its own container.
+//!
 //! Docker enforces the processor, memory and process limits, which is what [`SandboxCaps::limits_enforced`] says.
 //! For an install with a single person only, for now: nothing enforces the disk size, so a sandbox can fill the disk
 //! that holds Docker's data. That has to be settled before an install for several people may choose this backend.
@@ -21,6 +25,7 @@ pub mod client;
 pub mod engine;
 mod gvisor;
 mod mounts;
+mod proxy;
 mod start;
 
 use std::collections::{BTreeMap, HashMap};
@@ -28,7 +33,7 @@ use std::fmt;
 use std::future::Future;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -114,6 +119,21 @@ pub struct DockerConfig {
     pub probe_image: Option<PinnedImage>,
     /// The socket of the Docker Engine.
     pub socket: PathBuf,
+    /// The egress proxy. Without one a sandbox with a way out may reach every host, and no list of
+    /// hosts is enforced. Destroy all sandboxes before taking it away again.
+    pub proxy: Option<EgressProxy>,
+}
+
+/// How to run the egress proxy, one container for all sandboxes of the install.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EgressProxy {
+    /// Its image, which is on this machine already.
+    pub image: PinnedImage,
+    /// The proxy's program in that image.
+    pub program: PathBuf,
+    /// Ranges (`address/prefix`) that are closed for every sandbox, such as this machine's own public
+    /// addresses. Private and link-local ones are closed without being listed.
+    pub closed: Vec<String>,
 }
 
 impl fmt::Debug for DockerConfig {
@@ -125,6 +145,7 @@ impl fmt::Debug for DockerConfig {
             .field("callers", &self.callers)
             .field("probe_image", &self.probe_image)
             .field("socket", &self.socket)
+            .field("proxy", &self.proxy)
             .finish_non_exhaustive()
     }
 }
@@ -148,6 +169,7 @@ struct Inner<E> {
     engine: E,
     config: DockerConfig,
     runtime: Runtime,
+    proxy: Option<proxy::Keeper>,
     /// One lock for each sandbox that something is done to now.
     turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -178,16 +200,22 @@ impl<E: Engine> DockerSandboxes<E> {
             ));
         }
         let runtime = gvisor::choose(&engine, &config, &info).await;
-        let inner = Inner {
+        let proxy = config
+            .proxy
+            .clone()
+            .map(|proxy| proxy::Keeper::new(proxy, config.install.0.to_string()));
+        let inner = Arc::new(Inner {
             engine,
             config,
             runtime,
+            proxy,
             turns: Mutex::default(),
-        };
+        });
         inner.sweep().await?;
-        Ok(Self {
-            inner: Arc::new(inner),
-        })
+        if inner.proxy.is_some() {
+            tokio::spawn(renew(Arc::downgrade(&inner)));
+        }
+        Ok(Self { inner })
     }
 
     /// Runs `work` to its end, also when the caller stops waiting: a half-done create or destroy is never left.
@@ -215,8 +243,11 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
             isolation_limit: self.inner.runtime.limit.clone(),
             data_channel: true,
             port: true,
-            // A list of allowed hosts needs the proxy, which is not there yet.
-            egress: EgressEnforcement::None,
+            egress: if self.inner.proxy.is_some() {
+                EgressEnforcement::Allowlist
+            } else {
+                EgressEnforcement::None
+            },
             ingress: false,
             separates_customer_code: false,
             limits_enforced: true,
@@ -246,7 +277,7 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
             ));
         }
         let address = found
-            .address
+            .address_in(&start::name(id))
             .ok_or_else(|| unavailable("the sandbox has no address: it does not run"))?;
         Ok(Endpoint::Tcp(SocketAddr::new(address, port)))
     }
@@ -289,7 +320,42 @@ impl<E: Engine> Inner<E> {
                 "only local-process runs a sandbox as a user of this machine",
             ));
         }
+        if self.proxy_of(spec).is_some() {
+            proxy::check(spec)?;
+        }
         mounts::check(spec, &self.config)
+    }
+
+    /// The proxy, for a sandbox with a way out.
+    fn proxy_of(&self, spec: &SandboxSpec) -> Option<&proxy::Keeper> {
+        self.proxy.as_ref().filter(|_| start::has_inet(spec))
+    }
+
+    /// Opens the sandbox's way out through the proxy.
+    async fn open_egress(&self, spec: &SandboxSpec, address: IpAddr) -> Result<(), SandboxError> {
+        let Some(proxy) = self.proxy_of(spec) else {
+            return Ok(());
+        };
+        let listen = proxy.join(&self.engine, &start::name(spec.id)).await?;
+        match proxy::attachment(spec, listen, address) {
+            Some(attachment) => {
+                proxy
+                    .open(&self.engine, &start::key(spec.id), attachment)
+                    .await
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Removes the sandbox's network, after the proxy has left it.
+    async fn remove_network(&self, id: SandboxId) -> Result<(), SandboxError> {
+        if let Some(proxy) = &self.proxy {
+            proxy.leave(&self.engine, &start::key(id)).await?;
+        }
+        self.engine
+            .remove_network(&start::name(id))
+            .await
+            .map_err(|e| engine_error(&e))
     }
 
     async fn create(&self, spec: &SandboxSpec) -> Result<SandboxRef, SandboxError> {
@@ -300,10 +366,11 @@ impl<E: Engine> Inner<E> {
             {
                 return Err(SandboxError::SpecMismatch(spec.id));
             }
-            match (found.status, found.address) {
+            match (found.status, found.address_in(&start::name(spec.id))) {
                 // A create that was cut off. Its files may hold the first credential of an earlier try.
                 (ContainerStatus::Created, _) => {}
                 (ContainerStatus::Running, Some(address)) => {
+                    self.open_egress(spec, address).await?;
                     return Ok(self.reference(spec.id, Some(address)));
                 }
                 (ContainerStatus::Running | ContainerStatus::Exited, _) => {
@@ -333,7 +400,7 @@ impl<E: Engine> Inner<E> {
             })?;
         // The name is free now. If another program takes it first, the sandbox is that program's: nothing is cleared.
         self.engine
-            .create_network(&start::network(spec))
+            .create_network(&start::network(spec, self.proxy_of(spec).is_some()))
             .await
             .map_err(|e| engine_error(&e))?;
         let made = self.start(spec, image).await;
@@ -353,13 +420,24 @@ impl<E: Engine> Inner<E> {
             .map_err(|e| engine_error(&e))?
             .and_then(|network| network.gateway)
             .ok_or_else(|| unavailable("the sandbox's network has no gateway"))?;
+        // Before the sandbox is made: it knows the proxy by this address.
+        let proxy = match self.proxy_of(spec) {
+            Some(proxy) => Some(proxy.join(&self.engine, &name).await?),
+            None => None,
+        };
         let identity = (self.config.keys)(spec.id)
             .map_err(|e| unavailable(format!("the agent's key is not made: {e}")))?;
-        let agent = start::agent_config(spec, &self.config, identity, gateway)?;
+        let agent = start::agent_config(spec, &self.config, identity, gateway, proxy.is_some())?;
         let own = start::own_folder(&agent)
             .map_err(|e| unavailable(format!("the sandbox's folder is not packed: {e}")))?;
         self.engine
-            .create_container(&start::container(spec, &self.config, image, &self.runtime))
+            .create_container(&start::container(
+                spec,
+                &self.config,
+                image,
+                &self.runtime,
+                proxy,
+            ))
             .await
             .map_err(|e| engine_error(&e))?;
         mounts::check_links(&self.engine, &name, spec, &self.config).await?;
@@ -374,8 +452,9 @@ impl<E: Engine> Inner<E> {
         let found = self.find(spec.id).await?;
         if let Some(address) = found
             .filter(|found| found.status == ContainerStatus::Running)
-            .and_then(|found| found.address)
+            .and_then(|found| found.address_in(&name))
         {
+            self.open_egress(spec, address).await?;
             return Ok(self.reference(spec.id, Some(address)));
         }
         let output = self
@@ -399,7 +478,7 @@ impl<E: Engine> Inner<E> {
             }
             ContainerStatus::Created => Ok(state(ObservedState::Ended)),
             ContainerStatus::Running => {
-                let listens = match found.address {
+                let listens = match found.address_in(&start::name(id)) {
                     Some(address) => accepts(SocketAddr::new(address, start::AGENT_PORT)).await,
                     None => false,
                 };
@@ -469,7 +548,7 @@ impl<E: Engine> Inner<E> {
             };
             listed.push(Listed {
                 id,
-                sandbox: reference(install, id, found.address),
+                sandbox: reference(install, id, found.address_in(&start::name(id))),
                 created_at: found.created_at.unwrap_or(Timestamp::UNIX_EPOCH),
             });
         }
@@ -503,12 +582,12 @@ impl<E: Engine> Inner<E> {
             .network(&name)
             .await
             .map_err(|e| engine_error(&e))?;
-        if let Some(network) = network {
+        if let Some(network) = &network {
             self.own(&network.labels)?;
-            self.engine
-                .remove_network(&name)
-                .await
-                .map_err(|e| engine_error(&e))?;
+        }
+        // Also without a network: the proxy may still have the sandbox on its list.
+        if network.is_some() || self.proxy.is_some() {
+            self.remove_network(id).await?;
         }
         Ok(())
     }
@@ -550,10 +629,7 @@ impl<E: Engine> Inner<E> {
                 continue;
             };
             if left(network.created_at) && self.find(id).await?.is_none() {
-                self.engine
-                    .remove_network(&start::name(id))
-                    .await
-                    .map_err(|e| engine_error(&e))?;
+                self.remove_network(id).await?;
             }
         }
         Ok(())
@@ -610,6 +686,21 @@ fn reference(install: InstallId, id: SandboxId, address: Option<IpAddr>) -> Sand
 fn sandbox_of(labels: &BTreeMap<String, String>) -> Option<SandboxId> {
     let id = Uuid::parse_str(labels.get(label::SANDBOX)?).ok()?;
     Some(SandboxId::from_uuid(id))
+}
+
+/// Confirms the proxy's rules for as long as the backend is there.
+async fn renew<E: Engine>(inner: Weak<Inner<E>>) {
+    loop {
+        tokio::time::sleep(proxy::RENEW).await;
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if let Some(proxy) = &inner.proxy
+            && let Err(e) = proxy.renew(&inner.engine).await
+        {
+            tracing::warn!(error = %e, "the egress proxy's rules were not confirmed");
+        }
+    }
 }
 
 async fn accepts(address: SocketAddr) -> bool {

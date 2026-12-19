@@ -9,7 +9,7 @@ use krishiv_platform_sandbox_backend::{Isolation, label};
 use uuid::Uuid;
 
 use crate::DockerConfig;
-use crate::engine::{ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo};
+use crate::engine::{ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo, Purpose};
 
 /// The name under which gVisor is installed.
 const RUNSC: &str = "runsc";
@@ -76,6 +76,7 @@ pub(crate) async fn choose<E: Engine>(
         runtime: Some(RUNSC.to_owned()),
         network: None,
         host_names: Vec::new(),
+        purpose: Purpose::Sandbox,
         memory_bytes: PROBE_MEMORY,
         cpu_millis: 1000,
         tmp_bytes: 1 << 20,

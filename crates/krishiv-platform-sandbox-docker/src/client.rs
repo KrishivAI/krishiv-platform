@@ -13,9 +13,10 @@ use bollard::container::LogOutput;
 use bollard::errors::Error as BollardError;
 use bollard::models::{
     ContainerCreateBody, ContainerInspectResponse, ContainerStateStatusEnum,
-    ContainerSummaryStateEnum, HealthConfig, HostConfig, HostConfigCgroupnsModeEnum,
-    HostConfigLogConfig, Ipam, Mount, MountType, MountVolumeOptions, NetworkCreateRequest,
-    RestartPolicy, RestartPolicyNameEnum,
+    ContainerSummaryStateEnum, EndpointIpamConfig, EndpointSettings, HealthConfig, HostConfig,
+    HostConfigCgroupnsModeEnum, HostConfigLogConfig, Ipam, Mount, MountType, MountVolumeOptions,
+    NetworkConnectRequest, NetworkCreateRequest, NetworkDisconnectRequest, RestartPolicy,
+    RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{
     ContainerArchiveInfoOptionsBuilder, CreateContainerOptionsBuilder,
@@ -29,8 +30,9 @@ use tokio_stream::{Stream, StreamExt as _};
 
 use crate::engine::{
     ContainerInfo, ContainerMount, ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo,
-    MountKind, NetworkInfo, NetworkSpec, PathKind,
+    MountKind, NetworkInfo, NetworkSpec, PathKind, Purpose,
 };
+use crate::proxy::USER as PROXY_USER;
 
 /// How long one call may take.
 const CALL_TIMEOUT_SECS: u64 = 30;
@@ -176,6 +178,36 @@ impl Engine for BollardEngine {
             .collect())
     }
 
+    async fn connect(
+        &self,
+        network: &str,
+        container: &str,
+        address: Option<IpAddr>,
+    ) -> Result<(), EngineError> {
+        let request = NetworkConnectRequest {
+            container: container.to_owned(),
+            endpoint_config: Some(EndpointSettings {
+                ipam_config: address.map(|address| EndpointIpamConfig {
+                    ipv4_address: Some(address.to_string()),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        };
+        self.docker
+            .connect_network(network, request)
+            .await
+            .map_err(|e| map(&e))
+    }
+
+    async fn disconnect(&self, network: &str, container: &str) -> Result<(), EngineError> {
+        let request = NetworkDisconnectRequest {
+            container: container.to_owned(),
+            force: Some(true),
+        };
+        done_when_missing(self.docker.disconnect_network(network, request).await)
+    }
+
     async fn remove_network(&self, name: &str) -> Result<(), EngineError> {
         done_when_missing(self.docker.remove_network(name).await)
     }
@@ -245,7 +277,7 @@ impl Engine for BollardEngine {
                 exit_code: None,
                 oom_killed: false,
                 finished_at: None,
-                address: None,
+                addresses: BTreeMap::new(),
             })
             .collect())
     }
@@ -327,9 +359,23 @@ fn container_body(spec: &ContainerSpec) -> Result<ContainerCreateBody, EngineErr
         .next()
         .ok_or_else(|| EngineError::Refused("a container without a program".to_owned()))?;
     let memory = whole(spec.memory_bytes)?;
+    let (hostname, user, capabilities, restart) = match spec.purpose {
+        Purpose::Sandbox => (
+            "sandbox",
+            "0:0".to_owned(),
+            CAPABILITIES.map(str::to_owned).to_vec(),
+            RestartPolicyNameEnum::NO,
+        ),
+        Purpose::Proxy => (
+            "proxy",
+            format!("{PROXY_USER}:{PROXY_USER}"),
+            Vec::new(),
+            RestartPolicyNameEnum::UNLESS_STOPPED,
+        ),
+    };
     Ok(ContainerCreateBody {
-        hostname: Some("sandbox".to_owned()),
-        user: Some("0:0".to_owned()),
+        hostname: Some(hostname.to_owned()),
+        user: Some(user),
         image: Some(spec.image.clone()),
         entrypoint: Some(vec![program]),
         cmd: Some(argv.collect()),
@@ -350,11 +396,14 @@ fn container_body(spec: &ContainerSpec) -> Result<ContainerCreateBody, EngineErr
             extra_hosts: Some(
                 spec.host_names
                     .iter()
-                    .map(|name| format!("{name}:host-gateway"))
+                    .map(|host| match host.address {
+                        Some(address) => format!("{}:{address}", host.name),
+                        None => format!("{}:host-gateway", host.name),
+                    })
                     .collect(),
             ),
             restart_policy: Some(RestartPolicy {
-                name: Some(RestartPolicyNameEnum::NO),
+                name: Some(restart),
                 ..Default::default()
             }),
             log_config: Some(HostConfigLogConfig {
@@ -367,7 +416,7 @@ fn container_body(spec: &ContainerSpec) -> Result<ContainerCreateBody, EngineErr
             runtime: spec.runtime.clone(),
             readonly_rootfs: Some(true),
             cap_drop: Some(vec!["ALL".to_owned()]),
-            cap_add: Some(CAPABILITIES.map(str::to_owned).to_vec()),
+            cap_add: Some(capabilities),
             security_opt: Some(vec!["no-new-privileges:true".to_owned()]),
             cgroupns_mode: Some(HostConfigCgroupnsModeEnum::PRIVATE),
             ipc_mode: Some("private".to_owned()),
@@ -458,12 +507,15 @@ fn inspected(found: ContainerInspectResponse) -> Result<ContainerInfo, EngineErr
         exit_code: state.exit_code.filter(|_| ended),
         oom_killed: state.oom_killed.unwrap_or_default(),
         finished_at: time(state.finished_at.as_deref()).filter(|_| ended),
-        address: found
+        addresses: found
             .network_settings
             .and_then(|settings| settings.networks)
             .unwrap_or_default()
-            .into_values()
-            .find_map(|endpoint| address(endpoint.ip_address.as_deref())),
+            .into_iter()
+            .filter_map(|(network, endpoint)| {
+                Some((network, address(endpoint.ip_address.as_deref())?))
+            })
+            .collect(),
     })
 }
 

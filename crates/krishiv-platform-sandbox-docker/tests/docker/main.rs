@@ -235,6 +235,7 @@ impl Docker {
                 keys: Arc::new(keys),
                 probe_image: None,
                 socket: socket(),
+                proxy: None,
             },
             image: image().await?,
             control: authority.role(MANAGER),
