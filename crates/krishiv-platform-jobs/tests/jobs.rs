@@ -1986,6 +1986,12 @@ async fn an_ended_run_starts_the_job_that_follows_it_once() -> Result<(), Box<dy
     .await?;
     let listed = send(&owner, "GET", &uri, None, None).await?;
     assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(
+        listed.body["items"].as_array().map(Vec::len),
+        Some(1),
+        "{}",
+        listed.body
+    );
     assert_eq!(listed.body["items"][0]["trigger_ref"], Value::Null);
     exec(
         &f,
@@ -2624,5 +2630,43 @@ async fn the_right_to_read_the_volume_is_asked_at_the_save_and_at_every_fire()
     assert_eq!(file_pass(&f, &volumes).await?.fired.len(), 1);
     // Skipped, and no file is named.
     assert_eq!(texts(&f, FILE_RUNS).await?, ["skipped volume_not_readable"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_waits_for_the_admission_lock_then_queues_behind_a_manual_run()
+-> Result<(), Box<dyn Error>> {
+    let f = fixture().await?;
+    let owner = app(&f, &f.owner, &[])?;
+    let jobs = format!("/api/v1/w/{}/jobs", f.ws);
+    let mut relay = relay(&f);
+    created(&owner, &jobs, sql_job("nightly")).await?;
+    created(&owner, &jobs, after("report", "nightly", &["cancelled"])).await?;
+    nightly_ends(&owner, &f, &mut relay).await?;
+
+    // A manual run of the job is being admitted: the event is left to be read again.
+    let mut admitting = f.db.store.workspace(f.org, f.workspace).await?;
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('jobs.admission:' || id::text, 0)) \
+         FROM jobs WHERE name = 'report'",
+    )
+    .execute(&mut *admitting)
+    .await?;
+    let pass = trigger_pass(&f).await?;
+    assert!(pass.fired.is_empty() && pass.failed.is_empty(), "{pass:?}");
+    assert!(texts(&f, FOLLOWING).await?.is_empty());
+    admitting.rollback().await?;
+
+    run_now(&owner, &format!("{jobs}/report")).await?;
+    assert_eq!(trigger_pass(&f).await?.fired.len(), 1);
+    assert_eq!(texts(&f, FOLLOWING).await?, ["report queued queued 1"]);
+    // The audit record names what started it.
+    let started: Vec<_> = records(&f)
+        .await?
+        .into_iter()
+        .filter(|r| r["action"] == "job.run" && r["details"]["actor"] == "scheduler")
+        .map(|r| r["details"]["trigger"].clone())
+        .collect();
+    assert_eq!(started, [json!("job_finished")]);
     Ok(())
 }

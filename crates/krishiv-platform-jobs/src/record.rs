@@ -153,6 +153,7 @@ pub(crate) async fn fired(
     key: &TriggerKey,
     name: &str,
     run: Uuid,
+    kind: TriggerKind,
 ) -> Result<(), StoreError> {
     let job = JobId::from_uuid(key.job_id).to_string();
     let run = RunId::from_uuid(run).to_string();
@@ -160,7 +161,7 @@ pub(crate) async fn fired(
     let details = [
         ("actor", "scheduler"),
         ("run_id", run.as_str()),
-        ("trigger", TriggerKind::Cron.as_str()),
+        ("trigger", kind.as_str()),
         ("trigger_id", trigger.as_str()),
     ];
     let mut record = AuditRecord::new(

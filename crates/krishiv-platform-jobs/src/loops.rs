@@ -4,7 +4,8 @@
 //! [`crate::dispatch`] and [`crate::reaper`], and runs what they hand to this copy.
 //!
 //! [`Loops::serve`] runs three tasks until it is told to stop:
-//! - **Trigger**, every [`Periods::trigger`].
+//! - **Trigger**, every [`Periods::trigger`], and when an event was stamped (slowed to the tick when wakes fire
+//!   nothing).
 //! - **Dispatch and the Reaper**, every [`Periods::dispatch`] (and at once when a run became ready) and every
 //!   [`Periods::reaper`]. They are one task because both fill the same executor slots: one after the other, neither
 //!   counts a slot the other is about to use.
