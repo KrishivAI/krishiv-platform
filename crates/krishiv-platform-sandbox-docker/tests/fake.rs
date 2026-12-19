@@ -18,8 +18,8 @@ use krishiv_platform_sandbox_backend::{
     SandboxBackend, SandboxError, SandboxSize, SandboxSpec, label,
 };
 use krishiv_platform_sandbox_docker::engine::{
-    ContainerInfo, ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo, HostName,
-    MountKind, NetworkInfo, NetworkSpec, PathKind, Purpose,
+    ContainerInfo, ContainerMount, ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo,
+    HostName, MountKind, NetworkInfo, NetworkSpec, PathKind, Purpose,
 };
 use krishiv_platform_sandbox_docker::{
     AgentIdentity, Callers, DockerConfig, DockerSandboxes, EgressProxy, PinnedImage,
@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HOST_KERNEL: &str = "7.0.0-host";
+const NO_QUOTA: &str = "quota size requested but no quota support";
 
 #[derive(Debug)]
 struct Held {
@@ -52,7 +53,11 @@ struct State {
     /// What the check of the firewall prints; `None` for one that never ends.
     dials: Option<(i64, String)>,
     pools_used_up: bool,
+    /// Its volumes are on a file system with quotas.
+    quota: bool,
     no_gateway: bool,
+    /// The removal of a container never ends.
+    stuck: bool,
     proxy: Proxy,
     /// The last network of each of these names had no way out; also after its removal.
     internal: BTreeSet<String>,
@@ -294,6 +299,11 @@ impl Engine for Fake {
         if state.containers.contains_key(&spec.name) {
             return Err(EngineError::Conflict(spec.name.clone()));
         }
+        let sized =
+            |mount: &ContainerMount| matches!(mount.kind, MountKind::Anonymous { size: Some(_) });
+        if !state.quota && spec.mounts.iter().any(sized) {
+            return Err(EngineError::Refused(NO_QUOTA.to_owned()));
+        }
         state.created.push(spec.clone());
         let info = ContainerInfo {
             name: spec.name.clone(),
@@ -351,6 +361,9 @@ impl Engine for Fake {
     }
 
     async fn remove_container(&self, name: &str) -> Result<(), EngineError> {
+        if self.state().stuck {
+            std::future::pending::<()>().await;
+        }
         let mut state = self.state();
         state.containers.remove(name);
         if name == PROXY {
@@ -629,7 +642,7 @@ async fn a_sandbox_is_one_container_on_a_network_of_its_own() {
     assert_eq!(container.network.as_ref(), Some(&container.name));
     assert_eq!(container.memory_bytes, spec.size.memory_bytes);
     let last = container.mounts.last().expect("a mount");
-    assert_eq!(last.kind, MountKind::Anonymous);
+    assert_eq!(last.kind, MountKind::Anonymous { size: None });
     assert_eq!(last.target, PathBuf::from("/run/krishiv"));
     // What the engine shows to everyone who may ask it holds no secret.
     let shown = format!("{container:?}");
@@ -637,6 +650,69 @@ async fn a_sandbox_is_one_container_on_a_network_of_its_own() {
     let upload = state.uploads.get(&container.name).expect("an upload");
     let held = String::from_utf8_lossy(upload);
     assert!(held.contains("the-private-key") && held.contains("the-bootstrap-credential"));
+}
+
+/// Opens on an engine and makes a sandbox; gives the reason why the limits do not hold, and the size of its folder.
+async fn with_disk(
+    gvisor: bool,
+    quota: bool,
+    change: fn(&mut DockerConfig),
+) -> (Option<String>, Option<u64>) {
+    let fake = engine();
+    if gvisor {
+        fake.state().info.runtimes.push("runsc".to_owned());
+        fake.state().prints = Some((0, "4.19.0-gvisor".to_owned()));
+    }
+    fake.state().quota = quota;
+    let mut config = config();
+    change(&mut config);
+    let backend = open(&fake, &config).await;
+    assert!(fake.is_empty(), "the check's container is gone");
+    fake.state().prints = None;
+    let spec = spec(&config);
+    backend.create(&spec).await.expect("a sandbox");
+    let limit = backend.disk_limit();
+    let caps = backend.capabilities().await;
+    assert_eq!(caps.limits_enforced, limit.is_none());
+    let state = fake.state();
+    let made = state.created.last().expect("the sandbox");
+    assert!(made.name.ends_with(&key(&spec)) && made.memory_bytes == spec.size.memory_bytes);
+    let Some(MountKind::Anonymous { size }) = made.mounts.last().map(|mount| &mount.kind) else {
+        unreachable!("its own folder comes last")
+    };
+    (limit, *size)
+}
+
+#[tokio::test]
+async fn the_limits_hold_with_a_quota_and_gvisor_only() {
+    let nothing: fn(&mut DockerConfig) = |_| ();
+    let no_image: fn(&mut DockerConfig) = |config| config.probe_image = None;
+    let no_such_image: fn(&mut DockerConfig) = |config| {
+        config.probe_image = Some(PinnedImage {
+            reference: "other".to_owned(),
+            digest: DIGEST.to_owned(),
+        });
+    };
+    let size = Some(1 << 30);
+    assert_eq!(with_disk(true, true, nothing).await, (None, size));
+    for (gvisor, quota, change, reason, sized) in [
+        (false, true, nothing, "without gVisor", size),
+        (true, false, nothing, NO_QUOTA, None),
+        (false, false, nothing, NO_QUOTA, None),
+        (true, true, no_image, "no image is set", None),
+        (
+            true,
+            true,
+            no_such_image,
+            "the image of the check: other",
+            None,
+        ),
+    ] {
+        let (limit, got) = with_disk(gvisor, quota, change).await;
+        assert_eq!(got, sized, "{reason}");
+        let limit = limit.expect("a reason");
+        assert!(limit.contains(reason), "{limit}");
+    }
 }
 
 #[tokio::test]
@@ -1307,6 +1383,14 @@ async fn a_check_that_never_ends_is_given_up_and_leaves_nothing() {
     assert!(!separates(&backend).await);
     refused(backend.create(&spec(&config)).await, "no answer");
     assert!(fake.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_whose_container_cannot_be_removed_still_answers() {
+    let (fake, config) = walled(CLOSED);
+    fake.state().stuck = true;
+    let backend = open(&fake, &config).await;
+    assert!(separates(&backend).await);
 }
 
 #[tokio::test(start_paused = true)]

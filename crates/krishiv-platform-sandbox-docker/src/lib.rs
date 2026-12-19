@@ -20,13 +20,17 @@
 //! every 15 minutes and before it makes a sandbox, and makes none while one of the ports can be reached. It never
 //! changes the firewall.
 //!
-//! Docker enforces the processor, memory and process limits, which is what [`SandboxCaps::limits_enforced`] says.
-//! For an install with a single person only, for now: nothing enforces the disk size, so a sandbox can fill the disk
-//! that holds Docker's data. That has to be settled before an install for several people may choose this backend.
+//! Docker enforces the processor, memory and process limits everywhere. The only disk a sandbox can write to, besides
+//! the mounts it is given, is its own folder, a volume. Docker holds that to the sandbox's disk size when its volumes
+//! are on an XFS file system mounted with `pquota`; the backend checks this when it opens. On another file system a
+//! sandbox has no disk limit, and under the engine's own runtime a program can take its files out of the limit, so
+//! [`SandboxCaps::limits_enforced`] is true only with both the quota and gVisor. The limit is on bytes: nothing limits
+//! how many empty files a sandbox makes, and a sandbox made before the quota was there stays without it.
 
 #![forbid(unsafe_code)]
 
 pub mod client;
+mod disk;
 pub mod engine;
 mod gvisor;
 mod mounts;
@@ -48,6 +52,7 @@ use krishiv_platform_sandbox_backend::{
     EgressEnforcement, End, Endpoint, Image, ImageKind, InstallId, Listed, Observed, ObservedState,
     SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec, label,
 };
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{PlatformId as _, SandboxId};
 use krishiv_sandbox_protocol::Sensitive;
 use serde_json::{Map, Value};
@@ -55,6 +60,7 @@ use tokio::net::TcpStream;
 use uuid::Uuid;
 
 use crate::client::BollardEngine;
+use crate::disk::Disk;
 use crate::engine::{ContainerInfo, ContainerStatus, Engine, EngineError};
 use crate::gvisor::Runtime;
 
@@ -184,6 +190,7 @@ struct Inner<E> {
     engine: E,
     config: DockerConfig,
     runtime: Runtime,
+    disk: Disk,
     proxy: Option<proxy::Keeper>,
     /// `None` when no ports are set to check.
     wall: Option<wall::Keeper>,
@@ -217,6 +224,7 @@ impl<E: Engine> DockerSandboxes<E> {
             ));
         }
         let runtime = gvisor::choose(&engine, &config, &info).await;
+        let disk = disk::check(&engine, &config, runtime.isolation).await;
         let proxy = config
             .proxy
             .clone()
@@ -226,6 +234,7 @@ impl<E: Engine> DockerSandboxes<E> {
             engine,
             config,
             runtime,
+            disk,
             proxy,
             wall,
             turns: Mutex::default(),
@@ -249,6 +258,12 @@ impl<E: Engine> DockerSandboxes<E> {
             None => Some("no ports of this machine are set to check its firewall with".to_owned()),
             Some(wall) => wall.last().err().map(|open| open.reason),
         }
+    }
+
+    /// Why [`SandboxCaps::limits_enforced`] is false, by the check when the backend opened; `None` when it is true.
+    #[must_use]
+    pub fn disk_limit(&self) -> Option<String> {
+        self.inner.disk.limit.clone()
     }
 
     /// Runs `work` to its end, also when the caller stops waiting: a half-done create or destroy is never left.
@@ -283,7 +298,7 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
             },
             ingress: false,
             separates_customer_code: self.separation_limit().is_none(),
-            limits_enforced: true,
+            limits_enforced: self.disk_limit().is_none(),
             max_lifetime: None,
         }
     }
@@ -487,6 +502,7 @@ impl<E: Engine> Inner<E> {
                 &self.config,
                 image,
                 &self.runtime,
+                self.disk.sized,
                 proxy,
             ))
             .await
@@ -759,7 +775,7 @@ async fn renew<E: Engine>(inner: Weak<Inner<E>>) {
         if let Some(proxy) = &inner.proxy
             && let Err(e) = proxy.renew(&inner.engine).await
         {
-            tracing::warn!(error = %e, "the egress proxy's rules were not confirmed");
+            tracing::warn!(cause = %log_cause(&e), "the egress proxy's rules were not confirmed");
         }
     }
 }
@@ -772,10 +788,18 @@ async fn watch_wall<E: Engine>(inner: Weak<Inner<E>>) {
             return;
         };
         if let Err(e) = inner.sweep_probes().await {
-            tracing::warn!(error = %e, "what earlier checks left was not removed");
+            tracing::warn!(cause = %e.cause(), "what earlier checks left was not removed");
         }
         // The result is kept, and a change of it is logged.
         let _ = inner.look_at_wall().await;
+    }
+}
+
+/// What the log says of a failure: of a text that may hold the engine's own, only the length.
+fn log_cause(error: &SandboxError) -> Cause {
+    match error {
+        SandboxError::Unavailable { reason } => Cause::new("unavailable: ").length_of(reason),
+        other => Cause::new("unexpected: ").length_of(&other.to_string()),
     }
 }
 

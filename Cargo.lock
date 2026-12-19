@@ -2543,6 +2543,7 @@ dependencies = [
  "hyper-util",
  "krishiv-platform-outbound",
  "krishiv-platform-telemetry",
+ "krishiv-platform-types",
  "serde",
  "serde_json",
  "tempfile",

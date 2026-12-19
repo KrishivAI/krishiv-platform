@@ -97,6 +97,7 @@ pub(crate) fn container(
     config: &DockerConfig,
     image: String,
     runtime: &Runtime,
+    sized: bool,
     proxy: Option<IpAddr>,
 ) -> ContainerSpec {
     let volumes = spec.mounts.iter().map(|mount| ContainerMount {
@@ -109,7 +110,9 @@ pub(crate) fn container(
     });
     // The sandbox's own folder comes last, so nothing of the customer's lies over it.
     let own = ContainerMount {
-        kind: MountKind::Anonymous,
+        kind: MountKind::Anonymous {
+            size: sized.then_some(spec.size.disk_bytes),
+        },
         target: PathBuf::from(OWN_FOLDER),
         read_only: false,
     };

@@ -8,6 +8,8 @@ use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
+use krishiv_platform_types::log::Cause;
+
 use crate::proxy::Proxy;
 use crate::wanted::{Applied, Wanted};
 
@@ -41,6 +43,16 @@ enum StateError {
 }
 
 impl StateError {
+    /// What the log says of it.
+    fn cause(&self) -> Cause {
+        match self {
+            Self::Read(error) => Cause::new("not read: ").io_kind(error.kind()),
+            Self::Parse(error) => Cause::new("not understood, at line ").number(error.line()),
+            Self::OtherRun => Cause::new("written for another run of the program"),
+            Self::Old(..) => Cause::new("older than the state before"),
+        }
+    }
+
     /// How long the state before stays.
     fn grace(&self) -> Duration {
         match self {
@@ -152,12 +164,12 @@ impl StateDir {
                     }
                     Err(error) => {
                         let since = *bad_since.get_or_insert_with(|| {
-                            tracing::warn!(%error, "no current {WANTED}");
+                            tracing::warn!(cause = %error.cause(), "no current wanted.json");
                             Instant::now()
                         });
                         if current && since.elapsed() >= error.grace() {
                             proxy.close().await;
-                            tracing::warn!(%error, "everything closed");
+                            tracing::warn!(cause = %error.cause(), "everything closed");
                             answer.open.clear();
                             answer.failed.clear();
                             current = false;
@@ -171,14 +183,14 @@ impl StateDir {
                 && unconfirmed.look(written, SystemTime::now())
             {
                 tracing::warn!(
-                    sandboxes = answer.open.len(),
+                    cause = %Cause::new("sandboxes open: ").number(answer.open.len()),
                     "nobody has confirmed the rules for five minutes: is platformd running? The open ports stay open"
                 );
             }
             if !answered {
                 let written = self.write(&answer);
                 if let Err(error) = &written {
-                    tracing::warn!(%error, "{APPLIED} not written");
+                    tracing::warn!(cause = %Cause::default().io_kind(error.kind()), "applied.json not written");
                 }
                 answered = written.is_ok();
             }

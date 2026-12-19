@@ -15,8 +15,8 @@ use bollard::models::{
     ContainerCreateBody, ContainerInspectResponse, ContainerStateStatusEnum,
     ContainerSummaryStateEnum, EndpointIpamConfig, EndpointSettings, HealthConfig, HostConfig,
     HostConfigCgroupnsModeEnum, HostConfigLogConfig, Ipam, IpamConfig, Mount, MountType,
-    MountVolumeOptions, NetworkConnectRequest, NetworkCreateRequest, NetworkDisconnectRequest,
-    RestartPolicy, RestartPolicyNameEnum,
+    MountVolumeOptions, MountVolumeOptionsDriverConfig, NetworkConnectRequest,
+    NetworkCreateRequest, NetworkDisconnectRequest, RestartPolicy, RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{
     ContainerArchiveInfoOptionsBuilder, CreateContainerOptionsBuilder,
@@ -506,11 +506,15 @@ fn mount(mount: &ContainerMount) -> Result<Mount, EngineError> {
     let (typ, source, volume_options) = match &mount.kind {
         MountKind::Bind(path) => (MountType::BIND, Some(text(path)?), None),
         MountKind::Volume(name) => (MountType::VOLUME, Some(name.clone()), None),
-        MountKind::Anonymous => (
+        MountKind::Anonymous { size } => (
             MountType::VOLUME,
             None,
             Some(MountVolumeOptions {
                 no_copy: Some(true),
+                driver_config: size.map(|bytes| MountVolumeOptionsDriverConfig {
+                    name: Some("local".to_owned()),
+                    options: Some(HashMap::from([("size".to_owned(), bytes.to_string())])),
+                }),
                 ..Default::default()
             }),
         ),

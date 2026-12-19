@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use krishiv_platform_sandbox_backend::label;
+use krishiv_platform_types::log::Cause;
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -21,7 +22,7 @@ pub(crate) const EVERY: Duration = Duration::from_mins(15);
 /// How long after its end a check still answers for the next sandbox.
 const SHARED_FOR: Duration = Duration::from_secs(5);
 
-/// How long a check may take.
+/// How long a check may take, and then the removal of what it made.
 const LIMIT: Duration = Duration::from_secs(10);
 
 /// What one port takes in the output at most: `65535=unreachable` and a space.
@@ -31,14 +32,18 @@ const PORT_OUTPUT: usize = 18;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Open {
     pub(crate) reason: String,
+    /// The reason as the log may have it, without names and texts from outside.
+    cause: Cause,
     /// Docker had no network left for the check.
     pub(crate) pools_used_up: bool,
 }
 
 impl Open {
-    fn because(reason: impl Into<String>) -> Self {
+    fn because(cause: impl Into<Cause>) -> Self {
+        let cause = cause.into();
         Self {
-            reason: reason.into(),
+            reason: cause.as_str().to_owned(),
+            cause,
             pools_used_up: false,
         }
     }
@@ -48,6 +53,7 @@ impl From<EngineError> for Open {
     fn from(error: EngineError) -> Self {
         Self {
             reason: format!("the check of the machine's firewall failed: {error}"),
+            cause: Cause::new("the check of the machine's firewall failed: ").cause(&error.cause()),
             pools_used_up: matches!(error, EngineError::PoolsUsedUp(_)),
         }
     }
@@ -100,7 +106,7 @@ impl Keeper {
             match &found {
                 Ok(()) => tracing::info!("this machine's ports are closed to sandboxes"),
                 Err(open) => tracing::warn!(
-                    reason = %open.reason,
+                    cause = %open.cause,
                     "this machine does not count as closed to sandboxes, so no new one is made"
                 ),
             }
@@ -119,14 +125,16 @@ async fn check<E: Engine>(engine: &E, config: &DockerConfig, runtime: Option<&st
     let name = format!("{}{}", crate::PROBE_PREFIX, Uuid::now_v7().simple());
     let found = match tokio::time::timeout(LIMIT, probe(engine, config, runtime, &name)).await {
         Ok(found) => found,
-        Err(_) => Err(Open::because(format!(
-            "the check of the machine's firewall gave no answer in {} seconds",
-            LIMIT.as_secs()
-        ))),
+        Err(_) => Err(Open::because(
+            Cause::new("the check of the machine's firewall gave no answer in ").duration(LIMIT),
+        )),
     };
-    // What cannot be removed now is removed by a later sweep.
-    let _ = engine.remove_container(&name).await;
-    let _ = engine.remove_network(&name).await;
+    // A create waits for this, also with an engine that hangs. What is not removed now is removed by a later sweep.
+    let _ = tokio::time::timeout(LIMIT, async {
+        let _ = engine.remove_container(&name).await;
+        let _ = engine.remove_network(&name).await;
+    })
+    .await;
     found
 }
 
@@ -145,10 +153,11 @@ async fn probe<E: Engine>(
         .image(&image.reference, &image.digest)
         .await?
         .ok_or_else(|| {
-            Open::because(format!(
-                "the image to check the machine's firewall with is missing: {}",
-                image.reference
-            ))
+            let missing = "the image to check the machine's firewall with is missing";
+            Open {
+                reason: format!("{missing}: {}", image.reference),
+                ..Open::because(missing)
+            }
         })?;
     let labels = [(label::INSTALL.to_owned(), config.install.0.to_string())];
     engine
@@ -213,8 +222,14 @@ fn read(ports: &[u16], said: &str) -> Found {
         }
         match word {
             "timeout" | "unreachable" => {}
-            "connected" | "refused" | "error" => {
-                open.get_or_insert((port, word));
+            "connected" => {
+                open.get_or_insert((port, "connected"));
+            }
+            "refused" => {
+                open.get_or_insert((port, "refused"));
+            }
+            "error" => {
+                open.get_or_insert((port, "error"));
             }
             _ => return Err(unclear()),
         }
@@ -224,13 +239,17 @@ fn read(ports: &[u16], said: &str) -> Found {
     }
     match open {
         None => Ok(()),
-        Some((port, "error")) => Err(Open::because(format!(
-            "the check of the machine's firewall could not dial port {port}"
-        ))),
-        Some((port, word)) => Err(Open::because(format!(
-            "a sandbox reaches port {port} of this machine ({word}): its firewall has to drop what comes from Docker's \
-             networks"
-        ))),
+        Some((port, "error")) => Err(Open::because(
+            Cause::new("the check of the machine's firewall could not dial port ")
+                .number(usize::from(*port)),
+        )),
+        Some((port, word)) => Err(Open::because(
+            Cause::new("a sandbox reaches port ")
+                .number(usize::from(*port))
+                .words(" of this machine (")
+                .words(word)
+                .words("): its firewall has to drop what comes from Docker's networks"),
+        )),
     }
 }
 

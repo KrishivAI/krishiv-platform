@@ -21,6 +21,7 @@ use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use krishiv_platform_outbound::{Dial, Resolve};
+use krishiv_platform_types::log::Cause;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, copy_bidirectional};
 use tokio::net::TcpStream;
 use tokio::sync::Semaphore;
@@ -144,26 +145,27 @@ impl Caller {
             self.connect(&found).await
         };
         match reached.await {
-            Ok((mut endpoint, _)) => {
-                tracing::info!(sandbox = %self.sandbox, endpoint = %forward.name, "forward opened");
+            Ok(mut endpoint) => {
+                tracing::info!(sandbox_id = %self.sandbox, endpoint = %forward.name, "forward opened");
                 // Either side may break off: that is how a connection ends.
                 let _ = copy_bidirectional(&mut stream, &mut endpoint).await;
             }
             Err(error) => {
-                tracing::warn!(sandbox = %self.sandbox, endpoint = %forward.name, %error, "forward failed");
+                let cause = Cause::default().io_kind(error.kind());
+                tracing::warn!(sandbox_id = %self.sandbox, endpoint = %forward.name, %cause, "forward failed");
             }
         }
     }
 
     async fn answer(&self, mut request: Request<Incoming>, held: &Mutex<Held>) -> Response<Body> {
         let Some(target) = Target::of(request.method(), request.uri()) else {
-            self.log_refusal("", 0, Refusal::Target);
+            self.log_refusal(0, Refusal::Target);
             return refused(Refusal::Target);
         };
         let host_side = match self.reach(&target).await {
             Ok(stream) => stream,
             Err(refusal) => {
-                self.log_refusal(&target.host, target.port, refusal);
+                self.log_refusal(target.port, refusal);
                 return refused(refusal);
             }
         };
@@ -177,8 +179,8 @@ impl Caller {
         }
         match pass(request, host_side, held).await {
             Ok(response) => response.map(Either::Left),
-            Err(error) => {
-                tracing::debug!(sandbox = %self.sandbox, %error, "no answer from the host");
+            Err(_) => {
+                tracing::debug!(sandbox_id = %self.sandbox, "no answer from the host");
                 refused(Refusal::Answer)
             }
         }
@@ -193,10 +195,9 @@ impl Caller {
             .await
             .map_err(|_| Refusal::Unresolved)?;
         self.rules.addresses(&name, &found)?;
-        let (stream, address) = self.connect(&found).await.map_err(|_| Refusal::Connect)?;
-        tracing::info!(
-            sandbox = %self.sandbox, host = %name, port = target.port, %address, way = ?target.way, "egress opened"
-        );
+        let stream = self.connect(&found).await.map_err(|_| Refusal::Connect)?;
+        // Without the host: the log holds ids and fixed words, and below a wildcard the name is the sandbox's text.
+        tracing::info!(sandbox_id = %self.sandbox, port = target.port, "egress opened");
         Ok(stream)
     }
 
@@ -219,13 +220,13 @@ impl Caller {
         timeout(REACH, lookup).await?
     }
 
-    async fn connect(&self, found: &[SocketAddr]) -> io::Result<(TcpStream, SocketAddr)> {
+    async fn connect(&self, found: &[SocketAddr]) -> io::Result<TcpStream> {
         let mut last = io::Error::from(io::ErrorKind::NotFound);
         for address in found.iter().take(ADDRESSES) {
             match timeout(REACH, self.dial.dial(*address)).await {
                 Ok(Ok(stream)) => {
                     stream.set_nodelay(true)?;
-                    return Ok((stream, *address));
+                    return Ok(stream);
                 }
                 Ok(Err(error)) => last = error,
                 Err(late) => last = late.into(),
@@ -248,7 +249,7 @@ impl Caller {
         };
         // A handshake record (22) of TLS, whose first version byte is always 3.
         if !matches!(first, [22, 3, _]) {
-            self.log_refusal("", 0, Refusal::NotTls);
+            self.log_refusal(0, Refusal::NotTls);
             return;
         }
         if host_side.write_all(&first).await.is_ok() {
@@ -257,10 +258,10 @@ impl Caller {
         }
     }
 
-    fn log_refusal(&self, host: &str, port: u16, refusal: Refusal) {
-        // The name is the sandbox's own text: only as much of it as a name can have, quoted.
-        let host: String = host.chars().take(253).collect();
-        tracing::warn!(sandbox = %self.sandbox, ?host, port, reason = ?refusal, "egress refused");
+    /// The host it asked for is the sandbox's own text, so it is not in the log.
+    fn log_refusal(&self, port: u16, refusal: Refusal) {
+        let cause = Cause::new(refusal.word());
+        tracing::warn!(sandbox_id = %self.sandbox, port, %cause, "egress refused");
     }
 }
 

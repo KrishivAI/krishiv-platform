@@ -397,7 +397,7 @@ impl Keeper {
             cpu_millis: CPU_MILLIS,
             tmp_bytes: TMP,
             mounts: vec![ContainerMount {
-                kind: MountKind::Anonymous,
+                kind: MountKind::Anonymous { size: None },
                 target: PathBuf::from(FOLDER),
                 read_only: false,
             }],
