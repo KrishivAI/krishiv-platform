@@ -50,6 +50,7 @@
   "menuPipelines": "Pipelines",
   "menuComputes": "Computes",
   "menuQueries": "Queries",
+  "menuMonitoring": "Monitoring",
   "menuAccess": "Access",
   "menuAudit": "Audit",
   "menuUsage": "Usage",

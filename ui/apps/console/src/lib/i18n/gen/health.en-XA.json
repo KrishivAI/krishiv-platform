@@ -1,0 +1,56 @@
+{
+  "title": "[Möñîtörîñg ··]",
+  "intro": "[Whéthér {ws} îš héálthý, párt bý párt. Évérý mémbér šééš thé šámé fîgüréš. ····························]",
+  "overallOk": "[Évérýthîñg çhéçkéd îš wörkîñg. ··········]",
+  "overallAttention": "[Šöméthîñg ñéédš áttéñtîöñ. ·········]",
+  "overallFailing": "[Šöméthîñg háš fáîléd. ·······]",
+  "overallUnavailable": "[Ñöthîñg çöüld bé réád, šö thé štáté îš ñöt kñöwñ. ··················]",
+  "overallOther": "[Štáté: {state} ····]",
+  "overallPartial": "[Ñöt évérý párt çöüld bé réád. ··········]",
+  "checkedAt": "[Çhéçkéd át {time}. Thé págé réádš thîš ágáîñ évérý 30 šéçöñdš. ·······················]",
+  "stale": "[Thé lášt çhéçk çöüld ñöt bé réád, šö théšé fîgüréš máý bé öld. ·······················]",
+  "noParts": "[Thé šérvér répörtš ñö pártš för thîš wörkšpáçé. ·················]",
+  "stateOk": "[ÖK ·]",
+  "stateAttention": "[Ñéédš áttéñtîöñ ····]",
+  "stateFailing": "[Fáîlîñg ·]",
+  "stateUnavailable": "[Çöüld ñöt bé réád ·····]",
+  "partComputes": "[Çömpütéš ··]",
+  "partQueries": "[Qüérîéš ·]",
+  "windowDay": "[Lášt 24 höürš ····]",
+  "windowOther": "[Wîñdöw {window} ····]",
+  "reasonTimeout": "[Thé çhéçk dîd ñöt éñd îñ tîmé. Thîš döéš ñöt šáý whéthér thé párt wörkš. ···························]",
+  "reasonError": "[Thé çhéçk fáîléd. Thîš döéš ñöt šáý whéthér thé párt wörkš. ······················]",
+  "reasonDiagnosisBehind": {
+    "one": "[{count} qüérý éñdéd möré tháñ 5 mîñütéš ágö áñd îtš çáüšé îš ñöt kñöwñ ýét. ····························]",
+    "other": "[{count} qüérîéš éñdéd möré tháñ 5 mîñütéš ágö áñd théîr çáüšé îš ñöt kñöwñ ýét. ······························]"
+  },
+  "reasonDiagnosisBehindPlain": "[Qüérîéš éñdéd möré tháñ 5 mîñütéš ágö áñd théîr çáüšé îš ñöt kñöwñ ýét. ···························]",
+  "reasonFailures": {
+    "one": "[{count} qüérý fáîléd för á çáüšé thát îš ñöt îñ thé qüérý îtšélf. ························]",
+    "other": "[{count} qüérîéš fáîléd för á çáüšé thát îš ñöt îñ thé qüérý îtšélf. ·························]"
+  },
+  "reasonFailuresPlain": "[Qüérîéš fáîléd för á çáüšé thát îš ñöt îñ thé qüérý îtšélf. ······················]",
+  "reasonComputeFailed": {
+    "one": "[{count} çömpüté háš fáîléd ör çáññöt bé réáçhéd. ··················]",
+    "other": "[{count} çömpütéš hávé fáîléd ör çáññöt bé réáçhéd. ··················]"
+  },
+  "reasonComputeFailedPlain": "[Å çömpüté háš fáîléd ör çáññöt bé réáçhéd. ···············]",
+  "reasonOther": "[Réášöñ: {reason} ·····]",
+  "countRunning": "[Rüññîñg ·]",
+  "countStopped": "[Štöppéd ·]",
+  "countFailed": "[Fáîléd ·]",
+  "countFinished": "[Fîñîšhéd ··]",
+  "countCancelled": "[Çáñçélléd ··]",
+  "countNotOwn": "[Ñöt thé qüérý'š öwñ çáüšé ········]",
+  "countUndiagnosed": "[Çáüšé ñöt kñöwñ ýét ······]",
+  "queueWait": "[Qüéüé wáît, 95th pérçéñtîlé ·········]",
+  "noQueries": "[Ñö qüérý éñdéd îñ thîš wîñdöw. ··········]",
+  "topFailures": "[Möšt fréqüéñt érrörš ······]",
+  "failureTimes": {
+    "one": "[{count} tîmé ···]",
+    "other": "[{count} tîméš ····]"
+  },
+  "openComputes": "[Öpéñ Çömpütéš ····]",
+  "openFailed": "[Öpéñ fáîléd qüérîéš ······]",
+  "stage": "[Réádîñg thé wörkšpáçé'š héálth ··········]"
+}

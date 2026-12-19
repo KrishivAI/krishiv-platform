@@ -21,6 +21,8 @@ export function menuLabel(id: string): string {
       return m.menuComputes();
     case "queries":
       return m.menuQueries();
+    case "monitoring":
+      return m.menuMonitoring();
     case "access":
       return m.menuAccess();
     case "audit":

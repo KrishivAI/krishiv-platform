@@ -153,6 +153,7 @@ export const keys = {
   computeWorkload: (ws: string, c: string) => ["w", ws, "compute", "one", c, "workload"] as const,
   computeAdvice: (ws: string, c: string) => ["w", ws, "compute", "one", c, "advice"] as const,
   computeCapabilities: (ws: string, c: string) => ["w", ws, "compute", "one", c, "capabilities"] as const,
+  health: (ws: string) => ["w", ws, "health"] as const,
   computeSizes: (ws: string) => ["w", ws, "compute-sizes"] as const,
   // `statement` is the subject type of `statement.state`: the event refreshes the statement's state.
   statement: (ws: string, id: string) => ["w", ws, "statement", id] as const,

@@ -11,6 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   CAPABILITIES,
   CAPABILITIES_CREATE_COMPUTE,
+  MONITORING_OVERRIDES,
   NOW,
   onboarding,
   setupLink,
@@ -81,6 +82,7 @@ const PAGES: {
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 23 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 19 },
   { path: "/w/acme/settings", ready: "Settings", controls: 19 },
+  { path: "/w/acme/monitoring", ready: "Monitoring", controls: 17, overrides: MONITORING_OVERRIDES },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 25 },

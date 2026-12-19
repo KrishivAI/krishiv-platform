@@ -2202,6 +2202,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether the workspace is healthy, part by part: computes, queries. A part that cannot be read is `unavailable`, never zero. */
+    get: operations["get_workspace_health"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4442,6 +4459,53 @@ export interface components {
        * @description The rows its queries wrote.
        */
       rows_written?: number | null;
+    };
+    /** @description The answer of `GET /api/v1/w/{ws}/health`. */
+    HealthBody: {
+      /**
+       * Format: date-time
+       * @description When the parts were read (RFC 3339).
+       */
+      checked_at: string;
+      /** @description The parts, in the order `platformd` registers them. */
+      parts: components["schemas"]["PartReport"][];
+      /** @description The worst of the parts' states, where `unavailable` does not count; `unavailable` when every part is. */
+      state: components["schemas"]["HealthState"];
+    };
+    /** @description A part's or the page's state, from the best to the worst; `unavailable` is not on that scale. */
+    HealthState: ("ok" | "attention" | "failing" | "unavailable") | string;
+    /** @description One part of the page. */
+    PartReport: {
+      /** @description Its counts, by name; absent when it is `unavailable`. */
+      counts?: {
+        [key: string]: number;
+      };
+      /** @description The part's name (`computes`, `queries`). */
+      part: string;
+      /**
+       * Format: int64
+       * @description The 95th percentile of the queue wait in the window, in milliseconds (`queries`); absent without a query.
+       */
+      queue_wait_p95_ms?: number | null;
+      reason?: components["schemas"]["PartReason"] | null;
+      /** @description Its state. */
+      state: components["schemas"]["HealthState"];
+      /** @description The most frequent error classes of the window's failed queries, the most frequent first (`queries`). */
+      top_failures?: components["schemas"]["FailureCount"][];
+      /** @description The window its counts cover (ISO 8601, `PT24H`); absent for a count of now. */
+      window?: string | null;
+    };
+    /** @description Why a part is in its state (a closed list; adding one is an API change). */
+    PartReason: ("timeout" | "error" | "diagnosis_behind" | "failures" | "compute_failed") | string;
+    /** @description An error class and how many failed queries had it. */
+    FailureCount: {
+      /**
+       * Format: int64
+       * @description How many failed queries in the window had it.
+       */
+      count: number;
+      /** @description The engine's error class. */
+      error_class: string;
     };
   };
   responses: never;
@@ -10716,6 +10780,42 @@ export interface operations {
         };
         content: {
           "application/x-tar": string;
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  get_workspace_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The workspace's health; the same for every member, at most 10 seconds old. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HealthBody"];
         };
       };
       /** @description An error: `code` is what a program branches on. */
