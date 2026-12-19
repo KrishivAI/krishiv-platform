@@ -448,7 +448,8 @@ async fn expired_setup_links_are_removed() -> Result<(), Box<dyn Error>> {
         vec![
             "store.outbox_aged",
             "store.setup_links_expired",
-            "store.sign_in_expired"
+            "store.sign_in_expired",
+            "store.webhook_deliveries_aged"
         ]
     );
     let left: Vec<Vec<u8>> = sqlx::query_scalar("SELECT hash FROM setup_links")

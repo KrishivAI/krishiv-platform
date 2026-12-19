@@ -81,6 +81,7 @@ pub fn store_work() -> Vec<Arc<dyn Work>> {
             crate::outbox::OutboxRemoval::default()
                 .holding(Arc::new(crate::webhooks::EndpointHold)),
         ),
+        Arc::new(crate::webhooks::DeliveriesRemoval),
     ]
 }
 

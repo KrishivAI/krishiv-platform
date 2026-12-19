@@ -45,6 +45,7 @@ base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
 bollard = { version = "0.22.0", default-features = false, features = ["pipe"] }
 getrandom = { version = "0.4.3", default-features = false }
 http-body = { version = "1.0", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = { version = "0.1.5", default-features = false }
 # The outbound client: hyper's HTTP/1 client connection over tokio-rustls with aws-lc-rs (no ring) and the
 # webpki roots; all were in the lock through axum, sqlx and tonic.

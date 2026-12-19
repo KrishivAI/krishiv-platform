@@ -1,0 +1,2 @@
+- Internal: the signature, headers and retry schedule of a webhook delivery.
+- Upgrade: nothing to do.
