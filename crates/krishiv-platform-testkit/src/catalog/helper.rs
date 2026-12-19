@@ -9,13 +9,13 @@ use sqlx::{Connection, Executor, PgConnection, Row};
 
 use super::{
     APP, CROSS_ORG_QUAL, HELPER, ORG_COND, OWNER_POLICIES, POSITION_SELECT, RELAY_COLUMNS, WS_COND,
-    XORG, XORG_COLUMN_GRANTS, XORG_GRANTS, XORG_SELECT, xorg_grants,
+    XORG, XORG_COLUMN_GRANTS, XORG_SELECT, xorg_grants,
 };
 
 /// The helper is compared with itself on every table, so what it writes is pinned here: a helper changed back to
 /// `FOR ALL`, `USING (true)` or a write grant, in a migration that also remakes every table with it, would
 /// otherwise pass on all of them at once. Also: exactly one `tenancy_apply`, with the five-argument signature;
-/// and every [`XORG_GRANTS`], [`XORG_COLUMN_GRANTS`], [`XORG_SELECT`], [`OWNER_POLICIES`] and [`POSITION_SELECT`]
+/// and every [`XORG_GRANTS`](super::XORG_GRANTS), [`XORG_COLUMN_GRANTS`], [`XORG_SELECT`], [`OWNER_POLICIES`] and [`POSITION_SELECT`]
 /// entry names a tenant table that exists.
 pub(super) async fn helper_pinned(
     conn: &mut PgConnection,
