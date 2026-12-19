@@ -28,4 +28,4 @@ pub use client::{
     APPLIED, CERTIFICATE_NAME, CERTIFICATE_REFUSED, CLIENT_TYPE, CallError, EngineClient,
     EngineError, ErrorKept, Ids, OperationState, READ_ONLY, Release, TlsMaterial,
 };
-pub use params::{ParamType, ParamValue, Parameters};
+pub use params::{ParamType, ParamValue, Parameters, SqlProto, TypeProto, ValueProto};

@@ -244,6 +244,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        only_reads: false,
     }
 }
 
