@@ -865,6 +865,7 @@ class Redirect(TypedDict):
 class RepairRun(TypedDict):
     """`POST /runs/{run}:repair`."""
 
+    accept_unfinished: NotRequired[bool]
     tasks: NotRequired[Union[list[str], None]]
     version: NotRequired["RepairVersion"]
 

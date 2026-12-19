@@ -9,6 +9,11 @@
 //! together: a definition is only ever accepted from the principal it runs as, so a version never runs as the other
 //! one's principal.
 //!
+//! **Statements that may still run.** While the engine has not confirmed that the session of an earlier attempt is closed,
+//! a statement of it may still finish. A repair that would run that attempt's task again is refused
+//! ([`KRISHIV_JOB_SESSION_OPEN`]) until the close is confirmed, or until the person accepts it
+//! ([`RepairRun::accept_unfinished`]): a member that is gone for good may never confirm it.
+//!
 //! The transaction locks the job, then the run, the order of a job's delete. What the pass writes is
 //! `outcome::reopen`.
 
@@ -44,6 +49,9 @@ pub const KRISHIV_JOB_RUN_NOT_FINAL: &str = "KRISHIV_JOB_RUN_NOT_FINAL";
 /// The class of a repair that would run no task.
 pub const KRISHIV_JOB_REPAIR_NOTHING_TO_RUN: &str = "KRISHIV_JOB_REPAIR_NOTHING_TO_RUN";
 
+/// The class of a repair of a task whose earlier statements may still run.
+pub const KRISHIV_JOB_SESSION_OPEN: &str = "KRISHIV_JOB_SESSION_OPEN";
+
 /// Most repair passes of one run.
 pub const MAX_REPAIRS: u32 = 20;
 
@@ -59,7 +67,8 @@ pub static REPAIR_RUN: RouteEntry = RouteEntry::new(
     operation_id: "repair_run",
     summary: "Runs the tasks of a finished run that did not succeed again, with every task after them (RUN on its \
               job); the other tasks keep their results. The run is `queued` again, in its next repair pass. Refused \
-              while the run is not over, and when no task could run. Answers `202` with the run.",
+              while the run is not over, when no task could run, and while an earlier statement of a task to repair \
+              may still run (`KRISHIV_JOB_SESSION_OPEN`), unless `accept_unfinished` is set. Answers `202` with the run.",
     request: Some(schema::<RepairRun>),
     answers: &[Answer::json(202, "The queued run.", schema::<Run>)],
 });
@@ -247,6 +256,7 @@ impl Jobs {
                     "Leave `tasks` out to repair every task that did not succeed.",
                 )
             })?;
+        settle_open_sessions(tx, id, body.accept_unfinished).await?;
         let run = Self::find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just repaired is not found"))?;
@@ -256,6 +266,42 @@ impl Jobs {
         );
         Ok(answer)
     }
+}
+
+/// The sessions of the run `id`, just opened again, that are not confirmed closed and belong to a task of the new pass:
+/// refused, or given up when the person accepted that their statements may still finish. The Sweeper closes them still.
+async fn settle_open_sessions(tx: &mut TenantTx, id: Uuid, accepted: bool) -> Result<(), ApiError> {
+    let open = "a.run_id = r.id AND r.id = $1 AND a.repair_pass < r.repair_pass AND a.task_key = ANY(r.repair_set) \
+                AND a.engine_session_id IS NOT NULL AND a.session_closed_at IS NULL AND a.close_waived_at IS NULL";
+    if accepted {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE task_attempts a SET close_waived_at = now() FROM runs r WHERE {open}"
+        )))
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        return Ok(());
+    }
+    let waits: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM task_attempts a, runs r WHERE {open})"
+    )))
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    if waits {
+        return Err(ApiError::new(
+            ErrorCode::NotReady,
+            "A statement of this run's last attempt may still be running.",
+        )
+        .with_class(KRISHIV_JOB_SESSION_OPEN, None)
+        .with_hint(
+            "Repair the run again in a minute. If this stays, set `accept_unfinished`: the old statement may then \
+             still finish, next to the repaired task.",
+        ));
+    }
+    Ok(())
 }
 
 /// What a repair of the run `id` with `version` executes; `current` is the job's row.
@@ -293,7 +339,9 @@ async fn source(
             "The last queries of this run are still being stopped.",
         )
         .with_class(KRISHIV_JOB_RUN_NOT_FINAL, None)
-        .with_hint("Repair the run again in a minute."));
+        .with_hint(
+            "Repair the run again in a minute. If this stays, repair it with `version: original`, or start a new run.",
+        ));
     }
     let definition = outcome::definition(tx, version)
         .await

@@ -303,10 +303,11 @@ async fn a_repaired_run_has_its_whole_timeout_again() -> TestResult {
     )
     .await?;
     assert_eq!(sweeper.time_out().await.timed_out.len(), 1);
-    repaired(&db, w, json!({})).await?;
     // The timed-out attempt's session is closed before the task runs again.
-    assert!(claim(&db).await?.is_empty());
+    let open = (StatusCode::CONFLICT, "KRISHIV_JOB_SESSION_OPEN");
+    refused(&db, w, json!({}), open).await?;
     executor(&db).session_closed(&timed_out).await?;
+    repaired(&db, w, json!({})).await?;
     assert_eq!(claim(&db).await?.len(), 1);
     assert!(sweeper.time_out().await.timed_out.is_empty());
     assert_counted(
@@ -385,6 +386,42 @@ async fn the_current_version_runs_as_its_own_principal_with_its_new_tasks_and_th
 
     // The current version has no `old`, so its failure is not the run's any more; nothing of it is left to run.
     refused(&db, w, json!({}), NOTHING).await
+}
+
+/// A repair of a task whose session is not confirmed closed is refused, and runs at once when the person accepts that
+/// the old statement may still finish; the sessions of the new pass are waited for as before.
+#[tokio::test]
+async fn a_repair_waits_for_the_old_session_or_for_a_person_to_accept_it() -> TestResult {
+    let (db, w) = run(json!([sql("a"), sql("b")])).await?;
+    let claims = claim(&db).await?;
+    for c in &claims {
+        executor(&db).end(c, &failed()).await?;
+    }
+    let b = claims
+        .iter()
+        .find(|c| c.attempt.task_key == "b")
+        .ok_or("b")?;
+    executor(&db).session_closed(b).await?;
+
+    let open = (StatusCode::CONFLICT, "KRISHIV_JOB_SESSION_OPEN");
+    refused(&db, w, json!({}), open).await?;
+    refused(&db, w, json!({"accept_unfinished": false}), open).await?;
+    assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+
+    repaired(&db, w, json!({"accept_unfinished": true})).await?;
+    let waived = "SELECT task_key || ' ' || repair_pass FROM task_attempts WHERE close_waived_at IS NOT NULL";
+    assert_eq!(texts(&db, w, waived).await?, ["a 0"]);
+    // Still owed: the Sweeper goes on closing it.
+    let owed = "SELECT task_key FROM task_attempts WHERE close_waived_at IS NOT NULL AND session_closed_at IS NULL";
+    assert_eq!(texts(&db, w, owed).await?, ["a"]);
+    let again = claim(&db).await?;
+    let keys: Vec<&str> = again.iter().map(|c| c.attempt.task_key.as_str()).collect();
+    assert_eq!(keys, ["a", "b"]);
+    for c in &again {
+        executor(&db).end(c, &failed()).await?;
+    }
+    // The acceptance was for the first pass only.
+    refused(&db, w, json!({}), open).await
 }
 
 #[tokio::test]
