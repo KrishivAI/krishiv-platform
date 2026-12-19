@@ -63,7 +63,9 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> u8 {
         return crate::usage();
     };
     if let Err(e) = confine(&policy) {
-        eprintln!("krishiv-sandboxd: the limits of the sandbox cannot be applied: {e}");
+        crate::note(format_args!(
+            "the limits of the sandbox cannot be applied: {e}"
+        ));
         return NOT_CONFINED;
     }
     let mut command = Command::new(program);
@@ -77,7 +79,7 @@ pub(crate) fn run(args: impl Iterator<Item = OsString>) -> u8 {
         command.uid(user.uid).gid(user.gid);
     }
     let e = command.exec();
-    eprintln!("krishiv-sandboxd: the command cannot be started: {e}");
+    crate::note(format_args!("the command cannot be started: {e}"));
     if e.kind() == io::ErrorKind::NotFound {
         NOT_FOUND
     } else {

@@ -177,6 +177,11 @@ impl Sandbox {
 
     /// An agent that waits for its first connection.
     pub(crate) fn start(change: impl FnOnce(&mut AgentConfig)) -> Self {
+        Self::start_with(Stdio::inherit(), change)
+    }
+
+    /// The same, with the standard error that the agent and its command get.
+    pub(crate) fn start_with(stderr: Stdio, change: impl FnOnce(&mut AgentConfig)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         for folder in ["home", "identity", "outside"] {
@@ -223,6 +228,7 @@ impl Sandbox {
             .arg(at("agent.json"))
             .env("FROM_AGENT", "a variable of the agent")
             .stdin(Stdio::null())
+            .stderr(stderr)
             .spawn()
             .unwrap();
         Self { dir, agent }
@@ -390,6 +396,17 @@ pub(crate) fn refused_control(reply: &ControlReply, code: RefusalCode) {
         ControlReply::Refused(refusal) => assert_eq!(refusal.code, code),
         other => panic!("{other:?}"),
     }
+}
+
+/// The processes that have `mark` on their command line.
+pub(crate) fn marked(mark: &str) -> Vec<u32> {
+    let pids = std::fs::read_dir("/proc").unwrap().flatten();
+    let pids = pids.filter_map(|e| e.file_name().to_str()?.parse().ok());
+    pids.filter(|pid| {
+        let line = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        line.split(|b| *b == 0).any(|arg| arg == mark.as_bytes())
+    })
+    .collect()
 }
 
 pub(crate) fn runs(pid: u32) -> bool {

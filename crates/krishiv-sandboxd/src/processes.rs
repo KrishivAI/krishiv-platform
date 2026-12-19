@@ -4,21 +4,36 @@
 //!
 //! The agent is the sandbox's first process, or asks the kernel to be treated like it (a "subreaper"): a process
 //! whose parent ended becomes the agent's child. So "everything in the sandbox" is every descendant of the agent.
+//!
+//! A look through `/proc` is not the end of it: a process that starts another and ends is gone when the look comes to
+//! it, and the new one was not there when the look began. The kernel's own answer is exact: the agent has no child
+//! left. A parent's end hands its children over in one step, so as long as anything runs, the agent has a child.
+//! [`Registry::kill_all`] goes on until it has that answer.
+//!
+//! What stays open: without a cgroup nothing forbids new processes while the old ones are ended. Code that starts the
+//! next process in a session of its own every time, faster than the agent finds it, can last until [`KILL_LIMIT`] and
+//! past the agent's exit. A backend that gives the sandbox a cgroup, a pid namespace or a container does not have
+//! this: the group takes no new process, or the kernel ends all with the agent.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::os::unix::process::ExitStatusExt as _;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, PidfdFlags, Signal, WaitOptions};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 
-/// How long [`kill_all`] tries. A process that waits for a broken disk cannot be ended at all.
+/// How long [`Registry::kill_all`] tries. A process that waits for a broken disk cannot be ended at all.
 const KILL_LIMIT: Duration = Duration::from_secs(30);
+/// Looks at the agent's own children between two looks through all of `/proc`, which take much longer.
+const ROUNDS: u32 = 100;
+/// The pause after each of them.
+const ROUND: Duration = Duration::from_micros(200);
 
 /// One process as `/proc/<pid>/stat` shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,35 +128,84 @@ pub(crate) fn any() -> bool {
     !descendants(own()).is_empty()
 }
 
-/// Ends everything in the sandbox. It looks again until nothing is left, as a process may start others meanwhile.
-pub(crate) fn kill_all() {
-    let begun = Instant::now();
-    loop {
-        let left = descendants(own());
-        if left.is_empty() {
-            return;
+/// The agent's own children, the inherited ones and the ended ones too. Nothing where the kernel does not list them.
+fn children() -> Vec<Pid> {
+    let mut found = Vec::new();
+    // An orphan goes to any thread of the agent.
+    let threads = std::fs::read_dir("/proc/self/task").into_iter().flatten();
+    for thread in threads.flatten() {
+        let text = std::fs::read_to_string(thread.path().join("children")).unwrap_or_default();
+        let pids = text.split_ascii_whitespace().filter_map(|p| p.parse().ok());
+        found.extend(pids.filter_map(Pid::from_raw));
+    }
+    found
+}
+
+/// As long as it lives, the sandbox's cgroup takes no new process: every `fork` in it fails. Best effort, as the
+/// group may be read-only to the agent.
+struct NoNewProcesses {
+    file: PathBuf,
+    before: String,
+}
+
+impl NoNewProcesses {
+    fn begin(cgroup: &Path) -> Option<Self> {
+        let file = cgroup.join("pids.max");
+        let before = std::fs::read_to_string(&file).ok()?;
+        // Another call is at it and puts the old limit back.
+        if before.trim() == "0" {
+            return None;
         }
-        if begun.elapsed() > KILL_LIMIT {
-            eprintln!("krishiv-sandboxd: {} processes do not end", left.len());
-            return;
-        }
-        for process in left {
-            send(process, Signal::KILL);
-        }
-        std::thread::sleep(Duration::from_millis(5));
+        std::fs::write(&file, "0").ok()?;
+        Some(Self { file, before })
+    }
+}
+
+impl Drop for NoNewProcesses {
+    /// The agent needs threads of its own until it exits. The registry is closed, so no user code starts again.
+    fn drop(&mut self) {
+        let _ = std::fs::write(&self.file, self.before.trim());
     }
 }
 
 type Waiting = HashMap<i32, oneshot::Sender<ExitStatus>>;
+
+/// Collects the children that ended, the ones the agent only inherited too. Whether the agent has no child left.
+fn collect(waiting: &mut Waiting) -> bool {
+    loop {
+        match rustix::process::wait(WaitOptions::NOHANG) {
+            Ok(Some((pid, status))) => {
+                if let Some(tx) = waiting.remove(&pid.as_raw_nonzero().get()) {
+                    // The wait status by its parts: the kernel's layout of it.
+                    let raw = status
+                        .terminating_signal()
+                        .unwrap_or_else(|| status.exit_status().unwrap_or_default() << 8);
+                    let _ = tx.send(ExitStatus::from_raw(raw));
+                }
+            }
+            Ok(None) => return false,
+            Err(e) => return e == rustix::io::Errno::CHILD,
+        }
+    }
+}
 
 /// The processes the agent started itself and has not yet collected.
 #[derive(Debug, Default)]
 pub(crate) struct Registry {
     waiting: Mutex<Waiting>,
     closed: AtomicBool,
+    cgroup: Option<PathBuf>,
 }
 
 impl Registry {
+    /// `cgroup` is the sandbox's, where the agent can see one.
+    pub(crate) fn new(cgroup: Option<PathBuf>) -> Self {
+        Self {
+            cgroup,
+            ..Self::default()
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Waiting> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -176,7 +240,7 @@ impl Registry {
         // waits for nobody.
         for _ in 0..100 {
             match self.waiting.try_lock() {
-                Err(std::sync::TryLockError::WouldBlock) => {
+                Err(TryLockError::WouldBlock) => {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 _ => return,
@@ -188,26 +252,61 @@ impl Registry {
         self.closed.load(Ordering::SeqCst)
     }
 
-    /// Collects every ended child, the ones the agent only inherited too. Runs as long as the agent.
+    /// Collects every ended child. Runs as long as the agent.
     pub(crate) async fn reap(&self) -> io::Result<()> {
         let mut children = signal(SignalKind::child())?;
         loop {
-            {
-                let mut waiting = self.lock();
-                while let Ok(Some((pid, status))) = rustix::process::wait(WaitOptions::NOHANG) {
-                    if let Some(tx) = waiting.remove(&pid.as_raw_nonzero().get()) {
-                        // The wait status by its parts: the kernel's layout of it.
-                        let raw = status
-                            .terminating_signal()
-                            .unwrap_or_else(|| status.exit_status().unwrap_or_default() << 8);
-                        let _ = tx.send(ExitStatus::from_raw(raw));
-                    }
-                }
-            }
+            collect(&mut self.lock());
             if children.recv().await.is_none() {
                 return Err(io::Error::other("no more signals"));
             }
         }
+    }
+
+    /// Ends everything in the sandbox, after [`Self::close`]. `false` when something is left after [`KILL_LIMIT`].
+    ///
+    /// It writes no message: the deadline calls it, and user code can have a write to the agent's log wait for ever.
+    #[must_use]
+    pub(crate) fn kill_all(&self) -> bool {
+        let begun = Instant::now();
+        let _closed = self.cgroup.as_deref().and_then(NoNewProcesses::begin);
+        loop {
+            for process in descendants(own()) {
+                send(process, Signal::KILL);
+            }
+            for _ in 0..ROUNDS {
+                if self.kill_children() {
+                    return true;
+                }
+                std::thread::sleep(ROUND);
+            }
+            if begun.elapsed() > KILL_LIMIT {
+                return false;
+            }
+        }
+    }
+
+    /// Ends the agent's children with their groups, and collects what ended. Whether no child is left.
+    fn kill_children(&self) -> bool {
+        // Nobody else may collect a child between the look and the signal: its number would be free for another
+        // process. A start that hangs holds the lock; the look through `/proc` ends it.
+        let mut waiting = match self.waiting.try_lock() {
+            Ok(waiting) => waiting,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        let agent = rustix::process::getpgrp();
+        for child in children() {
+            // A signal to a group reaches a process that is being started in it, too. The agent's own group is also
+            // the launcher's; user code has a session of its own (`enter`) and cannot get into that group.
+            if let Ok(group) = rustix::process::getpgid(Some(child))
+                && group != agent
+            {
+                let _ = rustix::process::kill_process_group(group, Signal::KILL);
+            }
+            let _ = rustix::process::kill_process(child, Signal::KILL);
+        }
+        collect(&mut waiting)
     }
 }
 

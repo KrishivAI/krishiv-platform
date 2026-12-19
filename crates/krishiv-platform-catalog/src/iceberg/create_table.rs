@@ -16,8 +16,7 @@
 //!   its stage, so housekeeping finds the file and pages.
 //!
 //! **Not here yet:** external tables (a location inside an external location): in a catalog that is not
-//! managed the create is `501` (`IcebergError::NotOffered`) until they are; the audit record and the
-//! `object.created` event (AU-T4b, the outbox's event writer); vended keys in the answer's `config` (CT-T3b).
+//! managed the create is `501` (`IcebergError::NotOffered`) until they are; vended keys in the answer's `config` (CT-T3b).
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
@@ -33,8 +32,9 @@ use crate::iceberg::commit::route::{now_ms, prepare, run, staged_row};
 use crate::iceberg::commit::updates;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
-use crate::iceberg::routes::{Call, Caught, IcebergState, body, caller, json, open, path};
+use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, body, caller, json, open, path};
 use crate::iceberg::store;
+use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::{CreateTableRequest, LoadTableResponse};
 
 pub(crate) async fn create_table(
@@ -71,14 +71,21 @@ async fn create(
     let request = body(request)?;
     let mut scope = open(state, caller, &cap, &prefix).await?;
     let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
-    scope.require(
+    if let Err(no) = scope.require(
         Verb::Create(Kind::Table),
         Object::Schema {
             catalog: &scope.catalog,
             schema: &schema,
         },
         "creating a table here",
-    )?;
+    ) {
+        let asked = Asked {
+            act: Act::CreateTable,
+            verb: Verb::Create(Kind::Table),
+            subject: Subject::schema(&scope.catalog, &schema),
+        };
+        return Err(scope.refused(state, support_id, &asked, no).await);
+    }
     if scope.catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
@@ -130,7 +137,15 @@ async fn create(
         return Ok(answer(None, metadata.as_map().clone()));
     }
     let table = staged_row(&schema, &stage);
-    let step = prepare(state, &mut scope, &caller, table, Some(stage.clone())).await?;
+    let step = prepare(
+        state,
+        &mut scope,
+        &caller,
+        &schema,
+        table,
+        Some(stage.clone()),
+    )
+    .await?;
     scope.tx.commit().await?;
     match run(
         state,
