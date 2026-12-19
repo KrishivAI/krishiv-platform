@@ -127,6 +127,7 @@ fn spec(binary: &Path) -> MemberSpec {
         org_id: fresh(),
         workspace_id: fresh(),
         compute_id: fresh(),
+        owner_id: Uuid::from_u128(9),
         size: MemberSize {
             name: "small".into(),
             cpu_millis: 1000,

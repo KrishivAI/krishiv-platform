@@ -240,6 +240,8 @@ pub struct MemberSpec {
     pub workspace_id: Uuid,
     /// See `org_id`.
     pub compute_id: Uuid,
+    /// The principal that owns the compute, for the backend's labels: an id, never a name or an address.
+    pub owner_id: Uuid,
     /// The size, resolved.
     pub size: MemberSize,
     /// The exact engine version, resolved at start (`compute_members.engine_version`).

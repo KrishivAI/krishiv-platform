@@ -46,6 +46,8 @@ pub const WORKSPACE_LABEL: &str = "krishiv.ai/workspace";
 pub const COMPUTE_LABEL: &str = "krishiv.ai/compute";
 /// The label of the member's id; the operator requires it to equal `spec.memberId`.
 pub const MEMBER_LABEL: &str = "krishiv.ai/member";
+/// The label holding the id of the compute's owner.
+pub const OWNER_LABEL: &str = "krishiv.ai/owner";
 
 /// The `data` keys of the trust Secret.
 const CERT_FILE: &str = "cert.pem";
@@ -176,6 +178,7 @@ fn labels(spec: &MemberSpec, install: InstallId) -> BTreeMap<String, String> {
         (ORG_LABEL.to_owned(), spec.org_id.to_string()),
         (WORKSPACE_LABEL.to_owned(), spec.workspace_id.to_string()),
         (COMPUTE_LABEL.to_owned(), spec.compute_id.to_string()),
+        (OWNER_LABEL.to_owned(), spec.owner_id.to_string()),
         (MEMBER_LABEL.to_owned(), spec.member_id.0.to_string()),
     ])
 }

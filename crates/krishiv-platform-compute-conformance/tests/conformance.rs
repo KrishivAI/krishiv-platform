@@ -411,6 +411,7 @@ fn spec() -> MemberSpec {
         org_id: Uuid::from_u128(1),
         workspace_id: Uuid::from_u128(2),
         compute_id: Uuid::from_u128(3),
+        owner_id: Uuid::from_u128(9),
         size: MemberSize {
             name: "small".into(),
             cpu_millis: 2000,
