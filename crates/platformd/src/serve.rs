@@ -74,6 +74,7 @@ use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
@@ -94,6 +95,8 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
     frame_error,
 };
+use krishiv_platform_catalog::workspace_names::WorkspaceNames;
+use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
@@ -250,6 +253,9 @@ pub enum ServeError {
     /// The store refused a role or could not be reached.
     #[error("the store: {0}")]
     Store(#[from] StoreError),
+    /// The stored name keys were made by another fold version: names would be found and compared wrongly.
+    #[error("the name keys: {0}")]
+    Names(#[from] FoldVersionError),
     /// The start's sweep of stopped sample installs failed (the store, not a setting).
     #[error("the samples sweep: {0}")]
     Sweep(#[from] SweepError),
@@ -616,6 +622,11 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries
 }
 
+/// What the workspace routes ask about a workspace's name: the catalog's answer.
+fn workspace_names() -> Arc<dyn CatalogNames> {
+    Arc::new(WorkspaceNames)
+}
+
 /// The compatibility row, read on the cross-organization pool (the row is granted to it), each statement bounded
 /// on the server by [`PROBE_STATEMENT_TIMEOUT`].
 async fn read_compat(store: &Store) -> Result<Option<SchemaCompat>, StoreError> {
@@ -626,6 +637,21 @@ async fn read_compat(store: &Store) -> Result<Option<SchemaCompat>, StoreError> 
     let compat = migrate::schema_compat(&mut tx).await?;
     tx.rollback().await?;
     Ok(compat)
+}
+
+/// The catalog's check that the stored name keys were made by this build's fold (`catalog.md` section 3.2), read as
+/// [`read_compat`] reads. The store's own failure stays a [`StoreError`], so the outer result is the read's.
+async fn read_fold_version(store: &Store) -> Result<Result<(), FoldVersionError>, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    sqlx::raw_sql(PROBE_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await?;
+    let checked = match check_fold_version(&mut tx).await {
+        Err(FoldVersionError::Store(e)) => return Err(e.into()),
+        checked => checked,
+    };
+    tx.rollback().await?;
+    Ok(checked)
 }
 
 /// Runs one database step of [`start`] under [`START_STEP_TIMEOUT`].
@@ -739,6 +765,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             schema: compat,
         });
     }
+    step("the fold version read", read_fold_version(&store)).await??;
     let made = step("the records partition ensure", partitions::ensure(&store)).await?;
     log("records_partitions", &format!("made {made}"));
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
@@ -856,7 +883,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     )?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
-    let router = krishiv_platform_tenancy::mount(router)?;
+    let router = krishiv_platform_tenancy::mount(router, &workspace_names())?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
     let router = krishiv_platform_computes::compute_api::mount(router)?;

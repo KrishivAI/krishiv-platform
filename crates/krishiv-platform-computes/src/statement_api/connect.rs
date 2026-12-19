@@ -532,7 +532,7 @@ impl ConnectEngine {
             }
         }
         let first = match client
-            .execute_sql(owned.ids(), &submission.text, true)
+            .execute_sql_with(owned.ids(), &submission.text, &submission.parameters, true)
             .await
         {
             Ok(mut stream) => match stream.message().await {
@@ -1039,6 +1039,8 @@ mod tests {
             text: "RUNNING".to_owned(),
             catalog: None,
             schema: None,
+            parameters: Default::default(),
+            only_reads: false,
         };
         engine.submit(&submission).await?;
         Ok((fake, engine, target))

@@ -18,6 +18,7 @@ pub mod log;
 mod money;
 pub mod names;
 mod page;
+mod parameter;
 mod principal;
 mod revocation;
 mod secret;
@@ -44,6 +45,7 @@ pub use money::{
     UNIT_PRICE_MAX_INTEGER_DIGITS, UNIT_PRICE_MAX_SCALE, UNIT_PRICE_MAX_TEXT, UnitPrice,
 };
 pub use page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, PageRequest, PageSize, PageToken};
+pub use parameter::{ParamType, ParamValue, Parameters};
 pub use principal::{PrincipalKind, PrincipalRef};
 pub use revocation::Revocation;
 pub use secret::Secret;

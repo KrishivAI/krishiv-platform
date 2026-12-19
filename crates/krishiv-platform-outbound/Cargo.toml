@@ -12,11 +12,13 @@ publish = false
 
 [dependencies]
 bytes = { workspace = true }
+hmac = { workspace = true }
 http = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"] }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net", "rt", "time"] }
 tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
