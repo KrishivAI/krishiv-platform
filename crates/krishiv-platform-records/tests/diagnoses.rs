@@ -5,7 +5,7 @@
 //! memory at the time, the compute's events around the end) and counts once; a row not yet due waits; the engine's
 //! `Finished` over the platform's failure leaves no diagnosis; a history row that is gone leaves neither a
 //! diagnosis nor a due row; two workers on one due row leave one diagnosis; a database error on one query rolls
-//! back that query only, which gets one more `tries`.
+//! back that query only, which gets one more `tries`; workspaces whose rows keep failing go behind a fresh one.
 
 use std::error::Error;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -354,7 +354,7 @@ async fn a_due_failure_is_stored_once_with_its_facts_and_a_later_one_waits() -> 
         "oom",
         "4 minutes",
         "failed",
-        Some("KRISHIV_MEMORY_LIMIT_EXCEEDED"),
+        Some("KRISHIV_QUERY_ABORTED_OUT_OF_MEMORY"),
         "engine",
     )
     .await?;
@@ -384,7 +384,7 @@ async fn a_due_failure_is_stored_once_with_its_facts_and_a_later_one_waits() -> 
     let (_, rule, facts) = &oom[0];
     assert_ne!(rule, "rule_failed");
     assert_eq!(facts["state"], "failed");
-    assert_eq!(facts["error_class"], "KRISHIV_MEMORY_LIMIT_EXCEEDED");
+    assert_eq!(facts["error_class"], "KRISHIV_QUERY_ABORTED_OUT_OF_MEMORY");
     assert_eq!(facts["ended_by"], "engine");
     assert_eq!(facts["statement_class"], "READ");
     assert_eq!(facts["member_memory_bytes"], MEMORY_S);
@@ -583,6 +583,71 @@ async fn a_database_error_on_one_query_leaves_the_others_stored() -> TestResult 
     f.step().await?;
     assert_eq!(f.diagnoses(a, "bad").await?.len(), 1);
     assert_eq!(f.due_tries(a, "bad").await?, Vec::<i32>::new());
+    f.admin.close().await?;
+    Ok(())
+}
+
+/// A hundred workspaces whose due rows keep meeting a database error, all waiting longer, do not hold back a workspace
+/// with a fresh row: it is listed first, and the full list with progress asks for another step. Without progress
+/// (every listed row fails again) the task is done for this period.
+#[tokio::test]
+async fn workspaces_whose_rows_keep_failing_go_behind_a_fresh_one() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let a = f.a;
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_refuse_stuck() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+           IF NEW.query_id = 'stuck' THEN RAISE EXCEPTION 'refused by the test'; END IF; RETURN NEW; END $$; \
+         CREATE TRIGGER test_refuse_stuck BEFORE INSERT ON query_diagnoses \
+           FOR EACH ROW EXECUTE FUNCTION test_refuse_stuck(); \
+         CREATE TEMP TABLE stuck AS SELECT gen_random_uuid() AS org, gen_random_uuid() AS ws, 'st' || i AS label \
+           FROM generate_series(1, 100) i; \
+         INSERT INTO organizations (id, name, name_key) SELECT org, label, label FROM stuck; \
+         INSERT INTO endpoint_labels (region, label) SELECT 'local', label FROM stuck; \
+         INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+           SELECT org, ws, label, label, label, 'local' FROM stuck; \
+         INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+           state, error_class, seq, ended_by) \
+           SELECT org, ws, 'c', 's', 'stuck', date_trunc('second', now()) - interval '20 minutes', 'm', 'failed', \
+           'DIVIDE_BY_ZERO', 1, 'engine' FROM stuck; \
+         INSERT INTO query_diagnoses_due (org_id, workspace_id, compute_id, session_id, query_id, ended_at, due_at, \
+           tries) SELECT org_id, workspace_id, compute_id, session_id, query_id, ended_at, now() - interval '10 minutes', \
+           1 FROM query_history WHERE query_id = 'stuck';",
+    )
+    .execute(&mut f.admin)
+    .await?;
+    f.history(
+        a,
+        "fresh",
+        "4 minutes",
+        "failed",
+        Some("DIVIDE_BY_ZERO"),
+        "engine",
+    )
+    .await?;
+    f.due(a, "fresh", "-1 second").await?;
+
+    assert_eq!(
+        f.step().await?,
+        Step::More,
+        "a full list that made progress"
+    );
+    assert_eq!(f.diagnoses(a, "fresh").await?.len(), 1);
+    assert_eq!(
+        f.failures().len(),
+        99,
+        "the fresh workspace and 99 of the others"
+    );
+    // Every listed row failed again: done for this period, no loop.
+    assert_eq!(f.step().await?, Step::Done);
+    assert_eq!(f.failures().len(), 199);
+    let tries: Vec<i32> = sqlx::query_scalar(
+        "SELECT tries FROM query_diagnoses_due WHERE query_id = 'stuck' ORDER BY tries",
+    )
+    .fetch_all(&mut f.admin)
+    .await?;
+    assert_eq!(tries.len(), 100);
+    // The one not listed in the first step is at 2, the 99 listed twice at 3.
+    assert_eq!(tries.iter().map(|&t| i64::from(t)).sum::<i64>(), 2 + 99 * 3);
     f.admin.close().await?;
     Ok(())
 }

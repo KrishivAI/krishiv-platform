@@ -3,8 +3,11 @@
 //! The housekeeping task `records.diagnoses` (OP-1 piece 6, slice 2): every 30 seconds it takes the due rows of
 //! `query_diagnoses_due` and stores the diagnosis of each failed or cancelled end in `query_diagnoses`.
 //!
-//! The cross-organization role only finds the workspaces with due rows (it may read `org_id`, `workspace_id` and
-//! `due_at` of the queue, nothing else). The rest runs in the application role's workspace transaction, under that
+//! The cross-organization role only finds the workspaces with due rows (it may read `org_id`, `workspace_id`,
+//! `due_at` and `tries` of the queue, nothing else): at most [`WORKSPACES_PER_STEP`], those with a row that never
+//! failed first, then the longest waiting. A step that met a full list and made progress anywhere asks for another,
+//! so the workspace after the first hundred does not wait for the next period, and workspaces whose rows keep failing
+//! do not hold the others back. The rest runs in the application role's workspace transaction, under that
 //! workspace's settings:
 //!
 //! 1. It reads at most [`DUE_BATCH`] due rows whose `due_at` has passed, fewest `tries` first, then oldest `due_at`,
@@ -149,11 +152,14 @@ impl Work for Diagnoses {
     ) -> BoxFuture<'a, Result<Step, StoreError>> {
         Box::pin(async move {
             let workspaces = due_workspaces(tx).await?;
+            let listed_all =
+                i64::try_from(workspaces.len()).unwrap_or(i64::MAX) < WORKSPACES_PER_STEP;
             let mut more = false;
             for (org_id, workspace_id) in workspaces {
                 match self.workspace(org_id, workspace_id).await {
-                    // Another step only when a full batch made progress, so rows that keep failing do not loop.
-                    Ok(pass) => more |= pass.read >= DUE_BATCH && pass.taken > 0,
+                    // Another step only when progress was made and something may be left (a full batch, or a full
+                    // list of workspaces), so rows that keep failing do not loop.
+                    Ok(pass) => more |= pass.taken > 0 && (pass.read >= DUE_BATCH || !listed_all),
                     Err(error) => (self.on_failure)(&DiagnosesFailure::Workspace {
                         org_id,
                         workspace_id,
@@ -191,12 +197,13 @@ impl Work for Diagnoses {
     }
 }
 
-/// The workspaces with a due row whose `due_at` has passed, the longest waiting first (the database's clock: the
-/// writers set `due_at` from it).
+/// The workspaces with a due row whose `due_at` has passed: those whose rows failed fewest times first, then the
+/// longest waiting (the database's clock: the writers set `due_at` from it). A workspace whose every due row keeps
+/// meeting a database error so goes behind every workspace with a fresh row.
 async fn due_workspaces(tx: &mut CrossOrgTx) -> Result<Vec<(Uuid, Uuid)>, StoreError> {
     Ok(sqlx::query_as(
         "SELECT org_id, workspace_id FROM query_diagnoses_due WHERE due_at <= now() \
-         GROUP BY org_id, workspace_id ORDER BY min(due_at) LIMIT $1",
+         GROUP BY org_id, workspace_id ORDER BY min(tries), min(due_at), org_id, workspace_id LIMIT $1",
     )
     .bind(WORKSPACES_PER_STEP)
     .fetch_all(&mut **tx)

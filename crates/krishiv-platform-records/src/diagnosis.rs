@@ -403,11 +403,17 @@ fn memory_full(f: &Facts) -> bool {
 fn spilled(f: &Facts) -> bool {
     f.spilled()
 }
+/// Whether the end itself says nothing the events could contradict: the platform wrote it (the compute went away
+/// first), or it carries no class and no reason. An engine end with a class no rule lists stays `unknown`: the
+/// query failed on its own, and a crash loop at the same time does not make running it again safe.
+fn end_says_nothing(f: &Facts) -> bool {
+    f.ended_by == Some(EndedBy::Platform) || (f.error_class.is_none() && f.cancel_reason.is_none())
+}
 fn crash_loop(f: &Facts) -> bool {
-    f.event("CrashLoop")
+    end_says_nothing(f) && f.event("CrashLoop")
 }
 fn idle_stop(f: &Facts) -> bool {
-    f.event("IdleStop")
+    end_says_nothing(f) && f.event("IdleStop")
 }
 fn by_author(f: &Facts) -> bool {
     f.cancelled_by_author == Some(true)
@@ -665,7 +671,7 @@ pub const RULES: &[Rule] = &[
         None,
         (Cause::Network, Owner::Author, Action::RunAgain, IF_READ),
     ),
-    // No class or reason that says it: the compute's events around the end.
+    // The end says nothing (the platform wrote it, or no class and no reason): the compute's events around it.
     rule(
         "events.crash_loop",
         Covers::Any,
@@ -970,13 +976,27 @@ mod tests {
     }
 
     #[test]
-    fn events_answer_when_the_class_says_nothing() {
+    fn events_answer_when_the_end_says_nothing() {
         let mut f = failed("SOME_CLASS_NO_RULE_KNOWS");
         assert_eq!(answer(&f), unknown(RULE_UNKNOWN));
+        // An engine end with a class no rule lists: the events do not override it.
         f.events = vec!["MemberCreated".to_owned(), "CrashLoop".to_owned()];
+        assert_eq!(answer(&f), unknown(RULE_UNKNOWN));
+        let mut reason = cancelled("something_new");
+        reason.events = vec!["IdleStop".to_owned()];
+        assert_eq!(answer(&reason), unknown(RULE_UNKNOWN));
+        // The platform wrote the end: the events answer.
+        f.ended_by = Some(EndedBy::Platform);
         assert_eq!(answer(&f).rule, "events.crash_loop");
         f.events = vec!["IdleStop".to_owned()];
         assert_eq!(answer(&f).cause, Cause::ComputeStopped);
+        // No class and no reason: the events answer, whoever wrote the end.
+        let mut bare = failed("X");
+        bare.error_class = None;
+        bare.events = vec!["CrashLoop".to_owned()];
+        assert_eq!(answer(&bare).rule, "events.crash_loop");
+        bare.ended_by = None;
+        assert_eq!(answer(&bare).rule, "events.crash_loop");
         // A class rule still wins over the events.
         let mut g = failed("DIVIDE_BY_ZERO");
         g.events = vec!["CrashLoop".to_owned()];

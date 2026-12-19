@@ -54,9 +54,10 @@ CREATE TABLE query_diagnoses_due (
     PRIMARY KEY (org_id, workspace_id, id),
     FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id)
 );
--- The cross-organization role finds the workspaces with due rows (`org_id`, `workspace_id`, `due_at`), inserts the
--- due row of `record_ends` from housekeeping, and deletes for the workspace purge.
-SELECT tenancy_apply('query_diagnoses_due', 'workspace', 'org_id', ARRAY['org_id', 'workspace_id', 'due_at'],
+-- The cross-organization role finds the workspaces with due rows (`org_id`, `workspace_id`, `due_at`; `tries`, so a
+-- workspace whose rows keep failing goes behind the others), inserts the due row of `record_ends` from housekeeping,
+-- and deletes for the workspace purge.
+SELECT tenancy_apply('query_diagnoses_due', 'workspace', 'org_id', ARRAY['org_id', 'workspace_id', 'due_at', 'tries'],
                      ARRAY['INSERT', 'DELETE']);
 CREATE INDEX query_diagnoses_due_at ON query_diagnoses_due (due_at);
 -- The two functions below run as the owner, which forced row security binds: the holder's rows only, with
