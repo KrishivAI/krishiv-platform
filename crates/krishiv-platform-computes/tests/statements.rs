@@ -18,6 +18,7 @@ use krishiv_platform_computes::statements::{
     Reattached, Sqlstate, Statement, StatementError, StatementHousekeeping, StatementState,
     Submitting, statements_work,
 };
+use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Housekeeping, Step, Work};
 use krishiv_platform_store::records::counters::RecordsCounters;
 use krishiv_platform_store::records::records_work;
@@ -395,11 +396,27 @@ async fn housekeeping_ends_old_pending_and_lost_rows_and_removes_only_expired_fi
     }
     // `old` was about to be submitted (its answer lost); `never` waited and was never submitted.
     assert_eq!(
-        statements::submitting(&db.store, &o, old.id, live, old.created_at).await?,
+        statements::submitting(
+            &db.store,
+            &o,
+            old.id,
+            live,
+            SessionMode::Read,
+            old.created_at
+        )
+        .await?,
         Submitting::Recorded
     );
     assert!(
-        statements::submitting(&db.store, &owner(&k, Uuid::new_v4()), never.id, live, t0).await?
+        statements::submitting(
+            &db.store,
+            &owner(&k, Uuid::new_v4()),
+            never.id,
+            live,
+            SessionMode::Read,
+            t0
+        )
+        .await?
             == Submitting::Closed,
         "another person's row takes no member"
     );
@@ -462,7 +479,7 @@ async fn housekeeping_ends_old_pending_and_lost_rows_and_removes_only_expired_fi
 
     // Past the window, a reattach that finds the operation at the row's member follows it: running there.
     assert_eq!(
-        statements::submitting(&db.store, &o, fresh.id, live, t0).await?,
+        statements::submitting(&db.store, &o, fresh.id, live, SessionMode::Read, t0).await?,
         Submitting::Recorded
     );
     let later = t0.checked_add(RESUBMIT_WINDOW)?;
@@ -515,6 +532,51 @@ async fn a_statement_starts_a_stopped_compute_and_takes_a_serving_member_as_it_i
     Ok(())
 }
 
+/// The session's mode is written with the member and, like it, once: a repeat that asks for another gets the row's.
+/// A statement of the MCP route never writes.
+#[tokio::test]
+async fn a_rows_mode_is_written_once_with_its_member() -> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "wr1a").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let (a, b) = (
+        member(&db, &k, "running").await?,
+        member(&db, &k, "running").await?,
+    );
+    let t0 = at(0)?;
+    let s = new_statement(&k, "k", 1, t0);
+    statements::insert(&db.store, &o, &s).await?;
+    assert_eq!(read(&db, &o, s.id).await?.mode, SessionMode::Read);
+    let (read_only, writes) = (SessionMode::Read, SessionMode::Write);
+    for (member, asked, got) in [
+        (a, writes, Submitting::Recorded),
+        (a, read_only, Submitting::Same(writes)),
+        (b, read_only, Submitting::Other(a, writes)),
+    ] {
+        let found = statements::submitting(&db.store, &o, s.id, member, asked, t0).await?;
+        assert_eq!(found, got);
+    }
+    assert_eq!(read(&db, &o, s.id).await?.mode, writes);
+
+    let mcp = NewStatement {
+        origin: Origin::Mcp {
+            jti: "j".to_owned(),
+        },
+        ..new_statement(&k, "m", 1, t0)
+    };
+    statements::insert(&db.store, &o, &mcp).await?;
+    assert!(
+        statements::submitting(&db.store, &o, mcp.id, a, writes, t0)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        statements::submitting(&db.store, &o, mcp.id, a, read_only, t0).await?,
+        Submitting::Recorded
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResult {
     let db = TestDb::new().await?;
@@ -528,21 +590,21 @@ async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResul
     let s = new_statement(&k, "k", 1, t0);
     statements::insert(&db.store, &o, &s).await?;
     assert_eq!(
-        statements::submitting(&db.store, &o, s.id, a, t0).await?,
+        statements::submitting(&db.store, &o, s.id, a, SessionMode::Read, t0).await?,
         Submitting::Recorded
     );
     // A repeat after a switch to B never moves the row: the route reattaches at A instead of submitting.
     assert_eq!(
-        statements::submitting(&db.store, &o, s.id, b, at(1)?).await?,
-        Submitting::Other(a)
+        statements::submitting(&db.store, &o, s.id, b, SessionMode::Read, at(1)?).await?,
+        Submitting::Other(a, SessionMode::Read)
     );
     assert!(
         !statements::submitted(&db.store, &o, s.id, b, None, at(1)?).await?,
         "a submit's answer from another member is refused"
     );
     assert_eq!(
-        statements::submitting(&db.store, &o, s.id, a, at(1)?).await?,
-        Submitting::Same
+        statements::submitting(&db.store, &o, s.id, a, SessionMode::Read, at(1)?).await?,
+        Submitting::Same(SessionMode::Read)
     );
     assert_eq!(read(&db, &o, s.id).await?.member_id, Some(a));
 
@@ -550,7 +612,15 @@ async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResul
     let late = new_statement(&k, "late", 1, t0);
     statements::insert(&db.store, &o, &late).await?;
     assert_eq!(
-        statements::submitting(&db.store, &o, late.id, a, t0.checked_add(RESUBMIT_WINDOW)?).await?,
+        statements::submitting(
+            &db.store,
+            &o,
+            late.id,
+            a,
+            SessionMode::Read,
+            t0.checked_add(RESUBMIT_WINDOW)?
+        )
+        .await?,
         Submitting::Closed
     );
     // A final row takes no member and writes nothing.
@@ -558,7 +628,7 @@ async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResul
     statements::insert(&db.store, &o, &done).await?;
     statements::finish(&db.store, &o, done.id, &End::Cancelled, t0).await?;
     assert_eq!(
-        statements::submitting(&db.store, &o, done.id, a, t0).await?,
+        statements::submitting(&db.store, &o, done.id, a, SessionMode::Read, t0).await?,
         Submitting::Closed
     );
     let row = read(&db, &o, done.id).await?;
@@ -590,6 +660,7 @@ impl Reattach for RouteRaces {
                     &self.owner,
                     self.racing,
                     self.member,
+                    SessionMode::Read,
                     self.at,
                 )
                 .await;
@@ -621,7 +692,7 @@ async fn a_member_recorded_during_a_step_keeps_the_row_from_not_run() -> TestRes
     for s in [&first, &racing] {
         statements::insert(&db.store, &o, s).await?;
     }
-    statements::submitting(&db.store, &o, first.id, m, old).await?;
+    statements::submitting(&db.store, &o, first.id, m, SessionMode::Read, old).await?;
     let work = StatementHousekeeping::new(Arc::new(RouteRaces {
         store: db.store.clone(),
         owner: o,
@@ -705,7 +776,7 @@ async fn a_reattach_that_finds_an_end_ends_the_row_so_and_not_started_only_for_m
     let old = t0.checked_sub(RESUBMIT_WINDOW)?;
     let done = new_statement(&k, "done", 1, old);
     statements::insert(&db.store, &o, &done).await?;
-    statements::submitting(&db.store, &o, done.id, m, old).await?;
+    statements::submitting(&db.store, &o, done.id, m, SessionMode::Read, old).await?;
     housekeeping(
         &db,
         &StatementHousekeeping::new(Arc::new(Answers(Reattached::Ended(End::Succeeded)))),
@@ -728,7 +799,7 @@ async fn a_reattach_that_finds_an_end_ends_the_row_so_and_not_started_only_for_m
     };
     for s in [&console, &mcp] {
         statements::insert(&db.store, &o, s).await?;
-        statements::submitting(&db.store, &o, s.id, m, old).await?;
+        statements::submitting(&db.store, &o, s.id, m, SessionMode::Read, old).await?;
     }
     housekeeping(
         &db,
@@ -1222,7 +1293,7 @@ async fn each_end_writes_its_state_and_an_unsubmitted_row_writes_none() -> TestR
     let refused = new_statement(&k, "r", 1, t0);
     statements::insert(&db.store, &o, &refused).await?;
     assert_eq!(
-        statements::submitting(&db.store, &o, refused.id, m, t0).await?,
+        statements::submitting(&db.store, &o, refused.id, m, SessionMode::Read, t0).await?,
         Submitting::Recorded
     );
     assert!(

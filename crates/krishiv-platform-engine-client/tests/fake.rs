@@ -10,7 +10,7 @@ use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::ExecutePlanResponse;
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
-    Release, Version,
+    Release, SessionMode, Version,
 };
 use tokio_stream::StreamExt as _;
 use tonic::Code;
@@ -28,6 +28,7 @@ const IDS: Ids<'static> = Ids {
     operation_id: "0193a9a0-0000-7000-8000-000000000002",
     user_id: "0193a9a0-0000-7000-8000-0000000000aa",
     groups: &["team a,b", "zürich"],
+    mode: SessionMode::Read,
 };
 
 async fn ids_of(stream: tonic::codec::Streaming<ExecutePlanResponse>) -> Vec<Result<String, Code>> {
@@ -283,6 +284,44 @@ async fn every_call_asks_for_a_read_only_session() -> TestResult {
     client.release_session(IDS).await?;
     let sent = fake.lock().read_only.clone();
     assert_eq!(sent, vec![Some("true".to_owned()); 10]);
+    assert_eq!(fake.lock().no_paths, vec![None; 10]);
+    Ok(())
+}
+
+/// A session that may write asks for no-paths in every call and never for read-only; an engine that does not confirm
+/// it is sent no text, though it confirms the session that only reads.
+#[tokio::test]
+async fn a_writing_session_is_confirmed_or_sent_nothing() -> TestResult {
+    let (fake, client) = serve().await?;
+    let writes = Ids {
+        mode: SessionMode::Write,
+        ..IDS
+    };
+    client.confirm_mode(writes).await?;
+    drop(client.execute_sql(writes, "RUNNING", true).await?);
+    client.status(writes).await?;
+    {
+        let mut st = fake.lock();
+        assert_eq!(st.no_paths, vec![Some("true".to_owned()); 4]);
+        assert_eq!(st.read_only, vec![None; 4]);
+        st.without_no_paths = true;
+        st.queries.clear();
+    }
+    for answer in [
+        client.confirm_mode(writes).await.err(),
+        client
+            .execute_sql(writes, "INSERT INTO t VALUES (1)", true)
+            .await
+            .err(),
+        client.status(writes).await.err(),
+    ] {
+        assert!(
+            matches!(answer, Some(CallError::NotConfirmed(SessionMode::Write))),
+            "{answer:?}"
+        );
+    }
+    assert!(fake.lock().queries.is_empty());
+    client.confirm_mode(IDS).await?;
     Ok(())
 }
 
@@ -298,7 +337,10 @@ async fn an_engine_that_confirms_nothing_gets_no_text_and_no_answer_of_it_is_use
         st.executes.clear();
     }
     let unconfirmed = |what: &str, e: Option<CallError>| {
-        assert!(matches!(e, Some(CallError::NotReadOnly)), "{what}: {e:?}");
+        assert!(
+            matches!(e, Some(CallError::NotConfirmed(SessionMode::Read))),
+            "{what}: {e:?}"
+        );
     };
     let new = Ids {
         operation_id: "0193a9a0-0000-7000-8000-00000000000d",
