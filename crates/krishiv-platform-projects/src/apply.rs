@@ -97,7 +97,6 @@ struct Due {
 /// The deployment as the holder of its lease has it.
 #[derive(Debug, sqlx::FromRow)]
 struct Leased {
-    lease_number: i64,
     target_id: Uuid,
     deployed_by: Uuid,
     run_as: Option<Uuid>,
@@ -576,7 +575,7 @@ async fn abandon(
 /// The lease of `id` while its number is `number`, locked until `tx` ends.
 async fn held(tx: &mut TenantTx, id: Uuid, number: i64) -> Result<Option<Leased>, ApiError> {
     sqlx::query_as(
-        "SELECT lease_number, target_id, deployed_by, run_as, resolved_hash, \
+        "SELECT target_id, deployed_by, run_as, resolved_hash, \
            cancel_asked_at IS NOT NULL AS cancel_asked \
          FROM project_deployments WHERE id = $1 AND lease_number = $2 AND outcome = 'applying' FOR UPDATE",
     )
