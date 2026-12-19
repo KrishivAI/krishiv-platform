@@ -13044,12 +13044,13 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "dashboard",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
             }
           }
         ],
@@ -13118,12 +13119,13 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "dashboard",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
             }
           },
           {
@@ -13221,12 +13223,13 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "dashboard",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
             }
           },
           {
@@ -13303,12 +13306,13 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "dashboard",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
             }
           },
           {
@@ -13391,12 +13395,13 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "dashboard",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
             }
           },
           {
@@ -13492,12 +13497,13 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "dashboard",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
             }
           },
           {
@@ -13597,12 +13603,13 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "dashboard",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"
             }
           },
           {
@@ -13704,12 +13711,13 @@
             }
           },
           {
-            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "description": "The id, not a name.",
             "in": "path",
             "name": "saved_query",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$"
             }
           }
         ],

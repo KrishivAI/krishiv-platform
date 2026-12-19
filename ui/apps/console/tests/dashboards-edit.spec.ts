@@ -65,6 +65,7 @@ test("a new dashboard: the name follows the title, one in use is said, and it op
   await expect(page.getByRole("heading", { level: 1, name: "Edit Weekly sales" })).toBeVisible();
   await expect(page.getByText("Nothing on this dashboard yet")).toBeVisible();
   const sent = stubs.sent.filter((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST").at(-1);
+  expect(sent?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
   expect(sent?.request.postDataJSON()).toMatchObject({
     name: "weekly_sales_2",
     document: { version: 1, title: "Weekly sales", panels: [] },
