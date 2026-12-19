@@ -261,6 +261,7 @@ impl Agents for FakeAgents {
     fn connect<'a>(
         &'a self,
         channel: &'a Endpoint,
+        _: SandboxId,
         credential: Credential,
     ) -> SeamFuture<'a, Box<dyn Agent>, AgentError> {
         Box::pin(async move {

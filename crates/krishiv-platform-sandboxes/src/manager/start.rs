@@ -283,7 +283,7 @@ impl Inner {
         let mut agent = self
             .parts
             .agents
-            .connect(&sandbox.channel, credential)
+            .connect(&sandbox.channel, row.key.id, credential)
             .await
             .map_err(TryError::Agent)?;
         // After the connection, so that the files are fresh and the owner's access is checked as late as can be.

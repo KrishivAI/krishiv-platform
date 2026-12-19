@@ -13,7 +13,7 @@ use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::RequestedBy;
 use krishiv_platform_sandbox_backend::{Endpoint, Image, Isolation};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{OrgId, WorkspaceId};
+use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{Credential, FileName, PutIdentity, Sensitive, Status};
 
 use crate::network::WorkspaceNetwork;
@@ -36,10 +36,11 @@ pub enum AgentError {
 
 /// Opens control channels.
 pub trait Agents: Send + Sync + 'static {
-    /// Connects to the agent at `channel` and shows it `credential`. One try; the manager repeats it.
+    /// Connects to the agent of `sandbox` at `channel` and shows it `credential`. One try; the manager repeats it.
     fn connect<'a>(
         &'a self,
         channel: &'a Endpoint,
+        sandbox: SandboxId,
         credential: Credential,
     ) -> SeamFuture<'a, Box<dyn Agent>, AgentError>;
 }

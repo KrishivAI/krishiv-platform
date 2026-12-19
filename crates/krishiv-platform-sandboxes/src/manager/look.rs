@@ -223,7 +223,7 @@ impl Inner {
         let credential = Credential::Control(self.parts.control_key.credential(row.key.id));
         self.parts
             .agents
-            .connect(&sandbox.channel, credential)
+            .connect(&sandbox.channel, row.key.id, credential)
             .await
     }
 

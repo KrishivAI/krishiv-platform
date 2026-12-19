@@ -29,6 +29,7 @@ krishiv-platform-identity = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-records = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-platform-sandboxes = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
