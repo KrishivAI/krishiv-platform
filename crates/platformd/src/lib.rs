@@ -26,6 +26,7 @@ pub mod object_store;
 pub mod probe;
 pub mod program_engine;
 pub mod run_as;
+pub mod sandbox_caller;
 pub mod sandbox_loop;
 mod sandbox_seams;
 mod sandboxes_mount;
