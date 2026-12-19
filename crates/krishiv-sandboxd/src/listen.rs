@@ -4,6 +4,7 @@
 //! callers whose certificate says so.
 
 use std::io;
+use std::net::IpAddr;
 use std::os::fd::{AsFd, OwnedFd};
 use std::pin::Pin;
 use std::sync::Arc;
@@ -39,6 +40,7 @@ pub(crate) enum Listener {
     Tls {
         listener: TcpListener,
         tls: Arc<Tls>,
+        local_callers: bool,
     },
 }
 
@@ -57,6 +59,7 @@ impl Listener {
                 client_ca,
                 control,
                 data,
+                local_callers,
             } => {
                 let tls = Tls::new(&certificate, key.expose(), &client_ca, control, data)?;
                 let listener = TcpListener::bind(address)
@@ -65,6 +68,7 @@ impl Listener {
                 Ok(Self::Tls {
                     listener,
                     tls: Arc::new(tls),
+                    local_callers,
                 })
             }
         }
@@ -79,9 +83,18 @@ impl Listener {
                     .is_ok_and(|p| peers.contains(&p.uid.as_raw()));
                 Ok(known.then_some(Caller::Unix(stream)))
             }
-            Self::Tls { listener, tls } => {
-                let (stream, _) = listener.accept().await?;
-                Ok(Some(Caller::Tls(stream, Arc::clone(tls))))
+            Self::Tls {
+                listener,
+                tls,
+                local_callers,
+            } => {
+                let (stream, peer) = listener.accept().await?;
+                // Before it takes a place among those that are opening: user code could hold them all.
+                let outside = *local_callers
+                    || stream
+                        .local_addr()
+                        .is_ok_and(|own| !is_local(peer.ip(), own.ip()));
+                Ok(outside.then(|| Caller::Tls(stream, Arc::clone(tls))))
             }
         }
     }
@@ -133,7 +146,19 @@ impl Caller {
     }
 }
 
+/// Whether a connection comes from the sandbox itself, by the address it came from and the one it came to. A sandbox with
+/// a second address of its own could still use that one: a backend gives it one only.
+fn is_local(peer: IpAddr, own: IpAddr) -> bool {
+    // A socket for both families shows IPv4 addresses as IPv6 ones.
+    let (peer, own) = (peer.to_canonical(), own.to_canonical());
+    peer.is_loopback() || peer == own
+}
+
 /// Without this, a caller whose machine is gone would keep its command running until the deadline.
+///
+/// The kernel does not ask while bytes are on their way to the caller. One who goes in the middle of an output is noticed
+/// when the kernel gives up sending them, after about 15 minutes. `TCP_USER_TIMEOUT` would shorten that, but it also ends
+/// the connection of a caller who is there and has only stopped reading for that long.
 fn keep_alive(stream: &TcpStream) -> io::Result<()> {
     stream.set_nodelay(true)?;
     sockopt::set_socket_keepalive(stream, true)?;
@@ -179,5 +204,26 @@ impl AsyncRead for Incoming {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::unwrap_used, reason = "test code")]
+
+    use super::*;
+
+    #[test]
+    fn it_knows_its_own_addresses() {
+        let local = |peer: &str, own: &str| is_local(peer.parse().unwrap(), own.parse().unwrap());
+        assert!(local("127.0.0.1", "127.0.0.1"));
+        assert!(local("127.8.0.1", "10.0.0.2"));
+        assert!(local("::1", "::1"));
+        assert!(local("::ffff:127.0.0.1", "::ffff:10.0.0.2"));
+        assert!(local("10.0.0.2", "10.0.0.2"));
+        assert!(local("::ffff:10.0.0.2", "10.0.0.2"));
+        assert!(!local("10.0.0.1", "10.0.0.2"));
+        assert!(!local("::ffff:10.0.0.1", "::ffff:10.0.0.2"));
+        assert!(!local("fd00::1", "fd00::2"));
     }
 }

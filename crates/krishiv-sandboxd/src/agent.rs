@@ -612,8 +612,9 @@ fn with_store(store: &str, mut put: PutIdentity, first: bool) -> Result<PutIdent
 }
 
 #[cfg(test)]
-#[expect(clippy::unwrap_used, reason = "test code")]
 mod tests {
+    #![expect(clippy::unwrap_used, reason = "test code")]
+
     use super::*;
 
     fn put(files: &[(&str, &str)], remove: &[&str]) -> PutIdentity {
