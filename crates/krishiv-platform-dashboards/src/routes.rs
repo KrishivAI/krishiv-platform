@@ -57,9 +57,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{ObjectAuthor, ObjectDiff, ObjectSummary, ObjectVersion, RestoreVersion, request};
+use crate::api::{
+    ObjectAuthor, ObjectDiff, ObjectExport, ObjectSummary, ObjectVersion, RestoreVersion, request,
+};
 use crate::diff::diff;
 use crate::document::Dashboard;
+use crate::kinds::fields_of;
 use crate::run::RUN_DASHBOARD;
 use crate::saved_query::SavedQuery;
 use crate::store::{self, Document, Head, ListFilter, ListRow, StoreError, Stored, VersionRow};
@@ -74,6 +77,8 @@ pub const KRISHIV_OBJECT_VERSION_NOT_FOUND: &str = "KRISHIV_OBJECT_VERSION_NOT_F
 pub const KRISHIV_OBJECT_DOCUMENT_INVALID: &str = "KRISHIV_OBJECT_DOCUMENT_INVALID";
 /// A live object of the kind already has the name.
 pub const KRISHIV_OBJECT_NAME_TAKEN: &str = "KRISHIV_OBJECT_NAME_TAKEN";
+/// A project declares the object: only a deploy of the project changes or deletes it.
+pub const KRISHIV_OBJECT_MANAGED_BY_PROJECT: &str = "KRISHIV_OBJECT_MANAGED_BY_PROJECT";
 /// The document reads a saved query that the workspace does not have, or that the caller may not read.
 pub const KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND: &str = "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND";
 
@@ -293,6 +298,29 @@ macro_rules! resource {
                 answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
             });
 
+            /// The object as a `krishiv.yaml` project writes it.
+            pub static EXPORT: RouteEntry = RouteEntry::new(
+                Method::Get,
+                concat!("/api/v1/w/{ws}/", $collection, "/{", $param, "}/export"),
+                WORKSPACE_USE,
+                Audit::ReadNotRecorded,
+            )
+            .phase(2)
+            .doc(Doc {
+                operation_id: concat!("export_", $word),
+                summary: concat!(
+                    "One ",
+                    $label,
+                    " as a `krishiv.yaml` project writes it: its address and its spec."
+                ),
+                request: None,
+                answers: &[Answer::json(
+                    200,
+                    "The address and the spec.",
+                    schema::<ObjectExport>,
+                )],
+            });
+
             /// The change.
             pub static UPDATE: RouteEntry = RouteEntry::new(
                 Method::Patch,
@@ -306,7 +334,8 @@ macro_rules! resource {
                 operation_id: concat!("update_", $word),
                 summary: "Saves a new document, whole, and keeps a version of it: in place of the newest kept \
                           version when the same person made that one and it was first written less than a minute \
-                          ago, else as a new one. `If-Match` takes the `version` (stale: `412`).",
+                          ago, else as a new one. `If-Match` takes the `version` (stale: `412`). An object that a \
+                          project declares is `409`.",
                 request: Some(request::<$update>),
                 answers: &[Answer::json(200, concat!("The ", $label, "."), schema::<$object>)],
             });
@@ -322,7 +351,7 @@ macro_rules! resource {
             .versioned(VersionField::Version)
             .doc(Doc {
                 operation_id: concat!("delete_", $word),
-                summary: concat!("Deletes a ", $label, "; its name is free at once. `If-Match` takes the `version`."),
+                summary: concat!("Deletes a ", $label, "; its name is free at once. `If-Match` takes the `version`. One that a project declares is `409`."),
                 request: None,
                 answers: &[Answer::empty(204, "Deleted.")],
             });
@@ -400,6 +429,7 @@ macro_rules! resource {
                 list: &LIST,
                 create: &CREATE,
                 get: &GET,
+                export: &EXPORT,
                 update: &UPDATE,
                 delete: &DELETE,
                 versions: &VERSIONS,
@@ -430,6 +460,7 @@ struct Entries {
     list: &'static RouteEntry,
     create: &'static RouteEntry,
     get: &'static RouteEntry,
+    export: &'static RouteEntry,
     update: &'static RouteEntry,
     delete: &'static RouteEntry,
     versions: &'static RouteEntry,
@@ -439,11 +470,12 @@ struct Entries {
 }
 
 impl Entries {
-    fn all(&self) -> [&'static RouteEntry; 9] {
+    fn all(&self) -> [&'static RouteEntry; 10] {
         [
             self.list,
             self.create,
             self.get,
+            self.export,
             self.update,
             self.delete,
             self.versions,
@@ -547,6 +579,18 @@ fn no_version() -> ApiError {
     ApiError::not_found().with_class(KRISHIV_OBJECT_VERSION_NOT_FOUND, None)
 }
 
+/// The object as a project writes it.
+pub(crate) fn exported<D: Serialize>(
+    kind: &str,
+    name: &str,
+    document: &D,
+) -> Result<ObjectExport, ApiError> {
+    Ok(ObjectExport {
+        address: format!("{kind}/{name}"),
+        spec: fields_of(document).map_err(|error| refused(error.into()))?,
+    })
+}
+
 /// A store call's refusal as the API answers it.
 pub(crate) fn refused(error: StoreError) -> ApiError {
     match error {
@@ -571,6 +615,11 @@ pub(crate) fn refused(error: StoreError) -> ApiError {
         )
         .with_class(KRISHIV_OBJECT_NAME_TAKEN, None),
         StoreError::Stale => ApiError::stale_version(),
+        StoreError::Managed(address) => ApiError::new(
+            ErrorCode::Conflict,
+            format!("A project manages this object as `{address}`. Change it there and deploy."),
+        )
+        .with_class(KRISHIV_OBJECT_MANAGED_BY_PROJECT, None),
         StoreError::NoSavedQuery(name) => ApiError::invalid_fields(
             format!("There is no saved query `{name}` in this workspace."),
             vec![FieldProblem {
@@ -1008,6 +1057,20 @@ impl Dashboards {
         Ok((tag, ApiJson(object_of(found.stored, &found.head)?)).into_response())
     }
 
+    async fn export<D: Resource>(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        id: &str,
+    ) -> Result<ObjectExport, ApiError> {
+        let object = self.readable::<D>(caller, ws, id).await?;
+        let mut tx = self.begin(caller, ws).await?;
+        let found = Self::found::<D>(&mut tx, (caller.org_id, ws), &object, id).await?;
+        tx.rollback().await.map_err(store_error)?;
+        let Stored { name, document, .. } = found.stored;
+        exported(D::KIND.word(), &name, &document)
+    }
+
     async fn update<D: Resource>(
         &self,
         act: &Act<'_>,
@@ -1276,7 +1339,8 @@ where
             workspace_of(ws).map_err(HttpError)?,
         ))
     };
-    let (list, create, get, update, delete, versions, version, diff, restore) = (
+    let (list, create, get, export, update, delete, versions, version, diff, restore) = (
+        api.clone(),
         api.clone(),
         api.clone(),
         api.clone(),
@@ -1332,6 +1396,17 @@ where
             move |caller: SignedIn, Path((ws, id)): Path<(String, String)>| async move {
                 let (caller, ws) = at(caller, &ws)?;
                 get.get::<D>(&caller, ws, &id).await.map_err(HttpError)
+            },
+        )?
+        .mount(
+            entries.export,
+            move |caller: SignedIn, Path((ws, id)): Path<(String, String)>| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                export
+                    .export::<D>(&caller, ws, &id)
+                    .await
+                    .map(ApiJson)
+                    .map_err(HttpError)
             },
         )?
         .mount(

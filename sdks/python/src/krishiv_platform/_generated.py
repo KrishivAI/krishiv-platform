@@ -679,6 +679,13 @@ ObjectDiff = TypedDict(
 )
 
 
+class ObjectExport(TypedDict):
+    """An object as a `krishiv.yaml` project writes it. Deploying it unchanged changes nothing."""
+
+    address: Required[str]
+    spec: Required[dict[str, Any]]
+
+
 class ObjectItem(TypedDict):
     """`GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
     `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
@@ -1596,6 +1603,7 @@ __all__ = [
     "NewToken",
     "ObjectAuthor",
     "ObjectDiff",
+    "ObjectExport",
     "ObjectItem",
     "ObjectPatch",
     "ObjectSummary",
@@ -1755,6 +1763,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "evaluate_alert": ("POST", "/api/v1/w/{ws}/alerts/{alert}:evaluate"),
+    "export_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}/export"),
+    "export_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/export"),
+    "export_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/export"),
     "get_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),

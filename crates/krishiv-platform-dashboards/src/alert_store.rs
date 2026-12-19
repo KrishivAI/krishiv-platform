@@ -16,7 +16,8 @@ use crate::alert::Alert;
 use crate::document::{DocumentError, check_name};
 use crate::saved_query::SavedQuery;
 use crate::store::{
-    Head, Keep, ListFilter, StoreError, check_note, holds_nul, keep_version, version_of,
+    Head, Keep, ListFilter, StoreError, check_note, check_unmanaged, holds_nul, keep_version,
+    version_of,
 };
 use crate::values::{ParameterProblem, named};
 
@@ -221,6 +222,8 @@ pub async fn create(
 
 /// Saves a document, turns the alert on or off, or both; `false` when there is no such live alert.
 ///
+/// An alert that a project declares is turned on and off here too: whether it is on is no field of a project's.
+///
 /// An evaluation under way keeps its claim: it finds that the alert moved on, and drops its result.
 ///
 /// # Errors
@@ -239,6 +242,9 @@ pub async fn update(
     let Some(mut now) = lock(conn, at, id).await? else {
         return Ok(false);
     };
+    if change.saved.is_some() {
+        check_unmanaged(conn, at, ALERT, id).await?;
+    }
     if if_match.check(now.version).is_err() {
         return Err(StoreError::Stale.into());
     }
@@ -290,7 +296,7 @@ pub async fn update(
 /// Deletes an alert; `false` when there is no such live one.
 ///
 /// # Errors
-/// [`StoreError::Stale`] and the database's.
+/// [`StoreError::Managed`], [`StoreError::Stale`] and the database's.
 pub async fn delete(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
@@ -300,6 +306,7 @@ pub async fn delete(
     let Some(now) = lock(conn, at, id).await? else {
         return Ok(false);
     };
+    check_unmanaged(conn, at, ALERT, id).await?;
     if if_match.check(now.version).is_err() {
         return Err(StoreError::Stale.into());
     }
@@ -366,6 +373,36 @@ pub async fn get(
         .as_ref()
         .map(alert_row)
         .transpose()
+}
+
+/// The current document of a live alert. The transaction's row security limits it to the
+/// workspace.
+pub(crate) async fn live_document(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<Alert>, StoreError> {
+    let document: Option<String> = sqlx::query_scalar(
+        "SELECT document::text FROM alerts WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(document
+        .map(|document| serde_json::from_str(&document))
+        .transpose()?)
+}
+
+/// The live alert named `name`, in the workspace of the transaction's row security.
+pub(crate) async fn live_id(
+    conn: &mut PgConnection,
+    name: &str,
+) -> Result<Option<Uuid>, StoreError> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM alerts WHERE name = $1 AND deleted_at IS NULL")
+            .bind(name)
+            .fetch_optional(conn)
+            .await?,
+    )
 }
 
 /// At most `limit` live alerts in the order of their names.

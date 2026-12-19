@@ -150,6 +150,12 @@ const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/saved-queries/{saved_query}/export",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/saved-queries/{saved_query}/versions",
         Class::NotInSuite(
             "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
@@ -180,6 +186,12 @@ const CLASSES: &[(&str, Class)] = &[
         ),
     ),
     (
+        "/api/v1/w/{ws}/dashboards/{dashboard}/export",
+        Class::NotInSuite(
+            "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
+        ),
+    ),
+    (
         "/api/v1/w/{ws}/dashboards/{dashboard}/versions",
         Class::NotInSuite(
             "dashboards, saved queries and dashboards: the module's `tests/routes.rs` has the two workspaces",
@@ -205,6 +217,12 @@ const CLASSES: &[(&str, Class)] = &[
     ),
     (
         "/api/v1/w/{ws}/alerts/{alert}",
+        Class::NotInSuite(
+            "dashboards, alerts: the module's `tests/routes/alerts.rs` has the two workspaces",
+        ),
+    ),
+    (
+        "/api/v1/w/{ws}/alerts/{alert}/export",
         Class::NotInSuite(
             "dashboards, alerts: the module's `tests/routes/alerts.rs` has the two workspaces",
         ),

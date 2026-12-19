@@ -473,12 +473,29 @@ async fn an_alert_with_u0000_is_refused() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_alerts_export_holds_its_document_and_not_who_runs_it() -> TestResult {
+    let f = Fixture::with_principals().await?;
+    let app = app(&f, f.me, &[])?;
+    let uri = few(&f, &app).await?;
+    let reply = get(&app, &format!("{uri}/export")).await?;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert_eq!(reply.body["address"], "alert/few");
+    let managed = AlertKind
+        .check("few", &reply.body["spec"])
+        .map_err(|problems| format!("{problems:?}"))?;
+    assert_eq!(serde_json::to_value(managed)?, reply.body["spec"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_hidden_alert_answers_as_a_missing_one() -> TestResult {
     let f = Fixture::with_principals().await?;
     let mine = app(&f, f.me, &[])?;
     let uri = few(&f, &mine).await?;
     let stranger = app(&f, f.other, &[])?;
     let hidden = get(&stranger, &uri).await?;
+    let export = get(&stranger, &format!("{uri}/export")).await?;
+    assert_eq!(export.status, StatusCode::NOT_FOUND);
     let gone = send(&mine, "DELETE", &uri, None, None).await?;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
     let missing = get(&stranger, &uri).await?;
@@ -501,6 +518,7 @@ async fn an_alert_of_another_workspace_is_absent_to_an_admin_too() -> TestResult
     let crossed = format!("{there}/{id}");
     for reply in [
         get(&app, &crossed).await?,
+        get(&app, &format!("{crossed}/export")).await?,
         get(&app, &format!("{crossed}/evaluations")).await?,
         patch(&app, &crossed, json!({"enabled": false}), "\"1\"").await?,
         send(&app, "POST", &format!("{crossed}:evaluate"), None, None).await?,
