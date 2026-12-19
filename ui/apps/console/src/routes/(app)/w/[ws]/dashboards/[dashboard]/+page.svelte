@@ -14,7 +14,7 @@
   import { hasRows, phoneOrder, readDashboard } from "#lib/dashboards/document.ts";
   import Filters from "#lib/dashboards/Filters.svelte";
   import { dashboardQuery, runQuery } from "#lib/dashboards/queries.ts";
-  import { isMe, refreshText } from "#lib/dashboards/text.ts";
+  import { isMe, noCompute, refreshText } from "#lib/dashboards/text.ts";
   import Tile from "#lib/dashboards/Tile.svelte";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -46,7 +46,7 @@
   const phone = new MediaQuery("(max-width: 767px)");
   const panels = $derived(d ? (phone.current ? phoneOrder(d.panels) : d.panels) : []);
   const title = $derived(d?.title || object.data?.name || m.untitled());
-  const refused = $derived(run.error instanceof ApiError && run.error.status === 403);
+  const refused = $derived(noCompute(run.error));
   const missing = $derived(object.error instanceof ApiError && object.error.status === 404);
   const every = $derived(d ? refreshText(d.refresh) : null);
   let now = $state(Date.now());
@@ -106,7 +106,7 @@
       {#if run.isError}<ErrorState error={run.error} onRetry={() => run.refetch()} />{/if}
       {#if !run.isError || run.data}
         <div class="db-grid">
-          {#each panels as p (p.id)}
+          {#each panels as p (`${id}/${p.id}`)}
             <Tile
               {ws}
               panel={p}
