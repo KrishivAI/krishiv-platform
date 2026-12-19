@@ -29,6 +29,9 @@ use utoipa::ToSchema;
 /// The class of a `PATCH` (or `ALTER SECRET`) that names the kind or the host.
 pub const SECRET_BINDING_FIXED: &str = "KRISHIV_SECRET_BINDING_FIXED";
 
+/// The class of a value longer than [`VALUE_MAX_BYTES`] (`413`).
+pub const SECRET_TOO_LARGE: &str = "KRISHIV_SECRET_TOO_LARGE";
+
 /// The longest value, in bytes, a secret takes (a key file or a certificate chain fits).
 pub const VALUE_MAX_BYTES: usize = 64 * 1024;
 
@@ -65,15 +68,17 @@ pub struct Binding {
     pub host: Option<String>,
 }
 
-/// Why a body's binding is refused; each is `400`.
+/// Why a body's binding is refused: `400`, but [`BindingProblem::ValueTooLarge`] `413`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BindingProblem {
-    /// A `git_credential` without a host (`invalid_request`).
+    /// A `git_credential` without a host, or with an empty one (`invalid_request`).
     HostMissing,
     /// A host on a `generic` secret (`invalid_request`).
     HostNotAllowed,
-    /// The value is empty or longer than [`VALUE_MAX_BYTES`] (`invalid_request`).
-    ValueLength,
+    /// The value is empty (`invalid_request`).
+    ValueEmpty,
+    /// The value is longer than [`VALUE_MAX_BYTES`] ([`SECRET_TOO_LARGE`], `413`).
+    ValueTooLarge,
     /// A `PATCH` names the kind or the host ([`SECRET_BINDING_FIXED`]).
     Fixed,
 }
@@ -83,8 +88,18 @@ impl BindingProblem {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
-            Self::HostMissing | Self::HostNotAllowed | Self::ValueLength => "invalid_request",
+            Self::HostMissing | Self::HostNotAllowed | Self::ValueEmpty => "invalid_request",
+            Self::ValueTooLarge => SECRET_TOO_LARGE,
             Self::Fixed => SECRET_BINDING_FIXED,
+        }
+    }
+
+    /// The answer's status.
+    #[must_use]
+    pub const fn status(self) -> u16 {
+        match self {
+            Self::ValueTooLarge => 413,
+            Self::HostMissing | Self::HostNotAllowed | Self::ValueEmpty | Self::Fixed => 400,
         }
     }
 }
@@ -92,6 +107,9 @@ impl BindingProblem {
 fn bound(kind: SecretKind, host: Option<&str>) -> Result<Binding, BindingProblem> {
     match (kind, host) {
         (SecretKind::GitCredential, None) => Err(BindingProblem::HostMissing),
+        (SecretKind::GitCredential, Some(host)) if host.trim().is_empty() => {
+            Err(BindingProblem::HostMissing)
+        }
         (SecretKind::Generic, Some(_)) => Err(BindingProblem::HostNotAllowed),
         (kind, host) => Ok(Binding {
             kind,
@@ -102,8 +120,10 @@ fn bound(kind: SecretKind, host: Option<&str>) -> Result<Binding, BindingProblem
 
 fn value_fits(value: &Secret) -> Result<(), BindingProblem> {
     let len = value.expose().len();
-    if len == 0 || len > VALUE_MAX_BYTES {
-        Err(BindingProblem::ValueLength)
+    if len == 0 {
+        Err(BindingProblem::ValueEmpty)
+    } else if len > VALUE_MAX_BYTES {
+        Err(BindingProblem::ValueTooLarge)
     } else {
         Ok(())
     }
@@ -142,7 +162,7 @@ pub struct SecretItem {
 
 /// `POST /secrets` body: a new secret and its first value. The console and the CLI send it; SQL from a console
 /// cell is refused, as the value would sit in the query history.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretCreate {
     /// The schema it goes in.
@@ -174,7 +194,7 @@ impl SecretCreate {
 }
 
 /// `POST /secrets/{id}:rotate` body: a new value, and with it, only here, a new kind or host.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRotate {
     /// The new value.
@@ -258,9 +278,12 @@ const WS_USE: Credential = Credential::Needs {
 const NOT_VISIBLE: Answer = Answer::empty(404, "No such secret, or the caller cannot see it.");
 const BINDING_400: Answer = Answer::empty(
     400,
-    "`invalid_request`: a `git_credential` without a host, a host on a `generic` secret, or an empty value or one \
-     past 64 KiB.",
+    "`invalid_request`: a `git_credential` without a host (or with an empty one), a host on a `generic` secret, or \
+     an empty value.",
 );
+
+const TOO_LARGE_413: Answer =
+    Answer::empty(413, "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB.");
 
 const SECRETS_QUERY: &[QueryParam] = &[
     QueryParam::optional("schema", "Only the secrets of this schema id."),
@@ -307,6 +330,7 @@ pub static SECRET_CREATE: RouteEntry = RouteEntry::new(
     answers: &[
         Answer::json(201, "The secret, without its value.", schema::<SecretItem>),
         BINDING_400,
+        TOO_LARGE_413,
         Answer::empty(
             403,
             "`permission_denied`: no `CREATE SECRET` on the schema. `quota_exceeded`: objects per schema.",
@@ -327,7 +351,7 @@ pub static SECRET_ROTATE: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "rotate_secret",
     summary: "Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs \
-              `MANAGE` on the secret or ownership.",
+              `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current.",
     request: Some(schema::<SecretRotate>),
     answers: &[
         Answer::json(
@@ -336,6 +360,7 @@ pub static SECRET_ROTATE: RouteEntry = RouteEntry::new(
             schema::<SecretItem>,
         ),
         BINDING_400,
+        TOO_LARGE_413,
         Answer::empty(
             403,
             "The caller sees the secret but has neither `MANAGE` on it nor owns it.",
@@ -393,8 +418,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        Binding, BindingProblem, SECRET_BINDING_FIXED, SecretCreate, SecretItem, SecretKind,
-        SecretPatch, SecretRotate, VALUE_MAX_BYTES, entries,
+        Binding, BindingProblem, SECRET_BINDING_FIXED, SECRET_TOO_LARGE, SecretCreate, SecretItem,
+        SecretKind, SecretPatch, SecretRotate, VALUE_MAX_BYTES, entries,
     };
 
     fn create(body: serde_json::Value) -> Result<SecretCreate, serde_json::Error> {
@@ -449,18 +474,26 @@ mod tests {
             value: Secret::new("v".repeat(len)),
             comment: None,
         };
-        assert_eq!(sized(0).binding(), Err(BindingProblem::ValueLength));
+        assert_eq!(sized(0).binding(), Err(BindingProblem::ValueEmpty));
         assert_eq!(sized(VALUE_MAX_BYTES).binding(), Ok(GENERIC));
         assert_eq!(
             sized(VALUE_MAX_BYTES + 1).binding(),
-            Err(BindingProblem::ValueLength)
+            Err(BindingProblem::ValueTooLarge)
         );
+        assert_eq!(
+            (
+                BindingProblem::ValueTooLarge.status(),
+                BindingProblem::ValueTooLarge.code()
+            ),
+            (413, SECRET_TOO_LARGE)
+        );
+        assert_eq!(BindingProblem::ValueEmpty.status(), 400);
         let empty = SecretRotate {
             value: Secret::new(""),
             kind: None,
             host: None,
         };
-        assert_eq!(empty.binding(&GENERIC), Err(BindingProblem::ValueLength));
+        assert_eq!(empty.binding(&GENERIC), Err(BindingProblem::ValueEmpty));
     }
 
     #[test]
@@ -489,6 +522,10 @@ mod tests {
         assert_eq!(
             rotate(json!({"value": "n", "kind": "git_credential", "host": "h"}))?.binding(&GENERIC),
             Ok(git("h"))
+        );
+        assert_eq!(
+            rotate(json!({"value": "n", "kind": "git_credential", "host": ""}))?.binding(&GENERIC),
+            Err(BindingProblem::HostMissing)
         );
         assert_eq!(
             rotate(json!({"value": "n", "host": "h"}))?.binding(&GENERIC),
