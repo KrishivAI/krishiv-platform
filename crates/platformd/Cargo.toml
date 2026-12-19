@@ -32,11 +32,14 @@ krishiv-platform-store = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-tenancy = { workspace = true }
 krishiv-platform-types = { workspace = true }
+tempfile = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 rustix = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+toml = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]

@@ -284,6 +284,7 @@ fn spec(n: u128) -> MemberSpec {
             "krishiv.auth.clientCa".to_owned(),
             "file:<client-ca>".to_owned(),
         )],
+        resource_groups: None,
         environment_ref: None,
         trust: trust(1),
         run_as: None,

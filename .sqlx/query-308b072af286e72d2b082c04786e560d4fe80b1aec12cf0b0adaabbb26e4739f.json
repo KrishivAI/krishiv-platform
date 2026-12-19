@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\" FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+  "query": "SELECT desired_state, stop_reason, deleted_at IS NOT NULL AS \"deleted!\", workload IS NOT NULL AS \"has_workload!\", EXISTS (SELECT 1 FROM compute_claims c WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.compute_id = $3 AND c.start_cause IS NOT NULL AND c.start_turn IS NOT NULL) AS \"queued!\" FROM computes WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
   "describe": {
     "columns": [
       {
@@ -36,6 +36,12 @@
         "name": "has_workload!",
         "type_info": "Bool",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "queued!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -49,8 +55,9 @@
       false,
       true,
       null,
+      null,
       null
     ]
   },
-  "hash": "35bab6d80b0087b9b9fb971433f433a05ecf6224769ab62263b1c68c5b2a013b"
+  "hash": "308b072af286e72d2b082c04786e560d4fe80b1aec12cf0b0adaabbb26e4739f"
 }

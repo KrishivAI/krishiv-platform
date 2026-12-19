@@ -99,6 +99,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-computes/src/router_stream.rs",
         ".cross_organization()",
     ),
+    // `platformd upgrade-check` lists, for the install's operator, the computes of every organization whose stored
+    // limits wait for confirmation (T8 K2.1): ids, the name and the limits, read with no holder set and rolled back.
+    (
+        "crates/krishiv-platform-computes/src/stored_limits.rs",
+        ".cross_organization()",
+    ),
 ];
 
 // The three entry points take no argument, so the empty parentheses of the method form tell `store.position()` from
