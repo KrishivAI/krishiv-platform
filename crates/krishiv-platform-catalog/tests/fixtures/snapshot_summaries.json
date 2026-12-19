@@ -1,0 +1,140 @@
+[
+  {
+    "case": "append",
+    "written_by": "Spark 4.1.0 + Iceberg 1.12.0",
+    "summary": {
+      "operation": "append",
+      "manifests-created": "1",
+      "manifests-kept": "0",
+      "manifests-replaced": "0",
+      "added-data-files": "1",
+      "added-records": "5",
+      "added-files-size": "682",
+      "changed-partition-count": "1",
+      "total-records": "5",
+      "total-files-size": "682",
+      "total-data-files": "1",
+      "total-delete-files": "0",
+      "total-position-deletes": "0",
+      "total-equality-deletes": "0",
+      "engine-version": "4.1.0",
+      "engine-name": "spark",
+      "iceberg-version": "Apache Iceberg 1.12.0 (commit 212aa894e919ff9fdf89160da4aadcbe6858ac01)"
+    }
+  },
+  {
+    "case": "overwrite",
+    "written_by": "Spark 4.1.0 + Iceberg 1.12.0",
+    "summary": {
+      "operation": "overwrite",
+      "manifests-created": "2",
+      "manifests-kept": "1",
+      "manifests-replaced": "1",
+      "added-data-files": "1",
+      "deleted-data-files": "1",
+      "added-records": "4",
+      "deleted-records": "5",
+      "added-files-size": "693",
+      "removed-files-size": "682",
+      "changed-partition-count": "1",
+      "total-records": "7",
+      "total-files-size": "1358",
+      "total-data-files": "2",
+      "total-delete-files": "0",
+      "total-position-deletes": "0",
+      "total-equality-deletes": "0",
+      "engine-version": "4.1.0",
+      "engine-name": "spark",
+      "iceberg-version": "Apache Iceberg 1.12.0 (commit 212aa894e919ff9fdf89160da4aadcbe6858ac01)"
+    }
+  },
+  {
+    "case": "replace",
+    "written_by": "Spark 4.1.0 + Iceberg 1.12.0",
+    "summary": {
+      "operation": "replace",
+      "manifests-created": "3",
+      "manifests-kept": "0",
+      "manifests-replaced": "2",
+      "added-data-files": "1",
+      "deleted-data-files": "2",
+      "added-records": "8",
+      "deleted-records": "8",
+      "added-files-size": "719",
+      "removed-files-size": "1384",
+      "changed-partition-count": "1",
+      "total-records": "8",
+      "total-files-size": "719",
+      "total-data-files": "1",
+      "total-delete-files": "0",
+      "total-position-deletes": "0",
+      "total-equality-deletes": "0",
+      "engine-version": "4.1.0",
+      "engine-name": "spark",
+      "iceberg-version": "Apache Iceberg 1.12.0 (commit 212aa894e919ff9fdf89160da4aadcbe6858ac01)"
+    }
+  },
+  {
+    "case": "delete_copy_on_write",
+    "written_by": "Spark 4.1.0 + Iceberg 1.12.0",
+    "summary": {
+      "operation": "delete",
+      "manifests-created": "1",
+      "manifests-kept": "0",
+      "manifests-replaced": "1",
+      "deleted-data-files": "1",
+      "deleted-records": "1",
+      "removed-files-size": "641",
+      "changed-partition-count": "1",
+      "total-records": "3",
+      "total-files-size": "1336",
+      "total-data-files": "2",
+      "total-delete-files": "0",
+      "total-position-deletes": "0",
+      "total-equality-deletes": "0",
+      "engine-version": "4.1.0",
+      "engine-name": "spark",
+      "iceberg-version": "Apache Iceberg 1.12.0 (commit 212aa894e919ff9fdf89160da4aadcbe6858ac01)"
+    }
+  },
+  {
+    "case": "delete_merge_on_read",
+    "written_by": "Spark 4.1.0 + Iceberg 1.12.0",
+    "summary": {
+      "operation": "delete",
+      "manifests-created": "1",
+      "manifests-kept": "1",
+      "manifests-replaced": "0",
+      "added-delete-files": "1",
+      "added-dvs": "1",
+      "added-files-size": "42",
+      "added-position-deletes": "1",
+      "changed-partition-count": "1",
+      "total-records": "6",
+      "total-files-size": "726",
+      "total-data-files": "1",
+      "total-delete-files": "1",
+      "total-position-deletes": "1",
+      "total-equality-deletes": "0",
+      "engine-version": "4.1.0",
+      "engine-name": "spark",
+      "iceberg-version": "Apache Iceberg 1.12.0 (commit 212aa894e919ff9fdf89160da4aadcbe6858ac01)"
+    }
+  },
+  {
+    "case": "numbers_left_out",
+    "written_by": "hand: every number of a summary is optional",
+    "summary": {
+      "operation": "append"
+    }
+  },
+  {
+    "case": "number_does_not_parse",
+    "written_by": "hand",
+    "summary": {
+      "operation": "append",
+      "total-records": "many",
+      "added-records": "3"
+    }
+  }
+]
