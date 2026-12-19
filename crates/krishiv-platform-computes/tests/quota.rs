@@ -118,11 +118,12 @@ async fn start(db: &TestDb, key: ComputeKey) -> Result<Asked, AskError> {
     .await
 }
 
-fn over(result: Result<Asked, AskError>) -> Option<Over> {
+/// The refusal at the limit, `None` for a start that was taken; any other error fails the test.
+fn over(result: Result<Asked, AskError>) -> Result<Option<Over>, AskError> {
     match result {
-        Err(AskError::Quota(over)) => Some(over),
-        Err(other) => panic!("not a quota answer: {other:?}"),
-        Ok(_) => None,
+        Err(AskError::Quota(over)) => Ok(Some(over)),
+        Err(other) => Err(other),
+        Ok(_) => Ok(None),
     }
 }
 
@@ -160,7 +161,7 @@ async fn every_workspace_counts_and_a_refusal_writes_nothing() -> TestResult {
     start(&db, first).await?;
     let before = desired(&db, second).await?;
     assert_eq!(
-        over(start(&db, second).await),
+        over(start(&db, second).await)?,
         Some(Over {
             limit: 8,
             used: 8,
@@ -210,7 +211,7 @@ async fn two_starts_cannot_both_take_the_last_place() -> TestResult {
     };
     let (first, second, released) = tokio::join!(start(&db, a), start(&db, b), release);
     released?;
-    let refusals = [over(first), over(second)];
+    let refusals = [over(first)?, over(second)?];
     assert_eq!(refusals.iter().flatten().count(), 1, "{refusals:?}");
     Ok(())
 }
@@ -224,7 +225,7 @@ async fn a_resize_of_a_running_compute_is_held_to_the_limit_only_when_it_grows()
     start(&db, key).await?;
     let larger = ask_resize(&db.store, &key, "M", &CLEAR).await;
     assert_eq!(
-        over(larger),
+        over(larger)?,
         Some(Over {
             limit: 8,
             used: 0,
@@ -237,7 +238,7 @@ async fn a_resize_of_a_running_compute_is_held_to_the_limit_only_when_it_grows()
     // A stopped compute takes any size: its next start is checked.
     ask_stop(&db.store, &key, &CLEAR).await?;
     ask_resize(&db.store, &key, "XL", &CLEAR).await?;
-    assert!(over(start(&db, key).await).is_some());
+    assert!(over(start(&db, key).await)?.is_some());
     Ok(())
 }
 
