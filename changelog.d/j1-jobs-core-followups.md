@@ -1,0 +1,1 @@
+- Internal: jobs: the follow-ups of the jobs core's review. A job cannot be named `.` or `..`, a task that follows itself is a cycle, a bad page token answers 400, a body error no longer repeats a submitted value, and every query of one holder names its organization and workspace. The job routes are not served yet.
