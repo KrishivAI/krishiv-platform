@@ -2701,6 +2701,23 @@ export interface paths {
     patch: operations["update_dashboard"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/dashboards/{dashboard}/diff": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What changed from one kept version to another, by path; a text of several lines also line by line. */
+    get: operations["diff_dashboard_versions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
     parameters: {
       query?: never;
@@ -2790,6 +2807,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    /** @description One change between two versions. */
+    Change: {
+      /** @description The newer version's value; absent where there is none, and for a text with `lines`. */
+      after?: Record<string, never> | null;
+      /**
+       * @description The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in
+       *     how their lines end have no `lines`, and both values.
+       */
+      before?: Record<string, never> | null;
+      /** @description What happened there. */
+      kind: components["schemas"]["ChangeKind"];
+      /** @description The line diff of a text of several lines. */
+      lines?: components["schemas"]["DiffLine"][];
+      /**
+       * @description Where: the field names from the document's root, each after a `/`; an item of a list by its `id` or `name`,
+       *     else by its position from 0 (`/panels/revenue/source/sql`).
+       */
+      path: string;
+    };
+    /** @description What a change did. */
+    ChangeKind: ("added" | "removed" | "changed" | "moved") | string;
     /** @description POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json. */
     PurgeAnswer: {
       id: string;
@@ -3161,6 +3199,8 @@ export interface components {
       /** @description The console's state (`running`, `stopped`, `starting`, ...). */
       state: string;
     };
+    /** @description What happened to a line. */
+    LineKind: ("same" | "added" | "removed") | string;
     /** @description One recent item. */
     RecentItem: {
       /**
@@ -3611,6 +3651,23 @@ export interface components {
       requested_at: string;
       /** Format: date-time */
       expires_at: string;
+    };
+    /** @description One line of a text's diff. Lines far from a change are left out: the numbers show the gap. */
+    DiffLine: {
+      /**
+       * Format: int32
+       * @description Its number in the newer version, from 1.
+       */
+      after?: number | null;
+      /**
+       * Format: int32
+       * @description Its number in the older version, from 1.
+       */
+      before?: number | null;
+      /** @description What happened to it. */
+      kind: components["schemas"]["LineKind"];
+      /** @description The line. */
+      text: string;
     };
     WorkspaceList: {
       items: {
@@ -5708,6 +5765,21 @@ export interface components {
       id: string;
       /** @description `person`, `service` or `agent`. */
       kind: string;
+    };
+    /** @description What changed between two kept versions. */
+    ObjectDiff: {
+      /** @description The changes; empty when the documents are equal. */
+      changes: components["schemas"]["Change"][];
+      /**
+       * Format: int64
+       * @description The older side's version number.
+       */
+      from: number;
+      /**
+       * Format: int64
+       * @description The newer side's version number.
+       */
+      to: number;
     };
     /** @description One panel of a run. A panel that could not start leaves the others alone. */
     PanelRun: {
@@ -13481,6 +13553,49 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["DashboardObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  diff_dashboard_versions: {
+    parameters: {
+      query: {
+        /** @description The number of the version to start from. */
+        from: string;
+        /** @description The number of the version to compare with; the newest when absent. */
+        to?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id or its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        dashboard: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The changes. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ObjectDiff"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

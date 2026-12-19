@@ -13289,6 +13289,94 @@
         }
       }
     },
+    "/api/v1/w/{ws}/dashboards/{dashboard}/diff": {
+      "get": {
+        "operationId": "diff_dashboard_versions",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "dashboard",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version to start from.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of the version to compare with; the newest when absent.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectDiff"
+                }
+              }
+            },
+            "description": "The changes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What changed from one kept version to another, by path; a text of several lines also line by line.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/dashboards/{dashboard}:run": {
       "post": {
         "operationId": "run_dashboard",
@@ -13797,6 +13885,49 @@
   },
   "components": {
     "schemas": {
+      "Change": {
+        "description": "One change between two versions.",
+        "properties": {
+          "after": {
+            "description": "The newer version's value; absent where there is none, and for a text with `lines`.",
+            "type": ["object", "null"]
+          },
+          "before": {
+            "description": "The older version's value; absent where there was none, and for a text with `lines`. Two texts that differ only in\nhow their lines end have no `lines`, and both values.",
+            "type": ["object", "null"]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChangeKind",
+            "description": "What happened there."
+          },
+          "lines": {
+            "description": "The line diff of a text of several lines.",
+            "items": {
+              "$ref": "#/components/schemas/DiffLine"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "Where: the field names from the document's root, each after a `/`; an item of a list by its `id` or `name`,\nelse by its position from 0 (`/panels/revenue/source/sql`).",
+            "type": "string"
+          }
+        },
+        "required": ["path", "kind"],
+        "type": "object"
+      },
+      "ChangeKind": {
+        "anyOf": [
+          {
+            "enum": ["added", "removed", "changed", "moved"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a change did.",
+        "x-krishiv-open": true
+      },
       "PurgeAnswer": {
         "type": "object",
         "description": "POST ...:purge answer: what is gone for good; the sweeper deletes the files and rows after it. Draft shapes of the catalog API: not yet in openapi.json.",
@@ -14646,6 +14777,19 @@
         },
         "required": ["name", "state", "size"],
         "type": "object"
+      },
+      "LineKind": {
+        "anyOf": [
+          {
+            "enum": ["same", "added", "removed"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What happened to a line.",
+        "x-krishiv-open": true
       },
       "RecentItem": {
         "description": "One recent item.",
@@ -15636,6 +15780,33 @@
             "format": "date-time"
           }
         }
+      },
+      "DiffLine": {
+        "description": "One line of a text's diff. Lines far from a change are left out: the numbers show the gap.",
+        "properties": {
+          "after": {
+            "description": "Its number in the newer version, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "before": {
+            "description": "Its number in the older version, from 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LineKind",
+            "description": "What happened to it."
+          },
+          "text": {
+            "description": "The line.",
+            "type": "string"
+          }
+        },
+        "required": ["kind", "text"],
+        "type": "object"
       },
       "WorkspaceList": {
         "type": "object",
@@ -19969,6 +20140,32 @@
           }
         },
         "required": ["kind", "id"],
+        "type": "object"
+      },
+      "ObjectDiff": {
+        "description": "What changed between two kept versions.",
+        "properties": {
+          "changes": {
+            "description": "The changes; empty when the documents are equal.",
+            "items": {
+              "$ref": "#/components/schemas/Change"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "The older side's version number.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "to": {
+            "description": "The newer side's version number.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["from", "to", "changes"],
         "type": "object"
       },
       "PanelRun": {
