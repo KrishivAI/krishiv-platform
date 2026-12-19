@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 
-use super::engine::{Progress, RELEASE_CALL, StatementEngine, Target};
+use super::engine::{CANCEL_CALL, Progress, RELEASE_CALL, StatementEngine, Target};
 use crate::statements::{
     End, ErrorDetail, HeldOperation, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Reattach, Reattached,
 };
@@ -93,6 +93,16 @@ impl Reattach for EngineReattach {
         for target in removed.iter().filter_map(target) {
             let engine = Arc::clone(&self.0);
             tokio::spawn(async move {
+                let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;
+            });
+        }
+    }
+
+    fn stop(&self, ended: Vec<HeldOperation>) {
+        for target in ended.iter().filter_map(target) {
+            let engine = Arc::clone(&self.0);
+            tokio::spawn(async move {
+                let _ = tokio::time::timeout(CANCEL_CALL, engine.cancel(&target)).await;
                 let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;
             });
         }

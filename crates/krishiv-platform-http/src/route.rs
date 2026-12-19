@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Duration;
 
 use crate::internal::{CallerKind, Object};
 use crate::openapi::{Doc, SchemaFn};
@@ -220,6 +221,8 @@ pub struct RouteEntry {
     /// How the frame writes this route's errors, for a route whose specification has its own error body; `None`:
     /// the API's envelope.
     pub errors: Option<OwnErrors>,
+    /// The route's request deadline, in place of the frame's ([`crate::respond::FrameConfig::deadline`]), when set.
+    pub deadline: Option<Duration>,
 }
 
 impl RouteEntry {
@@ -259,6 +262,7 @@ impl RouteEntry {
             bytes_body: None,
             form_body: false,
             errors: None,
+            deadline: None,
         }
     }
 
@@ -333,6 +337,13 @@ impl RouteEntry {
         entry.object = Some(object);
         entry.phase = 1;
         entry
+    }
+
+    /// Sets the route's own request deadline, in place of the frame's.
+    #[must_use]
+    pub const fn deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = Some(deadline);
+        self
     }
 
     /// Sets the largest request body, in bytes.

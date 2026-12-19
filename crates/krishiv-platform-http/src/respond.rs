@@ -404,14 +404,15 @@ pub async fn frame(State(config): State<FrameConfig>, request: Request, next: Ne
 /// not in the API's envelope (`krishiv_platform_api::ApiRouter::protocol`).
 pub type ProtocolErrors = fn(&ApiError, SupportId) -> Response;
 
-/// A protocol root mounted inside the frame: the path prefix it owns, how it writes the frame's errors, and its
-/// own request deadline in place of [`FrameConfig::deadline`] when it set one.
+/// A path prefix with rules of its own inside the frame: a protocol root, or one route with its own error body or
+/// request deadline.
 #[derive(Debug, Clone, Copy)]
 pub struct ProtocolRoot {
     /// The path prefix the protocol owns (`/iceberg`).
     pub root: &'static str,
-    /// How the frame writes its own errors for a request under the root.
-    pub errors: ProtocolErrors,
+    /// How the frame writes its own errors for a request under the root. `None`: the API's envelope, and the request
+    /// is treated as any other of the API (its cookie stays).
+    pub errors: Option<ProtocolErrors>,
     /// The protocol's request deadline, in place of [`FrameConfig::deadline`] when set.
     pub deadline: Option<Duration>,
 }
@@ -469,7 +470,7 @@ async fn framed(
     let arrived = Instant::now();
     let support_id = new_support_id();
     let root = protocols.iter().find(|p| p.holds(request.uri().path()));
-    let protocol = root.map(|p| p.errors);
+    let protocol = root.and_then(|p| p.errors);
     let deadline = root.and_then(|p| p.deadline).unwrap_or(config.deadline);
     if protocol.is_some() {
         // A protocol root takes a bearer credential only: its clients are programs, and a browser's cookie is an
