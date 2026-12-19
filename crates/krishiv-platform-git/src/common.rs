@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use axum::Extension;
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::{Caller, HttpError, not_a_workspace_id, store_error};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::{Caller, HttpError, RouteEntry, not_a_workspace_id, store_error};
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable,
 };
@@ -76,6 +77,40 @@ impl Git {
             .workspace(caller.org_id, workspace)
             .await
             .map_err(store_error)
+    }
+
+    /// Writes the audit record of the change `entry` to this copy (none when it was being made) that failed with
+    /// `error`, and gives the answer. The change itself is already rolled back; what the caller may not see or do leaves
+    /// no record here.
+    pub(crate) async fn failed(
+        &self,
+        (caller, workspace): (&Caller, Uuid),
+        recorder: &Recorder,
+        entry: &'static RouteEntry,
+        copy: Option<Uuid>,
+        error: ApiError,
+    ) -> HttpError {
+        let error = HttpError(error);
+        let attempt = match self.tx(caller, workspace).await {
+            Ok(tx) => Attempt::begin(tx).await,
+            Err(e) => Err(HttpError(e)),
+        };
+        let Ok(attempt) = attempt else {
+            return error;
+        };
+        let id = copy.map(|copy| GitCopyId::from_uuid(copy).to_string());
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: "git_copy",
+                id: id.as_deref(),
+                name: None,
+            },
+            changes: &[],
+            details: &[],
+            compute_id: None,
+        };
+        attempt.failed(recorder, entry, &on, error).await
     }
 }
 
@@ -168,7 +203,7 @@ pub(crate) async fn record(
     action: &'static str,
     copy: Uuid,
     person: Uuid,
-    support_id: Option<&str>,
+    recorder: &Recorder,
     details: &[(&str, &str)],
 ) -> Result<(), StoreError> {
     let id = GitCopyId::from_uuid(copy).to_string();
@@ -184,12 +219,13 @@ pub(crate) async fn record(
         id: Some(&id),
         name: None,
     });
-    record.support_id = support_id;
+    recorder.fill(&mut record);
     record.principal = Some(Party {
         id: &who.id,
         name: None,
         kind: who.kind,
     });
     record.details = details;
-    audit::write_record(tx, &record).await
+    audit::write_record(tx, &record).await?;
+    Ok(())
 }

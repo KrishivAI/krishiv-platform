@@ -5,8 +5,8 @@
 use super::*;
 
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::housekeeping::{Step, Work as Housekeeping};
 use krishiv_platform_git::housekeeping::AgedOperations;
+use krishiv_platform_store::queue::housekeeping::{Step, Work as Housekeeping};
 
 #[tokio::test]
 async fn one_operation_runs_at_a_time() -> TestResult {
@@ -75,9 +75,9 @@ async fn a_commit_names_changed_files_and_its_message_is_kept_nowhere() -> TestR
         assert_eq!(w.count(kept).await?, 0, "{kept}");
     }
     assert_eq!(
-        w.count("SELECT count(*) FROM audit_records WHERE action = 'git.commit'")
-            .await?,
-        1
+        w.records("git.commit").await?,
+        [1, 0, 3],
+        "a file that isn't there leaves none"
     );
     Ok(())
 }
@@ -89,6 +89,11 @@ async fn an_operation_needs_the_secret_still() -> TestResult {
     w.fakes.with(|around| around.taken_away.insert(w.token));
     let answer = w.ann("POST", &format!("{copy}:pull"), None).await?;
     assert_eq!(refusal(&answer), (403, "KRISHIV_GIT_SECRET_NOT_ALLOWED"));
+    assert_eq!(
+        w.records("git.pull").await?[2],
+        0,
+        "a refusal isn't a failure"
+    );
     let (status, seen) = w.ann("GET", &copy, None).await?;
     assert_eq!(status, 200, "{seen}");
     assert!(

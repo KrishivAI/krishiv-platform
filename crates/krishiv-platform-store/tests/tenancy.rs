@@ -251,6 +251,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(GIT_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
     let workspace_tables = workspace_tables(&db).await?;
@@ -314,6 +315,14 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
     VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p})";
+
+/// One row of each webhook table, the endpoint owned by the principal `{p}`.
+const WEBHOOK_WORKSPACE_ROWS: &str = "\
+    INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, \
+    position, owner_id) \
+    VALUES ({org}, {ws}, {ws}, 'w', 'w', 'https://w', '{run.finished}', 'env:W', 0, {p}); \
+    INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) \
+    VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)";
 
 /// The catalog's organization table (CT-T1): an old name of the workspace `{ws}`, held 90 days.
 const CATALOG_ORG_ROWS: &str = "\
@@ -565,6 +574,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
         "file_id = gen_random_uuid()",
     ),
     ("git_conflicts", "org_id", "state = 'mine'"),
+    ("webhook_endpoints", "org_id", "version = 2"),
+    ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),

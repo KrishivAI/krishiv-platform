@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_error, time_text};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode, GitCopyId, PlatformId};
@@ -161,7 +162,7 @@ impl Git {
         caller: &Caller,
         workspace: Uuid,
         request: &CreateGitCopy,
-        support: Option<&str>,
+        recorder: &Recorder,
     ) -> Result<StartedGitCopy, ApiError> {
         let url = names::repo_url(&request.repo_url)?;
         names::branch(&request.branch)?;
@@ -247,7 +248,7 @@ impl Git {
             "git.clone",
             copy,
             caller.principal_id,
-            support,
+            recorder,
             &[("repo_url", &url.text), ("branch", &request.branch)],
         )
         .await
@@ -318,7 +319,7 @@ impl Git {
         caller: &Caller,
         workspace: Uuid,
         copy: Uuid,
-        support: Option<&str>,
+        recorder: &Recorder,
     ) -> Result<(), ApiError> {
         let mut tx = self.tx(caller, workspace).await?;
         let row = own_locked(&mut tx, caller, copy).await?;
@@ -336,7 +337,7 @@ impl Git {
             "git.delete",
             copy,
             caller.principal_id,
-            support,
+            recorder,
             &[("repo_url", &row.repo_url), ("branch", &row.branch)],
         )
         .await

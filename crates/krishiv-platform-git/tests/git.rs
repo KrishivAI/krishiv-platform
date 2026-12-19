@@ -254,7 +254,7 @@ impl World {
     fn app(&self, person: Uuid) -> TestResult<Router> {
         let table = RouteTable::new(entries()).map_err(|problem| format!("{problem:?}"))?;
         let router = ApiRouter::new(table, Listener::Public)
-            .access(Access)
+            .access(Arc::new(Access))
             .authenticate(Extension(Caller {
                 org_id: self.org,
                 principal_id: person,
@@ -369,6 +369,19 @@ impl World {
     async fn count(&self, sql: &'static str) -> TestResult<i64> {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         Ok(sqlx::query_scalar(sql).fetch_one(&mut *tx).await?)
+    }
+
+    /// How many records `action` left, as `[allowed, denied, failed]`.
+    async fn records(&self, action: &str) -> TestResult<[i64; 3]> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let (allowed, denied, failed) = sqlx::query_as(
+            "SELECT count(*) FILTER (WHERE outcome = 'allowed'), count(*) FILTER (WHERE outcome = 'denied'), \
+             count(*) FILTER (WHERE outcome = 'failed') FROM audit_records WHERE action = $1",
+        )
+        .bind(action)
+        .fetch_one(&mut *tx)
+        .await?;
+        Ok([allowed, denied, failed])
     }
 }
 

@@ -24,6 +24,15 @@ pub const ENDED_KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// The most workspaces of one step.
 const WORKSPACES: i64 = 100;
 
+/// What a step did in one workspace.
+#[derive(Debug, Clone, Copy)]
+struct Tidied {
+    /// The rows it wrote or removed.
+    rows: u64,
+    /// Whether a batch was full, so there may be more.
+    full: bool,
+}
+
 /// This module's work, registered by every process that runs the loop.
 #[must_use]
 pub fn git_work(store: Store) -> Vec<Arc<dyn Work>> {
@@ -35,13 +44,18 @@ pub fn git_work(store: Store) -> Vec<Arc<dyn Work>> {
 pub struct AgedOperations {
     store: Store,
     batch: i64,
+    workspaces: i64,
 }
 
 impl AgedOperations {
     /// The work over `store`, whose app role writes.
     #[must_use]
     pub fn new(store: Store) -> Self {
-        Self { store, batch: 500 }
+        Self {
+            store,
+            batch: 500,
+            workspaces: WORKSPACES,
+        }
     }
 
     /// With at most `batch` rows a statement and workspace per step (at least 1).
@@ -51,8 +65,15 @@ impl AgedOperations {
         self
     }
 
-    /// Tidies one workspace; true when a batch was full, so there may be more.
-    async fn tidy(&self, org: Uuid, workspace: Uuid, now: Timestamp) -> Result<bool, StoreError> {
+    /// With at most `workspaces` workspaces per step (at least 1).
+    #[must_use]
+    pub fn workspaces(mut self, workspaces: i64) -> Self {
+        self.workspaces = workspaces.max(1);
+        self
+    }
+
+    /// Tidies one workspace.
+    async fn tidy(&self, org: Uuid, workspace: Uuid, now: Timestamp) -> Result<Tidied, StoreError> {
         let mut tx = self.store.workspace(org, workspace).await?;
         let lost: Vec<Uuid> = sqlx::query_scalar(concat!(
             "SELECT id FROM git_operations WHERE state = 'queued' AND started_at < ",
@@ -83,7 +104,11 @@ impl AgedOperations {
         .rows_affected();
         tx.commit().await?;
         let full = u64::try_from(self.batch).unwrap_or(u64::MAX);
-        Ok(u64::try_from(lost.len()).unwrap_or(u64::MAX) >= full || ended >= full)
+        let lost = u64::try_from(lost.len()).unwrap_or(u64::MAX);
+        Ok(Tidied {
+            rows: lost.saturating_add(ended),
+            full: lost >= full || ended >= full,
+        })
     }
 }
 
@@ -110,23 +135,40 @@ impl Work for AgedOperations {
             .await?;
             let due: Vec<(Uuid, Uuid)> = sqlx::query_as(concat!(
                 "SELECT org_id, workspace_id FROM (\
-                 SELECT org_id, workspace_id FROM git_operations WHERE state = 'queued' AND started_at < ",
+                 SELECT org_id, workspace_id, started_at AS since FROM git_operations \
+                 WHERE state = 'queued' AND started_at < ",
                 at!("$1"),
-                " UNION SELECT org_id, workspace_id FROM git_operations WHERE NOT put_back_pending AND ended_at < ",
+                " UNION ALL SELECT org_id, workspace_id, ended_at FROM git_operations \
+                 WHERE NOT put_back_pending AND ended_at < ",
                 at!("$2"),
-                ") due LIMIT $3"
+                ") due GROUP BY org_id, workspace_id ORDER BY min(since), workspace_id LIMIT $3"
             ))
             .bind(before(now, QUEUED))
             .bind(before(now, ENDED_KEPT))
-            .bind(WORKSPACES)
+            .bind(self.workspaces)
             .fetch_all(&mut **tx)
             .await?;
-            let mut more = false;
+            let (mut rows, mut full, mut failed) = (0, false, None);
             for (org, workspace) in &due {
-                more |= self.tidy(*org, *workspace, now).await?;
+                match self.tidy(*org, *workspace, now).await {
+                    Ok(tidied) => {
+                        rows += tidied.rows;
+                        full |= tidied.full;
+                    }
+                    // The others still get their turn; the loop logs the first error and tries again soon.
+                    Err(e) => failed = failed.or(Some(e)),
+                }
+            }
+            if let Some(e) = failed {
+                return Err(e);
             }
             // A full list alone is no reason to go on at once: its rows may be held by somebody else.
-            Ok(if more { Step::More } else { Step::Done })
+            let listed = i64::try_from(due.len()).unwrap_or(i64::MAX);
+            Ok(if full || (rows > 0 && listed >= self.workspaces) {
+                Step::More
+            } else {
+                Step::Done
+            })
         })
     }
 }

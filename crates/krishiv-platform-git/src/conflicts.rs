@@ -3,6 +3,7 @@
 //! The conflicts of a merge: their rows and how a person settles one. The row tells what was taken; the file itself is
 //! changed by the catalog.
 
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, GitCopyId, PlatformId};
@@ -119,7 +120,7 @@ impl Git {
         workspace: Uuid,
         copy: Uuid,
         request: &ResolveGitConflict,
-        support: Option<&str>,
+        recorder: &Recorder,
     ) -> Result<GitConflict, ApiError> {
         let mut tx = self.tx(caller, workspace).await?;
         let row = own_locked(&mut tx, caller, copy).await?;
@@ -161,7 +162,7 @@ impl Git {
             "git.resolve",
             copy,
             caller.principal_id,
-            support,
+            recorder,
             &[
                 ("repo_url", &row.repo_url),
                 ("branch", &row.branch),

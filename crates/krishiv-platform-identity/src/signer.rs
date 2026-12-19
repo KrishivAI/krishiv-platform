@@ -50,7 +50,7 @@ pub const SIGNER_VERSION: u32 = 1;
 pub const PLATFORM_ISSUER: &str = "platform";
 /// A compute-internal token's life (renewed at half).
 pub const COMPUTE_TOKEN_LIFE: Duration = Duration::from_secs(10 * 60);
-/// The only audience of a notebook ticket: the relay *(mine)*.
+/// The only audience of a notebook ticket: the relay.
 pub const NOTEBOOK_RELAY_AUDIENCE: &str = "krishiv-notebook-relay";
 /// The internal token's caller kind of a compute's member.
 pub const KIND_COMPUTE: &str = "compute";

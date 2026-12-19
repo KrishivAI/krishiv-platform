@@ -6,8 +6,8 @@ use super::*;
 
 mod tickets;
 
-use krishiv_platform_api::housekeeping::{Step, Work};
 use krishiv_platform_notebooks::housekeeping::AgedNotebooks;
+use krishiv_platform_store::queue::housekeeping::{Step, Work};
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
 
@@ -72,6 +72,11 @@ async fn a_session_needs_the_file_and_a_compute_of_the_person() -> TestResult {
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(w.count("SELECT count(*) FROM notebook_sessions").await?, 0);
+    // The missing file leaves no record, the compute one that failed.
+    let failed = "SELECT count(*) FROM audit_records WHERE action = 'notebook_session.create' \
+                  AND outcome = 'failed' AND object_id IS NULL AND user_agent = 'notebook-tests'";
+    assert_eq!(w.count(failed).await?, 1);
+    assert_eq!(w.count("SELECT count(*) FROM audit_records").await?, 1);
     Ok(())
 }
 
@@ -85,6 +90,12 @@ async fn an_unused_session_is_over_after_two_hours_but_not_with_a_kernel() -> Te
     assert_eq!(status, StatusCode::GONE, "{answer}");
     let class = answer.pointer("/error/class").and_then(Value::as_str);
     assert_eq!(class, Some("KRISHIV_NOTEBOOK_SESSION_RESTARTED"));
+    let body = json!({ "compute": "big" });
+    let (status, answer) = w.call(w.ann, "PATCH", &path, Some(body)).await?;
+    assert_eq!(status, StatusCode::GONE, "{answer}");
+    let failed = "SELECT count(*) FROM audit_records WHERE action = 'notebook_session.switch_compute' \
+                  AND outcome = 'failed' AND reason_class = 'KRISHIV_NOTEBOOK_SESSION_RESTARTED'";
+    assert_eq!(w.count(failed).await?, 1);
     let (status, next) = w.open(w.ann).await?;
     assert_eq!(status, StatusCode::OK, "{next}");
     let id = text(&next, "id")?;
@@ -154,7 +165,8 @@ async fn a_stop_is_told_and_recorded_once() -> TestResult {
     let events = "SELECT count(*) FROM outbox WHERE type = 'kernel.state' \
                   AND data->>'state' = 'stopped' AND data->>'reason' = 'user'";
     assert_eq!(w.count(events).await?, 1);
-    let records = "SELECT count(*) FROM audit_records WHERE action = 'kernel.stop'";
+    let records = "SELECT count(*) FROM audit_records WHERE action = 'kernel.stop' \
+                   AND outcome = 'allowed' AND user_agent = 'notebook-tests'";
     assert_eq!(w.count(records).await?, 1);
     Ok(())
 }
@@ -238,5 +250,67 @@ async fn housekeeping_ends_unused_sessions_and_deletes_old_rows() -> TestResult 
     assert_eq!(w.count("SELECT count(*) FROM notebook_kernels").await?, 1);
     run(HOUR * 24 * 30).await?;
     assert_eq!(w.count("SELECT count(*) FROM notebook_kernels").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn housekeeping_goes_on_while_the_list_of_workspaces_was_full() -> TestResult {
+    let w = world().await?;
+    let mut others = Vec::new();
+    for name in ["b", "c", "d"] {
+        let ws = Uuid::new_v4();
+        let label = format!("l{}", ws.simple());
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+            .bind(&label)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, $3, $3, $4, 'local')",
+        )
+        .bind(w.org)
+        .bind(ws)
+        .bind(name)
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = w.db.store.workspace(w.org, ws).await?;
+        sqlx::query(
+            "INSERT INTO notebook_sessions \
+             (org_id, workspace_id, id, person_id, file_id, compute_id, last_used_at, ended_at) \
+             VALUES ($1, $2, $3, $4, $5, $5, '2026-01-01', '2026-01-01')",
+        )
+        .bind(w.org)
+        .bind(ws)
+        .bind(Uuid::new_v4())
+        .bind(w.ann)
+        .bind(w.file)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        others.push(ws);
+    }
+    let work = AgedNotebooks::new(w.db.store.clone()).workspaces(1);
+    let mut steps = 1;
+    loop {
+        let mut tx = w.db.store.cross_organization().await?;
+        let now = krishiv_platform_types::clock::Clock::now(&*w.clock);
+        let step = work.run(&mut tx, now).await?;
+        tx.commit().await?;
+        if matches!(step, Step::Done) {
+            break;
+        }
+        steps += 1;
+    }
+    assert_eq!(steps, 4, "one a workspace, and one that finds nothing");
+    for ws in others {
+        let mut tx = w.db.store.workspace(w.org, ws).await?;
+        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM notebook_sessions")
+            .fetch_one(&mut *tx)
+            .await?;
+        assert_eq!(left, 0);
+    }
     Ok(())
 }

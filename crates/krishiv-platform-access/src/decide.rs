@@ -244,6 +244,8 @@ impl AccessCheck for RoleCheck {
                 .map_err(|e| failure(&e))?;
             match rule(&facts, place, verb, resource_kind) {
                 Outcome::Allowed => Ok(()),
+                // A workspace that is not there, or no longer, hides nothing.
+                Outcome::Hidden if facts.live => Err(ApiError::hidden()),
                 Outcome::Hidden => Err(ApiError::not_found()),
                 Outcome::Denied => Err(ApiError::new(
                     ErrorCode::PermissionDenied,

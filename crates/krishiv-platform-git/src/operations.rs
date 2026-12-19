@@ -3,6 +3,7 @@
 //! The operations on a copy: the checks before one starts, its row and its read. A copy runs one at a time: the start
 //! takes the copy's row, then looks for a live operation, and a unique index holds the same.
 
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_error, time_text};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode, GitOperationId, PlatformId};
@@ -230,7 +231,7 @@ impl Git {
         workspace: Uuid,
         copy: Uuid,
         work: Work,
-        support: Option<&str>,
+        recorder: &Recorder,
     ) -> Result<GitOperation, ApiError> {
         check(&work)?;
         let mut tx = self.tx(caller, workspace).await?;
@@ -275,7 +276,7 @@ impl Git {
                 action,
                 copy,
                 caller.principal_id,
-                support,
+                recorder,
                 &details,
             )
             .await

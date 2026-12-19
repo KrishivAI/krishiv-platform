@@ -10,6 +10,8 @@
   "colNext": "[Ñéxt rüñ ··]",
   "colOwner": "[Öwñér ·]",
   "paused": "[Páüšéd ·]",
+  "managed": "[Máñágéd bý á pröjéçt ······]",
+  "projects": "[Pröjéçtš ··]",
   "noRuns": "[Ñö rüñš ýét ···]",
   "noNext": "[Ñöt šçhédüléd ····]",
   "nextFar": "[Möré tháñ 31 dáýš áwáý ·······]",
@@ -130,6 +132,7 @@
   "waitComputeUnreachable": "[thé çömpüté, whîçh döéš ñöt áñšwér ············]",
   "newJob": "[Ñéw jöb ·]",
   "editJob": "[Édît ·]",
+  "scheduleLink": "[Šçhédülé ··]",
   "runParamsForm": "[Párámétérš öf thîš rüñ ·······]",
   "startRun": "[Štárt thé rüñ ····]"
 }

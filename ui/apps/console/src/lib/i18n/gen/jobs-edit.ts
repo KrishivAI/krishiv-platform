@@ -94,6 +94,8 @@ export const editTitle = (values: { name: string | number }): string => msg("job
 export const editSub = (values: { next: string | number; current: string | number }): string => msg("jobs-edit", "editSub", "Saving makes version {next}. Runs already started keep version {current}.", values);
 export const editConflict = (values: { current: string | number }): string => msg("jobs-edit", "editConflict", "Someone saved this job while you were editing. Your changes are still here: check them against version {current} on the job's page, then save again.", values);
 export const cancelEdit = (): string => msg("jobs-edit", "cancelEdit", "Cancel");
+export const managedNote = (): string => msg("jobs-edit", "managedNote", "A project deploys this job, so it cannot be changed here. Change it in the project's files and deploy again.");
+export const managedLink = (): string => msg("jobs-edit", "managedLink", "See the projects");
 export const formOverlapSkip = (): string => msg("jobs-edit", "formOverlapSkip", "Skip this run");
 export const formOverlapQueue = (): string => msg("jobs-edit", "formOverlapQueue", "Queue it");
 export const formOverlapReplace = (): string => msg("jobs-edit", "formOverlapReplace", "Cancel the old run and start");

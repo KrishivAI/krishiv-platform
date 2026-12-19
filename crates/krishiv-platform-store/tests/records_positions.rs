@@ -515,6 +515,44 @@ async fn a_failed_chunk_of_the_sweep_is_tried_once_more_then_waits_for_the_next_
 }
 
 #[tokio::test]
+async fn a_pass_that_waits_on_a_held_row_fails_within_the_idle_limit_and_the_next_turn_stamps_it()
+-> TestResult {
+    let s = setup().await?;
+    let mut admin = s.db.connect_admin().await?;
+    let mut tx = s.db.store.workspace(s.org, s.ws).await?;
+    record(&mut tx, &s).await?;
+    tx.commit().await?;
+    let mut holding = s.db.connect_admin().await?;
+    sqlx::raw_sql("BEGIN; SELECT 1 FROM audit_records FOR UPDATE")
+        .execute(&mut holding)
+        .await?;
+    let mut relay = relay_of(&s, 1000);
+    // Without the lock limit the turn waits for as long as the row is held: the outer bound ends the test then.
+    let limit = STAMP_IDLE_LIMIT.unsigned_abs();
+    let turn = tokio::time::timeout(limit * 6, relay.records_turn())
+        .await
+        .map_err(|_| "the pass waited past the idle limit")?;
+    let audit: Vec<_> = turn
+        .into_iter()
+        .filter(|t| t.0 == Table::AuditRecords)
+        .collect();
+    let [(_, Err(StoreError::Database(sqlx::Error::Database(refused))))] = &audit[..] else {
+        return Err(format!("not one failed pass: {audit:?}").into());
+    };
+    assert_eq!(refused.code().as_deref(), Some("55P03"), "{refused}");
+    assert_eq!(positions(&mut admin, Table::AuditRecords).await?, [None]);
+    // The holder lets go: the next turn stamps the row.
+    sqlx::raw_sql("ROLLBACK").execute(&mut holding).await?;
+    s.clock.advance(RECORDS_EVERY);
+    let turn = rows(relay.records_turn().await)?;
+    assert!(turn.contains(&(Table::AuditRecords, 1)), "{turn:?}");
+    // Which position it gets is open: the refused pass may have used one (a sequence does not roll back).
+    let at = positions(&mut admin, Table::AuditRecords).await?;
+    assert!(matches!(at[..], [Some(_)]), "{at:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_clock_starts_at_noon_of_the_databases_day() -> TestResult {
     let s = setup().await?;
     let mut admin = s.db.connect_admin().await?;

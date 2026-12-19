@@ -22,6 +22,15 @@ pub const KERNEL_KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// The most workspaces of one step.
 const WORKSPACES: i64 = 100;
 
+/// What a step did in one workspace.
+#[derive(Debug, Clone, Copy)]
+struct Tidied {
+    /// The rows it wrote or removed.
+    rows: u64,
+    /// Whether a batch was full, so there may be more.
+    full: bool,
+}
+
 /// This module's work, registered by every process that runs the loop.
 #[must_use]
 pub fn notebook_work(store: Store) -> Vec<Arc<dyn Work>> {
@@ -33,13 +42,18 @@ pub fn notebook_work(store: Store) -> Vec<Arc<dyn Work>> {
 pub struct AgedNotebooks {
     store: Store,
     batch: i64,
+    workspaces: i64,
 }
 
 impl AgedNotebooks {
     /// The work over `store`, whose app role writes.
     #[must_use]
     pub fn new(store: Store) -> Self {
-        Self { store, batch: 500 }
+        Self {
+            store,
+            batch: 500,
+            workspaces: WORKSPACES,
+        }
     }
 
     /// With at most `batch` rows a table and workspace per step (at least 1).
@@ -49,8 +63,15 @@ impl AgedNotebooks {
         self
     }
 
-    /// Tidies one workspace; true when a batch was full, so there may be more.
-    async fn tidy(&self, org: Uuid, workspace: Uuid, now: Timestamp) -> Result<bool, StoreError> {
+    /// With at most `workspaces` workspaces per step (at least 1).
+    #[must_use]
+    pub fn workspaces(mut self, workspaces: i64) -> Self {
+        self.workspaces = workspaces.max(1);
+        self
+    }
+
+    /// Tidies one workspace.
+    async fn tidy(&self, org: Uuid, workspace: Uuid, now: Timestamp) -> Result<Tidied, StoreError> {
         let mut tx = self.store.workspace(org, workspace).await?;
         let idle: Vec<Uuid> = sqlx::query_scalar(concat!(
             "UPDATE notebook_sessions SET ended_at = last_used_at + ($3::bigint * interval '1 microsecond'), \
@@ -91,9 +112,11 @@ impl AgedNotebooks {
         .rows_affected();
         tx.commit().await?;
         let full = u64::try_from(self.batch).unwrap_or(u64::MAX);
-        Ok(u64::try_from(idle.len()).unwrap_or(u64::MAX) >= full
-            || sessions >= full
-            || kernels >= full)
+        let idle = u64::try_from(idle.len()).unwrap_or(u64::MAX);
+        Ok(Tidied {
+            rows: idle.saturating_add(sessions).saturating_add(kernels),
+            full: idle >= full || sessions >= full || kernels >= full,
+        })
     }
 }
 
@@ -120,29 +143,44 @@ impl Work for AgedNotebooks {
             .await?;
             let due: Vec<(Uuid, Uuid)> = sqlx::query_as(concat!(
                 "SELECT org_id, workspace_id FROM (\
-                 SELECT s.org_id, s.workspace_id FROM notebook_sessions s \
+                 SELECT s.org_id, s.workspace_id, s.last_used_at AS since FROM notebook_sessions s \
                  WHERE s.ended_at IS NULL AND s.last_used_at < ",
                 at!("$1"),
                 " AND NOT EXISTS (SELECT 1 FROM notebook_kernels k WHERE k.org_id = s.org_id \
                  AND k.workspace_id = s.workspace_id AND k.session_id = s.id AND k.state <> 'stopped') \
-                 UNION SELECT org_id, workspace_id FROM notebook_sessions WHERE ended_at < ",
+                 UNION ALL SELECT org_id, workspace_id, ended_at FROM notebook_sessions WHERE ended_at < ",
                 at!("$2"),
-                " UNION SELECT org_id, workspace_id FROM notebook_kernels WHERE state = 'stopped' AND since < ",
+                " UNION ALL SELECT org_id, workspace_id, since FROM notebook_kernels WHERE state = 'stopped' AND since < ",
                 at!("$3"),
-                ") due LIMIT $4"
+                ") due GROUP BY org_id, workspace_id ORDER BY min(since), workspace_id LIMIT $4"
             ))
             .bind(before(now, IDLE))
             .bind(before(now, ENDED_KEPT))
             .bind(before(now, KERNEL_KEPT))
-            .bind(WORKSPACES)
+            .bind(self.workspaces)
             .fetch_all(&mut **tx)
             .await?;
-            let mut more = false;
+            let (mut rows, mut full, mut failed) = (0, false, None);
             for (org, workspace) in &due {
-                more |= self.tidy(*org, *workspace, now).await?;
+                match self.tidy(*org, *workspace, now).await {
+                    Ok(tidied) => {
+                        rows += tidied.rows;
+                        full |= tidied.full;
+                    }
+                    // The others still get their turn; the loop logs the first error and tries again soon.
+                    Err(e) => failed = failed.or(Some(e)),
+                }
+            }
+            if let Some(e) = failed {
+                return Err(e);
             }
             // A full list alone is no reason to go on at once: its rows may be held by somebody else.
-            Ok(if more { Step::More } else { Step::Done })
+            let listed = i64::try_from(due.len()).unwrap_or(i64::MAX);
+            Ok(if full || (rows > 0 && listed >= self.workspaces) {
+                Step::More
+            } else {
+                Step::Done
+            })
         })
     }
 }

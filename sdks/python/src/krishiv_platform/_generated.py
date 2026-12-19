@@ -1,0 +1,1495 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Krishiv AI
+"""Models and operations, written by `cargo xtask sdks` from openapi.json. Do not edit."""
+
+from __future__ import annotations
+
+from typing import Any, Literal, NotRequired, Required, TypeAlias, TypedDict, Union
+
+
+class AddedPerson(TypedDict):
+    """The answer of an add: the person and the invitation's code."""
+
+    invitation: Required["OneUseCode"]
+    person: Required["Person"]
+
+
+class AuditActionInfo(TypedDict):
+    """An audit action."""
+
+    action: Required[str]
+    audited_read: Required[bool]
+    changes: Required[list["AuditFieldInfo"]]
+    operations: Required[list[str]]
+    resource: Required[str]
+    verb: Required[str]
+
+
+class AuditActions(TypedDict):
+    """The body of `GET /api/v1/audit/actions`."""
+
+    actions: Required[list["AuditActionInfo"]]
+
+
+class AuditFieldInfo(TypedDict):
+    """A field of an audit action's `changes`."""
+
+    name: Required[str]
+    secret: Required[bool]
+
+
+class CheckoutGitBranch(TypedDict):
+    """A change of the copy's branch."""
+
+    branch: Required[str]
+    create: NotRequired[bool]
+
+
+class CommitGitCopy(TypedDict):
+    """A commit of the copy's changed files."""
+
+    message: Required[str]
+    paths: NotRequired[list[str]]
+
+
+class Compute(TypedDict):
+    """A compute (`GET /computes/{compute}`, each item of `GET /computes`)."""
+
+    backend: Required[str]
+    created_at: Required[str]
+    endpoints: NotRequired[Union["Endpoints", None]]
+    endpoints_note: NotRequired[Union["EndpointsNote", None]]
+    engine_setting: Required[str]
+    engine_version: NotRequired[Union[str, None]]
+    floor_replace: NotRequired[Union["FloorReplace", None]]
+    generation: Required[int]
+    health_reason: NotRequired[Union[str, None]]
+    id: Required[str]
+    idle_stop_at: NotRequired[Union[str, None]]
+    idle_timeout: NotRequired[Union[int, None]]
+    kind: Required[str]
+    last_failure: NotRequired[Union["LastFailure", None]]
+    limits: Required["ComputeLimits"]
+    name: Required[str]
+    owner_principal: Required["ComputePrincipal"]
+    privileges: Required[list["Privilege"]]
+    profile: Required[str]
+    queued_queries: NotRequired[Union[int, None]]
+    running_queries: NotRequired[Union[int, None]]
+    running_since: NotRequired[Union[str, None]]
+    size: Required[str]
+    spark_version: Required[str]
+    start_refusal: NotRequired[Union[str, None]]
+    state: Required[str]
+    statements: Required["StatementsCapability"]
+    trust_stale: NotRequired[Union[bool, None]]
+    trusts_install_root: NotRequired[Union[bool, None]]
+    wake: NotRequired[Union[str, None]]
+    workload: NotRequired[Union[str, None]]
+
+
+class ComputeCreate(TypedDict):
+    """The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields)."""
+
+    backend: NotRequired[Union[str, None]]
+    engine_setting: NotRequired[Union[str, None]]
+    flight_sql_url: NotRequired[Union[str, None]]
+    idle_timeout: NotRequired[Union[int, None]]
+    kind: NotRequired[Union[str, None]]
+    limits: NotRequired[Union["ComputeLimits", None]]
+    name: Required[str]
+    profile: NotRequired[Union[str, None]]
+    size: Required[str]
+    trusts_install_root: NotRequired[Union[bool, None]]
+    url: NotRequired[Union[str, None]]
+
+
+class ComputeLimits(TypedDict):
+    """`limits`: `None` is no limit of the compute's own. Also the schema of a create's and a patch's
+    `limits`, which [`crate::settings::Limits`] reads with unknown fields refused, so the schema says so too."""
+
+    concurrency: NotRequired[Union[int, None]]
+    memory_per_query_bytes: NotRequired[Union[int, None]]
+    result_bytes: NotRequired[Union[int, None]]
+    scan_bytes: NotRequired[Union[int, None]]
+    time_limit_seconds: NotRequired[Union[int, None]]
+
+
+class ComputeList(TypedDict):
+    """`GET /computes`: a TA4.3 page."""
+
+    items: Required[list["Compute"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
+class ComputePatch(TypedDict):
+    """A `PATCH` body as the document writes it: a JSON merge patch (RFC 7396) of the editable fields. A field left
+    out keeps its value; `null` removes `idle_timeout` (always on) and `flight_sql_url`, and `limits: null` removes
+    every limit; `null` is refused for the others. `limits` entries are merged; `{}` changes nothing. Any other
+    field is refused."""
+
+    engine_setting: NotRequired[str]
+    flight_sql_url: NotRequired[Union[str, None]]
+    idle_timeout: NotRequired[Union[int, None]]
+    limits: NotRequired[Union["ComputeLimits", None]]
+    profile: NotRequired[str]
+    trusts_install_root: NotRequired[bool]
+    url: NotRequired[str]
+
+
+class ComputePrincipal(TypedDict):
+    """A principal with its name (the console's `NamedPrincipal`)."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
+
+
+class ComputeSize(TypedDict):
+    """One size."""
+
+    available: Required[bool]
+    cpu: Required[int]
+    credits_per_hour: NotRequired[Union[int, None]]
+    local_disk_bytes: Required[int]
+    machines: Required[int]
+    memory_bytes: Required[int]
+    name: Required[str]
+
+
+class ComputeSizeList(TypedDict):
+    """The install's sizes."""
+
+    items: Required[list["ComputeSize"]]
+
+
+class CreateGitCopy(TypedDict):
+    """A new copy of a repository."""
+
+    branch: Required[str]
+    folder: NotRequired[Union[str, None]]
+    repo_url: Required[str]
+    secret: Required[str]
+
+
+class CreateNotebookSession(TypedDict):
+    """Asks for the caller's session of a notebook."""
+
+    compute: NotRequired[Union[str, None]]
+    file_id: Required[str]
+
+
+class CreatedToken(TypedDict):
+    """A token just made: the secret is in this answer once, and never again."""
+
+    secret: Required["Secret"]
+    token: Required["Token"]
+
+
+class Credential(TypedDict):
+    """A credential as the security page lists it: never its secret or its key."""
+
+    created_at: Required[str]
+    id: Required["CredentialId"]
+    kind: Required["CredentialKind"]
+    last_used_at: NotRequired[str]
+    name: NotRequired[str]
+    remaining: NotRequired[int]
+
+
+class Deactivate(TypedDict):
+    """`POST /api/v1/org/people/{person}:deactivate`; the body is optional (no `Content-Type` and no content: no
+    `reassign_to`)."""
+
+    reassign_to: NotRequired[str]
+
+
+class Deprecated(TypedDict):
+    """A deprecated operation."""
+
+    deprecated_since: Required[str]
+    method: Required[str]
+    path: Required[str]
+    preview: Required[bool]
+    sunset_at: NotRequired[str]
+
+
+class DeviceCode(TypedDict):
+    """A device code and the code the person types (RFC 8628 section 3.2)."""
+
+    device_code: Required["Secret"]
+    expires_in: Required[int]
+    interval: Required[int]
+    user_code: Required["Secret"]
+    verification_uri: Required[str]
+    verification_uri_complete: Required["Secret"]
+
+
+class DeviceRequest(TypedDict):
+    """A device's request, as the device page shows it before the person approves."""
+
+    address: Required[str]
+    client_name: Required[str]
+    expires_at: Required[str]
+    requested_at: Required[str]
+
+
+class DeviceStart(TypedDict):
+    """`POST /api/v1/auth/device`: the CLI asks for a device code (RFC 8628 section 3.1)."""
+
+    client_name: Required[str]
+
+
+class DiscardGitChanges(TypedDict):
+    """The changed files to bring back to the last commit."""
+
+    paths: Required[list[str]]
+
+
+class Endpoints(TypedDict):
+    """`endpoints`: where a client connects."""
+
+    flight_sql: NotRequired[Union[str, None]]
+    port: NotRequired[Union[int, None]]
+    spark_connect: NotRequired[Union[str, None]]
+    statements: NotRequired[Union[str, None]]
+    tls_root: NotRequired[Union["TlsRoot", None]]
+
+
+class Enrolled(TypedDict):
+    """A second step enrolled. A restricted session becomes full (a new cookie); the first enrolment also answers the
+    ten recovery codes, once."""
+
+    credential: Required["Credential"]
+    recovery_codes: Required[list["Secret"]]
+
+
+ErrorBody = TypedDict(
+    "ErrorBody",
+    {
+        "chain": "NotRequired[Any]",
+        "class": "NotRequired[str]",
+        "code": "Required[\"ErrorCode\"]",
+        "details": "NotRequired[\"ErrorDetails\"]",
+        "hint": "NotRequired[str]",
+        "message": "Required[str]",
+        "sqlstate": "NotRequired[str]",
+        "support_id": "Required[\"SupportId\"]",
+    },
+)
+
+
+class ErrorEnvelope(TypedDict):
+    """The body of an error answer, `{"error": {...}}`."""
+
+    error: Required["ErrorBody"]
+
+
+class FieldProblem(TypedDict):
+    """One problem with one request field, for `invalid_request`."""
+
+    field: Required[str]
+    problem: Required[str]
+
+
+class Figures(TypedDict):
+    """The figures of a group or of the range."""
+
+    bytes_scanned: Required[int]
+    compute_hours: NotRequired[Union[float, None]]
+    cpu_ns: Required[int]
+    queries: Required[int]
+    wall_ns: Required[int]
+
+
+class FirstStep(TypedDict):
+    """One first step."""
+
+    at: NotRequired[Union[str, None]]
+    step: Required[str]
+
+
+class FirstSteps(TypedDict):
+    """The first-steps progress ("first steps 1 of 3")."""
+
+    done: Required[int]
+    steps: Required[list["FirstStep"]]
+    total: Required[int]
+
+
+class FloorReplace(TypedDict):
+    """`floor_replace`: the below-floor replace's bound."""
+
+    engine_setting: Required[str]
+    last_failure: NotRequired[Union[str, None]]
+
+
+class GitChange(TypedDict):
+    """A file that differs from the last commit."""
+
+    change: Required[str]
+    path: Required[str]
+
+
+class GitConflict(TypedDict):
+    """A file that the caller and the remote both changed."""
+
+    mine: Required["GitSide"]
+    path: Required[str]
+    state: Required[str]
+    theirs: Required["GitSide"]
+
+
+class GitCopy(TypedDict):
+    """A person's copy of a repository."""
+
+    ahead: NotRequired[Union[int, None]]
+    behind: NotRequired[Union[int, None]]
+    branch: Required[str]
+    changes: Required[list["GitChange"]]
+    changes_total: Required[int]
+    conflicts: Required[list["GitConflict"]]
+    folder: Required[str]
+    head: NotRequired[Union[str, None]]
+    id: Required[str]
+    merging: Required[bool]
+    operation: NotRequired[Union["GitOperation", None]]
+    repo_url: Required[str]
+    secret: NotRequired[Union["GitSecret", None]]
+    status_at: NotRequired[Union[str, None]]
+
+
+class GitCopyList(TypedDict):
+    """The caller's copies."""
+
+    copies: Required[list["GitCopy"]]
+
+
+class GitOperation(TypedDict):
+    """One operation on a copy. A copy runs one at a time."""
+
+    ended_at: NotRequired[Union[str, None]]
+    error: NotRequired[Union["GitOperationError", None]]
+    id: Required[str]
+    kind: Required[str]
+    started_at: Required[str]
+    state: Required[str]
+
+
+class GitOperationError(TypedDict):
+    """Why an operation failed."""
+
+    code: Required[str]
+    message: Required[str]
+    paths: NotRequired[list[str]]
+    recovered: NotRequired[list["RecoveredGitFile"]]
+
+
+class GitSecret(TypedDict):
+    """The secret a copy signs in with."""
+
+    id: Required[str]
+    name: Required[str]
+
+
+class GitSide(TypedDict):
+    """One side of a conflict: either `absent`, or the other three fields."""
+
+    absent: NotRequired[Union[bool, None]]
+    hash: NotRequired[Union[str, None]]
+    relay_path: NotRequired[Union[str, None]]
+    size: NotRequired[Union[int, None]]
+
+
+class Group(Figures):
+    """One group: a key is null when the answer is not grouped by it or the queries have none (a query of no job)."""
+
+    agent: NotRequired[Union[str, None]]
+    agent_name: NotRequired[Union[str, None]]
+    compute: NotRequired[Union[str, None]]
+    compute_name: NotRequired[Union[str, None]]
+    day: NotRequired[Union[str, None]]
+    job: NotRequired[Union[str, None]]
+    person: NotRequired[Union[str, None]]
+    person_kind: NotRequired[Union[str, None]]
+    person_name: NotRequired[Union[str, None]]
+
+
+class HomeBody(TypedDict):
+    """The answer of `GET /api/v1/w/{ws}/home`."""
+
+    compute: NotRequired[Union["HomeCompute", None]]
+    failed_runs: Required[list["RecentItem"]]
+    first_steps: Required["FirstSteps"]
+    recent: Required[list["RecentItem"]]
+    workspace_id: Required[str]
+
+
+class HomeCompute(TypedDict):
+    """The `default` compute's summary."""
+
+    idle_timeout_seconds: NotRequired[Union[int, None]]
+    name: Required[str]
+    size: Required[str]
+    state: Required[str]
+
+
+class Invitation(TypedDict):
+    """An invitation or a reset code, as its page shows it."""
+
+    email: Required[str]
+    expires_at: Required[str]
+    inviter: Required[str]
+    methods: Required["SignInMethods"]
+    organization: Required[str]
+    purpose: NotRequired["InvitationPurpose"]
+    workspaces: NotRequired[list["InvitedWorkspace"]]
+
+
+class InvitedWorkspace(TypedDict):
+    """A workspace an invitation adds the person to."""
+
+    name: Required[str]
+    role: Required[str]
+
+
+class IssuedToken(TypedDict):
+    """The CLI's token."""
+
+    access_token: Required["Secret"]
+    expires_in: Required[int]
+    token_type: Required[str]
+
+
+class Kernel(TypedDict):
+    """A kernel of a session."""
+
+    id: Required[str]
+    kernel_no: Required[int]
+    language: Required[str]
+    outputs_lost: NotRequired[Union[bool, None]]
+    reason: NotRequired[Union["KernelStopped", None]]
+    since: Required[str]
+    stage: NotRequired[Union["KernelStage", None]]
+    state: Required["KernelState"]
+    stop_reason: NotRequired[Union["KernelStopReason", None]]
+    stops_at: NotRequired[Union[str, None]]
+
+
+class KernelList(TypedDict):
+    """The kernels that run in the workspace."""
+
+    kernels: Required[list["ListedKernel"]]
+
+
+class LastFailure(TypedDict):
+    """`last_failure`: the newest member's end, as the compute's event says it."""
+
+    at: Required[str]
+    message: NotRequired[Union[str, None]]
+    reason: Required[str]
+
+
+class ListedKernel(Kernel):
+    """A kernel of the workspace's list."""
+
+    compute: NotRequired[Union[str, None]]
+    file_id: NotRequired[Union[str, None]]
+    path: NotRequired[Union[str, None]]
+    person: Required["NotebookPerson"]
+    session_id: Required[str]
+
+
+class Me(TypedDict):
+    """The caller, as `GET /api/v1/me` answers."""
+
+    email: NotRequired[str]
+    id: Required[str]
+    max_token_lifetime_days: Required[int]
+    name: Required[str]
+    organization_admin: Required[bool]
+    theme: Required["Theme"]
+    time_zone: NotRequired[str]
+    version: Required[int]
+
+
+class MePatch(TypedDict):
+    """`PATCH /api/v1/me` (a JSON merge patch)."""
+
+    name: NotRequired[str]
+    theme: NotRequired[Literal["system", "light", "dark"]]
+    time_zone: NotRequired[Union[Literal["Africa/Abidjan", "Africa/Accra", "Africa/Addis_Ababa", "Africa/Algiers", "Africa/Asmara", "Africa/Bamako", "Africa/Bangui", "Africa/Banjul", "Africa/Bissau", "Africa/Blantyre", "Africa/Brazzaville", "Africa/Bujumbura", "Africa/Cairo", "Africa/Casablanca", "Africa/Ceuta", "Africa/Conakry", "Africa/Dakar", "Africa/Dar_es_Salaam", "Africa/Djibouti", "Africa/Douala", "Africa/El_Aaiun", "Africa/Freetown", "Africa/Gaborone", "Africa/Harare", "Africa/Johannesburg", "Africa/Juba", "Africa/Kampala", "Africa/Khartoum", "Africa/Kigali", "Africa/Kinshasa", "Africa/Lagos", "Africa/Libreville", "Africa/Lome", "Africa/Luanda", "Africa/Lubumbashi", "Africa/Lusaka", "Africa/Malabo", "Africa/Maputo", "Africa/Maseru", "Africa/Mbabane", "Africa/Mogadishu", "Africa/Monrovia", "Africa/Nairobi", "Africa/Ndjamena", "Africa/Niamey", "Africa/Nouakchott", "Africa/Ouagadougou", "Africa/Porto-Novo", "Africa/Sao_Tome", "Africa/Tripoli", "Africa/Tunis", "Africa/Windhoek", "America/Adak", "America/Anchorage", "America/Anguilla", "America/Antigua", "America/Araguaina", "America/Argentina/Buenos_Aires", "America/Argentina/Catamarca", "America/Argentina/Cordoba", "America/Argentina/Jujuy", "America/Argentina/La_Rioja", "America/Argentina/Mendoza", "America/Argentina/Rio_Gallegos", "America/Argentina/Salta", "America/Argentina/San_Juan", "America/Argentina/San_Luis", "America/Argentina/Tucuman", "America/Argentina/Ushuaia", "America/Aruba", "America/Asuncion", "America/Atikokan", "America/Bahia", "America/Bahia_Banderas", "America/Barbados", "America/Belem", "America/Belize", "America/Blanc-Sablon", "America/Boa_Vista", "America/Bogota", "America/Boise", "America/Cambridge_Bay", "America/Campo_Grande", "America/Cancun", "America/Caracas", "America/Cayenne", "America/Cayman", "America/Chicago", "America/Chihuahua", "America/Ciudad_Juarez", "America/Costa_Rica", "America/Coyhaique", "America/Creston", "America/Cuiaba", "America/Curacao", "America/Danmarkshavn", "America/Dawson", "America/Dawson_Creek", "America/Denver", "America/Detroit", "America/Dominica", "America/Edmonton", "America/Eirunepe", "America/El_Salvador", "America/Fort_Nelson", "America/Fortaleza", "America/Glace_Bay", "America/Goose_Bay", "America/Grand_Turk", "America/Grenada", "America/Guadeloupe", "America/Guatemala", "America/Guayaquil", "America/Guyana", "America/Halifax", "America/Havana", "America/Hermosillo", "America/Indiana/Indianapolis", "America/Indiana/Knox", "America/Indiana/Marengo", "America/Indiana/Petersburg", "America/Indiana/Tell_City", "America/Indiana/Vevay", "America/Indiana/Vincennes", "America/Indiana/Winamac", "America/Inuvik", "America/Iqaluit", "America/Jamaica", "America/Juneau", "America/Kentucky/Louisville", "America/Kentucky/Monticello", "America/La_Paz", "America/Lima", "America/Los_Angeles", "America/Maceio", "America/Managua", "America/Manaus", "America/Martinique", "America/Matamoros", "America/Mazatlan", "America/Menominee", "America/Merida", "America/Metlakatla", "America/Mexico_City", "America/Miquelon", "America/Moncton", "America/Monterrey", "America/Montevideo", "America/Montserrat", "America/Nassau", "America/New_York", "America/Nome", "America/Noronha", "America/North_Dakota/Beulah", "America/North_Dakota/Center", "America/North_Dakota/New_Salem", "America/Nuuk", "America/Ojinaga", "America/Panama", "America/Paramaribo", "America/Phoenix", "America/Port-au-Prince", "America/Port_of_Spain", "America/Porto_Velho", "America/Puerto_Rico", "America/Punta_Arenas", "America/Rankin_Inlet", "America/Recife", "America/Regina", "America/Resolute", "America/Rio_Branco", "America/Santarem", "America/Santiago", "America/Santo_Domingo", "America/Sao_Paulo", "America/Scoresbysund", "America/Sitka", "America/St_Johns", "America/St_Kitts", "America/St_Lucia", "America/St_Thomas", "America/St_Vincent", "America/Swift_Current", "America/Tegucigalpa", "America/Thule", "America/Tijuana", "America/Toronto", "America/Tortola", "America/Vancouver", "America/Whitehorse", "America/Winnipeg", "America/Yakutat", "Antarctica/Casey", "Antarctica/Davis", "Antarctica/DumontDUrville", "Antarctica/Macquarie", "Antarctica/Mawson", "Antarctica/McMurdo", "Antarctica/Palmer", "Antarctica/Rothera", "Antarctica/Syowa", "Antarctica/Troll", "Antarctica/Vostok", "Asia/Aden", "Asia/Almaty", "Asia/Amman", "Asia/Anadyr", "Asia/Aqtau", "Asia/Aqtobe", "Asia/Ashgabat", "Asia/Atyrau", "Asia/Baghdad", "Asia/Bahrain", "Asia/Baku", "Asia/Bangkok", "Asia/Barnaul", "Asia/Beirut", "Asia/Bishkek", "Asia/Brunei", "Asia/Chita", "Asia/Colombo", "Asia/Damascus", "Asia/Dhaka", "Asia/Dili", "Asia/Dubai", "Asia/Dushanbe", "Asia/Famagusta", "Asia/Gaza", "Asia/Hebron", "Asia/Ho_Chi_Minh", "Asia/Hong_Kong", "Asia/Hovd", "Asia/Irkutsk", "Asia/Jakarta", "Asia/Jayapura", "Asia/Jerusalem", "Asia/Kabul", "Asia/Kamchatka", "Asia/Karachi", "Asia/Kathmandu", "Asia/Khandyga", "Asia/Kolkata", "Asia/Krasnoyarsk", "Asia/Kuala_Lumpur", "Asia/Kuching", "Asia/Kuwait", "Asia/Macau", "Asia/Magadan", "Asia/Makassar", "Asia/Manila", "Asia/Muscat", "Asia/Nicosia", "Asia/Novokuznetsk", "Asia/Novosibirsk", "Asia/Omsk", "Asia/Oral", "Asia/Phnom_Penh", "Asia/Pontianak", "Asia/Pyongyang", "Asia/Qatar", "Asia/Qostanay", "Asia/Qyzylorda", "Asia/Riyadh", "Asia/Sakhalin", "Asia/Samarkand", "Asia/Seoul", "Asia/Shanghai", "Asia/Singapore", "Asia/Srednekolymsk", "Asia/Taipei", "Asia/Tashkent", "Asia/Tbilisi", "Asia/Tehran", "Asia/Thimphu", "Asia/Tokyo", "Asia/Tomsk", "Asia/Ulaanbaatar", "Asia/Urumqi", "Asia/Ust-Nera", "Asia/Vientiane", "Asia/Vladivostok", "Asia/Yakutsk", "Asia/Yangon", "Asia/Yekaterinburg", "Asia/Yerevan", "Atlantic/Azores", "Atlantic/Bermuda", "Atlantic/Canary", "Atlantic/Cape_Verde", "Atlantic/Faroe", "Atlantic/Madeira", "Atlantic/Reykjavik", "Atlantic/South_Georgia", "Atlantic/St_Helena", "Atlantic/Stanley", "Australia/Adelaide", "Australia/Brisbane", "Australia/Broken_Hill", "Australia/Darwin", "Australia/Eucla", "Australia/Hobart", "Australia/Lindeman", "Australia/Lord_Howe", "Australia/Melbourne", "Australia/Perth", "Australia/Sydney", "Etc/GMT", "Etc/GMT+1", "Etc/GMT+10", "Etc/GMT+11", "Etc/GMT+12", "Etc/GMT+2", "Etc/GMT+3", "Etc/GMT+4", "Etc/GMT+5", "Etc/GMT+6", "Etc/GMT+7", "Etc/GMT+8", "Etc/GMT+9", "Etc/GMT-1", "Etc/GMT-10", "Etc/GMT-11", "Etc/GMT-12", "Etc/GMT-13", "Etc/GMT-14", "Etc/GMT-2", "Etc/GMT-3", "Etc/GMT-4", "Etc/GMT-5", "Etc/GMT-6", "Etc/GMT-7", "Etc/GMT-8", "Etc/GMT-9", "Etc/UTC", "Europe/Amsterdam", "Europe/Andorra", "Europe/Astrakhan", "Europe/Athens", "Europe/Belgrade", "Europe/Berlin", "Europe/Brussels", "Europe/Bucharest", "Europe/Budapest", "Europe/Chisinau", "Europe/Copenhagen", "Europe/Dublin", "Europe/Gibraltar", "Europe/Guernsey", "Europe/Helsinki", "Europe/Isle_of_Man", "Europe/Istanbul", "Europe/Jersey", "Europe/Kaliningrad", "Europe/Kirov", "Europe/Kyiv", "Europe/Lisbon", "Europe/Ljubljana", "Europe/London", "Europe/Luxembourg", "Europe/Madrid", "Europe/Malta", "Europe/Minsk", "Europe/Monaco", "Europe/Moscow", "Europe/Oslo", "Europe/Paris", "Europe/Prague", "Europe/Riga", "Europe/Rome", "Europe/Samara", "Europe/Sarajevo", "Europe/Saratov", "Europe/Simferopol", "Europe/Skopje", "Europe/Sofia", "Europe/Stockholm", "Europe/Tallinn", "Europe/Tirane", "Europe/Ulyanovsk", "Europe/Vaduz", "Europe/Vienna", "Europe/Vilnius", "Europe/Volgograd", "Europe/Warsaw", "Europe/Zagreb", "Europe/Zurich", "Factory", "Indian/Antananarivo", "Indian/Chagos", "Indian/Christmas", "Indian/Cocos", "Indian/Comoro", "Indian/Kerguelen", "Indian/Mahe", "Indian/Maldives", "Indian/Mauritius", "Indian/Mayotte", "Indian/Reunion", "Pacific/Apia", "Pacific/Auckland", "Pacific/Bougainville", "Pacific/Chatham", "Pacific/Chuuk", "Pacific/Easter", "Pacific/Efate", "Pacific/Fakaofo", "Pacific/Fiji", "Pacific/Funafuti", "Pacific/Galapagos", "Pacific/Gambier", "Pacific/Guadalcanal", "Pacific/Guam", "Pacific/Honolulu", "Pacific/Kanton", "Pacific/Kiritimati", "Pacific/Kosrae", "Pacific/Kwajalein", "Pacific/Majuro", "Pacific/Marquesas", "Pacific/Midway", "Pacific/Nauru", "Pacific/Niue", "Pacific/Norfolk", "Pacific/Noumea", "Pacific/Pago_Pago", "Pacific/Palau", "Pacific/Pitcairn", "Pacific/Pohnpei", "Pacific/Port_Moresby", "Pacific/Rarotonga", "Pacific/Saipan", "Pacific/Tahiti", "Pacific/Tarawa", "Pacific/Tongatapu", "Pacific/Wake", "Pacific/Wallis", "UTC", None], None]]
+
+
+class Member(TypedDict):
+    """A member of a team or of a workspace."""
+
+    added_at: Required[str]
+    email: NotRequired[str]
+    id: Required[str]
+    name: Required[str]
+    principal: Required["PrincipalRef"]
+
+
+class Named(TypedDict):
+    """The body that makes or renames a team, a service principal or an organization (a merge patch for a rename)."""
+
+    name: Required[str]
+
+
+class NewMember(TypedDict):
+    """The body that adds a member."""
+
+    principal: Required[str]
+
+
+class NewOidcProvider(TypedDict):
+    """The body that adds an OIDC provider."""
+
+    client_id: Required[str]
+    client_secret_ref: Required[str]
+    issuer: Required[str]
+    name: Required[str]
+    owns_email_domains: NotRequired[bool]
+
+
+class NewPasskey(TypedDict):
+    """`POST /api/v1/me/credentials/passkey:finish`: the authenticator's answer and, optionally, the passkey's name."""
+
+    challenge_id: Required[str]
+    credential: Required[dict[str, Any]]
+    name: NotRequired[str]
+
+
+class NewPerson(TypedDict):
+    """`POST /api/v1/org/people`: adds a `pending` person and makes an invitation."""
+
+    email: Required[str]
+    name: Required[str]
+
+
+class NewToken(TypedDict):
+    """The body that makes a token."""
+
+    expires_at: NotRequired[str]
+    name: Required[str]
+    scope: NotRequired[Literal["read", "run", "write"]]
+    workspaces: NotRequired[list["WorkspaceId"]]
+
+
+class NotebookHandover(TypedDict):
+    """Editing is being handed over to the caller."""
+
+    holder: Required["NotebookPerson"]
+    retry_after_ms: Required[int]
+    state: Required["HandoverState"]
+
+
+class NotebookPerson(TypedDict):
+    """A person, as others see them."""
+
+    id: Required[str]
+    name: Required[str]
+
+
+class NotebookPresence(TypedDict):
+    """Who is editing a notebook."""
+
+    file_id: Required[str]
+    holder: NotRequired[Union["NotebookPerson", None]]
+    since: NotRequired[Union[str, None]]
+
+
+class NotebookSession(TypedDict):
+    """A person's session for one notebook."""
+
+    compute: NotRequired[Union[str, None]]
+    created_at: Required[str]
+    file_id: Required[str]
+    id: Required[str]
+    kernels: Required[list["Kernel"]]
+
+
+class NotebookTicket(TypedDict):
+    """A ticket for the notebook paths of the data plane."""
+
+    expires_at: Required[str]
+    generation: NotRequired[Union[int, None]]
+    right: Required["TicketRight"]
+    ticket: Required[str]
+
+
+class NotebookTicketRequest(TypedDict):
+    """Asks for a ticket, for a notebook or for a Git copy: exactly one of `file_id` and `git_copy_id`."""
+
+    file_id: NotRequired[Union[str, None]]
+    git_copy_id: NotRequired[Union[str, None]]
+    kernel_id: NotRequired[Union[str, None]]
+    right: Required[Literal["read", "edit", "run"]]
+    take_over: NotRequired[Union[bool, None]]
+
+
+class OidcBegin(TypedDict):
+    """`POST /api/v1/auth/oidc/{provider}:begin`: an optional body (a `POST` with no `Content-Type` and no content
+    means `next` absent)."""
+
+    next: NotRequired[Union[str, None]]
+
+
+class OidcChoice(TypedDict):
+    """An OIDC provider as the sign-in page offers it."""
+
+    id: Required["OidcProviderId"]
+    name: Required[str]
+
+
+class OidcProvider(TypedDict):
+    """An organization's OIDC provider."""
+
+    client_id: Required[str]
+    client_secret_ref: Required[str]
+    enabled: Required[bool]
+    id: Required["OidcProviderId"]
+    issuer: Required[str]
+    name: Required[str]
+    owns_email_domains: Required[bool]
+    version: Required[int]
+
+
+class OidcProviderPatch(TypedDict):
+    """`PATCH /api/v1/org/oidc-providers/{provider}` (a JSON merge patch). Disabling the only provider of an
+    organization admin under `oidc_only` is `409 admins_would_lose_access`."""
+
+    client_secret_ref: NotRequired[str]
+    enabled: NotRequired[bool]
+    name: NotRequired[str]
+    owns_email_domains: NotRequired[bool]
+
+
+class OneUseCode(TypedDict):
+    """A one-use code shown once to the admin: an invitation or a reset."""
+
+    code: Required["Secret"]
+    expires_at: Required[str]
+    url: Required["Secret"]
+
+
+class Operation(TypedDict):
+    """An operation as the API answers it."""
+
+    created_at: Required[str]
+    error: NotRequired[Any]
+    finished_at: NotRequired[Union[str, None]]
+    id: Required["OperationId"]
+    kind: Required[str]
+    progress: NotRequired[Any]
+    result: NotRequired["ResourceRef"]
+    state: Required["OperationState"]
+    target: Required["ResourceRef"]
+
+
+class OrgNamed(TypedDict):
+    """The body that renames the organization: the same wire shape as the other name bodies (one `name`), with the
+    organization name's rules in its schema."""
+
+    name: Required[str]
+
+
+class Organization(TypedDict):
+    """The caller's organization."""
+
+    created_at: Required[str]
+    id: Required["OrgId"]
+    name: Required[str]
+    region: Required[str]
+    version: Required[int]
+
+
+class OwnedObject(TypedDict):
+    """One object a person owns."""
+
+    id: Required[str]
+    kind: Required[str]
+    name: Required[str]
+    workspace: Required["WorkspaceId"]
+
+
+class PasskeyChallenge(TypedDict):
+    """A WebAuthn ceremony's first half: the options for the browser's authenticator call."""
+
+    challenge_id: Required[str]
+    options: Required[Any]
+
+
+class PasskeyResponse(TypedDict):
+    """A WebAuthn ceremony's second half: what the authenticator answered."""
+
+    challenge_id: Required[str]
+    credential: Required[dict[str, Any]]
+
+
+class PasswordSignIn(TypedDict):
+    """`POST /api/v1/auth/password`."""
+
+    email: Required[str]
+    password: Required["Secret"]
+
+
+class Person(TypedDict):
+    """A person of the organization."""
+
+    created_at: Required[str]
+    email: Required[str]
+    id: Required["PersonId"]
+    last_sign_in_at: NotRequired[str]
+    name: Required[str]
+    needs_reset: Required[bool]
+    state: Required["PersonState"]
+    teams: Required[list["TeamRef"]]
+    version: Required[int]
+    workspaces: Required[list["WorkspaceRole"]]
+
+
+class PersonPatch(TypedDict):
+    """`PATCH /api/v1/org/people/{person}` (a JSON merge patch)."""
+
+    name: NotRequired[str]
+
+
+class PrincipalRef(TypedDict):
+    """A principal by kind and id."""
+
+    id: Required[str]
+    kind: Required["PrincipalKind"]
+    name: NotRequired[str]
+
+
+class ProviderCheck(TypedDict):
+    """One check of a provider's test."""
+
+    check: Required[str]
+    outcome: Required[str]
+
+
+class ProviderTest(TypedDict):
+    """`POST /api/v1/org/oidc-providers/{provider}:test`."""
+
+    checks: Required[list["ProviderCheck"]]
+
+
+class QueryRecord(TypedDict):
+    """One query, live or ended: one shape for both phases. Fields only an ended query has are absent on a live one."""
+
+    actor_id: NotRequired[Union[str, None]]
+    actor_kind: NotRequired[Union[str, None]]
+    actor_name: NotRequired[Union[str, None]]
+    bytes_scanned: NotRequired[Union[int, None]]
+    cancel_reason: NotRequired[Union[str, None]]
+    compute_id: Required[str]
+    compute_name: NotRequired[Union[str, None]]
+    cpu_ns: NotRequired[Union[int, None]]
+    ended_at: NotRequired[Union[str, None]]
+    ended_by: NotRequired[Union[str, None]]
+    error_class: NotRequired[Union[str, None]]
+    id: Required[str]
+    job_id: NotRequired[Union[str, None]]
+    job_run_id: NotRequired[Union[str, None]]
+    member_id: Required[str]
+    peak_memory_bytes: NotRequired[Union[int, None]]
+    phase: Required["QueryPhase"]
+    principal_id: NotRequired[Union[str, None]]
+    principal_kind: NotRequired[Union[str, None]]
+    principal_name: NotRequired[Union[str, None]]
+    query_id: Required[str]
+    queued_ns: NotRequired[Union[int, None]]
+    result_cache_hit: NotRequired[Union[bool, None]]
+    rows_read: NotRequired[Union[int, None]]
+    rows_written: NotRequired[Union[int, None]]
+    session_id: Required[str]
+    source: Required[str]
+    space_id: NotRequired[Union[str, None]]
+    spill_bytes: NotRequired[Union[int, None]]
+    started_at: NotRequired[Union[str, None]]
+    state: Required[str]
+    statement_class: NotRequired[Union[str, None]]
+    statement_id: NotRequired[Union[str, None]]
+    statement_text: NotRequired[Union[str, None]]
+    submitted_at: NotRequired[Union[str, None]]
+    task_key: NotRequired[Union[str, None]]
+    wall_ns: NotRequired[Union[int, None]]
+
+
+class RecentItem(TypedDict):
+    """One recent item."""
+
+    at: Required[str]
+    id: Required[str]
+    kind: Required["RecentKind"]
+    state: Required[str]
+
+
+class RecoveredGitFile(TypedDict):
+    """A file of the caller that a failed operation had replaced and that was put back under another name."""
+
+    path: Required[str]
+    recovered_path: Required[str]
+
+
+class RecoveryCodes(TypedDict):
+    """`POST /api/v1/me/credentials/recovery:regenerate`: the new recovery codes, shown once."""
+
+    recovery_codes: Required[list["Secret"]]
+
+
+class Redirect(TypedDict):
+    """Where the browser goes to sign in with a provider."""
+
+    authorization_url: Required[str]
+
+
+class ResolveGitConflict(TypedDict):
+    """The settling of one conflict."""
+
+    path: Required[str]
+    take: Required["GitTake"]
+
+
+class ResourceRef(TypedDict):
+    """A resource: its kind and its id."""
+
+    id: Required[str]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "file", "notebook session", "kernel", "git copy", "git operation", "project plan"], str]]
+
+
+class ResultColumn(TypedDict):
+    """One result column."""
+
+    name: Required[str]
+    nullable: Required[bool]
+    type: Required[str]
+
+
+class ResultLimits(TypedDict):
+    """The page limits of an answer (the console's, stated in it)."""
+
+    bytes: Required[int]
+    rows: Required[int]
+
+
+class ResultPage(TypedDict):
+    """One JSON page of a result. Its `Debug` leaves the rows out."""
+
+    columns: Required[list["ResultColumn"]]
+    limits: Required["ResultLimits"]
+    next_page_token: NotRequired[str]
+    oversized_row: NotRequired[bool]
+    rows: Required[list[list[Any]]]
+
+
+class RunRequest(TypedDict):
+    """`POST /statements`'s body. Its `Debug` leaves the text out."""
+
+    catalog: NotRequired[Union[str, None]]
+    compute: Required[str]
+    parameters: NotRequired[Union[dict[str, Any], None]]
+    schema: NotRequired[Union[str, None]]
+    text: Required[str]
+    wait_timeout: NotRequired[Union[int, None]]
+
+
+class ServicePrincipal(TypedDict):
+    """A service principal."""
+
+    created_at: Required[str]
+    deactivated: Required[bool]
+    id: Required["ServicePrincipalId"]
+    name: Required[str]
+    version: Required[int]
+
+
+class Session(TypedDict):
+    """A session as the security page lists it."""
+
+    address: Required[str]
+    client: Required[str]
+    created_at: Required[str]
+    current: Required[bool]
+    expires_at: Required[str]
+    id: Required["SessionId"]
+    last_seen_at: Required[str]
+
+
+class Setting(TypedDict):
+    """A setting of the organization or of a workspace (`org_settings`, `workspace_settings`). The keys are a closed
+    list in code; a key not on it is `404`."""
+
+    key: Required[str]
+    set_at: Required[str]
+    value: Required[Any]
+    version: Required[int]
+
+
+class SettingValue(TypedDict):
+    """The body of a setting's `PUT`."""
+
+    value: Required[Any]
+
+
+class Setup(TypedDict):
+    """`POST /api/v1/auth/setup`: the setup link's code makes the first person."""
+
+    code: Required["Secret"]
+    email: Required[str]
+    name: Required[str]
+    organization: NotRequired[Union[str, None]]
+    password: Required[str]
+
+
+class SetupLink(TypedDict):
+    """`GET /api/v1/auth/setup/{code}`: what the setup page shows before the form is sent. An unknown, used or
+    expired code is one `404` (the code is the secret)."""
+
+    expires_at: Required[str]
+    host: Required[str]
+    kind: Required["SetupLinkKind"]
+    version: Required[str]
+
+
+class SignIn(TypedDict):
+    """The answer of a sign-in step."""
+
+    second_steps: NotRequired[list["SecondStepKind"]]
+    state: Required["SignInState"]
+
+
+class SignInMethods(TypedDict):
+    """What the sign-in page offers (`GET /api/v1/auth/methods`). An unknown host label answers the default set."""
+
+    device: Required[bool]
+    oidc: Required[list["OidcChoice"]]
+    passkey: Required[bool]
+    password: Required[bool]
+
+
+class StartedGitCopy(TypedDict):
+    """A new copy and the clone that fills it."""
+
+    id: Required[str]
+    operation: Required["GitOperation"]
+
+
+class StatementBody(TypedDict):
+    """A statement as the routes answer it."""
+
+    compute: Required[str]
+    error: NotRequired["StatementFailure"]
+    finished_at: NotRequired[str]
+    id: Required[str]
+    row_count: NotRequired[int]
+    started_at: NotRequired[str]
+    state: Required["WireState"]
+    submitted_at: Required[str]
+
+
+StatementFailure = TypedDict(
+    "StatementFailure",
+    {
+        "class": "Required[str]",
+        "message": "Required[str]",
+        "position": "NotRequired[\"StatementPosition\"]",
+        "sqlstate": "NotRequired[str]",
+    },
+)
+
+
+class StatementPosition(TypedDict):
+    """Where in a statement's text its error is: 0-based offsets into the UTF-8 bytes of the text sent. Never empty
+    (`start <= stop`)."""
+
+    start: Required[int]
+    stop: Required[int]
+
+
+class StatementsCapability(TypedDict):
+    """`statements`: the compute's statement surface, as a page reads it before it mints a statement token."""
+
+    available: Required[bool]
+    reason: NotRequired[Union["StatementsUnavailable", None]]
+
+
+class SwitchNotebookCompute(TypedDict):
+    """Moves a session to another compute."""
+
+    compute: Required[str]
+
+
+class Team(TypedDict):
+    """A team."""
+
+    created_at: Required[str]
+    id: Required["TeamId"]
+    member_count: Required[int]
+    name: Required[str]
+    version: Required[int]
+    workspaces: Required[list["WorkspaceRole"]]
+
+
+class TeamRef(TypedDict):
+    """A team as a person's row names it."""
+
+    id: Required["TeamId"]
+    name: Required[str]
+
+
+class Token(TypedDict):
+    """A token as a list shows it: never its secret."""
+
+    created_at: Required[str]
+    expires_at: NotRequired[str]
+    id: Required["TokenId"]
+    kind: Required["TokenKind"]
+    last_used_at: NotRequired[str]
+    last_used_client: NotRequired[str]
+    name: Required[str]
+    prefix: Required[str]
+    scope: Required["TokenScope"]
+    workspaces: Required[list["WorkspaceId"]]
+
+
+class TokenRequest(TypedDict):
+    """`POST /api/v1/auth/token`: the CLI redeems a device code or an authorization code."""
+
+    code: NotRequired["Secret"]
+    code_verifier: NotRequired["Secret"]
+    device_code: NotRequired["Secret"]
+    grant_type: Required["GrantType"]
+    redirect_uri: NotRequired[str]
+
+
+UsageBody = TypedDict(
+    "UsageBody",
+    {
+        "basis": "Required[\"UsageBasis\"]",
+        "compute_hours": "NotRequired[Union[float, None]]",
+        "from": "Required[str]",
+        "group_by": "Required[list[str]]",
+        "groups": "Required[list[\"Group\"]]",
+        "scope": "Required[\"UsageScope\"]",
+        "to": "Required[str]",
+        "totals": "Required[\"Figures\"]",
+        "truncated": "Required[bool]",
+        "workspace_id": "Required[str]",
+    },
+)
+
+
+class VersionInfo(TypedDict):
+    """The body of `GET /api/v1/version`."""
+
+    api: Required[str]
+    deprecated: Required[list["Deprecated"]]
+    platform: Required[str]
+
+
+class Workspace(TypedDict):
+    """A workspace."""
+
+    created_at: Required[str]
+    deleted_at: NotRequired[str]
+    endpoint_label: Required[str]
+    id: Required["WorkspaceId"]
+    name: Required[str]
+    purge_at: NotRequired[str]
+    state: Required["WorkspaceState"]
+    version: Required[int]
+
+
+class WorkspaceNamed(TypedDict):
+    """The body that makes or renames a workspace: the same wire shape as the other name bodies (one `name`), with the
+    workspace name's rules in its schema (`tenancy.md` section 3: rule 1's form, never the form of an id, not a reserved name in any case)."""
+
+    name: Required[str]
+
+
+class WorkspaceRole(TypedDict):
+    """A workspace as a person's row names it, with the person's role there."""
+
+    id: Required["WorkspaceId"]
+    name: Required[str]
+    role: Required[str]
+
+CredentialId: TypeAlias = str
+
+CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
+
+EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
+
+ErrorCode: TypeAlias = Union[Literal["invalid_request", "unauthenticated", "permission_denied", "quota_exceeded", "not_found", "conflict", "idempotency_mismatch", "rate_limited", "not_ready", "unavailable", "internal"], str]
+
+ErrorDetails: TypeAlias = Union[list["FieldProblem"], dict[str, Any]]
+
+GitTake: TypeAlias = Literal["mine", "theirs", "edited"]
+
+GrantType: TypeAlias = Literal["device_code", "authorization_code"]
+
+HandoverState: TypeAlias = Union[Literal["handing_over"], str]
+
+InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
+
+KernelStage: TypeAlias = Union[Literal["queued", "sandbox", "environment", "kernel", "session"], str]
+
+KernelState: TypeAlias = Union[Literal["starting", "ready", "restarting", "stopped"], str]
+
+KernelStopReason: TypeAlias = Union[Literal["idle", "lifetime"], str]
+
+KernelStopped: TypeAlias = Union[Literal["user", "idle", "lifetime", "admin", "crash"], str]
+
+OidcProviderId: TypeAlias = str
+
+OperationId: TypeAlias = str
+
+OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
+
+OrgId: TypeAlias = str
+
+PageToken: TypeAlias = str
+
+PersonId: TypeAlias = str
+
+PersonState: TypeAlias = Union[Literal["pending", "active", "deactivated"], str]
+
+PrincipalKind: TypeAlias = Union[Literal["person", "team", "service_principal", "agent"], str]
+
+Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
+
+QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
+
+RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
+
+SecondStepKind: TypeAlias = Union[Literal["totp", "passkey"], str]
+
+Secret: TypeAlias = str
+
+ServicePrincipalId: TypeAlias = str
+
+SessionId: TypeAlias = str
+
+SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
+
+SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
+
+StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_statements", "engine_lacks_compute_audience", "job_compute", "registered"], str]
+
+SupportId: TypeAlias = str
+
+TeamId: TypeAlias = str
+
+Theme: TypeAlias = Union[Literal["system", "light", "dark"], str]
+
+TicketRight: TypeAlias = Union[Literal["read", "edit", "run"], str]
+
+TlsRoot: TypeAlias = Union[Literal["public", "platform", "admin"], str]
+
+TokenId: TypeAlias = str
+
+TokenKind: TypeAlias = Union[Literal["personal", "service", "cli"], str]
+
+TokenScope: TypeAlias = Union[Literal["read", "run", "write"], str]
+
+UsageBasis: TypeAlias = Union[Literal["queries"], str]
+
+UsageScope: TypeAlias = Union[Literal["workspace", "own"], str]
+
+WireState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
+
+WorkspaceId: TypeAlias = str
+
+WorkspaceState: TypeAlias = Union[Literal["creating", "active", "deleted"], str]
+
+
+__all__ = [
+    "OPERATIONS",
+    "AddedPerson",
+    "AuditActionInfo",
+    "AuditActions",
+    "AuditFieldInfo",
+    "CheckoutGitBranch",
+    "CommitGitCopy",
+    "Compute",
+    "ComputeCreate",
+    "ComputeLimits",
+    "ComputeList",
+    "ComputePatch",
+    "ComputePrincipal",
+    "ComputeSize",
+    "ComputeSizeList",
+    "CreateGitCopy",
+    "CreateNotebookSession",
+    "CreatedToken",
+    "Credential",
+    "CredentialId",
+    "CredentialKind",
+    "Deactivate",
+    "Deprecated",
+    "DeviceCode",
+    "DeviceRequest",
+    "DeviceStart",
+    "DiscardGitChanges",
+    "Endpoints",
+    "EndpointsNote",
+    "Enrolled",
+    "ErrorBody",
+    "ErrorCode",
+    "ErrorDetails",
+    "ErrorEnvelope",
+    "FieldProblem",
+    "Figures",
+    "FirstStep",
+    "FirstSteps",
+    "FloorReplace",
+    "GitChange",
+    "GitConflict",
+    "GitCopy",
+    "GitCopyList",
+    "GitOperation",
+    "GitOperationError",
+    "GitSecret",
+    "GitSide",
+    "GitTake",
+    "GrantType",
+    "Group",
+    "HandoverState",
+    "HomeBody",
+    "HomeCompute",
+    "Invitation",
+    "InvitationPurpose",
+    "InvitedWorkspace",
+    "IssuedToken",
+    "Kernel",
+    "KernelList",
+    "KernelStage",
+    "KernelState",
+    "KernelStopReason",
+    "KernelStopped",
+    "LastFailure",
+    "ListedKernel",
+    "Me",
+    "MePatch",
+    "Member",
+    "Named",
+    "NewMember",
+    "NewOidcProvider",
+    "NewPasskey",
+    "NewPerson",
+    "NewToken",
+    "NotebookHandover",
+    "NotebookPerson",
+    "NotebookPresence",
+    "NotebookSession",
+    "NotebookTicket",
+    "NotebookTicketRequest",
+    "OidcBegin",
+    "OidcChoice",
+    "OidcProvider",
+    "OidcProviderId",
+    "OidcProviderPatch",
+    "OneUseCode",
+    "Operation",
+    "OperationId",
+    "OperationState",
+    "OrgId",
+    "OrgNamed",
+    "Organization",
+    "OwnedObject",
+    "PageToken",
+    "PasskeyChallenge",
+    "PasskeyResponse",
+    "PasswordSignIn",
+    "Person",
+    "PersonId",
+    "PersonPatch",
+    "PersonState",
+    "PrincipalKind",
+    "PrincipalRef",
+    "Privilege",
+    "ProviderCheck",
+    "ProviderTest",
+    "QueryPhase",
+    "QueryRecord",
+    "RecentItem",
+    "RecentKind",
+    "RecoveredGitFile",
+    "RecoveryCodes",
+    "Redirect",
+    "ResolveGitConflict",
+    "ResourceRef",
+    "ResultColumn",
+    "ResultLimits",
+    "ResultPage",
+    "RunRequest",
+    "SecondStepKind",
+    "Secret",
+    "ServicePrincipal",
+    "ServicePrincipalId",
+    "Session",
+    "SessionId",
+    "Setting",
+    "SettingValue",
+    "Setup",
+    "SetupLink",
+    "SetupLinkKind",
+    "SignIn",
+    "SignInMethods",
+    "SignInState",
+    "StartedGitCopy",
+    "StatementBody",
+    "StatementFailure",
+    "StatementPosition",
+    "StatementsCapability",
+    "StatementsUnavailable",
+    "SupportId",
+    "SwitchNotebookCompute",
+    "Team",
+    "TeamId",
+    "TeamRef",
+    "Theme",
+    "TicketRight",
+    "TlsRoot",
+    "Token",
+    "TokenId",
+    "TokenKind",
+    "TokenRequest",
+    "TokenScope",
+    "UsageBasis",
+    "UsageBody",
+    "UsageScope",
+    "VersionInfo",
+    "WireState",
+    "Workspace",
+    "WorkspaceId",
+    "WorkspaceNamed",
+    "WorkspaceRole",
+    "WorkspaceState",
+]
+
+
+OPERATIONS: dict[str, tuple[str, str]] = {
+    "abort_git_merge": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:abort-merge"),
+    "add_passkey_begin": ("POST", "/api/v1/me/credentials/passkey:begin"),
+    "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
+    "add_person": ("POST", "/api/v1/org/people"),
+    "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
+    "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
+    "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
+    "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
+    "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "checkout_git_branch": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:checkout"),
+    "commit_git_copy": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:commit"),
+    "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
+    "create_git_copy": ("POST", "/api/v1/w/{ws}/git-copies"),
+    "create_my_token": ("POST", "/api/v1/me/tokens"),
+    "create_notebook_session": ("POST", "/api/v1/w/{ws}/notebook-sessions"),
+    "create_notebook_ticket": ("POST", "/api/v1/w/{ws}/notebook-tickets"),
+    "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_service_principal": ("POST", "/api/v1/org/service-principals"),
+    "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
+    "create_team": ("POST", "/api/v1/org/teams"),
+    "create_workspace": ("POST", "/api/v1/org/workspaces"),
+    "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
+    "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
+    "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_git_copy": ("DELETE", "/api/v1/w/{ws}/git-copies/{copy}"),
+    "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
+    "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
+    "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
+    "delete_notebook_session": ("DELETE", "/api/v1/w/{ws}/notebook-sessions/{session}"),
+    "delete_oidc_provider": ("DELETE", "/api/v1/org/oidc-providers/{provider}"),
+    "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
+    "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
+    "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
+    "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
+    "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "discard_git_changes": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:discard"),
+    "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
+    "get_git_conflict": ("GET", "/api/v1/w/{ws}/git-copies/{copy}/conflicts/{path}"),
+    "get_git_copy": ("GET", "/api/v1/w/{ws}/git-copies/{copy}"),
+    "get_git_operation": ("GET", "/api/v1/w/{ws}/git-copies/{copy}/operations/{operation}"),
+    "get_home": ("GET", "/api/v1/w/{ws}/home"),
+    "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
+    "get_me": ("GET", "/api/v1/me"),
+    "get_notebook_presence": ("GET", "/api/v1/w/{ws}/notebook-presence/{file}"),
+    "get_notebook_session": ("GET", "/api/v1/w/{ws}/notebook-sessions/{session}"),
+    "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
+    "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
+    "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
+    "get_organization": ("GET", "/api/v1/org"),
+    "get_person": ("GET", "/api/v1/org/people/{person}"),
+    "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
+    "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
+    "get_setup_link": ("GET", "/api/v1/auth/setup/{code}"),
+    "get_sign_in_methods": ("GET", "/api/v1/auth/methods"),
+    "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
+    "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
+    "get_team": ("GET", "/api/v1/org/teams/{team}"),
+    "get_usage": ("GET", "/api/v1/w/{ws}/usage"),
+    "get_version": ("GET", "/api/v1/version"),
+    "get_workspace": ("GET", "/api/v1/org/workspaces/{ws}"),
+    "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
+    "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
+    "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "list_audit_actions": ("GET", "/api/v1/audit/actions"),
+    "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
+    "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
+    "list_git_copies": ("GET", "/api/v1/w/{ws}/git-copies"),
+    "list_kernels": ("GET", "/api/v1/w/{ws}/kernels"),
+    "list_my_sessions": ("GET", "/api/v1/me/sessions"),
+    "list_my_tokens": ("GET", "/api/v1/me/tokens"),
+    "list_oidc_providers": ("GET", "/api/v1/org/oidc-providers"),
+    "list_people": ("GET", "/api/v1/org/people"),
+    "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
+    "list_service_principals": ("GET", "/api/v1/org/service-principals"),
+    "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
+    "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
+    "list_teams": ("GET", "/api/v1/org/teams"),
+    "list_workspaces": ("GET", "/api/v1/org/workspaces"),
+    "pull_git_copy": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:pull"),
+    "push_git_copy": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:push"),
+    "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
+    "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
+    "read_git_status": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:status"),
+    "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
+    "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
+    "release_notebook_presence": ("DELETE", "/api/v1/w/{ws}/notebook-presence/{file}"),
+    "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
+    "resolve_git_conflict": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:resolve"),
+    "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
+    "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
+    "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
+    "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
+    "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
+    "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
+    "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
+    "setup": ("POST", "/api/v1/auth/setup"),
+    "sign_in_oidc_begin": ("POST", "/api/v1/auth/oidc/{provider}:begin"),
+    "sign_in_oidc_callback": ("GET", "/api/v1/auth/oidc/{provider}/callback"),
+    "sign_in_passkey_begin": ("POST", "/api/v1/auth/passkey:begin"),
+    "sign_in_passkey_finish": ("POST", "/api/v1/auth/passkey:finish"),
+    "sign_in_password": ("POST", "/api/v1/auth/password"),
+    "sign_out": ("POST", "/api/v1/auth/sign-out"),
+    "start_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:start"),
+    "start_device_sign_in": ("POST", "/api/v1/auth/device"),
+    "stop_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:stop"),
+    "stop_kernel": ("POST", "/api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop"),
+    "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
+    "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
+    "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_me": ("PATCH", "/api/v1/me"),
+    "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
+    "update_organization": ("PATCH", "/api/v1/org"),
+    "update_person": ("PATCH", "/api/v1/org/people/{person}"),
+    "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
+    "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
+    "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),
+}

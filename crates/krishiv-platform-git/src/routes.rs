@@ -7,12 +7,13 @@ use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
 };
-use krishiv_platform_types::SupportId;
+use krishiv_platform_types::ApiError;
 use uuid::Uuid;
 
 use crate::Git;
@@ -262,40 +263,57 @@ pub fn entries() -> Vec<&'static RouteEntry> {
 }
 
 type Person = Option<Extension<Caller>>;
-type Support = Option<Extension<SupportId>>;
 
-/// The caller, the workspace and the copy of a path, and the request's support id.
+/// The caller, the workspace and the copy of a path.
 struct On {
     caller: Caller,
     workspace: Uuid,
     copy: Uuid,
-    support: Option<String>,
 }
 
-fn on(caller: Person, support: Support, workspace: &str, copy: &str) -> Result<On, HttpError> {
+fn on(caller: Person, workspace: &str, copy: &str) -> Result<On, HttpError> {
     Ok(On {
         caller: signed_in(caller)?,
         workspace: workspace_of(workspace).map_err(HttpError)?,
         copy: copy_of(copy).map_err(HttpError)?,
-        support: support_text(support),
     })
 }
 
-fn support_text(support: Support) -> Option<String> {
-    support.map(|Extension(id)| id.to_string())
-}
-
-async fn start(git: &Git, on: On, work: Work) -> Result<Response, HttpError> {
-    git.start(
-        &on.caller,
-        on.workspace,
-        on.copy,
-        work,
-        on.support.as_deref(),
+/// The answer of a change to a copy that failed, recorded.
+async fn failed(
+    git: &Git,
+    on: &On,
+    recorder: &Recorder,
+    entry: &'static RouteEntry,
+    error: ApiError,
+) -> HttpError {
+    git.failed(
+        (&on.caller, on.workspace),
+        recorder,
+        entry,
+        Some(on.copy),
+        error,
     )
     .await
-    .map(|operation| (StatusCode::ACCEPTED, ApiJson(operation)).into_response())
-    .map_err(HttpError)
+}
+
+async fn start(
+    git: &Git,
+    on: On,
+    recorder: &Recorder,
+    entry: &'static RouteEntry,
+    work: Work,
+) -> Result<Response, HttpError> {
+    // Reading the status makes no record, failed or not.
+    let recorded = matches!(entry.audit, Audit::Action(_));
+    match git
+        .start(&on.caller, on.workspace, on.copy, work, recorder)
+        .await
+    {
+        Ok(operation) => Ok((StatusCode::ACCEPTED, ApiJson(operation)).into_response()),
+        Err(error) if recorded => Err(failed(git, &on, recorder, entry, error).await),
+        Err(error) => Err(HttpError(error)),
+    }
 }
 
 /// Mounts every route of the module.
@@ -316,39 +334,39 @@ where
     let router = router.mount(
         &COMMIT,
         move |caller: Person,
-              support: Support,
+              recorder: Recorder,
               Path((ws, copy)): Path<(String, String)>,
               ApiJson(body): ApiJson<CommitGitCopy>| async move {
             let work = Work::Commit {
                 message: body.message,
                 paths: body.paths,
             };
-            start(&g, on(caller, support, &ws, &copy)?, work).await
+            start(&g, on(caller, &ws, &copy)?, &recorder, &COMMIT, work).await
         },
     )?;
     let g = git.clone();
     let router = router.mount(
         &CHECKOUT,
         move |caller: Person,
-              support: Support,
+              recorder: Recorder,
               Path((ws, copy)): Path<(String, String)>,
               ApiJson(body): ApiJson<CheckoutGitBranch>| async move {
             let work = Work::Checkout {
                 branch: body.branch,
                 create: body.create,
             };
-            start(&g, on(caller, support, &ws, &copy)?, work).await
+            start(&g, on(caller, &ws, &copy)?, &recorder, &CHECKOUT, work).await
         },
     )?;
     let g = git.clone();
     router.mount(
         &DISCARD,
         move |caller: Person,
-              support: Support,
+              recorder: Recorder,
               Path((ws, copy)): Path<(String, String)>,
               ApiJson(body): ApiJson<DiscardGitChanges>| async move {
             let work = Work::Discard { paths: body.paths };
-            start(&g, on(caller, support, &ws, &copy)?, work).await
+            start(&g, on(caller, &ws, &copy)?, &recorder, &DISCARD, work).await
         },
     )
 }
@@ -367,12 +385,12 @@ where
     router.mount(
         entry,
         move |caller: Person,
-              support: Support,
+              recorder: Recorder,
               Path((ws, copy)): Path<(String, String)>,
               body: Bytes| async move {
-            let on = on(caller, support, &ws, &copy)?;
+            let on = on(caller, &ws, &copy)?;
             no_fields(&body).map_err(HttpError)?;
-            start(&g, on, work).await
+            start(&g, on, &recorder, entry, work).await
         },
     )
 }
@@ -385,17 +403,17 @@ where
     let router = router.mount(
         &CREATE_COPY,
         move |caller: Person,
-              support: Support,
+              recorder: Recorder,
               Path(ws): Path<String>,
               ApiJson(body): ApiJson<CreateGitCopy>| async move {
             let caller = signed_in(caller)?;
             let ws = workspace_of(&ws).map_err(HttpError)?;
-            let support = support_text(support);
-            let started = g
-                .create_copy(&caller, ws, &body, support.as_deref())
-                .await
-                .map_err(HttpError)?;
-            Ok::<Response, HttpError>((StatusCode::ACCEPTED, ApiJson(started)).into_response())
+            match g.create_copy(&caller, ws, &body, &recorder).await {
+                Ok(started) => Ok((StatusCode::ACCEPTED, ApiJson(started)).into_response()),
+                Err(error) => Err(g
+                    .failed((&caller, ws), &recorder, &CREATE_COPY, None, error)
+                    .await),
+            }
         },
     )?;
     let g = git.clone();
@@ -414,7 +432,7 @@ where
     let router = router.mount(
         &GET_COPY,
         move |caller: Person, Path((ws, copy)): Path<(String, String)>| async move {
-            let on = on(caller, None, &ws, &copy)?;
+            let on = on(caller, &ws, &copy)?;
             g.get_copy(&on.caller, on.workspace, on.copy)
                 .await
                 .map(ApiJson)
@@ -425,22 +443,25 @@ where
     let router = router.mount(
         &DELETE_COPY,
         move |caller: Person,
-              support: Support,
+              recorder: Recorder,
               Path((ws, copy)): Path<(String, String)>,
               body: Bytes| async move {
-            let on = on(caller, support, &ws, &copy)?;
+            let on = on(caller, &ws, &copy)?;
             no_fields(&body).map_err(HttpError)?;
-            g.delete_copy(&on.caller, on.workspace, on.copy, on.support.as_deref())
+            match g
+                .delete_copy(&on.caller, on.workspace, on.copy, &recorder)
                 .await
-                .map(|()| StatusCode::NO_CONTENT)
-                .map_err(HttpError)
+            {
+                Ok(()) => Ok(StatusCode::NO_CONTENT),
+                Err(error) => Err(failed(&g, &on, &recorder, &DELETE_COPY, error).await),
+            }
         },
     )?;
     let g = git.clone();
     router.mount(
         &GET_OPERATION,
         move |caller: Person, Path((ws, copy, operation)): Path<(String, String, String)>| async move {
-            let on = on(caller, None, &ws, &copy)?;
+            let on = on(caller, &ws, &copy)?;
             let operation = operation_of(&operation).map_err(HttpError)?;
             g.get_operation(&on.caller, on.workspace, on.copy, operation)
                 .await
@@ -458,27 +479,24 @@ where
     let router = router.mount(
         &RESOLVE,
         move |caller: Person,
-              support: Support,
+              recorder: Recorder,
               Path((ws, copy)): Path<(String, String)>,
               ApiJson(body): ApiJson<ResolveGitConflict>| async move {
-            let on = on(caller, support, &ws, &copy)?;
-            g.resolve(
-                &on.caller,
-                on.workspace,
-                on.copy,
-                &body,
-                on.support.as_deref(),
-            )
-            .await
-            .map(ApiJson)
-            .map_err(HttpError)
+            let on = on(caller, &ws, &copy)?;
+            match g
+                .resolve(&on.caller, on.workspace, on.copy, &body, &recorder)
+                .await
+            {
+                Ok(conflict) => Ok(ApiJson(conflict)),
+                Err(error) => Err(failed(&g, &on, &recorder, &RESOLVE, error).await),
+            }
         },
     )?;
     let g = git.clone();
     router.mount(
         &GET_CONFLICT,
         move |caller: Person, Path((ws, copy, path)): Path<(String, String, String)>| async move {
-            let on = on(caller, None, &ws, &copy)?;
+            let on = on(caller, &ws, &copy)?;
             g.get_conflict(&on.caller, on.workspace, on.copy, &path)
                 .await
                 .map(ApiJson)

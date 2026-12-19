@@ -56,7 +56,7 @@ async fn a_conflict_shows_both_sides_and_may_be_settled_again() -> TestResult {
     let conflicts = seen.get("conflicts").and_then(Value::as_array);
     assert_eq!(conflicts.map(Vec::len), Some(2), "{seen}");
 
-    let path = format!("{copy}/conflicts/dir/b%20c.py");
+    let path = format!("{copy}/conflicts/dir%2Fb%20c.py");
     let (status, conflict) = w.ann("GET", &path, None).await?;
     assert_eq!(
         (status, text(&conflict, "path")?),
@@ -100,11 +100,7 @@ async fn a_conflict_shows_both_sides_and_may_be_settled_again() -> TestResult {
         ],
         "an edited file is left as it is"
     );
-    assert_eq!(
-        w.count("SELECT count(*) FROM audit_records WHERE action = 'git.resolve'")
-            .await?,
-        4
-    );
+    assert_eq!(w.records("git.resolve").await?[0], 4);
     let (status, answer) = w.ann("POST", &commit, Some(whole)).await?;
     assert_eq!(status, 202, "{answer}");
     let answer = w.ann("POST", &resolve, settle("a.ipynb", "mine")).await?;

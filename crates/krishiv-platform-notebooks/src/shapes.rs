@@ -199,7 +199,7 @@ pub struct ListedKernel {
 /// The kernels that run in the workspace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct KernelList {
-    /// The kernels that are not stopped, the newest state first; at most 1,000.
+    /// The kernels that are not stopped, the newest first; at most 1,000.
     pub kernels: Vec<ListedKernel>,
 }
 
@@ -232,7 +232,7 @@ pub enum HandoverState {
 pub struct NotebookHandover {
     /// Where the take over is.
     pub state: HandoverState,
-    /// Ask again after this many milliseconds (500 today).
+    /// Ask again after this many milliseconds (1,000 today).
     pub retry_after_ms: u32,
     /// Who is still editing.
     pub holder: NotebookPerson,

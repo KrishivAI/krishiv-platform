@@ -7,13 +7,14 @@ use axum::body::Bytes;
 use axum::extract::Path;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation_routes::no_fields;
 use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, CallerToken, Credential, HttpError, Method, MountError,
     RouteEntry,
 };
-use krishiv_platform_types::SupportId;
+use krishiv_platform_types::{KernelId, NotebookSessionId, PlatformId};
 
 use crate::common::{
     Notebooks, file_field, file_of, kernel_of, session_of, signed_in, workspace_of,
@@ -129,7 +130,8 @@ pub static CREATE_TICKET: RouteEntry = RouteEntry::new(
     summary: "A 60 s ticket for the notebook paths of the data plane (read, save, outputs, kernels), renewed every \
               45 s; rights are checked again at each renewal. `edit` only for the person editing, else 409 \
               `KRISHIV_NOTEBOOK_BEING_EDITED` with `details.holder {id, name}` (during a take over, the taker); with \
-              `take_over`, 202 `handing_over` until their last save lands.",
+              `take_over`, 202 `handing_over` until their last save lands. A `read` token gets no ticket, not even a \
+              `read` one.",
     request: Some(schema::<NotebookTicketRequest>),
     answers: &[
         Answer::json(200, "The ticket.", schema::<NotebookTicket>),
@@ -207,11 +209,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     ]
 }
 
-type Support = Option<Extension<SupportId>>;
-
-fn support_text(support: Support) -> Option<String> {
-    support.map(|Extension(id)| id.to_string())
-}
+const SESSION: &str = NotebookSessionId::KIND.name;
 
 /// Mounts the routes on `router`.
 ///
@@ -300,23 +298,30 @@ where
     let router = router.mount(
         &CREATE_SESSION,
         move |caller: Option<Extension<Caller>>,
-              support: Support,
+              recorder: Recorder,
               Path(ws): Path<String>,
               ApiJson(body): ApiJson<CreateNotebookSession>| async move {
             let caller = signed_in(caller)?;
             let ws = workspace_of(&ws).map_err(HttpError)?;
-            let file = file_field(&body.file_id).map_err(HttpError)?;
-            let support = support_text(support);
-            n.create_session(
-                &caller,
-                ws,
-                file,
-                body.compute.as_deref(),
-                support.as_deref(),
-            )
-            .await
-            .map(ApiJson)
-            .map_err(HttpError)
+            let made = match file_field(&body.file_id) {
+                Ok(file) => {
+                    n.create_session(&caller, ws, file, body.compute.as_deref(), &recorder)
+                        .await
+                }
+                Err(error) => Err(error),
+            };
+            match made {
+                Ok(session) => Ok(ApiJson(session)),
+                Err(error) => Err(n
+                    .failed(
+                        (&caller, ws),
+                        &recorder,
+                        &CREATE_SESSION,
+                        (SESSION, None),
+                        error,
+                    )
+                    .await),
+            }
         },
     )?;
     let n = notebooks.clone();
@@ -338,42 +343,65 @@ where
     let router = router.mount(
         &SWITCH_COMPUTE,
         move |caller: Option<Extension<Caller>>,
-              support: Support,
+              recorder: Recorder,
               Path((ws, session)): Path<(String, String)>,
               ApiJson(body): ApiJson<SwitchNotebookCompute>| async move {
             let caller = signed_in(caller)?;
             let ws = workspace_of(&ws).map_err(HttpError)?;
             let session = session_of(&session).map_err(HttpError)?;
-            let support = support_text(support);
-            n.switch_compute(&caller, ws, session, &body.compute, support.as_deref())
+            match n
+                .switch_compute(&caller, ws, session, &body.compute, &recorder)
                 .await
-                .map(ApiJson)
-                .map_err(HttpError)
+            {
+                Ok(session) => Ok(ApiJson(session)),
+                Err(error) => {
+                    let id = NotebookSessionId::from_uuid(session).to_string();
+                    Err(n
+                        .failed(
+                            (&caller, ws),
+                            &recorder,
+                            &SWITCH_COMPUTE,
+                            (SESSION, Some(&id)),
+                            error,
+                        )
+                        .await)
+                }
+            }
         },
     )?;
     let n = notebooks.clone();
     let router = router.mount(
         &DELETE_SESSION,
         move |caller: Option<Extension<Caller>>,
-              support: Support,
+              recorder: Recorder,
               Path((ws, session)): Path<(String, String)>,
               body: Bytes| async move {
             let caller = signed_in(caller)?;
             no_fields(&body).map_err(HttpError)?;
             let ws = workspace_of(&ws).map_err(HttpError)?;
             let session = session_of(&session).map_err(HttpError)?;
-            let support = support_text(support);
-            n.end_session(&caller, ws, session, support.as_deref())
-                .await
-                .map(|()| StatusCode::NO_CONTENT)
-                .map_err(HttpError)
+            match n.end_session(&caller, ws, session, &recorder).await {
+                Ok(()) => Ok(StatusCode::NO_CONTENT),
+                Err(error) => {
+                    let id = NotebookSessionId::from_uuid(session).to_string();
+                    Err(n
+                        .failed(
+                            (&caller, ws),
+                            &recorder,
+                            &DELETE_SESSION,
+                            (SESSION, Some(&id)),
+                            error,
+                        )
+                        .await)
+                }
+            }
         },
     )?;
     let n = notebooks.clone();
     router.mount(
         &STOP_KERNEL,
         move |caller: Option<Extension<Caller>>,
-              support: Support,
+              recorder: Recorder,
               Path((ws, session, kernel)): Path<(String, String, String)>,
               body: Bytes| async move {
             let caller = signed_in(caller)?;
@@ -381,11 +409,21 @@ where
             let ws = workspace_of(&ws).map_err(HttpError)?;
             let session = session_of(&session).map_err(HttpError)?;
             let kernel = kernel_of(&kernel).map_err(HttpError)?;
-            let support = support_text(support);
-            n.stop_kernel(&caller, ws, session, kernel, support.as_deref())
-                .await
-                .map(ApiJson)
-                .map_err(HttpError)
+            match n.stop_kernel(&caller, ws, session, kernel, &recorder).await {
+                Ok(stopped) => Ok(ApiJson(stopped)),
+                Err(error) => {
+                    let id = KernelId::from_uuid(kernel).to_string();
+                    Err(n
+                        .failed(
+                            (&caller, ws),
+                            &recorder,
+                            &STOP_KERNEL,
+                            (KernelId::KIND.name, Some(&id)),
+                            error,
+                        )
+                        .await)
+                }
+            }
         },
     )
 }

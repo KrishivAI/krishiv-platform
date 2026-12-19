@@ -179,11 +179,7 @@ mod tests {
     fn class(text: &str) -> Option<String> {
         let error = repo_url(text).unwrap_err();
         assert!(!format!("{error:?}").contains("hunter2"), "{error:?}");
-        let body = serde_json::to_value(&error).unwrap();
-        body.pointer("/error/class")
-            .or_else(|| body.get("class"))
-            .and_then(|class| class.as_str())
-            .map(str::to_owned)
+        error.class().map(str::to_owned)
     }
 
     #[test]
@@ -236,8 +232,22 @@ mod tests {
             branch(name).unwrap();
         }
         for name in [
-            "", "-x", "a..b", "a b", "a/", "/a", "a//b", ".a", "a/.b", "a.lock", "a.", "@", "a@{b",
-            "a:b", "a\nb", "HEAD",
+            "",
+            "-x",
+            "a..b",
+            "a b",
+            "a/",
+            "/a",
+            "a//b",
+            ".a",
+            "a/.b",
+            "a.lock",
+            "a.",
+            "@",
+            "a@\u{7b}b",
+            "a:b",
+            "a\nb",
+            "HEAD",
         ] {
             assert!(branch(name).is_err(), "{name:?}");
         }

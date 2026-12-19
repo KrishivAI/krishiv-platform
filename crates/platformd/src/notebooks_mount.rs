@@ -56,8 +56,9 @@ impl fmt::Debug for SignerSlot {
     }
 }
 
-/// The notebook routes' state over this process's modules.
-pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
+/// The notebook routes' state over this process's modules. `computes`: whether this process runs the compute loop,
+/// which fills `signer`.
+pub(crate) fn notebooks(store: &Store, signer: SignerSlot, computes: bool) -> Notebooks {
     let check = RoleCheck::new(store.clone());
     Notebooks::new(
         store.clone(),
@@ -68,7 +69,7 @@ pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
             check,
         }),
         Arc::new(OwnCopies),
-        Arc::new(SignerMint(signer)),
+        Arc::new(SignerMint { signer, computes }),
         Arc::new(SystemClock),
     )
 }
@@ -301,15 +302,21 @@ impl Computes for UsableComputes {
 }
 
 /// Tickets signed with the install's key.
-struct SignerMint(SignerSlot);
+struct SignerMint {
+    signer: SignerSlot,
+    /// Whether the slot is ever filled.
+    computes: bool,
+}
 
 impl TicketMint for SignerMint {
     fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
-        let Some(signer) = self.0.0.get() else {
-            return Err(ApiError::new(
-                ErrorCode::Unavailable,
-                "Notebooks are still starting. Try again in a few seconds.",
-            ));
+        let Some(signer) = self.signer.0.get() else {
+            let message = if self.computes {
+                "Notebooks are still starting. Try again in a few seconds."
+            } else {
+                "Notebooks need computes, and this install has none set up. Ask whoever runs it."
+            };
+            return Err(ApiError::new(ErrorCode::Unavailable, message));
         };
         let (file_id, git_copy_id) = match claims.subject {
             TicketSubject::File(file) => (Some(file), None),

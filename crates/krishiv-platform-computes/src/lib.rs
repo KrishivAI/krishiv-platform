@@ -38,6 +38,7 @@ pub mod sizes;
 pub mod start;
 pub mod statement_api;
 mod statement_history;
+pub mod statement_token;
 pub mod statements;
 pub mod wake_route;
 
@@ -47,6 +48,17 @@ pub use krishiv_platform_compute_backend as backend;
 pub use krishiv_platform_compute_conformance as conformance;
 
 use std::fmt;
+
+use krishiv_platform_store::owned::OwnedKind;
+
+/// The computes' owned kind (each module registers its owned kinds): a compute
+/// and its `owner_principal`; a change of owner raises `generation`, the `ETag`.
+pub const OWNED_KINDS: &[OwnedKind] = &[OwnedKind {
+    table: "computes",
+    kind: "'compute'",
+    owner: "owner_principal",
+    touch: "generation = generation + 1, updated_at = now()",
+}];
 
 /// A stored word that names no known value.
 #[derive(Debug, Clone, PartialEq, Eq)]

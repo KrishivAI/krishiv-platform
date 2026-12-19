@@ -1,0 +1,2 @@
+- Security: the install runs our own PostgreSQL image, the official one without the packages the server does not need (gosu, perl, GnuPG, apt, a generated key). It is a quarter of the size and has no HIGH or CRITICAL finding that a fix exists for.
+- Upgrade: the PostgreSQL image changes to `ghcr.io/krishivai/postgres`; the server version and the data volume stay as they are, and no dump is needed. Just-in-time compilation (LLVM) is not in the image.

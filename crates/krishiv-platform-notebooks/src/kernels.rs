@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use jiff::Timestamp;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, store_error, time_text};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::{StoreError, TenantTx};
@@ -151,7 +152,7 @@ pub(crate) async fn stop_all(
     tx: &mut TenantTx,
     session: Uuid,
     caller: &Caller,
-    support: Option<&str>,
+    recorder: &Recorder,
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let live: Vec<KernelRow> = sqlx::query_as(concat!(
@@ -163,7 +164,7 @@ pub(crate) async fn stop_all(
     .fetch_all(&mut **tx)
     .await?;
     for kernel in live {
-        stop(tx, &kernel, StoppedBy::User, caller, support, now).await?;
+        stop(tx, &kernel, StoppedBy::User, caller, recorder, now).await?;
     }
     Ok(())
 }
@@ -174,7 +175,7 @@ async fn stop(
     kernel: &KernelRow,
     why: StoppedBy,
     caller: &Caller,
-    support: Option<&str>,
+    recorder: &Recorder,
     now: Timestamp,
 ) -> Result<KernelRow, StoreError> {
     let stopped: KernelRow = sqlx::query_as(concat!(
@@ -226,7 +227,7 @@ async fn stop(
         "kernel.stop",
         "kernel",
         &id,
-        By::Caller(caller.principal_id, support),
+        By::Caller(caller.principal_id, recorder),
         &[
             ("session_id", &session),
             ("person_id", &person),
@@ -265,7 +266,7 @@ impl Notebooks {
         workspace: Uuid,
         session: Uuid,
         kernel: Uuid,
-        support: Option<&str>,
+        recorder: &Recorder,
     ) -> Result<Kernel, ApiError> {
         let mut tx = self.tx(caller, workspace).await?;
         let person: Option<Uuid> = sqlx::query_scalar(
@@ -316,7 +317,7 @@ impl Notebooks {
         let row = if row.stopped() {
             row
         } else {
-            stop(&mut tx, &row, why, caller, support, now)
+            stop(&mut tx, &row, why, caller, recorder, now)
                 .await
                 .map_err(store_error)?
         };

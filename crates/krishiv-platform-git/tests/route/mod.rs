@@ -40,11 +40,7 @@ async fn a_clone_is_queued_and_the_copy_is_seen_by_its_person_only() -> TestResu
     };
     assert_eq!(queued.work, Work::Clone);
     assert_eq!((queued.person, queued.secret), (w.ann, w.token));
-    assert_eq!(
-        w.count("SELECT count(*) FROM audit_records WHERE action = 'git.clone'")
-            .await?,
-        1
-    );
+    assert_eq!(w.records("git.clone").await?, [1, 0, 0]);
 
     let (_, list) = w.ann("GET", "git-copies", None).await?;
     let copies = |list: &Value| list.get("copies").and_then(Value::as_array).map(Vec::len);
@@ -140,6 +136,24 @@ async fn a_clone_is_refused_with_the_reason() -> TestResult {
         assert!(!answer.1.to_string().contains("me:pw"), "{}", answer.1);
     }
     assert_eq!(w.count("SELECT count(*) FROM git_copies").await?, 0);
+    assert_eq!(
+        w.records("git.clone").await?,
+        [0, 0, 6],
+        "one for each refusal but the secret that isn't there"
+    );
+    assert_eq!(
+        w.count(
+            "SELECT count(*) FROM audit_records WHERE outcome = 'failed' \
+             AND reason_class = 'KRISHIV_GIT_URL_NOT_HTTPS'"
+        )
+        .await?,
+        1
+    );
+    assert_eq!(
+        w.count("SELECT count(*) FROM audit_records r WHERE to_jsonb(r)::text LIKE '%me:pw%'")
+            .await?,
+        0
+    );
     Ok(())
 }
 

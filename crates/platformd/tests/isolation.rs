@@ -127,6 +127,34 @@ const CLASSES: &[(&str, Class)] = &[
             "queries, the query history (platformd's `mount_queries`): this suite does not mount it yet",
         ),
     ),
+    (
+        "/api/v1/w/{ws}/notebook-sessions/{session}",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/notebook-presence/{file}",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/kernels",
+        Class::NotInSuite("notebooks: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/git-copies",
+        Class::NotInSuite("git: this suite does not mount it yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/git-copies/{copy}",
+        Class::NotInSuite("git: this suite does not mount it yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/git-copies/{copy}/operations/{operation}",
+        Class::NotInSuite("git: this suite does not mount it yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/git-copies/{copy}/conflicts/{path}",
+        Class::NotInSuite("git: this suite does not mount it yet"),
+    ),
     ("/api/v1/w/{ws}/operations/{op}", Class::ById),
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
@@ -135,7 +163,9 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/auth/methods", Class::PreAuth),
     (
         "/api/v1/auth/invitations/{code}",
-        Class::NotServed("invitations, ID1-5"),
+        // The code's text names its organization and only that organization's rows are read, as the setup
+        // code's; a code with another organization's id is `404` (identity `tests/people_routes.rs`).
+        Class::PreAuth,
     ),
     ("/api/v1/auth/keys", Class::NotServed("signing keys, ID1-8")),
     ("/api/v1/me", Class::Me),
