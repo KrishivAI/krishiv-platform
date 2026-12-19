@@ -69,10 +69,15 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "reset_person_credentials",
 ];
 
-/// The `operationId`s of the authenticated `POST` routes whose request body carries a secret (a password, or a
-/// one-time code: six digits are guessed from their SHA-256 at once): the frame never keys them, so no fast hash of
-/// the body is stored (see the module documentation).
-pub const REQUEST_NOT_HASHED: &[&str] = &["add_totp_finish", "change_my_password"];
+/// The `operationId`s of the authenticated `POST` routes whose request body carries a secret (a password, a
+/// catalog secret's value, or a one-time code: six digits are guessed from their SHA-256 at once): the frame never
+/// keys them, so no fast hash of the body is stored (see the module documentation).
+pub const REQUEST_NOT_HASHED: &[&str] = &[
+    "add_totp_finish",
+    "change_my_password",
+    "create_secret",
+    "rotate_secret",
+];
 
 /// The `operationId`s of the `Public` `POST` routes whose answer carries a secret: the frame never keys them, as no
 /// `Public` entry is keyed (see the module documentation).
