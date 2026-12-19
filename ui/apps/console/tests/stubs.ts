@@ -139,12 +139,27 @@ export const USAGE = {
   from: "2026-10-29T17:41:00Z",
   to: "2026-11-28T17:41:00Z",
   group_by: ["person"],
-  basis: "queries",
+  basis: "hours",
   scope: "workspace",
-  compute_hours: null,
-  totals: { queries: 18_240, wall_ns: 1.0728e15, cpu_ns: 3.2184e15, bytes_scanned: 3_408_486_046_105 },
+  is_final: false,
+  idle_basis: "own",
+  job_attribution: { task_kinds: [] as string[] },
+  other_keys: [] as string[],
+  not_metered_computes: [] as { id: string; name: string }[],
+  cores_missing_sizes: [] as string[],
+  cost_missing_sizes: [] as string[],
+  totals: {
+    queries: 18_240,
+    wall_ns: 1.0728e15,
+    cpu_ns: 3.2184e15,
+    bytes_scanned: 3_408_486_046_105,
+    compute_hours: 412.5,
+    core_hours: 6_600,
+    cost: 825_000,
+  },
   groups: [
     {
+      kind: "value",
       person: "sp_nightly",
       person_name: "nightly-stats",
       person_kind: "service",
@@ -152,8 +167,12 @@ export const USAGE = {
       wall_ns: 7.7148e14,
       cpu_ns: 2.31e15,
       bytes_scanned: 2_089_072_092_774,
+      compute_hours: 214.25,
+      core_hours: 3428,
+      cost: 428500,
     },
     {
+      kind: "value",
       person: "usr_asha",
       person_name: "Asha Rao",
       person_kind: "person",
@@ -161,8 +180,12 @@ export const USAGE = {
       wall_ns: 3.0132e14,
       cpu_ns: 9.08e14,
       bytes_scanned: 1_319_413_953_331,
+      compute_hours: 83.7,
+      core_hours: 1339.2,
+      cost: 167400,
     },
     {
+      kind: "value",
       person: "usr_meera",
       person_name: "Meera Kapoor",
       person_kind: "person",
@@ -170,6 +193,19 @@ export const USAGE = {
       wall_ns: 4.2e10,
       cpu_ns: 4.0e11,
       bytes_scanned: 734_003_200,
+      compute_hours: 0.05,
+      core_hours: 0.8,
+      cost: 100,
+    },
+    {
+      kind: "idle",
+      queries: 0,
+      wall_ns: 0,
+      cpu_ns: 0,
+      bytes_scanned: 0,
+      compute_hours: 114.5,
+      core_hours: 1832,
+      cost: 229000,
     },
   ],
   truncated: false,
@@ -689,6 +725,93 @@ export const TEAMS = {
       created_at: "2026-09-01T09:00:00Z",
     },
   ],
+};
+
+const budget = (id: string, name: string, scope: object, more: object = {}) => ({
+  id,
+  name,
+  scope,
+  scope_state: "active",
+  unit: "core_hours",
+  amount: 4000,
+  thresholds: [50, 80, 100],
+  forecast: true,
+  anomaly: true,
+  destination_ids: [],
+  created_at: "2026-11-02T09:00:00Z",
+  version: 1,
+  ...more,
+});
+/** `GET …/budgets` of acme as an admin reads it: one budget of each scope, one for each way a month can stand. */
+export const BUDGETS = {
+  items: [
+    budget(
+      "bud_etl",
+      "etl-m in money",
+      { kind: "compute", id: "cmp-1" },
+      { scope_name: "etl-m", unit: "cost", amount: 500_000 },
+    ),
+    budget(
+      "bud_nightly",
+      "Nightly project",
+      { kind: "tag", key: "project", value: "nightly" },
+      { scope_state: "not_declared", amount: 900 },
+    ),
+    budget(
+      "bud_team",
+      "Team data-eng",
+      { kind: "team", id: "team_01jde6x3rgf8xsrbaebxn7q36b" },
+      { scope_name: "data-eng", amount: 2000, version: 3 },
+    ),
+    budget("bud_all", "Whole workspace", { kind: "workspace" }, { amount: 12_000 }),
+  ],
+};
+const budgetStatus = (budget_id: string, more: object) => ({
+  budget_id,
+  month: "2026-11",
+  state: "ok",
+  cores_missing_sizes: [] as string[],
+  cost_missing_sizes: [] as string[],
+  alerts: [] as object[],
+  ...more,
+});
+const budgetAlert = (kind: string, at: string, more: object = {}) => ({
+  month: "2026-11",
+  kind,
+  sent: false,
+  at,
+  ...more,
+});
+/** `GET …/budgets/{budget}/status` of each: no rate for a size, on its way over, over, and under. */
+export const BUDGET_STATUS = [
+  budgetStatus("bud_etl", {
+    state: "incomplete",
+    cost_missing_sizes: ["M"],
+    alerts: [budgetAlert("incomplete", "2026-11-03T00:20:00Z")],
+  }),
+  budgetStatus("bud_nightly", {
+    spent: 851,
+    forecast: 932,
+    forecast_date: "2026-11-30",
+    alerts: [
+      budgetAlert("forecast", "2026-11-27T00:20:00Z"),
+      budgetAlert("threshold", "2026-11-25T11:05:00Z", { threshold: 80 }),
+      budgetAlert("anomaly", "2026-11-18T00:20:00Z", { day: "2026-11-17" }),
+      budgetAlert("threshold", "2026-11-17T08:40:00Z", { threshold: 50 }),
+    ],
+  }),
+  budgetStatus("bud_team", {
+    spent: 2140,
+    forecast: 2260,
+    alerts: [budgetAlert("threshold", "2026-11-26T15:30:00Z", { threshold: 100 })],
+  }),
+  budgetStatus("bud_all", { spent: 5880, forecast: 6310 }),
+];
+/** `GET /api/v1/org/cost-tags`. */
+export const COST_TAGS = {
+  keys: [{ key: "project", description: "The project a job or a compute belongs to." }, { key: "cost_center" }],
+  built_in: ["query_tag"],
+  version: 2,
 };
 
 const teamMember = (p: { id: string; name: string; email: string }, added_at: string) => ({
@@ -1597,6 +1720,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
       answer(url);
       return;
     }
+    if (method === "DELETE" && /^\/api\/v1\/w\/[^/]+\/budgets\/[^/]+$/.test(url.pathname)) {
+      await route.fulfill({ status: 204 });
+      answer(url);
+      return;
+    }
     if (method === "DELETE" && /^\/api\/v1\/org\/oidc-providers\/[^/]+$/.test(url.pathname)) {
       await route.fulfill({ status: 204 });
       answer(url);
@@ -1920,7 +2048,16 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage")
     return url.searchParams.get("group_by") === "person"
       ? USAGE
-      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals }] };
+      : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
+  if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
+  const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
+  if (budgetPath) {
+    const found = BUDGETS.items.find((b) => b.id === budgetPath[1]);
+    if (!budgetPath[1]) return method === "POST" ? budget("bud_made", "", {}, request.postDataJSON()) : BUDGETS;
+    if (budgetPath[2]) return BUDGET_STATUS.find((b) => b.budget_id === budgetPath[1]);
+    if (!found || method !== "PATCH") return found;
+    return { ...found, ...request.postDataJSON(), version: found.version + 1 };
+  }
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections") return { items: [] };
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain")
     return explained(request.postDataJSON());
