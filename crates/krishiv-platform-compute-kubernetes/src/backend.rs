@@ -445,7 +445,7 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
         if spec.resource_groups.is_some() {
             tracing::warn!(
                 member = %m.0,
-                "the member starts with no resource groups: the limits are not in force on this backend yet"
+                "the member starts with no resource groups file; stored limits answer pending and are not enforced on any backend yet"
             );
         }
         match self.write_all(spec, &object).await {
