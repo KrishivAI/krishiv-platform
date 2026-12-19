@@ -217,6 +217,18 @@ test("somebody else saved first: both changes are kept, and the next save is aga
   expect(saves()[1]?.document.title).toBe("Sales, north");
 });
 
+test("an absent or hidden compute is a hint in each panel, not a failure of the page", async ({ page }) => {
+  await open(page, {
+    ...editPage(),
+    [`POST ${ONE}:run`]: {
+      status: 404,
+      json: { error: { code: "not_found", class: "KRISHIV_COMPUTE_NOT_FOUND", message: "no", support_id: "s" } },
+    },
+  });
+  await expect(page.getByText("Choose a compute to see rows here.").first()).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
 test("a reader is told that they cannot change it", async ({ page }) => {
   await open(page, {
     ...editPage(),
