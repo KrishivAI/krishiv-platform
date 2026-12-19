@@ -444,7 +444,10 @@ impl<C: Cluster, P: ReadyProbe> ComputeBackend for KubernetesBackend<C, P> {
         let object = self.object(spec)?;
         if spec.resource_groups.is_some() {
             tracing::warn!(
-                member = %m.0,
+                backend = "kubernetes",
+                org_id = %spec.org_id,
+                workspace_id = %spec.workspace_id,
+                compute_id = %spec.compute_id,
                 "the member starts with no resource groups file; stored limits answer pending and are not enforced on any backend yet"
             );
         }

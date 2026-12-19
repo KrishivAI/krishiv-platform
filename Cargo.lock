@@ -3755,6 +3755,7 @@ dependencies = [
  "toml",
  "tonic",
  "tower",
+ "utoipa",
  "uuid",
 ]
 
