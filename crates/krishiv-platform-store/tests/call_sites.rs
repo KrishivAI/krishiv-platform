@@ -32,6 +32,41 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/queries.rs",
         "AssertSqlSafe",
     ),
+    // The job and run routes build their reads from fixed column lists and fixed fragments per filter (a
+    // lock suffix, an owner condition, a cursor); every value the caller gives is a bound `$n`, never statement text.
+    ("crates/krishiv-platform-jobs/src/jobs.rs", "AssertSqlSafe"),
+    ("crates/krishiv-platform-jobs/src/runs.rs", "AssertSqlSafe"),
+    // The jobs Trigger loop fires the due triggers of every organization: it reads
+    // them with no holder set and writes each fire under its holder's settings. Its unchecked texts differ only by
+    // the fixed list of active states.
+    (
+        "crates/krishiv-platform-jobs/src/trigger.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/trigger.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Dispatch loop finds the ready attempts of every organization with no
+    // holder set and claims them under their holder's settings. Its unchecked texts share one fixed fragment.
+    (
+        "crates/krishiv-platform-jobs/src/dispatch.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/dispatch.rs",
+        "AssertSqlSafe",
+    ),
+    // The jobs Reaper finds the lapsed leases of every organization with no holder set and takes them over under their
+    // holder's settings.
+    (
+        "crates/krishiv-platform-jobs/src/reaper.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-jobs/src/scheduler.rs",
+        ".cross_organization()",
+    ),
     // The sandbox manager's loop, admission and orphan sweep (NB1-2): they find the rows of every organization, set a
     // row's holder before they write it, and hand no row to a caller.
     (
