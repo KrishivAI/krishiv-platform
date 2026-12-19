@@ -29,6 +29,7 @@ pub mod run_as;
 pub mod sandbox_caller;
 pub mod sandbox_loop;
 mod sandbox_seams;
+pub mod sandbox_wall;
 mod sandboxes_mount;
 pub mod serve;
 pub mod setup;

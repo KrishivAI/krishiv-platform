@@ -11,3 +11,5 @@
 - Audit: `sandbox.backend.capability_changed`, an event of the install. It is written when a sandbox backend is first
   seen and when what it can do changes, such as a firewall that no longer keeps sandboxes off this machine, and it
   names the cause.
+- Internal: the ports of this machine that the Docker backend of an install with several people keeps sandboxes off are
+  taken from the configuration. `KRISHIV_SANDBOXES_WALL_EXTRA_PORTS` adds those of other programs.

@@ -189,7 +189,8 @@ impl LocalSandboxSettings {
     }
 }
 
-fn port(name: &str, text: &str) -> Result<u16, ServeError> {
+/// The port in `text`, the value of the variable `name`.
+pub(crate) fn port(name: &str, text: &str) -> Result<u16, ServeError> {
     text.parse()
         .ok()
         .filter(|port| *port != 0)
