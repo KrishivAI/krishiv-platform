@@ -163,6 +163,8 @@ async fn wall(docker: &mut Docker) -> Result {
             .into());
         }
     }
+    let side = if reached { "reaches" } else { "cannot reach" };
+    eprintln!("note: a sandbox {side} this machine's ports here");
     if let Ok(made) = made {
         backend.destroy(&made).await?;
     }
