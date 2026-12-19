@@ -366,4 +366,14 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (updated_at)",
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
     },
+    XorgGrant {
+        table: "sandbox_intervals",
+        privilege: "INSERT",
+        why: "the sandbox meter opened in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
+    },
+    XorgGrant {
+        table: "sandbox_intervals",
+        privilege: "UPDATE (ended_at)",
+        why: "the sandbox meter closed in the manager's fenced transaction (sandboxes.md sections 6.4, 10)",
+    },
 ];
