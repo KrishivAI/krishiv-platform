@@ -115,6 +115,11 @@ pub(crate) fn after(key: &str, after: &[&str]) -> Value {
 
 /// The attempts ready an hour from now, past every backoff, claimed and sorted by task.
 pub(crate) async fn claim(db: &TestDb) -> Result<Vec<Claim>, Box<dyn Error>> {
+    claim_at(db, Timestamp::now() + SignedDuration::from_hours(1)).await
+}
+
+/// The attempts ready at `now`, claimed and sorted by task.
+pub(crate) async fn claim_at(db: &TestDb, now: Timestamp) -> Result<Vec<Claim>, Box<dyn Error>> {
     let pass = Dispatch {
         store: &db.store,
         copy: COPY,
@@ -122,7 +127,7 @@ pub(crate) async fn claim(db: &TestDb) -> Result<Vec<Claim>, Box<dyn Error>> {
         placement: &OneCompute,
         workspace_running: WORKSPACE_RUNNING,
     }
-    .pass(Timestamp::now() + SignedDuration::from_hours(1), 10)
+    .pass(now, 10)
     .await;
     if pass.search_failed.is_some() || !pass.failed.is_empty() {
         return Err(format!("{pass:?}").into());

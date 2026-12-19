@@ -3,6 +3,7 @@
 //! The executor's writes on a real Postgres:
 //! renewal, the fence, and the outcome transaction with its retries, downstream tasks, cancels and the run's end.
 
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::executor::{Ended, Executor, Lease};
 use krishiv_platform_jobs::outcome::End;
@@ -13,8 +14,10 @@ mod common;
 #[path = "common/run.rs"]
 mod run;
 
-use common::{TestResult, db_now, exec, texts};
-use run::{ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
+use common::{TestResult, db_now, exec, texts, texts_with};
+use run::{
+    ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_at, claim_one, executor, failure, run, sql,
+};
 
 #[tokio::test]
 async fn a_success_starts_what_follows_and_the_last_one_ends_the_run() -> TestResult {
@@ -83,21 +86,34 @@ async fn a_retry_waits_for_its_backoff_and_the_close_of_the_earlier_session() ->
         texts(&db, w, ATTEMPTS).await?,
         ["a 1 failed DIVIDE_BY_ZERO", "a 2 pending"]
     );
-    let wait = format!(
-        "SELECT (not_before BETWEEN '{before}'::timestamptz + interval '27 s' \
-                                AND clock_timestamp() + interval '30 s')::text \
-         FROM task_attempts WHERE attempt = 2"
-    );
-    assert_eq!(texts(&db, w, &wait).await?, ["true"]);
+    let wait = "SELECT (not_before BETWEEN $1::timestamptz + interval '27 s' \
+                                       AND clock_timestamp() + interval '30 s')::text \
+                FROM task_attempts WHERE attempt = 2";
+    assert_eq!(texts_with(&db, w, wait, &[&before]).await?, ["true"]);
+    let deadline = texts(
+        &db,
+        w,
+        "SELECT (extract(epoch FROM not_before) * 1000000)::bigint::text FROM task_attempts WHERE attempt = 2",
+    )
+    .await?;
+    let deadline = Timestamp::from_microsecond(deadline.first().ok_or("no deadline")?.parse()?)?;
 
     assert!(claim(&db).await?.is_empty(), "the session is open");
     executor(&db).session_closed(&first).await?;
-    let second = claim_one(&db).await?;
+    let margin = SignedDuration::from_millis(1);
+    assert!(
+        claim_at(&db, deadline - margin).await?.is_empty(),
+        "backing off"
+    );
+    let claims = claim_at(&db, deadline + margin).await?;
+    let [second] = claims.as_slice() else {
+        return Err(format!("{claims:?}").into());
+    };
     assert_eq!(second.attempt.attempt, 2);
     assert_ne!(second.engine_session_id, first.engine_session_id);
 
     let timed_out = End::TimedOut(failure("KRISHIV_JOB_TIMEOUT"));
-    executor(&db).end(&second, &timed_out).await?;
+    executor(&db).end(second, &timed_out).await?;
     assert_eq!(
         texts(&db, w, ATTEMPTS).await?,
         [
@@ -108,7 +124,8 @@ async fn a_retry_waits_for_its_backoff_and_the_close_of_the_earlier_session() ->
     );
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
     // The message may hold a row's value: it stays on the attempt.
-    let told = "SELECT data::text FROM outbox WHERE data::text LIKE '%why%' \
+    // A run id is random letters and digits, so it is left out of the search.
+    let told = "SELECT data::text FROM outbox WHERE (data::jsonb - 'run_id')::text LIKE '%why%' \
                 UNION ALL SELECT detail::text FROM job_run_events WHERE detail::text LIKE '%why%'";
     assert!(texts(&db, w, told).await?.is_empty());
     Ok(())
@@ -148,10 +165,9 @@ async fn a_lease_taken_over_stops_every_write_of_the_old_holder() -> TestResult 
     .await?;
     let before = db_now(&db, w).await?;
     assert_eq!(executor(&db).renew(&old).await?, Lease::Held);
-    let renewed = format!(
-        "SELECT (lease_expires_at >= '{before}'::timestamptz + interval '30 s')::text FROM task_attempts"
-    );
-    assert_eq!(texts(&db, w, &renewed).await?, ["true"]);
+    let renewed =
+        "SELECT (lease_expires_at >= $1::timestamptz + interval '30 s')::text FROM task_attempts";
+    assert_eq!(texts_with(&db, w, renewed, &[&before]).await?, ["true"]);
     // As the Reaper does it; the same copy may take its own lapsed attempt over.
     exec(
         &db,
@@ -187,18 +203,17 @@ async fn a_cancel_ends_what_waits_and_the_run_with_its_last_task() -> TestResult
     let mut a = sql("a");
     a["retries"] = json!(3);
     let (db, w) = run(json!([a, sql("b"), sql("c"), after("d", &["a"])])).await?;
-    let claims = claim(&db).await?;
-    let [a, b, c] = claims.as_slice() else {
-        return Err(format!("{claims:?}").into());
-    };
-    // `c` is back to not started, as a retry that waits would be.
-    executor(&db).session_closed(c).await?;
+    // `c` is not started: it waits, as a retry would.
     exec(
         &db,
         w,
-        "UPDATE task_attempts SET state = 'pending', lease_owner = NULL WHERE task_key = 'c'",
+        "UPDATE task_attempts SET not_before = now() + interval '2 hours' WHERE task_key = 'c'",
     )
     .await?;
+    let claims = claim(&db).await?;
+    let [a, b] = claims.as_slice() else {
+        return Err(format!("{claims:?}").into());
+    };
     exec(&db, w, "UPDATE runs SET cancel_requested_at = now()").await?;
     assert_eq!(executor(&db).renew(a).await?, Lease::CancelRequested);
     // A failure next to the cancel is not retried.

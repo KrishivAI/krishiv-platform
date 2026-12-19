@@ -34,9 +34,9 @@ pub use error::{
 pub use id::{
     AgentCredentialId, CatalogId, ComputeId, ContextItemId, CredentialId, FileId, GrantId,
     ID_ALPHABET, ID_BODY_CLASS, ID_BODY_LEN, ID_KINDS, IdError, IdKind, JobId, KernelId,
-    NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    McpClientId, NotebookSessionId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
     ProjectDeploymentId, ProjectPlanId, ProposalId, RunId, SandboxId, ServicePrincipalId,
-    SessionId, StatementId, TableId, TeamId, TokenId, TriggerId, VolumeId, WorkspaceId,
+    SessionId, StatementId, TableId, TeamId, TokenId, TriggerId, VolumeId, WebhookId, WorkspaceId,
     has_id_form,
 };
 pub use money::{

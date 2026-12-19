@@ -87,8 +87,7 @@ pub struct Job {
 /// One version in `GET /jobs/{job}/versions`, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct JobVersion {
-    /// The version's number as text: a version is named by its number within its job (`/versions/{n}`), so the
-    /// number is its id.
+    /// The version's number as text: a version is named by its number within its job, so the number is its id.
     pub id: String,
     /// The version's number, from 1.
     pub number: u32,

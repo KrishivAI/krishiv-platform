@@ -334,6 +334,18 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('device_requests', 'org_id', 'organization',
          'INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at) VALUES ({org}, gen_random_uuid(), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), ''x'', now() + interval ''10 minutes'')',
          'polled_at = now()', false, NULL, false, NULL),
+        ('oauth_clients', 'org_id', 'organization',
+         'INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb''])',
+         'name = ''renamed''', false, NULL, false, NULL),
+        ('oauth_consents', 'org_id', 'organization',
+         'WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb'']) RETURNING id) '
+         'INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash, expires_at) SELECT {org}, gen_random_uuid(), id, ''00000000-0000-4000-8000-0000000000a1'', ''00000000-0000-4000-8000-0000000000c1'', ''http://127.0.0.1/cb'', repeat(''x'', 43), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), now() + interval ''1 minute'' FROM c',
+         'redirect_uri = ''renamed''', false, NULL, false, NULL),
+        ('oauth_refresh_tokens', 'org_id', 'organization',
+         'WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) VALUES ({org}, gen_random_uuid(), ''x'', ARRAY[''http://127.0.0.1/cb'']) RETURNING id), '
+         's AS (INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash, expires_at) SELECT {org}, gen_random_uuid(), id, ''00000000-0000-4000-8000-0000000000a1'', ''00000000-0000-4000-8000-0000000000c1'', ''http://127.0.0.1/cb'', repeat(''x'', 43), sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), now() + interval ''1 minute'' FROM c RETURNING id) '
+         'INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id) SELECT {org}, sha256(convert_to(gen_random_uuid()::text, ''UTF8'')), id FROM s',
+         'used_at = now()', false, NULL, false, NULL),
         ('saved_queries', 'org_id', 'workspace',
          'INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid())',
@@ -740,6 +752,18 @@ BEGIN
     INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at)
     SELECT tap_tests.id(o), gen_random_uuid(), sha256(convert_to('d' || o, 'UTF8')), sha256(convert_to('u' || o, 'UTF8')),
            'krishiv', now() + interval '10 minutes'
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_clients (org_id, id, name, redirect_uris)
+    SELECT tap_tests.id(o), tap_tests.id('p' || o), 'client', ARRAY['http://127.0.0.1/cb']
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_consents (org_id, id, client_id, workspace_id, principal_id, redirect_uri, challenge, code_hash,
+                                expires_at)
+    SELECT tap_tests.id(o), tap_tests.id('p' || o), tap_tests.id('p' || o), tap_tests.id('w' || o),
+           tap_tests.id('p' || o), 'http://127.0.0.1/cb', repeat('x', 43), sha256(convert_to('c' || o, 'UTF8')),
+           now() + interval '1 minute'
+    FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO oauth_refresh_tokens (org_id, token_hash, consent_id)
+    SELECT tap_tests.id(o), sha256(convert_to('r' || o, 'UTF8')), tap_tests.id('p' || o)
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by)
     SELECT tap_tests.id(o), gen_random_uuid(), 'team', 'x', 'MANAGE', '', tap_tests.id('p' || o), tap_tests.id('p' || o)

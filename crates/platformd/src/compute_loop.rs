@@ -35,16 +35,19 @@ use krishiv_platform_compute_kubernetes::backend::{
     self as kubernetes, KubernetesBackend, KubernetesConfig,
 };
 use krishiv_platform_compute_kubernetes::cluster::KubeApi;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::{ComputeBackend, EngineArtifact, InstallId, MemberId};
 use krishiv_platform_computes::local::{AdminProbe, LocalBackend, LocalConfig, ReadyProbe};
 use krishiv_platform_computes::pass::Executor;
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
+use krishiv_platform_computes::start_queue;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ProgramCertificate;
 use krishiv_platform_identity::signer::{PLATFORM_ISSUER, Signer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
 use crate::compute_internal::ICEBERG_ROOT;
@@ -404,13 +407,26 @@ impl SignerUsers {
     }
 }
 
+/// Gives the install's admission row the settings file's bounds.
+async fn start_limits(store: &Store, admission: &Admission) -> Result<(), StoreError> {
+    let mut tx = store.cross_organization().await?;
+    start_queue::set_limits(&mut tx, admission.slots()).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Runs the compute loop until `stop` (see the module doc). Every failure before the executor serves (no install
 /// yet, the signer, its publish, the install id, the backend's start) is logged and tried again after
 /// [`WAIT_INSTALL`]; it never ends the process, and a fixed cause (a cgroup delegated, a volume mounted) is picked up
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
 /// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `users` learn of the
-/// signer once its key is published.
-/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none.
+/// signer once its key is published. `storage_folder` is the managed storage root's folder; `None` when `serve` has
+/// none. `admission` has the bounds of the limit on starts at once, written before the first pass, and when a start is
+/// slow. `metrics` counts how long starts waited.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call site, which hands over what `serve` started"
+)]
 pub(crate) async fn run(
     store: Store,
     authority: Arc<InstallAuthority>,
@@ -418,11 +434,21 @@ pub(crate) async fn run(
     compute_internal: Option<String>,
     users: SignerUsers,
     storage_folder: Option<PathBuf>,
+    admission: Admission,
+    metrics: Arc<Metrics>,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
     let (certificate, signer, backend) = loop {
-        match start(&store, &authority, &computes, compute_internal.as_deref()).await {
+        let started = match start(&store, &authority, &computes, compute_internal.as_deref()).await
+        {
+            Ok(Some(ready)) => start_limits(&store, &admission)
+                .await
+                .map(|()| Some(ready))
+                .map_err(|e| format!("the limits on starts: {e}")),
+            other => other,
+        };
+        match started {
             Ok(Some(ready)) => {
                 users.announce(&ready.1);
                 break ready;
@@ -463,16 +489,23 @@ pub(crate) async fn run(
         }
     };
     match backend {
-        Backend::Local(backend) => execute(&store, &*backend, &specs, stop).await,
-        Backend::Kubernetes(backend) => execute(&store, &*backend, &specs, stop).await,
+        Backend::Local(backend) => {
+            execute(&store, &*backend, &specs, &admission, &metrics, stop).await
+        }
+        Backend::Kubernetes(backend) => {
+            execute(&store, &*backend, &specs, &admission, &metrics, stop).await
+        }
     }
 }
 
-/// Serves the computes of `backend` until `stop`.
+/// Serves the computes of `backend` until `stop`, starting no more at once than `admission` lets; `metrics` counts
+/// how long starts waited.
 async fn execute<B: ComputeBackend>(
     store: &Store,
     backend: &B,
     specs: &PlatformSpecs,
+    admission: &Admission,
+    metrics: &Metrics,
     stop: impl Future<Output = ()> + Send,
 ) {
     let executor = Executor {
@@ -481,7 +514,10 @@ async fn execute<B: ComputeBackend>(
         backend,
         specs,
         clock: Timestamp::now,
-        policy: policy(),
+        policy: Policy {
+            start_target: admission.start_target(),
+            ..policy()
+        },
         local_users: None,
         on_failure: |f| {
             log(
@@ -497,6 +533,7 @@ async fn execute<B: ComputeBackend>(
                 ),
             );
         },
+        metrics,
     };
     log("compute_loop", "serving");
     executor

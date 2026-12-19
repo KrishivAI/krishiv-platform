@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 mod common;
 
-use common::{TestResult, Workspace, db_now, exec, texts, workspace};
+use common::{TestResult, Workspace, db_now, exec, exec_with, texts, texts_with, workspace};
 
 const COMPUTE: Uuid = Uuid::from_u128(0xC0);
 
@@ -175,15 +175,14 @@ async fn a_claim_writes_the_lease_the_compute_and_the_timeline_once() -> TestRes
     }
     assert_eq!(texts(&db, w, RUNS).await?, ["running 1 true"]);
     assert_eq!(
-        texts(
+        texts_with(
             &db,
             w,
-            &format!(
-                "SELECT concat_ws(' ', task_key, state, lease_owner, compute_id, \
-                    lease_expires_at BETWEEN '{before}'::timestamptz + interval '30 s' \
+            "SELECT concat_ws(' ', task_key, state, lease_owner, compute_id, \
+                    lease_expires_at BETWEEN $1::timestamptz + interval '30 s' \
                                          AND clock_timestamp() + interval '30 s') \
-             FROM task_attempts ORDER BY task_key"
-            )
+             FROM task_attempts ORDER BY task_key",
+            &[&before]
         )
         .await?,
         ["load", "other"].map(|t| format!("{t} running {} {COMPUTE} t", Uuid::from_u128(1)))
@@ -520,8 +519,8 @@ async fn every_holders_live_work_is_claimed_before_a_backfill() -> TestResult {
     let first = run(&db, a, of_a, 0, None, &["load"]).await?;
     let other = run(&db, b, of_b, 1, None, &["load"]).await?;
     let backfill = run(&db, a, of_a, 2, None, &["load"]).await?;
-    let mark = format!("UPDATE runs SET priority = 'backfill' WHERE id = '{backfill}'");
-    exec(&db, a, &mark).await?;
+    let mark = "UPDATE runs SET priority = 'backfill' WHERE id = $1::uuid";
+    exec_with(&db, a, mark, &[&backfill.to_string()]).await?;
 
     let pass = clean(copy(&db, 1, 100).pass(noon()?, 2).await)?;
     let claimed: Vec<Uuid> = pass.claimed.iter().map(|c| c.attempt.run_id).collect();
