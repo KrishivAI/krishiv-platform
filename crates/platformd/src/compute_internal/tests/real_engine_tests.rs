@@ -384,6 +384,7 @@ async fn run_at(
         catalog: catalog.map(str::to_owned),
         schema: schema.map(str::to_owned),
         parameters: Default::default(),
+        only_reads: false,
     };
     match engine.submit(&submission).await? {
         Submitted::Accepted { .. } => Ok(Outcome::Ended(

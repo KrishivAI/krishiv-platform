@@ -20,6 +20,12 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::denials::Denials;
+use krishiv_platform_api::statement_read::{
+    ReadAnswer, ReadOutcome, ReadStatement, StatementReads as _,
+};
+use krishiv_platform_api::statement_start::{
+    StartStatement, StartStatements, StatementStarts as _,
+};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
@@ -1682,5 +1688,224 @@ async fn a_run_that_does_not_wait_leaves_the_refusals_message_to_the_state() -> 
         .state_until(&id_of(&body)?, |b| b["state"] == "failed")
         .await?;
     assert_eq!(body["error"]["message"], "at 'x'", "{body}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_module_starts_statements_as_the_caller() -> TestResult {
+    let w = World::new("stmtapistarts").await?;
+    serving(&w).await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = |compute| StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute,
+        recorder: &recorder,
+        statements: ["SELECT :a", "SELECT 2"]
+            .map(|text| StartStatement {
+                text: text.to_owned(),
+                parameters: Parameters::Named(vec![("a".to_owned(), ParamValue::BigInt(1))]),
+            })
+            .to_vec(),
+    };
+    let started = api.start(&caller, request(Some("etl"))).await?;
+    assert_eq!(started.len(), 2);
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: Some(1) });
+    for id in started {
+        // Its caller reads it as a statement of their own.
+        w.state_until(&id?.to_string(), |b| b["state"] == "succeeded")
+            .await?;
+    }
+    {
+        let script = w.engine.script();
+        let mut texts: Vec<_> = script.submitted.iter().map(|s| s.text.as_str()).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["SELECT 2", "SELECT :a"]);
+        assert!(
+            script.submitted.iter().all(|s| s.parameters
+                == Parameters::Named(vec![("a".to_owned(), ParamValue::BigInt(1))]))
+        );
+    }
+
+    // Absent, hidden and the default that is not there read alike; a denial keeps its chain. Nothing starts.
+    let class = |e: ApiError| (e.status(), e.class().map(str::to_owned));
+    let absent = (404, Some("KRISHIV_COMPUTE_NOT_FOUND".to_owned()));
+    for compute in [Some("nothing"), None] {
+        let refused = api.start(&caller, request(compute)).await.map_err(class);
+        assert_eq!(refused.err().as_ref(), Some(&absent), "{compute:?}");
+    }
+    for (decision, answer) in [
+        (RunDecision::Hidden, absent.clone()),
+        (RunDecision::Denied { chain: json!([]) }, (403, None)),
+    ] {
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, decision);
+        let refused = api.start(&caller, request(Some("etl"))).await;
+        assert_eq!(refused.map_err(class).err(), Some(answer));
+    }
+    assert_eq!(w.engine.script().submitted.len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
+    let w = World::new("stmtapistartstop").await?;
+    ask_stop(&w.db.store, &w.key, &CLEAR).await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        recorder: &recorder,
+        statements: vec![StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::None,
+        }],
+    };
+    let started = api.start(&caller, request).await?;
+    let classes: Vec<_> = started
+        .iter()
+        .map(|s| s.as_ref().err().and_then(ApiError::class))
+        .collect();
+    assert_eq!(classes, [Some("KRISHIV_COMPUTE_STOPPED")]);
+    Ok(())
+}
+
+/// Reads `SELECT 1` on `etl` as the world's caller.
+async fn read(w: &World, within: Duration) -> Result<ReadAnswer, ApiError> {
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = ReadStatement {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        recorder: &recorder,
+        statement: StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::default(),
+        },
+        within,
+    };
+    api.read(&caller, request).await
+}
+
+/// Longer than any read here takes.
+const LONG: Duration = Duration::from_secs(60);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_module_reads_a_statements_rows() -> TestResult {
+    let w = World::new("stmtapiread").await?;
+    serving(&w).await?;
+    {
+        let mut script = w.engine.script();
+        script.progress = Some(Progress::Succeeded { row_count: None });
+        // The first two pages end early, the second with nothing.
+        script.pages = [
+            page(2, Some("1")),
+            page(0, Some("2")),
+            page(1, None),
+            page(10_000, Some("more")),
+        ]
+        .into();
+    }
+    let rows = |answer: ReadAnswer| match answer.outcome {
+        ReadOutcome::Rows(rows) => Ok(rows),
+        other => Err(format!("{other:?}")),
+    };
+    let answer = read(&w, LONG).await?;
+    // Its caller reads it as a statement of their own.
+    let (_, body) = w.state(&answer.statement_id.to_string(), 0).await?;
+    assert_eq!(body["state"], "succeeded", "{body}");
+    let whole = rows(answer)?;
+    assert_eq!((whole.columns, whole.whole), (vec!["n".to_owned()], true));
+    assert_eq!(
+        whole.rows,
+        [vec![json!("0")], vec![json!("1")], vec![json!("0")]]
+    );
+    // A full page with more behind it is all that is read.
+    let cut = rows(read(&w, LONG).await?)?;
+    assert_eq!((cut.rows.len(), cut.whole), (10_000, false));
+    assert!(w.engine.script().pages.is_empty());
+
+    let script = w.engine.script();
+    assert_eq!(script.submitted.len(), 2);
+    assert!(script.submitted.iter().all(|s| s.only_reads));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_answers_an_engines_error_by_its_class() -> TestResult {
+    let w = World::new("stmtapireadfail").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Failed(failure("DIVIDE_BY_ZERO", "marker-7319")));
+    let answer = read(&w, LONG).await?;
+    assert!(!format!("{answer:?}").contains("marker-7319"));
+    let class = "DIVIDE_BY_ZERO".to_owned();
+    assert_eq!(answer.outcome, ReadOutcome::Failed { class });
+
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Hidden);
+    let hidden = read(&w, LONG).await.map_err(|e| e.status());
+    assert_eq!(hidden.err(), Some(404));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_past_its_time_is_cancelled() -> TestResult {
+    let w = World::new("stmtapireadlate").await?;
+    serving(&w).await?;
+    {
+        let mut script = w.engine.script();
+        script.progress = Some(Progress::Running);
+        script.cancel = Some(CancelAnswer::Cancelled);
+    }
+    let answer = read(&w, Duration::from_secs(2)).await?;
+    assert_eq!(answer.outcome, ReadOutcome::TimedOut);
+    w.state_until(&answer.statement_id.to_string(), |b| {
+        b["state"] == "cancelled"
+    })
+    .await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_on_a_stopped_compute_is_refused() -> TestResult {
+    let w = World::new("stmtapireadstop").await?;
+    ask_stop(&w.db.store, &w.key, &CLEAR).await?;
+    let refused = read(&w, LONG).await;
+    let class = refused.err().and_then(|e| e.class().map(str::to_owned));
+    assert_eq!(class.as_deref(), Some("KRISHIV_COMPUTE_STOPPED"));
     Ok(())
 }
