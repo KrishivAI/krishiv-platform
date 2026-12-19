@@ -14,6 +14,7 @@ pub mod config;
 mod grant_gate;
 pub mod init;
 pub mod install_authority;
+mod job_placement;
 mod log_text;
 pub mod managed;
 
@@ -28,6 +29,8 @@ pub mod serve;
 pub mod setup;
 mod statement_access;
 pub mod status;
+
+pub use job_placement::JobPlacement;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 

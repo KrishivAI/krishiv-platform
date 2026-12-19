@@ -127,6 +127,7 @@
   "waitOverlap": "[thé prévîöüš rüñ ·····]",
   "waitConcurrency": "[thé jöb'š rüñ lîmît ······]",
   "waitSmallJobGroupFull": "[á pláçé îñ thé šháréd jöb çömpüté ············]",
+  "waitComputeRefused": "[á çömpüté thát máý ñöt bé štártéd ············]",
   "waitUpstream": "[áñ üpštréám tášk ·····]",
   "waitApproval": "[áñ ápprövál ···]",
   "waitComputeUnreachable": "[thé çömpüté, whîçh döéš ñöt áñšwér ············]",

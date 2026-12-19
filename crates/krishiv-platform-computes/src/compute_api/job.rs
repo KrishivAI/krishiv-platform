@@ -5,7 +5,9 @@
 //! behind its placement trait, so neither crate depends on the other.
 //!
 //! - [`ComputeApi::make_job_compute`] makes **one per run** (the column `job_run_id`, unique among live rows) and
-//!   asks its start; asked again for the same run it answers the compute it made.
+//!   asks its start; asked again for the same run it asks the start of the compute it made. A refusal is
+//!   [`JobRefused`], at most [`MOST_JOB_COMPUTES`] per workspace.
+//! - [`ComputeApi::named_compute`] and [`ComputeApi::start_for_job`] serve a job that names a shared compute.
 //! - [`ComputeApi::job_computes`] lists those not removed, of every organization.
 //! - [`ComputeApi::remove_job_compute`] removes one, as `DELETE` does.
 //!
@@ -20,10 +22,26 @@ use super::ComputeApi;
 use super::create::{engine_setting, idle_timeout};
 use super::edit::remove_in;
 use crate::claims::ComputeKey;
+use crate::refusal::GateRefusal;
 use crate::settings::Profile;
-use crate::start::{self, AskedStart, Outside};
+use crate::start::{self, AskError, AskedStart, Outside};
 
 const KIND: &str = "job";
+
+/// The most job computes a workspace holds at once (the computes specification's limits).
+pub const MOST_JOB_COMPUTES: i64 = 500;
+
+/// Why no compute starts for a run now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobRefused {
+    /// The start gate: a stop, the plan, a cap, a quota.
+    Gate(GateRefusal),
+    /// The workspace holds [`MOST_JOB_COMPUTES`] already.
+    Limit,
+}
+
+/// The compute, or why none starts.
+pub type Started = Result<Uuid, JobRefused>;
 
 /// A run that needs a compute of its own.
 #[derive(Debug, Clone)]
@@ -52,17 +70,59 @@ pub struct JobCompute {
 }
 
 impl ComputeApi {
-    /// The compute of `run`: the one already made, or a new one that is asked to start. In one transaction, so
-    /// a refused start leaves no compute.
+    /// The compute of `run`: the one already made, or a new one, asked to start either way. In one
+    /// transaction, so a refused start leaves no new compute.
     ///
     /// # Errors
-    /// A size or a backend the install does not offer, a start the gate refuses, or the database.
-    pub async fn make_job_compute(&self, run: &NewJobCompute<'_>) -> Result<Uuid, ApiError> {
+    /// A size or a backend the install does not offer, or the database.
+    pub async fn make_job_compute(&self, run: &NewJobCompute<'_>) -> Result<Started, ApiError> {
         let mut tx = self
             .store
             .workspace(run.org_id, run.workspace_id)
             .await
             .map_err(failed)?;
+        // One at a time in a workspace: a run gets one compute, and the limit holds.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtextextended('job_computes:' || $1::text, 0))",
+        )
+        .bind(run.workspace_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let there: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2 AND job_run_id = $3 \
+             AND deleted_at IS NULL",
+        )
+        .bind(run.org_id)
+        .bind(run.workspace_id)
+        .bind(run.run_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        if let Some(there) = there {
+            let key = ComputeKey {
+                org_id: run.org_id,
+                workspace_id: run.workspace_id,
+                compute_id: there,
+            };
+            // A stopped one is started, or refused as the gate says.
+            return match start::start_in(&mut tx, &key, AskedStart::Statement, &run.outside).await {
+                Ok(_) => tx.commit().await.map_err(failed).map(|()| Ok(there)),
+                Err(e) => refused(e),
+            };
+        }
+        let live: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM computes WHERE org_id = $1 AND workspace_id = $2 \
+             AND job_run_id IS NOT NULL AND deleted_at IS NULL",
+        )
+        .bind(run.org_id)
+        .bind(run.workspace_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(failed)?;
+        if live >= MOST_JOB_COMPUTES {
+            return Ok(Err(JobRefused::Limit));
+        }
         let rules = &self.rules;
         let Some(backend) = rules.backends.iter().find(|b| *b != "registered") else {
             return Err(failed(crate::ParseError {
@@ -82,14 +142,11 @@ impl ComputeApi {
         let id = Uuid::now_v7();
         let name = format!("job-{}", run.run_id.simple());
         let label = (rules.label)();
-        // Two copies asking for one run: the second waits on the index and writes nothing.
-        let made = sqlx::query(
+        sqlx::query(
             "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
                                    backend, engine_setting, spark_version, idle_timeout, owner_principal, \
                                    created_by, job_run_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15) \
-             ON CONFLICT (org_id, workspace_id, job_run_id) WHERE deleted_at IS NULL AND job_run_id IS NOT NULL \
-             DO NOTHING",
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15)",
         )
         .bind(run.org_id)
         .bind(run.workspace_id)
@@ -108,21 +165,7 @@ impl ComputeApi {
         .bind(run.run_id)
         .execute(&mut *tx)
         .await
-        .map_err(failed)?
-        .rows_affected();
-        if made == 0 {
-            let there: Uuid = sqlx::query_scalar(
-                "SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2 AND job_run_id = $3 \
-                 AND deleted_at IS NULL",
-            )
-            .bind(run.org_id)
-            .bind(run.workspace_id)
-            .bind(run.run_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(failed)?;
-            return Ok(there);
-        }
+        .map_err(failed)?;
         let key = ComputeKey {
             org_id: run.org_id,
             workspace_id: run.workspace_id,
@@ -137,12 +180,57 @@ impl ComputeApi {
         .execute(&mut *tx)
         .await
         .map_err(failed)?;
-        start::start_in(&mut tx, &key, AskedStart::Start, &run.outside)
-            .await
-            .map_err(|e| failed(super::during("the job compute's start: ", &e)))?;
+        if let Err(e) = start::start_in(&mut tx, &key, AskedStart::Start, &run.outside).await {
+            return refused(e);
+        }
         record(&mut tx, "compute.create", id, &name).await?;
         tx.commit().await.map_err(failed)?;
+        Ok(Ok(id))
+    }
+
+    /// The live compute a job names by `name`; a job compute is never one.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn named_compute(
+        &self,
+        org_id: Uuid,
+        workspace_id: Uuid,
+        name: &str,
+    ) -> Result<Option<Uuid>, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(org_id, workspace_id)
+            .await
+            .map_err(failed)?;
+        let id = sqlx::query_scalar(
+            "SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2 AND name_key = $3 \
+             AND kind <> $4 AND deleted_at IS NULL",
+        )
+        .bind(org_id)
+        .bind(workspace_id)
+        .bind(self.access.name_key(name))
+        .bind(KIND)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        tx.rollback().await.map_err(failed)?;
         Ok(id)
+    }
+
+    /// Asks the start of a named compute for a run, as a statement does: a stop by a person holds.
+    ///
+    /// # Errors
+    /// The compute is gone, or the database.
+    pub async fn start_for_job(
+        &self,
+        key: &ComputeKey,
+        outside: &Outside,
+    ) -> Result<Started, ApiError> {
+        match start::ask_start(&self.store, key, AskedStart::Statement, outside).await {
+            Ok(_) => Ok(Ok(key.compute_id)),
+            Err(e) => refused(e),
+        }
     }
 
     /// The job computes that are not removed, of every organization.
@@ -244,6 +332,14 @@ async fn record(
         .await
         .map_err(failed)
         .map(drop)
+}
+
+/// A gate refusal is an answer; anything else is a failure.
+fn refused(e: AskError) -> Result<Started, ApiError> {
+    match e {
+        AskError::Refused(refusal) => Ok(Err(JobRefused::Gate(refusal))),
+        other => Err(failed(super::during("the job compute's start: ", &other))),
+    }
 }
 
 fn failed(e: impl super::Failure) -> ApiError {

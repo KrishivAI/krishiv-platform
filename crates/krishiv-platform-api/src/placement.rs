@@ -35,6 +35,8 @@ pub enum PlacementWait {
     Machine,
     /// The shared compute's group for small jobs is full.
     SmallJobGroupFull,
+    /// No compute may be started for the run; the holder says why.
+    ComputeRefused,
 }
 
 /// The answer.

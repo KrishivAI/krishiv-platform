@@ -405,3 +405,75 @@ async fn a_job_compute_is_released_once_its_run_has_ended_or_is_gone() -> TestRe
     assert_eq!(done.released, vec![queued, gone], "{done:?}");
     Ok(())
 }
+
+/// While a compute is being removed its run's row is locked, so a repair cannot queue the run onto it.
+#[tokio::test]
+async fn a_repair_waits_for_the_removal_of_the_runs_compute() -> TestResult {
+    let (db, w) = run::run(json!([{"key": "a", "kind": "sql"}])).await?;
+    exec(&db, w, "UPDATE runs SET state = 'failed', ended_at = now()").await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let ended: Uuid = sqlx::query_scalar("SELECT id FROM runs")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    let repair = Repair {
+        store: db.store.clone(),
+        org: w.org,
+        ws: w.ws,
+        locked: std::sync::Mutex::new(None),
+        held: HeldCompute {
+            org_id: w.org,
+            workspace_id: w.ws,
+            run_id: ended,
+        },
+    };
+    let done = sweeper(&db).release_computes(&repair).await;
+    assert_eq!(done.released, vec![ended], "{done:?}");
+    assert_eq!(
+        repair.locked.lock().ok().and_then(|l| *l),
+        Some(true),
+        "the run's row was free while its compute was removed"
+    );
+    // Freed once the compute is gone.
+    exec(&db, w, "UPDATE runs SET state = 'queued', ended_at = NULL").await?;
+    Ok(())
+}
+
+/// Tries to take the run's row from inside the removal, as a repair would.
+struct Repair {
+    store: krishiv_platform_store::Store,
+    org: Uuid,
+    ws: Uuid,
+    held: HeldCompute,
+    locked: std::sync::Mutex<Option<bool>>,
+}
+
+impl ComputePlacement for Repair {
+    fn place<'a>(&'a self, _: &'a PlacementRequest) -> PlaceFuture<'a> {
+        Box::pin(async {
+            Ok(Placement::On {
+                compute_id: Uuid::nil(),
+                rule: 5,
+            })
+        })
+    }
+
+    fn held(&self) -> HeldFuture<'_> {
+        Box::pin(async { Ok(vec![self.held]) })
+    }
+
+    fn release<'a>(&'a self, held: &'a HeldCompute) -> ReleaseFuture<'a> {
+        Box::pin(async {
+            if let Ok(mut tx) = self.store.workspace(self.org, self.ws).await {
+                let taken = sqlx::query("SELECT id FROM runs WHERE id = $1 FOR UPDATE NOWAIT")
+                    .bind(held.run_id)
+                    .fetch_optional(&mut *tx)
+                    .await;
+                if let Ok(mut locked) = self.locked.lock() {
+                    *locked = Some(taken.is_err());
+                }
+            }
+            Ok(())
+        })
+    }
+}

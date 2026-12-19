@@ -373,6 +373,7 @@ impl Dispatch<'_> {
                         PlacementWait::Quota => WaitReason::Quota,
                         PlacementWait::Machine => WaitReason::Machine,
                         PlacementWait::SmallJobGroupFull => WaitReason::SmallJobGroupFull,
+                        PlacementWait::ComputeRefused => WaitReason::ComputeRefused,
                     };
                     places.insert(run_id, Err((reason, holder)));
                 }

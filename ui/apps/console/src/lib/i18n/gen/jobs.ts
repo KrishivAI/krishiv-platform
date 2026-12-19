@@ -134,6 +134,7 @@ export const waitMachine = (): string => msg("jobs", "waitMachine", "a machine")
 export const waitOverlap = (): string => msg("jobs", "waitOverlap", "the previous run");
 export const waitConcurrency = (): string => msg("jobs", "waitConcurrency", "the job's run limit");
 export const waitSmallJobGroupFull = (): string => msg("jobs", "waitSmallJobGroupFull", "a place in the shared job compute");
+export const waitComputeRefused = (): string => msg("jobs", "waitComputeRefused", "a compute that may not be started");
 export const waitUpstream = (): string => msg("jobs", "waitUpstream", "an upstream task");
 export const waitApproval = (): string => msg("jobs", "waitApproval", "an approval");
 export const waitComputeUnreachable = (): string => msg("jobs", "waitComputeUnreachable", "the compute, which does not answer");
