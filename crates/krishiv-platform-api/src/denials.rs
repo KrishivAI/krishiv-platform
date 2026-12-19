@@ -48,6 +48,7 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// (a code) is not here: the record then names the caller or the place, and `platformd`'s `audit_registry` test lists
 /// those parameters.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
+    ("branch", "branch"),
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),

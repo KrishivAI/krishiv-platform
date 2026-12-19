@@ -29,6 +29,7 @@ use crate::iceberg::address::namespace_from_path;
 use crate::iceberg::commit::admission::admit;
 use crate::iceberg::commit::create::{self, NewTable};
 use crate::iceberg::commit::route::{now_ms, prepare, run, staged_row};
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::commit::updates;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
@@ -127,7 +128,7 @@ async fn create(
         // Step 2's admission, as a plain create gets it in `prepare`: a stage holds the name for its lifetime.
         let flags = state
             .commits
-            .recheck(&caller, scope.token())
+            .recheck(caller.org_id, &Committer::caller(&caller, scope.token()))
             .flags(&mut scope.tx, &[schema.id])
             .await?;
         admit(&flags)?;
@@ -147,17 +148,7 @@ async fn create(
     )
     .await?;
     scope.tx.commit().await?;
-    match run(
-        state,
-        &caller,
-        step,
-        &[],
-        &updates,
-        Some(version),
-        support_id,
-    )
-    .await
-    {
+    match run(state, step, &[], &updates, Some(version), support_id).await {
         Ok((location, metadata)) => Ok(answer(Some(location), metadata.as_map().clone())),
         Err(failed) => {
             // A file that no `refused_commits` row names keeps its stage: the stage expires into housekeeping,

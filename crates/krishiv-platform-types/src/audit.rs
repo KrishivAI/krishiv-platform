@@ -161,6 +161,8 @@ const fn starting(
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("branch.create", &["create_branch"]),
+    action("branch.discard", &["discard_branch"]),
     action("catalog.purge", &["purge_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
     action("compute.create", &["create_compute"]),

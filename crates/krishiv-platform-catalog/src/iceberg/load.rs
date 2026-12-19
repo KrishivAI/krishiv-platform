@@ -8,6 +8,9 @@
 //! `snapshots=refs` keeps only the snapshots a branch or tag points at, as Iceberg's
 //! `TableMetadata.Builder.suppressHistoricalSnapshots`; `all` (the default) keeps every one.
 //!
+//! Through a branch's warehouse the answer is the table's stored metadata with the branch's head as `main`
+//! ([`crate::branches::view::as_main`]).
+//!
 //! **Not here yet:** vended keys and `loadCredentials` (CT-T3b: the answer's `config` stays empty and the `ETag`'s
 //! key bucket `None`, whatever `X-Iceberg-Access-Delegation` asks); the refusal of a table with a row filter or
 //! column mask to a client that is not our engine (with the policies' module); the audited read (AU-T4b).
@@ -21,12 +24,14 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value};
 
+use crate::branches::through::Through;
 use crate::iceberg::address::namespace_from_path;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{defect, stored};
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Object, Verb};
-use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, caller, open, path};
+use crate::iceberg::routes::{Asked, Call, Caught, IcebergState, caller, open_any, path};
 use crate::iceberg::trace::{Act, Subject};
 use crate::iceberg::wire::LoadTableResponse;
 use crate::iceberg::{EtagInputs, not_modified, table_etag};
@@ -124,7 +129,7 @@ async fn load(
         .map(|Query(q)| q)
         .map_err(|r| IcebergError::BadRequest(r.body_text()))?;
     let snapshots = Snapshots::parse(query.get("snapshots").map(String::as_str))?;
-    let mut scope = open(state, caller, &cap, &prefix).await?;
+    let mut scope = open_any(state, caller, &cap, &prefix).await?;
     let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
     let table = scope.table(&schema, &name).await?;
     if let Err(no) = scope.require(
@@ -144,6 +149,8 @@ async fn load(
         return Err(scope.refused(state, support_id, &asked, no).await);
     }
     let permission_version = scope.permission_version();
+    let held = scope.held(&table).await?;
+    let workspace_id = scope.writer.workspace_id;
     scope.tx.rollback().await?;
     let absent = || IcebergError::NoSuchTable(format!("{}.{name}", schema.name));
     let metadata_location = table.metadata_location.clone().ok_or_else(absent)?;
@@ -152,6 +159,7 @@ async fn load(
         permission_version,
         policy_version: table.policy_version,
         key_bucket: None,
+        branch_id: held.as_ref().map(|h| h.branch_id),
     });
     let tag = HeaderValue::from_str(&etag).map_err(|_| defect("the ETag is no header value"))?;
     let asked = headers
@@ -160,8 +168,17 @@ async fn load(
     if not_modified(asked, &etag) {
         return Ok((StatusCode::NOT_MODIFIED, [(header::ETAG, tag)]).into_response());
     }
-    let files = state.commits.files(&caller, &table);
+    let files = state
+        .commits
+        .files(caller.org_id, &Committer::caller(&caller, None), &table);
     let mut metadata = stored(&*files, &metadata_location).await?;
+    if let Some(held) = &held {
+        let place = (caller.org_id, workspace_id);
+        let current = (metadata_location.as_str(), &metadata);
+        metadata = Through::read(&state.store, place, &*files, held, current)
+            .await?
+            .seen(&metadata);
+    }
     if snapshots == Snapshots::Refs {
         metadata = only_referenced(metadata);
     }

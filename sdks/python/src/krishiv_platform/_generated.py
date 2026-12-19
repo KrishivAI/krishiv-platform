@@ -38,6 +38,30 @@ class AuditFieldInfo(TypedDict):
     secret: Required[bool]
 
 
+class BranchCreate(TypedDict):
+    """`POST /branches` body."""
+
+    expires_at: NotRequired[Union[str, None]]
+    name: Required[str]
+    scope: Required[Literal["workspace", "table"]]
+    table: NotRequired[Union[str, None]]
+
+
+class BranchItem(TypedDict):
+    """`GET /branches` item: a copy-on-write view of the workspace's managed Iceberg tables, or of one table."""
+
+    created_at: Required[str]
+    created_by: Required[str]
+    expires_at: Required[str]
+    id: Required[str]
+    name: Required[str]
+    scope: Required["BranchScopeWord"]
+    state: Required["BranchStateWord"]
+    table_id: NotRequired[Union[str, None]]
+    table_name: NotRequired[Union[str, None]]
+    warehouse: Required[str]
+
+
 class CatalogColumn(TypedDict):
     """One column of [`ObjectItem::columns`]."""
 
@@ -74,7 +98,8 @@ class CommitItem(TypedDict):
     """`GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first."""
 
     committed_at: Required[str]
-    committed_by: Required[str]
+    committed_by: NotRequired[Union[str, None]]
+    committed_by_work: NotRequired[Union[str, None]]
     id: Required[int]
     operation: NotRequired[Union[str, None]]
     restore_statement: NotRequired[Union[str, None]]
@@ -576,7 +601,8 @@ class ObjectItem(TypedDict):
     """`GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
     `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
     `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
-    `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string."""
+    `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id
+    in `details` is a string."""
 
     columns: NotRequired[list["CatalogColumn"]]
     comment: NotRequired[Union[str, None]]
@@ -824,7 +850,7 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "project plan", "branch"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -1138,6 +1164,10 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+BranchScopeWord: TypeAlias = Union[Literal["workspace", "table"], str]
+
+BranchStateWord: TypeAlias = Union[Literal["live", "discarding"], str]
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -1229,6 +1259,10 @@ __all__ = [
     "AuditActionInfo",
     "AuditActions",
     "AuditFieldInfo",
+    "BranchCreate",
+    "BranchItem",
+    "BranchScopeWord",
+    "BranchStateWord",
     "CatalogColumn",
     "CatalogItem",
     "ChainLink",
@@ -1396,6 +1430,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_branch": ("POST", "/api/v1/w/{ws}/branches"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
@@ -1415,7 +1450,9 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
+    "get_branch": ("GET", "/api/v1/w/{ws}/branches/{branch}"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
@@ -1443,6 +1480,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
+    "list_branches": ("GET", "/api/v1/w/{ws}/branches"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),

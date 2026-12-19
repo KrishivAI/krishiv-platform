@@ -35,13 +35,13 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::FromRef;
 use krishiv_platform_access::decide::RoleCheck;
-use krishiv_platform_api::{Caller, CallerToken, store_error};
+use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_catalog::iceberg::commit::admission::AdmissionFlags;
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::route::{
     CommitFacts, Commits, TableFiles, WriteError, WriteFuture,
 };
-use krishiv_platform_catalog::iceberg::commit::swap::{Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
 use krishiv_platform_catalog::iceberg::store::TableRow;
 use krishiv_platform_catalog::samples::install::{BundleFile, CopyFuture, SampleData};
@@ -153,20 +153,20 @@ pub(crate) struct NoCommits;
 const NO_COMMITS: &str = "this server has no managed storage root (KRISHIV_STORAGE_ROOT)";
 
 impl Commits for NoCommits {
-    fn recheck(&self, _: &Caller, _: Option<CallerToken>) -> Arc<dyn Recheck> {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
         Arc::new(NoCommits)
     }
 
     fn facts<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: &'a Caller,
+        _: &'a Committer,
         _: &'a TableRow,
     ) -> TxFuture<'a, CommitFacts> {
         Box::pin(async { Err(sqlx::Error::Protocol(NO_COMMITS.to_owned())) })
     }
 
-    fn files(&self, _: &Caller, _: &TableRow) -> Arc<dyn TableFiles> {
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
         Arc::new(NoCommits)
     }
 
@@ -276,8 +276,8 @@ mod tests {
             org_id: Uuid::new_v4(),
             principal_id: Uuid::new_v4(),
         };
-        let _recheck = NoCommits.recheck(&caller, None);
-        let files = NoCommits.files(&caller, &table());
+        let _recheck = NoCommits.recheck(caller.org_id, &Committer::caller(&caller, None));
+        let files = NoCommits.files(caller.org_id, &Committer::caller(&caller, None), &table());
         assert!(matches!(
             files.read("s3://b/t/metadata/v1.json", 1024).await,
             Err(ReadError::Store(_))

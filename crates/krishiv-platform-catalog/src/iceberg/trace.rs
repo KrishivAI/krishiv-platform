@@ -31,6 +31,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::wire::dotted;
+use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow, Writer};
 
 /// A write of these routes.
@@ -147,12 +148,50 @@ pub(crate) async fn done(
     version: i64,
     facts: &[(&'static str, Value)],
 ) -> Result<(), StoreError> {
-    let (kind, party) = party(tx, by.writer.principal).await?;
+    let committer = Committer::Caller {
+        principal: by.writer.principal,
+        token: by.token,
+    };
+    done_by(
+        tx,
+        by.writer.workspace_id,
+        (&committer, by.support_id),
+        act,
+        subject,
+        version,
+        facts,
+    )
+    .await
+}
+
+/// [`done`] of a write that may be the platform's own work: its record names no principal, `details.actor` is the
+/// work and the event's actor is `{"system": <work>}`.
+pub(crate) async fn done_by(
+    tx: &mut TenantTx,
+    workspace_id: Uuid,
+    (by, support_id): (&Committer, &str),
+    act: Act,
+    subject: &Subject,
+    version: i64,
+    facts: &[(&'static str, Value)],
+) -> Result<(), StoreError> {
+    let (party, token) = match *by {
+        Committer::Caller { principal, token } => (
+            Some(party(tx, principal).await?),
+            token.map(|t| t.0.to_string()),
+        ),
+        Committer::Work(_) => (None, None),
+    };
     let id = subject.id.to_string();
-    let token = by.token.map(|t| t.0.to_string());
-    let texts: Vec<(&str, String)> = facts
-        .iter()
-        .map(|(k, v)| (*k, v.as_str().map_or_else(|| v.to_string(), str::to_owned)))
+    let texts: Vec<(&str, String)> = by
+        .work()
+        .map(|name| ("actor", name.to_owned()))
+        .into_iter()
+        .chain(
+            facts
+                .iter()
+                .map(|(k, v)| (*k, v.as_str().map_or_else(|| v.to_string(), str::to_owned))),
+        )
         .collect();
     let details: Vec<(&str, &str)> = texts.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let mut record = AuditRecord::new(
@@ -161,10 +200,10 @@ pub(crate) async fn done(
         act.action(),
         Outcome::Allowed,
     );
-    record.principal = Some(Party {
-        id: &party,
+    record.principal = party.as_ref().map(|(kind, id)| Party {
+        id,
         name: None,
-        kind,
+        kind: *kind,
     });
     record.object = Some(Object {
         kind: subject.kind,
@@ -173,7 +212,7 @@ pub(crate) async fn done(
     });
     record.details = &details;
     record.token_id = token.as_deref();
-    record.support_id = Some(by.support_id);
+    record.support_id = Some(support_id);
     write_record(tx, &record).await?;
 
     let Some(event) = act.event() else {
@@ -188,11 +227,11 @@ pub(crate) async fn done(
         &NewEvent {
             id: Uuid::new_v4(),
             kind: event.to_owned(),
-            workspace_id: Some(by.writer.workspace_id),
+            workspace_id: Some(workspace_id),
             subject_type: "object".to_owned(),
             subject_id: subject.id,
             seq: version,
-            actor: json!({ "principal_id": by.writer.principal.to_string() }).to_string(),
+            actor: by.actor().to_string(),
             data: data.to_string(),
             schema: 1,
         },
