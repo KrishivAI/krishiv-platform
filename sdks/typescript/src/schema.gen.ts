@@ -3216,6 +3216,7 @@ export interface components {
             state: string;
             /** @description What started it ([`crate::model::TriggerKind`]). */
             trigger_kind: string;
+            trigger_ref?: components["schemas"]["TriggerRef"] | null;
             /** @description Why it waits, when it does ([`crate::model::WaitReason`]). */
             wait_reason?: string | null;
         };
@@ -3593,6 +3594,16 @@ export interface components {
         };
         /** @description What a token may do: a cap on its holder's grants, never wider. */
         TokenScope: ("read" | "run" | "write") | string;
+        /** @description The runs whose end a `job_finished` trigger took up. Ends that came while the run had not started joined it. */
+        TriggerRef: {
+            /**
+             * Format: int64
+             * @description How many more there were.
+             */
+            more: number;
+            /** @description `run_…`, at most 100, in the order they ended. */
+            runs: string[];
+        };
         /** @description What the figures are counted from. */
         UsageBasis: "queries" | string;
         /** @description The answer of `GET /api/v1/w/{ws}/usage`. */
@@ -8106,7 +8117,7 @@ export interface operations {
                 /** @description Only runs in this state. */
                 state?: "queued" | "waiting" | "running" | "cancelling" | "succeeded" | "failed" | "cancelled" | "timed_out" | "skipped";
                 /** @description Only runs this kind of trigger started. */
-                trigger?: "cron" | "manual";
+                trigger?: "cron" | "manual" | "job_finished";
             };
             header?: never;
             path: {

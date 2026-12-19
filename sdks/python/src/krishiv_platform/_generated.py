@@ -937,6 +937,7 @@ class Run(TypedDict):
     started_at: NotRequired[Union[str, None]]
     state: Required[str]
     trigger_kind: Required[str]
+    trigger_ref: NotRequired[Union["TriggerRef", None]]
     wait_reason: NotRequired[Union[str, None]]
 
 
@@ -1135,6 +1136,13 @@ class TokenRequest(TypedDict):
     device_code: NotRequired["Secret"]
     grant_type: Required["GrantType"]
     redirect_uri: NotRequired[str]
+
+
+class TriggerRef(TypedDict):
+    """The runs whose end a `job_finished` trigger took up. Ends that came while the run had not started joined it."""
+
+    more: Required[int]
+    runs: Required[list[str]]
 
 
 UsageBody = TypedDict(
@@ -1416,6 +1424,7 @@ __all__ = [
     "TokenKind",
     "TokenRequest",
     "TokenScope",
+    "TriggerRef",
     "UsageBasis",
     "UsageBody",
     "UsageScope",

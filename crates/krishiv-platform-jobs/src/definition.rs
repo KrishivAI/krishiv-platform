@@ -605,6 +605,36 @@ mod tests {
     }
 
     #[test]
+    fn a_job_finished_trigger_reads_with_its_default_and_refuses_what_no_run_ends_in()
+    -> Result<(), serde_json::Error> {
+        let def: JobDefinition = serde_json::from_str(
+            r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}], "triggers": [
+            {"kind": "job_finished", "job": "nightly"},
+            {"kind": "job_finished", "job": " ", "states": []},
+            {"kind": "job_finished", "job": "x", "states": ["failed", "running", "skipped"]}]}"#,
+        )?;
+        assert_eq!(
+            def.triggers[0],
+            TriggerDefinition::JobFinished {
+                job: String::from("nightly"),
+                states: vec![RunState::Succeeded],
+            }
+        );
+        assert_eq!(def.triggers[0].kind(), "job_finished");
+        let found: Vec<_> = def.check().into_iter().map(|p| p.pointer).collect();
+        assert_eq!(
+            found,
+            [
+                "/triggers/1/job",
+                "/triggers/1/states",
+                "/triggers/2/states/1",
+                "/triggers/2/states/2",
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn a_cron_trigger_reads_with_its_defaults() -> Result<(), serde_json::Error> {
         let text = r#"{"tasks": [{"key": "a", "kind": "sql", "statements": ["SELECT 1"]}],
             "triggers": [{"kind": "cron", "expression": "0 2 * * *", "time_zone": "Europe/Berlin"}]}"#;
