@@ -74,6 +74,8 @@ struct Fake {
     run_error: Option<ApiError>,
     rows: usize,
     bytes_cut: bool,
+    /// The time was up before the engine answered: no column, no row.
+    nothing_in_time: bool,
     calls: Mutex<Vec<String>>,
     caps: Mutex<Option<StatementCaps>>,
     records: Mutex<Vec<StatementRecord>>,
@@ -158,11 +160,15 @@ impl StatementComputes for Fake {
             }
             Ok(StatementRows {
                 query_id: "q_7".to_owned(),
-                columns: vec!["n".to_owned()],
+                columns: if self.nothing_in_time {
+                    Vec::new()
+                } else {
+                    vec!["n".to_owned()]
+                },
                 rows: (0..self.rows).map(|i| vec![Some(i.to_string())]).collect(),
                 more: false,
                 bytes_cut: self.bytes_cut,
-                timed_out: false,
+                timed_out: self.nothing_in_time,
             })
         })
     }
@@ -244,6 +250,26 @@ async fn rows_cut_at_the_byte_limit_are_named() -> TestResult {
         "{}",
         text.text
     );
+    Ok(())
+}
+
+/// Nothing came back in time: the caller is told so, and the record does not count as a query that ran.
+#[tokio::test]
+async fn a_statement_whose_time_ends_before_its_first_rows_is_recorded_as_cancelled() -> TestResult
+{
+    let fake = Arc::new(Fake {
+        rows: 0,
+        nothing_in_time: true,
+        ..Fake::ok()
+    });
+    let (status, answer) = call(router(&fake, mcp())?, &body("SELECT n FROM t")).await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let text: StatementText = serde_json::from_value(answer)?;
+    assert!(text.text.contains("Stopped after"), "{}", text.text);
+    assert_eq!(outcomes(&fake), [StatementOutcome::Cancelled]);
+    let records = fake.records();
+    assert_eq!(records[0].query_id.as_deref(), Some("q_7"));
+    assert_eq!(records[0].reason_class, None);
     Ok(())
 }
 

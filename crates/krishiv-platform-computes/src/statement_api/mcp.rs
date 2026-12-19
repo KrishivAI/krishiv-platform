@@ -9,7 +9,8 @@
 //!
 //! The work is a task of its own, so a client that hangs up stops nothing half way. Every end does the same three
 //! things: cancel what still runs, write the row's end, release the engine session. Rows read so far are answered
-//! **before** these steps. What a task lost with its process leaves behind, the housekeeping ends.
+//! **before** these steps. The row says that the statement ended only when the engine has said so: a cancel without an
+//! answer leaves it open, and the housekeeping stops it, as it does what a task lost with its process leaves behind.
 
 use std::time::Duration;
 
@@ -230,13 +231,21 @@ impl Work {
             submitted = &mut submit => submitted,
             () = self.over(&mut answer) => {
                 // The answer does not wait for the submit. The submit is followed to its end all the same: only
-                // then is there a session to release.
+                // then is there something to cancel, an end to write and a session to release.
                 let _ = answer.send(Ok(self.nothing_in_time()));
-                self.finish(&End::Cancelled).await;
-                if !matches!(submit.await, Ok(Submitted::Refused(_) | Submitted::Abandoned)) {
-                    self.cancel(&submission.target).await;
-                }
-                release(&self.api, &submission.target).await;
+                let submitted = submit.await;
+                let mut target = submission.target;
+                let stopped = match submitted {
+                    Ok(Submitted::Refused(_) | Submitted::Abandoned) => {
+                        Stopped::Ended(End::Cancelled)
+                    }
+                    Ok(Submitted::Accepted { engine_handle }) => {
+                        target.engine_handle = engine_handle;
+                        Stopped::Running
+                    }
+                    Ok(Submitted::Known) | Err(NoAnswer(_)) => Stopped::Running,
+                };
+                self.close(&target, stopped).await;
                 return;
             }
         };
@@ -510,23 +519,20 @@ impl Work {
     }
 
     /// The closing steps: cancel, the row's end, release. None of them is waited for by the caller, and a failed one
-    /// does not stop the next: the housekeeping ends a row that kept its state.
+    /// does not stop the next. A cancel without an answer writes no end, for the statement may still run: the
+    /// housekeeping stops and ends a row that kept its state.
     async fn close(&self, target: &Target, stopped: Stopped) {
         let end = match stopped {
-            Stopped::Ended(end) => end,
-            Stopped::Running => {
-                if self.cancel(target).await == Some(CancelAnswer::AlreadyEnded) {
-                    End::Succeeded
-                } else {
-                    End::Cancelled
-                }
-            }
-            Stopped::Unknown => {
-                self.cancel(target).await;
-                outcome_unknown()
-            }
+            Stopped::Ended(end) => Some(end),
+            Stopped::Running => self.cancel(target).await.map(|answer| match answer {
+                CancelAnswer::AlreadyEnded => End::Succeeded,
+                CancelAnswer::Cancelled | CancelAnswer::Unknown => End::Cancelled,
+            }),
+            Stopped::Unknown => self.cancel(target).await.map(|_| outcome_unknown()),
         };
-        self.finish(&end).await;
+        if let Some(end) = end {
+            self.finish(&end).await;
+        }
         release(&self.api, target).await;
     }
 
