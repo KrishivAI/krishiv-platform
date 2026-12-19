@@ -54,8 +54,8 @@ use krishiv_platform_store::install::init_identity;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    OidcProviderId, OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId,
-    VolumeId, WorkspaceId,
+    FileWriteHandleId, OidcProviderId, OperationId, OrgId, PersonId, PlatformId,
+    ServicePrincipalId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use platformd::volume_access::PublicCheck;
 use serde_json::{Value, json};
@@ -232,6 +232,10 @@ const CLASSES: &[(&str, Class)] = &[
     ),
     (
         "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions",
+        Class::VolumeFiles,
+    ),
+    (
+        "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}",
         Class::VolumeFiles,
     ),
     ("/api/v1/w/{ws}/role-bindings", Class::Workspace),
@@ -830,6 +834,16 @@ async fn volume_with_a_file(db: &TestDb, side: &Side) -> Result<Uuid, Box<dyn Er
              VALUES ($1, $2, gen_random_uuid(), $3, $1::text || '.csv', $1, 1, 'w/v/1/f', $4, 1)",
             vec![side.org, side.ws, volume, side.admin],
         ),
+        // An open upload of that file by the side's admin; its handle has the volume's id.
+        (
+            "INSERT INTO file_write_handles (org_id, workspace_id, id, file_id, principal_id, created_by, \
+             if_version, principal_kind, staging_key, expires_at, upload_id, upload_size, upload_part_sizes, upload_part_sha256) \
+             SELECT $1, $2, $3, id, $4, $4, version_token, 'person', \
+             concat('o/', $1::text, '/w/', $2::text, '/v/', $3::text, '/.staging/', $3::text), \
+             clock_timestamp() + interval '1 hour', '1-1', 1, ARRAY[1::bigint], ARRAY['x'] \
+             FROM volume_files WHERE volume_id = $3",
+            vec![side.org, side.ws, volume, side.admin],
+        ),
     ] {
         exec(db, side.org, Some(side.ws), sql, &binds).await?;
     }
@@ -837,7 +851,8 @@ async fn volume_with_a_file(db: &TestDb, side: &Side) -> Result<Uuid, Box<dyn Er
 }
 
 /// The files of a volume, over the access check `serve` uses: the other organization's volume answers as an absent
-/// one does, under its own workspace and under the caller's, to a list, a read, a delete, an upload's start and a restore.
+/// one does, under its own workspace and under the caller's, to a list, a read, a delete, an upload's start, the read
+/// of an open upload and a restore.
 #[tokio::test]
 async fn the_other_organizations_volume_files_are_absent() -> TestResult {
     let mut w = world().await?;
@@ -845,7 +860,7 @@ async fn the_other_organizations_volume_files_are_absent() -> TestResult {
         .iter()
         .filter(|(_, c)| *c == Class::VolumeFiles)
         .count();
-    assert_eq!(tested, 3, "the volume file GETs served");
+    assert_eq!(tested, 4, "the volume file GETs served");
     let api = AuthApi::new(w.db.store.clone(), "krishiv.example.com", "0.1.0");
     let table = RouteTable::new(volume_routes::entries()).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
@@ -884,6 +899,14 @@ async fn the_other_organizations_volume_files_are_absent() -> TestResult {
             .send(me, "GET", &format!("{}/{name}", files(me, mine)), None)
             .await?;
         assert_eq!(status, StatusCode::CONFLICT, "the file is there: {own}");
+        let upload_of = |volume: Uuid| format!("uploads/{}", FileWriteHandleId::from_uuid(volume));
+        let uri = files(me, mine).replace("/files", &format!("/{}", upload_of(mine)));
+        let (status, own) = w.send(me, "GET", &uri, None).await?;
+        assert_eq!(
+            status,
+            StatusCode::CONFLICT,
+            "the upload is there, its parts are not: {own}"
+        );
 
         let name = format!("{}.csv", other.org);
         let upload = json!({"path": "a.csv", "size": 1,
@@ -894,13 +917,14 @@ async fn the_other_organizations_volume_files_are_absent() -> TestResult {
             ("GET", format!("/{name}"), None),
             ("GET", format!("/{name}/versions"), None),
             ("GET", format!("/{name}/versions?deleted=true"), None),
+            ("GET", format!("/../{}", upload_of(theirs)), None),
             ("DELETE", format!("/{name}?if_version={}", other.org), None),
             ("POST", ":upload".to_owned(), Some(upload)),
             ("POST", format!("/{name}:restore"), Some(restore)),
         ] {
             let mut shapes = Vec::new();
             for (ws, volume) in [(other, theirs), (me, theirs), (me, Uuid::new_v4())] {
-                let uri = format!("{}{rest}", files(ws, volume));
+                let uri = format!("{}{rest}", files(ws, volume)).replace("/files/../", "/");
                 let (status, answer) = w.send(me, method, &uri, body.clone()).await?;
                 assert_eq!(status, StatusCode::NOT_FOUND, "{method} {uri}: {answer}");
                 assert!(leaks(&answer, other).is_empty(), "{method} {uri}: {answer}");

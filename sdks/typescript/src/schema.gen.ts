@@ -1561,6 +1561,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moves or renames a file inside its volume or, with a path that ends in `/`, a folder of at most 1,000 files. */
+        post: operations["move_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
         parameters: {
             query?: never;
@@ -1623,6 +1640,23 @@ export interface paths {
         put?: never;
         /** Starts an upload of one file in declared parts, each with a URL to send it to. */
         post: operations["start_file_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An open upload: the parts the store holds, and a new URL for each of the others. */
+        get: operations["get_file_upload"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2590,6 +2624,26 @@ export interface components {
             name: string;
             /** @description The principal. */
             principal: components["schemas"]["PrincipalRef"];
+        };
+        /** @description The answer to `:move`. */
+        MoveAnswer: {
+            /** @description The file at its new path; absent for a folder. Its `file_id` and `version` are the same as before the move. */
+            file?: components["schemas"]["FileEntry"];
+            /**
+             * Format: int32
+             * @description How many files moved; `0` when the file was at that path already.
+             */
+            moved: number;
+        };
+        /**
+         * @description `POST /volumes/{vol}/files/{path}:move`: moves a file inside its volume or, when both paths end in `/`, every file
+         *     of a folder.
+         */
+        MoveRequest: {
+            /** @description The file's `version` as the caller read it. Required for a file, refused for a folder. */
+            if_version?: string;
+            /** @description The new path in the same volume. A folder's ends in `/`. */
+            to: string;
         };
         /** @description The body that makes or renames a team, a service principal or an organization (a merge patch for a rename). */
         Named: {
@@ -3650,6 +3704,29 @@ export interface components {
              * @description The file's size: at most 5 GB.
              */
             size: number;
+        };
+        /**
+         * @description The answer to `GET /volumes/{vol}/uploads/{handle}`: an open upload as a client that lost its state goes on with
+         *     it. It sends the `missing` parts, then calls `:complete` with their `ETag`s and the ones in `stored`.
+         */
+        UploadState: {
+            /**
+             * Format: date-time
+             * @description When the handle ends, RFC 3339. Reading the upload does not move it.
+             */
+            expires_at: string;
+            /** @description The file's id. */
+            file_id: components["schemas"]["FileId"];
+            /** @description The handle. */
+            handle: components["schemas"]["FileWriteHandleId"];
+            /** @description The other parts, each with a new URL. */
+            missing: components["schemas"]["UploadPartUrl"][];
+            /** @description The parts as `files:upload` declared them, so a client can check it holds the same bytes. */
+            parts: components["schemas"]["UploadPart"][];
+            /** @description The file's path in the volume. */
+            path: string;
+            /** @description The parts the store holds with their declared size and SHA-256. */
+            stored: components["schemas"]["CompletedPart"][];
         };
         /** @description What the figures are counted from. */
         UsageBasis: "queries" | string;
@@ -8854,6 +8931,64 @@ export interface operations {
             };
         };
     };
+    move_file: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRequest"];
+            };
+        };
+        responses: {
+            /** @description How many files moved, and the file when one was named. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MoveAnswer"];
+                };
+            };
+            /** @description The file was changed since `if_version`, a file of the folder changed during the move, another file is at a new path, or the file or the folder is too large. Nothing moved. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     restore_file: {
         parameters: {
             query?: never;
@@ -9057,6 +9192,55 @@ export interface operations {
                 };
             };
             /** @description The file was changed since `if_version`, or this install's storage takes no uploads. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_file_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                vol: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                handle: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadState"];
+                };
+            };
+            /** @description The upload has ended, or this install's storage takes no uploads. */
             409: {
                 headers: {
                     /** @description The request's support id. */

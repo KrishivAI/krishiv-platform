@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The upload routes of the files API (DI-1 C3), over [`crate::volumes::uploads`]:
-//! `files:upload` (`201`, one pre-signed URL per declared part), `files:complete` (`200`, the file) and
-//! `files:abort` (`204`). Each needs `write` on the volume; an upload's later calls must be its own principal's.
+//! `files:upload` (`201`, one pre-signed URL per declared part), `files:complete` (`200`, the file),
+//! `files:abort` (`204`) and `GET .../uploads/{handle}` (an open upload's stored parts, and URLs for the rest). Each needs `write` on the volume; an upload's later calls must be its own principal's.
 //!
 //! **`Idempotency-Key`.** `:complete` and `:abort` store their answer in the transaction that commits or ends the
 //! handle, so a repeated request answers the same. **`files:upload` stores none:** its answer holds URLs that let
@@ -30,7 +30,7 @@ use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
     new_support_id,
 };
-use krishiv_platform_ext::storage::{StorageBackend, StorageError};
+use krishiv_platform_ext::storage::{PartUrl, StorageBackend, StorageError};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
@@ -40,7 +40,8 @@ use uuid::Uuid;
 
 use crate::quota::OverQuota;
 use crate::volumes::api::{
-    CompleteRequest, FileEntry, HandleRequest, UploadAnswer, UploadPartUrl, UploadRequest,
+    CompleteRequest, CompletedPart, FileEntry, HandleRequest, UploadAnswer, UploadPart,
+    UploadPartUrl, UploadRequest, UploadState,
 };
 use crate::volumes::commit_read::{CommitError, Target};
 use crate::volumes::files;
@@ -122,9 +123,31 @@ pub static ABORT_UPLOAD: RouteEntry = RouteEntry::new(
     ],
 });
 
+/// `GET /api/v1/w/{ws}/volumes/{vol}/uploads/{handle}`. It needs `write`: its answer's URLs take parts. They reach
+/// only what the recorded `file.upload` declared, so the read leaves no record of its own.
+pub static GET_UPLOAD: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}",
+    WRITE_VOLUME,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_file_upload",
+    summary: "An open upload: the parts the store holds, and a new URL for each of the others.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The upload.", schema::<UploadState>),
+        Answer::empty(
+            409,
+            "The upload has ended, or this install's storage takes no uploads.",
+        ),
+    ],
+});
+
 /// The upload routes' entries.
-pub(crate) fn entries() -> [&'static RouteEntry; 3] {
-    [&START_UPLOAD, &COMPLETE_UPLOAD, &ABORT_UPLOAD]
+pub(crate) fn entries() -> [&'static RouteEntry; 4] {
+    [&START_UPLOAD, &COMPLETE_UPLOAD, &ABORT_UPLOAD, &GET_UPLOAD]
 }
 
 /// One call on a volume: who, where, and the support id its storage keys carry.
@@ -327,22 +350,46 @@ impl<B: StorageBackend> Files<B> {
                 return Err(refusal(e));
             }
         };
-        let expires_at = jiff::Timestamp::from_microsecond(handle.expires_at_micros)
-            .map_err(|_| internal(Cause::new("a handle's end is not a time")))?;
         let answer = UploadAnswer {
             handle: FileWriteHandleId::from_uuid(handle.id),
             file_id: FileId::from_uuid(handle.file_id),
-            expires_at: expires_at.to_string(),
-            parts: urls
-                .into_iter()
-                .map(|(number, url)| UploadPartUrl {
-                    number,
-                    url: url.url,
-                    headers: url.headers,
-                })
-                .collect(),
+            expires_at: end_of(handle.expires_at_micros)?,
+            parts: shown(urls),
         };
         Ok((StatusCode::CREATED, Json(answer)).into_response())
+    }
+
+    async fn upload_state(
+        &self,
+        call: &Call,
+        handle: FileWriteHandleId,
+    ) -> Result<Response, ApiError> {
+        let (kind, at) = self.upload(call, handle).await?;
+        let open = uploads::resume(&self.store, self.backend.as_ref(), &at, &call.asker(kind))
+            .await
+            .map_err(refusal)?;
+        let state = UploadState {
+            handle,
+            file_id: FileId::from_uuid(at.file_id),
+            path: open.path,
+            expires_at: end_of(open.expires_at_micros)?,
+            parts: open
+                .parts
+                .into_iter()
+                .map(|p| UploadPart {
+                    number: p.number,
+                    size: p.size,
+                    sha256: p.checksum_sha256,
+                })
+                .collect(),
+            stored: open
+                .stored
+                .into_iter()
+                .map(|(number, etag)| CompletedPart { number, etag })
+                .collect(),
+            missing: shown(open.missing),
+        };
+        Ok(Json(state).into_response())
     }
 
     async fn complete_upload(
@@ -428,6 +475,23 @@ impl<B: StorageBackend> Files<B> {
         idempotency::commit(tx, reservation, &answer).await?;
         Ok(answer.into_response())
     }
+}
+
+fn shown(urls: Vec<(u16, PartUrl)>) -> Vec<UploadPartUrl> {
+    urls.into_iter()
+        .map(|(number, url)| UploadPartUrl {
+            number,
+            url: url.url,
+            headers: url.headers,
+        })
+        .collect()
+}
+
+/// A handle's end as the API writes it.
+fn end_of(micros: i64) -> Result<String, ApiError> {
+    jiff::Timestamp::from_microsecond(micros)
+        .map(|at| at.to_string())
+        .map_err(|_| internal(Cause::new("a handle's end is not a time")))
 }
 
 /// Writes `entry`'s record of the file `file_id`, in the change's own transaction.
@@ -616,6 +680,7 @@ where
     B: StorageBackend + 'static,
 {
     let (start, complete, abort) = (files.clone(), files.clone(), files.clone());
+    let state = files.clone();
     router
         .mount(
             &START_UPLOAD,
@@ -657,6 +722,17 @@ where
                         .await
                 })
                 .await
+            },
+        )?
+        .mount(
+            &GET_UPLOAD,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, vol, handle)): Path<(String, String, String)>| async move {
+                let call = Call::new(caller, &ws, &vol).map_err(HttpError)?;
+                let handle = handle
+                    .parse::<FileWriteHandleId>()
+                    .map_err(|e| HttpError(e.into()))?;
+                state.upload_state(&call, handle).await.map_err(HttpError)
             },
         )
 }

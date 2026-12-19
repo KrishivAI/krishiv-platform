@@ -467,6 +467,70 @@ pub async fn part_urls<B: StorageBackend>(
     Ok(urls)
 }
 
+/// What a client that lost its state needs to go on with an open upload (D9 phase 2).
+#[derive(Debug)]
+pub struct Resume {
+    /// The file's path in the volume.
+    pub path: String,
+    /// When the handle ends, in microseconds since the epoch.
+    pub expires_at_micros: i64,
+    /// The declared parts, 1..n.
+    pub parts: Vec<PartSpec>,
+    /// The parts the store holds as declared, with their `ETag`s, in order.
+    pub stored: Vec<(u16, String)>,
+    /// A URL for every other part, in order.
+    pub missing: Vec<(u16, PartUrl)>,
+}
+
+/// The state of an open upload. A part counts as stored only when the store lists it with its declared size and
+/// SHA-256; any other, also one listed with no checksum, gets a [`part_url`] and is sent again.
+///
+/// # Errors
+/// [`HandleError::Absent`]; [`HandleError::Ended`], also for an upload the store no longer knows (completed with its
+/// answer lost, or removed by the bucket's lifecycle rule); [`StorageError::Unsupported`] for a missing part on a
+/// store with no URLs; the store or the database failed.
+pub async fn resume<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    asker: &Asker<'_>,
+) -> Result<Resume, UploadError> {
+    let open = open_upload(store, at, asker.principal_id, false).await?;
+    let (request, key) = key_request(at, open.volume_id, &open.staging_key, asker)?;
+    let listed = match backend.list_parts(&request, &key, &open.upload_id).await {
+        Ok(listed) => listed,
+        Err(e) if upload_gone(&e) => return Err(HandleError::Ended.into()),
+        Err(e) => return Err(e.into()),
+    };
+    let secs = open.url_secs();
+    let (mut parts, mut stored, mut missing) = (Vec::new(), Vec::new(), Vec::new());
+    for number in open.numbers() {
+        let spec = open.declared(number)?;
+        let held = listed.iter().find(|p| {
+            p.number == number
+                && p.size == spec.size
+                && p.checksum_sha256.as_ref() == Some(&spec.checksum_sha256)
+        });
+        match held {
+            Some(part) => stored.push((number, part.etag.clone())),
+            None => {
+                let url = backend
+                    .part_url(&request, &key, &open.upload_id, &spec, secs)
+                    .await?;
+                missing.push((number, url));
+            }
+        }
+        parts.push(spec);
+    }
+    Ok(Resume {
+        path: open.path,
+        expires_at_micros: open.expires_at_micros,
+        parts,
+        stored,
+        missing,
+    })
+}
+
 /// The file of the volume's handle `handle_id`, for a call that names the handle alone; `None` when the volume has
 /// no such handle.
 ///
@@ -742,6 +806,8 @@ pub async fn abort_stale<B: StorageBackend>(
 /// An open upload's row, read for one call.
 struct OpenUpload {
     volume_id: Uuid,
+    path: String,
+    expires_at_micros: i64,
     staging_key: String,
     upload_id: String,
     /// Whole seconds until the handle ends (not positive: expired).
@@ -822,11 +888,16 @@ async fn open_upload(
         return Err(HandleError::Absent.into());
     };
     let secs_left: i64 = row.try_get("secs_left")?;
-    if row.try_get::<String, _>("state")? != "open" || (secs_left <= 0 && !expired_ok) {
+    // A file that came back or moved to the upload's path took it: no commit will find this one's file.
+    let gave_way = row.try_get::<bool, _>("gave_way")?;
+    if row.try_get::<String, _>("state")? != "open" || ((secs_left <= 0 || gave_way) && !expired_ok)
+    {
         return Err(HandleError::Ended.into());
     }
     Ok(OpenUpload {
         volume_id: row.try_get("volume_id")?,
+        path: row.try_get("path")?,
+        expires_at_micros: row.try_get("expires_at_micros")?,
         staging_key: row.try_get("staging_key")?,
         upload_id,
         secs_left,
@@ -844,8 +915,9 @@ async fn read_upload(
     at: &Target,
 ) -> Result<Option<sqlx::postgres::PgRow>, sqlx::Error> {
     sqlx::query(
-        "SELECT f.volume_id, h.staging_key, h.upload_id, h.state, h.principal_id, h.upload_part_sizes, \
-                h.upload_part_sha256, \
+        "SELECT f.volume_id, f.path, h.staging_key, h.upload_id, h.state, h.principal_id, h.upload_part_sizes, \
+                h.upload_part_sha256, f.deleted_at IS NOT NULL AND f.version_seq = 0 AS gave_way, \
+                (extract(epoch FROM h.expires_at) * 1000000)::bigint AS expires_at_micros, \
                 floor(extract(epoch FROM h.expires_at - clock_timestamp()))::bigint AS secs_left \
          FROM file_write_handles h \
          JOIN volume_files f ON (f.org_id, f.workspace_id, f.id) = (h.org_id, h.workspace_id, h.file_id) \
