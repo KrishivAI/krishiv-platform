@@ -242,14 +242,16 @@
               <td class="f-muted" data-label={m.filesSize()}>{m.filesFolder()}</td>
               <td class="f-none"></td>
               <td>
-                <button
-                  class="k-btn k-btn--sm k-btn--ghost"
-                  type="button"
-                  aria-label={m.filesRenameOf({ name: f })}
-                  onclick={() => changes?.move(`${prefix}${f}/`)}
-                >
-                  {m.filesRename()}
-                </button>
+                <div class="f-row">
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesRenameOf({ name: f })}
+                    onclick={() => changes?.move(`${prefix}${f}/`)}
+                  >
+                    {m.filesRename()}
+                  </button>
+                </div>
               </td>
             </tr>
           {/each}
@@ -260,39 +262,41 @@
               <td data-label={m.filesSize()}>{dataBytes(f.size, locale())}</td>
               <td data-label={m.filesModified()}>{dateText(f.modified_at)}</td>
               <td>
-                <button
-                  class="k-btn k-btn--sm k-btn--ghost"
-                  type="button"
-                  aria-label={m.filesDownload({ name })}
-                  disabled={fetching !== undefined}
-                  onclick={() => download(f.path)}
-                >
-                  {m.filesDownloadShort()}
-                </button>
-                <button
-                  class="k-btn k-btn--sm k-btn--ghost"
-                  type="button"
-                  aria-label={m.filesRenameOf({ name })}
-                  onclick={() => changes?.move(f.path, f)}
-                >
-                  {m.filesRename()}
-                </button>
-                <button
-                  class="k-btn k-btn--sm k-btn--ghost"
-                  type="button"
-                  aria-label={m.filesVersionsShow({ name })}
-                  onclick={() => changes?.versions(f)}
-                >
-                  {m.filesVersions()}
-                </button>
-                <button
-                  class="k-btn k-btn--sm k-btn--ghost"
-                  type="button"
-                  aria-label={m.filesDeleteOf({ name })}
-                  onclick={() => changes?.remove(f)}
-                >
-                  {m.filesDelete()}
-                </button>
+                <div class="f-row">
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesDownload({ name })}
+                    disabled={fetching !== undefined}
+                    onclick={() => download(f.path)}
+                  >
+                    {m.filesDownloadShort()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesRenameOf({ name })}
+                    onclick={() => changes?.move(f.path, f)}
+                  >
+                    {m.filesRename()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesVersionsShow({ name })}
+                    onclick={() => changes?.versions(f)}
+                  >
+                    {m.filesVersions()}
+                  </button>
+                  <button
+                    class="k-btn k-btn--sm k-btn--ghost"
+                    type="button"
+                    aria-label={m.filesDeleteOf({ name })}
+                    onclick={() => changes?.remove(f)}
+                  >
+                    {m.filesDelete()}
+                  </button>
+                </div>
               </td>
             </tr>
           {/each}
@@ -342,6 +346,12 @@
   }
   .f-muted {
     color: var(--muted);
+  }
+  /* A row's actions take a second line when they do not fit: nothing runs off the side. */
+  .f-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
   /* A folder has no time: no empty line on its card on a phone. */
   @media (max-width: 767px) {
