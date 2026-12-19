@@ -91,7 +91,7 @@ impl Proxy {
         };
         for (id, gone) in self.open.extract_if(.., |id, open| !stays(id, open)) {
             gone.close().await;
-            tracing::info!(sandbox = %id, "detached");
+            tracing::info!(sandbox_id = %id, "detached");
         }
         let mut applied = Applied {
             run: wanted.run.clone(),
@@ -102,7 +102,7 @@ impl Proxy {
             if !self.open.contains_key(id) {
                 match self.attach(id, attachment, &wanted.closed).await {
                     Ok(open) => {
-                        tracing::info!(sandbox = %id, listen = %attachment.listen, "attached");
+                        tracing::info!(sandbox_id = %id, "attached");
                         self.open.insert(id.clone(), open);
                     }
                     Err(error) => {
@@ -120,7 +120,7 @@ impl Proxy {
     pub async fn close(&mut self) {
         while let Some((id, gone)) = self.open.pop_first() {
             gone.close().await;
-            tracing::info!(sandbox = %id, "detached");
+            tracing::info!(sandbox_id = %id, "detached");
         }
     }
 
@@ -213,11 +213,11 @@ impl Port {
     fn take(&self, connections: &mut JoinSet<()>, stream: TcpStream, peer: SocketAddr) {
         let sandbox = &self.caller.sandbox;
         if peer.ip().to_canonical() != self.sandbox {
-            tracing::warn!(%sandbox, %peer, "a caller that is not the sandbox");
+            tracing::warn!(sandbox_id = %sandbox, "a caller that is not the sandbox");
             return;
         }
         let Ok(permit) = Arc::clone(&self.free).try_acquire_owned() else {
-            tracing::warn!(%sandbox, "too many connections");
+            tracing::warn!(sandbox_id = %sandbox, "too many connections");
             return;
         };
         let caller = Arc::clone(&self.caller);

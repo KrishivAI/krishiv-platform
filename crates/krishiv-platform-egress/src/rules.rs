@@ -50,6 +50,23 @@ pub enum Refusal {
     NotTls,
 }
 
+impl Refusal {
+    /// The word the log has for it.
+    pub(crate) const fn word(self) -> &'static str {
+        match self {
+            Self::Target => "target",
+            Self::Literal => "literal",
+            Self::Host => "host",
+            Self::Port => "port",
+            Self::Address => "address",
+            Self::Unresolved => "unresolved",
+            Self::Connect => "connect",
+            Self::Answer => "answer",
+            Self::NotTls => "not_tls",
+        }
+    }
+}
+
 /// The rules of one sandbox.
 #[derive(Debug, Clone)]
 pub struct Rules {

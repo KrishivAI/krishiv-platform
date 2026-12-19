@@ -9,6 +9,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
+use krishiv_platform_types::log::Cause;
 
 /// Why the engine did not do what was asked.
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +32,20 @@ pub enum EngineError {
     /// The engine does not answer, or failed.
     #[error("the engine failed: {0}")]
     Unavailable(String),
+}
+
+impl EngineError {
+    /// What the log says of it: the kind, and of the engine's own text only the length.
+    pub(crate) fn cause(&self) -> Cause {
+        match self {
+            Self::NotFound(text) => Cause::new("not found: ").length_of(text),
+            Self::Conflict(text) => Cause::new("conflict: ").length_of(text),
+            Self::Refused(text) => Cause::new("refused: ").length_of(text),
+            Self::TooLarge(bytes) => Cause::new("larger in bytes than ").number(*bytes),
+            Self::PoolsUsedUp(text) => Cause::new("no address pool is free: ").length_of(text),
+            Self::Unavailable(text) => Cause::new("the engine failed: ").length_of(text),
+        }
+    }
 }
 
 /// What an engine says about itself.

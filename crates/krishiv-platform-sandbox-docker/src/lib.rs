@@ -52,6 +52,7 @@ use krishiv_platform_sandbox_backend::{
     EgressEnforcement, End, Endpoint, Image, ImageKind, InstallId, Listed, Observed, ObservedState,
     SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec, label,
 };
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{PlatformId as _, SandboxId};
 use krishiv_sandbox_protocol::Sensitive;
 use serde_json::{Map, Value};
@@ -774,7 +775,7 @@ async fn renew<E: Engine>(inner: Weak<Inner<E>>) {
         if let Some(proxy) = &inner.proxy
             && let Err(e) = proxy.renew(&inner.engine).await
         {
-            tracing::warn!(error = %e, "the egress proxy's rules were not confirmed");
+            tracing::warn!(cause = %log_cause(&e), "the egress proxy's rules were not confirmed");
         }
     }
 }
@@ -787,10 +788,18 @@ async fn watch_wall<E: Engine>(inner: Weak<Inner<E>>) {
             return;
         };
         if let Err(e) = inner.sweep_probes().await {
-            tracing::warn!(error = %e, "what earlier checks left was not removed");
+            tracing::warn!(cause = %e.cause(), "what earlier checks left was not removed");
         }
         // The result is kept, and a change of it is logged.
         let _ = inner.look_at_wall().await;
+    }
+}
+
+/// What the log says of a failure: of a text that may hold the engine's own, only the length.
+fn log_cause(error: &SandboxError) -> Cause {
+    match error {
+        SandboxError::Unavailable { reason } => Cause::new("unavailable: ").length_of(reason),
+        other => Cause::new("unexpected: ").length_of(&other.to_string()),
     }
 }
 
