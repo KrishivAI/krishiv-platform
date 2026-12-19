@@ -281,6 +281,8 @@ message! {
         request_options: Vec<RequestOption> = 5 repeated message,
         /// The client's operation id.
         operation_id: Option<String> = 6 optional string,
+        /// The operation's tags. None holds a comma.
+        tags: Vec<String> = 7 repeated string,
         /// The server-side id the session must still have.
         client_observed_server_side_session_id: Option<String> = 8 optional string,
     }
@@ -831,6 +833,7 @@ mod tests {
                 reattach_options: Some(ReattachOptions { reattachable: true }),
             }],
             operation_id: Some("o".into()),
+            tags: vec!["t=1".into()],
             client_observed_server_side_session_id: Some("e".into()),
         };
         let bytes = request.encode_to_vec();

@@ -36,6 +36,7 @@
 //! `platformd` mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
 mod connect;
+mod definite;
 mod engine;
 mod housekeeping;
 mod read;
@@ -43,6 +44,7 @@ mod refusals;
 mod rows;
 mod run;
 mod session_mode;
+mod task_sessions;
 mod wire;
 
 use std::sync::Arc;
@@ -82,6 +84,7 @@ pub use session_mode::{
     NOT_BY_NAME_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE,
     STATEMENT_GROUPS, WRITE_GROUPS, groups,
 };
+pub use task_sessions::{ConnectSessions, TASK_COMPUTE_GONE};
 pub use wire::{
     ResultColumn, ResultLimits, ResultPage, ResultQuery, RunRequest, StateQuery, StatementBody,
     StatementFailure, StatementPosition, WireState,

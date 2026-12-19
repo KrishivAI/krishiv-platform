@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The engine sessions of SQL tasks against the fake engine and a migrated Postgres: a statement is sent once, only a
+//! listed error is definite, and a close is confirmed or not.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::time::Duration;
+
+use krishiv_platform_api::task_session::{
+    EngineAnswer, EngineSession, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
+};
+use krishiv_platform_computes::statement_api::{
+    ConnectEngine, ConnectSessions, ENGINE_NOT_READ_ONLY, KEEP_EVERY, TASK_COMPUTE_GONE,
+};
+use krishiv_platform_engine_client::fake::{self, Fake};
+use krishiv_platform_engine_client::proto::{OPERATION_STATE_CANCELLED, OPERATION_STATE_RUNNING};
+use krishiv_platform_testkit::TestDb;
+use uuid::Uuid;
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const INSERT: &str = "INSERT INTO t SELECT 1";
+
+/// A running compute with one member, the fake engine.
+struct Lab {
+    db: TestDb,
+    fake: Fake,
+    sessions: ConnectSessions,
+    session: TaskSession,
+    member: Uuid,
+}
+
+impl Lab {
+    async fn new() -> Result<Self, Box<dyn Error>> {
+        let db = TestDb::new().await?;
+        let (fake, address) = fake::serve().await?;
+        let (org, ws, id, member) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::now_v7(),
+        );
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'taskses')")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'w', 'w', 'taskses', 'local')",
+        )
+        .bind(org)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+             backend, spark_version, owner_principal, created_by, desired_state) \
+             VALUES ($1, $2, $3, 'etl', 'etl', 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', \
+             '4.1', $4, $4, 'running')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(id)
+        .bind(Uuid::new_v4())
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, \
+             accepts_new, address) VALUES ($1, $2, $3, $4, 'small', 'running', 'start', true, $5)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(member)
+        .bind(id)
+        .bind(address.to_string())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(Self {
+            sessions: ConnectSessions::new(db.store.clone(), ConnectEngine::plain(KEEP_EVERY)),
+            session: TaskSession {
+                org_id: org,
+                workspace_id: ws,
+                compute_id: id,
+                session_id: Uuid::now_v7(),
+                engine: None,
+                run_as: Uuid::new_v4(),
+                tags: BTreeMap::from([("job_id", "j".to_owned()), ("bad", "a,b".to_owned())]),
+            },
+            db,
+            fake,
+            member,
+        })
+    }
+
+    /// With the session open and stored.
+    async fn open() -> Result<Self, Box<dyn Error>> {
+        let mut lab = Self::new().await?;
+        match lab.sessions.open(&lab.session).await {
+            OpenAnswer::Open(engine) => lab.session.engine = Some(engine),
+            other => return Err(format!("{other:?}").into()),
+        }
+        Ok(lab)
+    }
+
+    async fn run(&self, id: &str, sql: &str, follow: bool) -> EngineAnswer {
+        let parameters = BTreeMap::from([("day".to_owned(), "x".to_owned())]);
+        let statement = TaskStatement {
+            query_id: id,
+            sql,
+            parameters: &parameters,
+            follow,
+        };
+        self.sessions.run(&self.session, statement).await
+    }
+
+    /// The texts the engine was sent.
+    fn sent(&self) -> Vec<String> {
+        self.fake.lock().queries.clone()
+    }
+
+    async fn set(&self, sql: &'static str) -> TestResult {
+        let (org, ws) = (self.session.org_id, self.session.workspace_id);
+        let mut tx = self.db.store.workspace(org, ws).await?;
+        sqlx::query(sql).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+fn class(answer: EngineAnswer) -> String {
+    match answer {
+        EngineAnswer::Failed { class, .. } => format!("failed {class}"),
+        EngineAnswer::OutcomeUnknown { reason } => {
+            format!("unknown {}", reason.unwrap_or_default())
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_open_session_is_found_again_and_a_statement_is_sent_with_its_parameters_and_tags()
+-> TestResult {
+    let lab = Lab::open().await?;
+    let again = lab.sessions.open(&lab.session).await;
+    assert_eq!(
+        lab.session.engine.clone().map(OpenAnswer::Open),
+        Some(again)
+    );
+    assert_eq!(lab.run("q1", INSERT, false).await, EngineAnswer::Done);
+    assert_eq!(lab.sent(), [INSERT]);
+    let st = lab.fake.lock();
+    assert_eq!(st.arguments[0]["day"], "x");
+    assert_eq!(st.tags, [["job_id=j"]], "a tag with a comma is left out");
+    assert!(st.no_paths.iter().all(|v| v.as_deref() == Some("true")));
+    let run_as = lab.session.run_as.to_string();
+    assert!(st.identities.iter().all(|i| i.starts_with(&run_as)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_runs_in_a_second_call_and_a_follower_finds_that_one() -> TestResult {
+    let lab = Lab::open().await?;
+    assert_eq!(lab.run("q1", "SELECT 1", false).await, EngineAnswer::Done);
+    assert_eq!(lab.sent(), ["SELECT 1", "SELECT 1"]);
+    assert_eq!(lab.run("q1", "SELECT 1", true).await, EngineAnswer::Done);
+    assert_eq!(lab.sent().len(), 2, "a follower sends nothing");
+    Ok(())
+}
+
+/// The copy that sent the query ended between the two calls: the follower runs it, since it writes nothing.
+#[tokio::test]
+async fn a_follower_runs_a_query_that_was_only_analyzed() -> TestResult {
+    let lab = Lab::open().await?;
+    lab.run("q1", "SELECT 1", false).await;
+    lab.fake.lock().ops.retain(|id, _| id == "q1");
+    assert_eq!(lab.run("q1", "SELECT 1", true).await, EngineAnswer::Done);
+    assert_eq!(lab.sent().len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_answer_is_followed_and_the_statement_never_sent_again() -> TestResult {
+    let lab = Lab::open().await?;
+    lab.fake.lock().lose_answer.insert(INSERT.to_owned());
+    assert_eq!(lab.run("q1", INSERT, false).await, EngineAnswer::Done);
+    assert_eq!(lab.sent(), [INSERT]);
+    // The engine never had it.
+    let answer = class(lab.run("q2", INSERT, true).await);
+    assert!(
+        answer.starts_with("unknown INVALID_HANDLE.OPERATION_NOT_FOUND"),
+        "{answer}"
+    );
+    assert_eq!(lab.sent(), [INSERT]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_listed_error_is_definite_and_the_text_is_not_in_its_message() -> TestResult {
+    let lab = Lab::open().await?;
+    for (id, refusal, expected) in [
+        (
+            "a",
+            "DELTA_CONCURRENT_APPEND",
+            "failed DELTA_CONCURRENT_APPEND",
+        ),
+        ("b", "INTERNAL_ERROR", "unknown INTERNAL_ERROR: refused"),
+        ("c", "DIVIDE_BY_ZERO", "unknown DIVIDE_BY_ZERO: refused"),
+        (
+            "d",
+            "OPERATION_CANCELED",
+            "unknown OPERATION_CANCELED: refused",
+        ),
+    ] {
+        let refused = (INSERT.to_owned(), refusal.to_owned());
+        lab.fake.lock().refuse_text.extend([refused]);
+        assert_eq!(class(lab.run(id, INSERT, false).await), expected);
+    }
+    // A query's own run fails definitely, whatever the class.
+    lab.fake.lock().refuse_text.clear();
+    lab.run("q", "SELECT 2", false).await;
+    {
+        let mut st = lab.fake.lock();
+        st.ops.retain(|id, _| id == "q");
+        let refused = ("SELECT 2".to_owned(), "INTERNAL_ERROR".to_owned());
+        st.refuse_text.extend([refused]);
+    }
+    let answer = class(lab.run("q", "SELECT 2", true).await);
+    assert_eq!(answer, "failed INTERNAL_ERROR");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_engine_gets_no_statement_and_its_refusal_confirms_the_close() -> TestResult {
+    let lab = Lab::open().await?;
+    lab.fake.lock().restart();
+    for follow in [false, true] {
+        let answer = lab.run("q1", INSERT, follow).await;
+        assert_eq!(answer, EngineAnswer::SessionNotOpen);
+    }
+    assert!(lab.sent().is_empty());
+    assert!(lab.sessions.close(&lab.session).await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_close_is_confirmed_once_and_again_and_ends_the_id() -> TestResult {
+    let mut lab = Lab::open().await?;
+    assert!(lab.sessions.close(&lab.session).await);
+    assert!(lab.sessions.close(&lab.session).await, "closed before");
+    let answer = lab.run("q1", INSERT, false).await;
+    assert_eq!(answer, EngineAnswer::SessionNotOpen);
+    assert!(lab.sent().is_empty());
+    lab.session.engine = None;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_close_with_no_stored_side_frees_what_a_lost_open_left() -> TestResult {
+    let mut lab = Lab::open().await?;
+    lab.session.engine = None;
+    assert!(lab.sessions.close(&lab.session).await);
+    let id = lab.session.session_id.to_string();
+    assert_eq!(lab.fake.lock().released_sessions, [id]);
+    let answer = lab.run("q1", INSERT, false).await;
+    assert_eq!(answer, EngineAnswer::SessionNotOpen);
+    Ok(())
+}
+
+#[tokio::test]
+async fn silence_confirms_no_close_and_an_ended_member_does() -> TestResult {
+    let mut lab = Lab::open().await?;
+    lab.set("UPDATE compute_members SET address = '127.0.0.1:1'")
+        .await?;
+    assert!(!lab.sessions.close(&lab.session).await);
+    // Given up for its log writer: the engine may still run.
+    lab.set("UPDATE compute_members SET state = 'failed', state_reason = 'log_writer_lost'")
+        .await?;
+    assert!(!lab.sessions.close(&lab.session).await);
+    lab.set("UPDATE compute_members SET address = NULL").await?;
+    assert!(!lab.sessions.close(&lab.session).await, "no address");
+    lab.set("UPDATE compute_members SET state_reason = 'crashed'")
+        .await?;
+    assert!(lab.sessions.close(&lab.session).await);
+    let answer = lab.run("q1", INSERT, false).await;
+    assert_eq!(answer, EngineAnswer::SessionNotOpen);
+    lab.session.engine = Some(EngineSession {
+        server_id: "s".to_owned(),
+        member_id: Uuid::now_v7(),
+    });
+    assert!(lab.sessions.close(&lab.session).await, "no such member");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_open_waits_for_a_member_and_ends_with_a_stopped_compute() -> TestResult {
+    let lab = Lab::new().await?;
+    lab.set("UPDATE compute_members SET accepts_new = false")
+        .await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::NoAnswer);
+    lab.set("UPDATE compute_members SET accepts_new = true, address = '127.0.0.1:1'")
+        .await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::NoAnswer);
+    lab.set("UPDATE computes SET desired_state = 'stopped'")
+        .await?;
+    assert_eq!(lab.sessions.open(&lab.session).await, OpenAnswer::Gone);
+    assert!(lab.sessions.close(&lab.session).await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_engine_without_the_mode_gets_no_statement() -> TestResult {
+    let mut lab = Lab::new().await?;
+    lab.fake.lock().without_no_paths = true;
+    match lab.sessions.open(&lab.session).await {
+        OpenAnswer::Failed { class, .. } => assert_eq!(class, ENGINE_NOT_READ_ONLY),
+        other => return Err(format!("{other:?}").into()),
+    }
+    lab.session.engine = Some(EngineSession {
+        server_id: "s".to_owned(),
+        member_id: lab.member,
+    });
+    let answer = class(lab.run("q1", INSERT, false).await);
+    assert_eq!(answer, format!("failed {ENGINE_NOT_READ_ONLY}"));
+    assert!(lab.sent().is_empty());
+    // After it was sent, the same refusal leaves a doubt.
+    let answer = class(lab.run("q1", INSERT, true).await);
+    assert!(answer.starts_with("unknown "), "{answer}");
+    Ok(())
+}
+
+/// Nothing is sent before the member answered, so a member out of reach leaves no doubt.
+#[tokio::test]
+async fn a_statement_waits_for_its_member_and_is_then_sent_once() -> TestResult {
+    let lab = Lab::open().await?;
+    lab.set("UPDATE compute_members SET backend_ref = jsonb_build_object('a', address), address = '127.0.0.1:1'")
+        .await?;
+    let (answer, moved) = tokio::join!(lab.run("q1", INSERT, false), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let sent = lab.sent();
+        lab.set("UPDATE compute_members SET address = backend_ref->>'a'")
+            .await?;
+        Ok::<_, Box<dyn Error>>(sent)
+    });
+    assert!(moved?.is_empty());
+    assert_eq!(answer, EngineAnswer::Done);
+    assert_eq!(lab.sent(), [INSERT]);
+    Ok(())
+}
+
+/// The compute ends while a query runs: nothing was written, so a retry may follow.
+#[tokio::test]
+async fn a_cancel_reaches_both_operations_and_a_query_on_an_ended_member_is_definite() -> TestResult
+{
+    let lab = Lab::open().await?;
+    lab.run("q1", "SELECT 1", false).await;
+    {
+        let mut st = lab.fake.lock();
+        assert_eq!(st.ops.len(), 2);
+        for (id, op) in &mut st.ops {
+            op.state = OPERATION_STATE_RUNNING;
+            if id != "q1" {
+                // No end yet: each stream is cut and attached again.
+                op.responses.truncate(1);
+            }
+        }
+    }
+    let (answer, ended) = tokio::join!(lab.run("q1", "SELECT 1", true), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        lab.sessions.cancel(&lab.session, "q1").await;
+        {
+            let st = lab.fake.lock();
+            for op in st.ops.values() {
+                assert_eq!(op.state, OPERATION_STATE_CANCELLED);
+            }
+        }
+        lab.set("UPDATE compute_members SET state = 'failed', state_reason = 'crashed'")
+            .await
+    });
+    ended?;
+    assert_eq!(class(answer), format!("failed {TASK_COMPUTE_GONE}"));
+    Ok(())
+}

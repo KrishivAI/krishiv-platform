@@ -445,9 +445,9 @@ async fn a_call_that_names_the_engines_own_id_reaches_that_session_or_none() -> 
 
     let none = BTreeMap::new();
     let insert = "INSERT INTO t VALUES (1)";
-    ids_of(client.execute_command(ids, insert, &none).await?).await;
+    ids_of(client.execute_command(ids, insert, &none, &[]).await?).await;
     // A command's operation id is taken once, also with the same text.
-    let again = client.execute_command(ids, insert, &none).await;
+    let again = client.execute_command(ids, insert, &none, &[]).await;
     assert!(class(again.err()).starts_with("INVALID_HANDLE.OPERATION_ALREADY_EXISTS"));
     ids_of(client.reattach(ids, None).await?).await;
 
@@ -456,7 +456,7 @@ async fn a_call_that_names_the_engines_own_id_reaches_that_session_or_none() -> 
         operation_id: "0193a9a0-0000-7000-8000-000000000003",
         ..ids
     };
-    let refused = client.execute_command(later, insert, &none).await;
+    let refused = client.execute_command(later, insert, &none, &[]).await;
     assert!(class(refused.err()).starts_with("INVALID_HANDLE.SESSION_"));
     assert!(class(client.status(ids).await.err()).starts_with("INVALID_HANDLE.SESSION_"));
     assert_eq!(fake.lock().queries, [insert], "sent once");
@@ -465,7 +465,7 @@ async fn a_call_that_names_the_engines_own_id_reaches_that_session_or_none() -> 
     // Another session under the same id is not the one that was opened.
     let next = client.open_session(writes).await?;
     assert_ne!(next, own);
-    let changed = client.execute_command(later, insert, &none).await;
+    let changed = client.execute_command(later, insert, &none, &[]).await;
     assert_eq!(class(changed.err()), "INVALID_HANDLE.SESSION_CHANGED");
     Ok(())
 }
@@ -491,7 +491,7 @@ async fn a_query_sent_as_a_command_comes_back_to_be_run() -> TestResult {
     let first = |sql: &'static str, ids| {
         let (client, parameters) = (client.clone(), parameters.clone());
         async move {
-            let mut stream = client.execute_command(ids, sql, &parameters).await?;
+            let mut stream = client.execute_command(ids, sql, &parameters, &[]).await?;
             let answer = stream.message().await.map_err(CallError::from)?;
             Ok::<_, CallError>(answer.is_some_and(|r| is_query(&r)))
         }
@@ -502,7 +502,7 @@ async fn a_query_sent_as_a_command_comes_back_to_be_run() -> TestResult {
         ..ids
     };
     let rows = client
-        .execute_query(run, "SELECT :day", &parameters)
+        .execute_query(run, "SELECT :day", &parameters, &[])
         .await?;
     assert_eq!(ids_of(rows).await.len(), 3);
     let insert = Ids {

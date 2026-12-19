@@ -122,6 +122,12 @@ pub struct State {
     pub server_ids: HashMap<String, String>,
     /// The named arguments of every ExecutePlan, in order.
     pub arguments: Vec<BTreeMap<String, String>>,
+    /// The tags of every ExecutePlan, in order.
+    pub tags: Vec<Vec<String>>,
+    /// An ExecutePlan of this text is refused with this class.
+    pub refuse_text: HashMap<String, String>,
+    /// An ExecutePlan of this text is taken, and its answer is lost before the first response.
+    pub lose_answer: HashSet<String>,
     /// The most sessions it holds (`None`: no limit); one more is `KRISHIV_SESSION_LIMIT`.
     pub session_limit: Option<usize>,
     /// How long an operation stays with no stream attached: past it, a running one is cancelled and any one is
@@ -422,6 +428,10 @@ impl Fake {
         );
         let query = sql.query.clone();
         st.queries.push(query.clone());
+        st.tags.push(r.tags);
+        if let Some(class) = st.refuse_text.get(&query) {
+            return Err(engine_error(class, "HY000", "refused\n== SQL ==\nthe text"));
+        }
         match query.as_str() {
             "SELEX 1" | "USE SCHEMA `refused`" => {
                 return Err(engine_error(
@@ -500,6 +510,9 @@ impl Fake {
                 open: false,
             },
         );
+        if st.lose_answer.contains(&query) {
+            return Err(Status::unavailable("the answer was lost"));
+        }
         let items: Vec<Result<ExecutePlanResponse, Status>> = if query == "CUT" {
             vec![
                 Ok(responses[0].clone()),
