@@ -8,13 +8,15 @@
 //! [`check::DecisionCheck`] serves through the cache for the route kinds it can name as a path (ID1-6 part 3);
 //! [`write::grant_write`] is the one writer of `grants` (section 6a); [`grant_routes`] serves a workspace's `…/grants`,
 //! [`purge`] deletes a purged securable's, and [`explain`] its `access:explain` (section 4 rule 6); [`org_grant_routes`]
-//! serves `/org/grants` and holds the one writer of `org_grants`.
+//! serves `/org/grants` and holds the one writer of `org_grants`; [`capabilities`] reports the caller's console pages and
+//! creatable kinds in a workspace.
 //!
 //! **One shape for both scopes.** `GET`, `POST` and `DELETE` of `…/grants` take and answer the same types on the
 //! workspace and on the organization; `POST` adds the verbs of [`grants::GrantChange`] and `DELETE` removes them, so the
 //! share dialog sends only the verbs that differ (section 6a: no level route).
 
 pub mod cache;
+pub mod capabilities;
 pub mod check;
 pub mod decide;
 pub mod decision;
@@ -38,5 +40,6 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = Vec::new();
     entries.extend(grants::entries());
     entries.extend(roles::entries());
+    entries.extend(capabilities::entries());
     entries
 }
