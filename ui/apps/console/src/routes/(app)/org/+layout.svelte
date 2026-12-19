@@ -5,7 +5,7 @@
      `/me` answers there is no frame either, so nobody sees Admin for a moment who must not see it. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
-  import { ORG_MENU } from "#lib/frame/admin.ts";
+  import { ORG_MENU, orgLabel } from "#lib/frame/admin.ts";
   import AdminHead from "#lib/frame/AdminHead.svelte";
   import AreaFrame from "#lib/frame/AreaFrame.svelte";
   import Hidden from "#lib/frame/Hidden.svelte";
@@ -18,7 +18,7 @@
 </script>
 
 {#if me.data?.organization_admin}
-  <AreaFrame area={{ kind: "org", menu: ORG_MENU }}>
+  <AreaFrame area={{ kind: "org", menu: ORG_MENU, label: orgLabel }}>
     {#snippet head()}<AdminHead />{/snippet}
     {@render children()}
   </AreaFrame>

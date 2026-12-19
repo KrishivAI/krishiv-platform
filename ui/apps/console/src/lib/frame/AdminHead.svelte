@@ -6,7 +6,8 @@
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- consolePath (nav.ts) applies the base as resolve() does */
   import { createQuery } from "@tanstack/svelte-query";
-  import * as m from "#lib/i18n/gen/frame.ts";
+  import * as a from "#lib/i18n/gen/admin.ts";
+  import { areaOrganization } from "#lib/i18n/gen/frame.ts";
   import { consolePath } from "#lib/nav.ts";
   import { lastWorkspace } from "#lib/prefs.ts";
   import { workspacesQuery } from "#lib/session.ts";
@@ -27,16 +28,16 @@
 </script>
 
 <span class="k-area">
-  {organization.data ? m.adminTitle({ organization: organization.data.name }) : m.areaOrganization()}
+  {organization.data ? a.title({ organization: organization.data.name }) : areaOrganization()}
 </span>
 {#if backTo !== undefined}
   <a
     class="k-back"
     href={consolePath(`/w/${encodeURIComponent(backTo)}`)}
-    aria-label={m.backToWorkspace({ ws: backTo })}
+    aria-label={a.backToWorkspace({ ws: backTo })}
   >
     <svg class="i sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <path d="M19 12H5M11 6l-6 6 6 6" />
-    </svg><span class="t">{m.backToWorkspace({ ws: backTo })}</span>
+    </svg><span class="t">{a.backToWorkspace({ ws: backTo })}</span>
   </a>
 {/if}

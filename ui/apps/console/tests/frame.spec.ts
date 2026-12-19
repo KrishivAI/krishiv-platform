@@ -46,7 +46,14 @@ test.describe("the Admin area", () => {
     await expect(page).toHaveTitle("People · Admin · Krishiv Console");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("People");
     const nav = page.getByRole("navigation", { name: "Admin" });
-    await expect(nav.getByRole("link")).toHaveText(["People", "Teams", "Service principals", "Sign-in"]);
+    await expect(nav.getByRole("link")).toHaveText([
+      "People",
+      "Teams",
+      "Service principals",
+      "Sign-in",
+      "Workspaces",
+      "Settings",
+    ]);
     await expect(nav.getByRole("link", { name: "People" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
     await expect(header.getByText("Admin · Acme Data", { exact: true })).toBeVisible();
@@ -95,7 +102,7 @@ test.describe("the Admin area", () => {
     await expect(page.getByRole("banner").getByText("Admin", { exact: true })).toBeVisible();
   });
 
-  for (const path of ["/org", "/org/people", "/org/sign-in"]) {
+  for (const path of ["/org", "/org/people", "/org/sign-in", "/org/workspaces", "/org/settings"]) {
     test(`${path} is not found for anyone else, and nothing of the organization is read`, async ({ page }) => {
       const stubs = await stubApi(page, NOT_ADMIN);
       await page.goto(path);
@@ -456,11 +463,21 @@ test("organization and /me reads the server does not serve say coming in a later
     "GET /api/v1/org/people": NOT_SERVED,
     "GET /api/v1/org/teams": NOT_SERVED,
     "GET /api/v1/org/service-principals": NOT_SERVED,
+    "GET /api/v1/org/workspaces": NOT_SERVED,
+    "GET /api/v1/org": NOT_SERVED,
     "GET /api/v1/me/credentials": NOT_SERVED,
     "GET /api/v1/me/sessions": NOT_SERVED,
   });
   await page.route(/\/api\/v1\/org\/settings\//, (route) => route.fulfill(NOT_SERVED));
-  for (const path of ["/org/people", "/org/teams", "/org/service-principals", "/org/sign-in", "/me"]) {
+  for (const path of [
+    "/org/people",
+    "/org/teams",
+    "/org/service-principals",
+    "/org/sign-in",
+    "/org/workspaces",
+    "/org/settings",
+    "/me",
+  ]) {
     await page.goto(path);
     await expect(page.getByText("Coming in a later release").first(), path).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText("Something went wrong"), path).toHaveCount(0);

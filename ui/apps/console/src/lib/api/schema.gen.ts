@@ -2397,10 +2397,7 @@ export interface components {
       expires_at: string;
     };
     WorkspaceList: {
-      items: {
-        id: string;
-        name: string;
-      }[];
+      items: components["schemas"]["Workspace"][];
       next_page_token?: string;
     };
     Capabilities: {

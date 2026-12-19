@@ -26,13 +26,6 @@ export const ORGANIZATION = {
   created_at: "2026-11-02T09:00:00Z",
   version: 1,
 };
-export const WORKSPACES = {
-  items: [
-    { id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" },
-    { id: "ws_01jde6x3rgf8xsrbaebxn7q37c", name: "beta" },
-  ],
-};
-
 export const WORKSPACE = {
   id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
   name: "acme",
@@ -40,6 +33,20 @@ export const WORKSPACE = {
   state: "active",
   version: 3,
   created_at: "2026-11-01T09:00:00Z",
+};
+
+export const WORKSPACES = {
+  items: [
+    WORKSPACE,
+    {
+      id: "ws_01jde6x3rgf8xsrbaebxn7q37c",
+      name: "beta",
+      endpoint_label: "beta-2m9q",
+      state: "active",
+      version: 1,
+      created_at: "2026-11-20T09:00:00Z",
+    },
+  ],
 };
 
 /** Each workspace setting the settings page edits: the defaults of tenancy section 5, two of them set. */
@@ -1757,6 +1764,8 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         { check: "key_set", outcome: provider.enabled ? "ok" : "unreachable" },
       ],
     };
+  if (path === "/api/v1/org" && method === "PATCH")
+    return { ...ORGANIZATION, ...request.postDataJSON(), version: ORGANIZATION.version + 1 };
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "GET") return WORKSPACE;
   if (path === "/api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a" && method === "PATCH")
     return { ...WORKSPACE, ...request.postDataJSON(), version: WORKSPACE.version + 1 };

@@ -87,6 +87,7 @@
           (e) => e.create,
         ),
   );
+  const label = $derived(area.kind === "org" ? area.label : menuLabel);
   const current = $derived(currentEntry(page.url.pathname, base, nav.entries));
   const areaName = $derived(ws ?? (head ? m.areaOrganization() : m.areaMe()));
   const searchText = $derived(ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder());
@@ -156,7 +157,7 @@
   const commands = $derived<Command[]>([
     ...nav.entries.map((e) => ({
       id: `go:${e.id}`,
-      label: m.paletteGo({ page: menuLabel(e.id) }),
+      label: m.paletteGo({ page: label(e.id) }),
       run: () => void openPath(base + e.path, goto),
     })),
     ...creatable.map((e) => ({
@@ -309,8 +310,8 @@
       {#each nav.entries as e, i (e.id)}
         {#if i > 0 && e.group !== nav.entries[i - 1]?.group}<li class="sep" aria-hidden="true"></li>{/if}
         <li>
-          <a href={base + e.path} aria-current={current === e.id ? "page" : undefined} aria-label={menuLabel(e.id)}>
-            <Icon name={e.icon} /><span class="t">{menuLabel(e.id)}</span>
+          <a href={base + e.path} aria-current={current === e.id ? "page" : undefined} aria-label={label(e.id)}>
+            <Icon name={e.icon} /><span class="t">{label(e.id)}</span>
           </a>
         </li>
       {/each}

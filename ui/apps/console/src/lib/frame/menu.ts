@@ -10,7 +10,10 @@ import type { IconName } from "#lib/ui/icons.ts";
 export type Command = { id: string; label: string; run: () => void };
 
 /** Where a frame is: one workspace, the Admin area of the organization (`/org`) or the person's own pages (`/me`). */
-export type Area = { kind: "workspace"; ws: string } | { kind: "org"; menu: readonly MenuEntry[] } | { kind: "me" };
+export type Area =
+  | { kind: "workspace"; ws: string }
+  | { kind: "org"; menu: readonly MenuEntry[]; label: (id: string) => string }
+  | { kind: "me" };
 
 export type MenuEntry = { id: string; icon: IconName; path: string; group: "work" | "admin" };
 

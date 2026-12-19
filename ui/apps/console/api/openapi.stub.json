@@ -11620,18 +11620,7 @@
         "properties": {
           "items": {
             "type": "array",
-            "items": {
-              "type": "object",
-              "required": ["id", "name"],
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                }
-              }
-            }
+            "items": { "$ref": "#/components/schemas/Workspace" }
           },
           "next_page_token": {
             "type": "string"
