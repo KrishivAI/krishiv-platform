@@ -31,13 +31,16 @@ mod deadline;
 mod enter;
 mod files;
 mod helper;
+mod inherited;
 mod listen;
 mod processes;
+mod record;
 mod seccomp;
 mod tls;
 mod trust;
 
 use std::ffi::OsString;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use krishiv_sandbox_protocol::AgentConfig;
@@ -52,7 +55,7 @@ pub const USAGE: u8 = 2;
 pub const NOT_RUN: u8 = 3;
 
 /// Runs `krishiv-sandboxd`; `args` without the program name. Returns the exit code: 0 after a stop, [`DEADLINE`]
-/// after the deadline.
+/// after the deadline. `run` closes every descriptor of the process but the first three, so a program calls this first.
 #[must_use]
 pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
     let mut args = args.into_iter();
@@ -63,6 +66,7 @@ pub fn main(args: impl IntoIterator<Item = OsString>) -> u8 {
             (Some(file), None) => run(Path::new(&file)),
             _ => usage(),
         },
+        Some("kernel") if args.next().is_none() => kernel(),
         _ => usage(),
     }
 }
@@ -98,12 +102,24 @@ pub(crate) fn note(text: std::fmt::Arguments<'_>) {
 
 fn usage() -> u8 {
     note(format_args!(
-        "usage: krishiv-sandboxd run <configuration file>"
+        "usage: krishiv-sandboxd run <configuration file> | krishiv-sandboxd kernel"
     ));
     USAGE
 }
 
+/// Prints the release of the kernel this process runs on: a launcher that asked for gVisor learns whether it got it.
+fn kernel() -> u8 {
+    let release = rustix::system::uname();
+    let written = std::io::stdout().write_all(release.release().to_bytes());
+    if written.is_ok() { 0 } else { NOT_RUN }
+}
+
 fn run(file: &Path) -> u8 {
+    // The first step: nothing of the agent's own is open yet.
+    if let Err(e) = inherited::close() {
+        note(format_args!("the open descriptors cannot be listed: {e}"));
+        return NOT_RUN;
+    }
     match read_config(file).and_then(|config| Ok((config, own_path()?))) {
         Ok((config, exe)) => agent::run(config, exe),
         Err(e) => {

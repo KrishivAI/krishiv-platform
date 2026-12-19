@@ -1,0 +1,655 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The `docker` sandbox backend.
+//!
+//! A sandbox is one container on a Docker network of its own, with `krishiv-sandboxd` as its first process. The agent
+//! runs as root with three capabilities and starts everything of the customer's as another user; it answers on its
+//! address in that network, over TLS with a certificate on both sides. The backend keeps no state: what it needs to
+//! know is in the names and labels of the containers and networks, so a new `platformd` finds every sandbox again.
+//!
+//! Containers have no published port, so `platformd` has to run on the engine's own Linux machine: an engine without
+//! root is refused, and the addresses inside Docker Desktop's virtual machine are not reachable. Images have to be
+//! there already; the backend never pulls.
+//!
+//! Docker enforces the processor, memory and process limits, which is what [`SandboxCaps::limits_enforced`] says.
+//! Nothing enforces the disk size: a sandbox can fill the disk that holds Docker's data. That has to be settled before
+//! an install for several people may choose this backend.
+
+#![forbid(unsafe_code)]
+
+pub mod client;
+pub mod engine;
+mod gvisor;
+mod mounts;
+mod start;
+
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::future::Future;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use jiff::Timestamp;
+use krishiv_platform_backend_common::files;
+use krishiv_platform_sandbox_backend::{
+    EgressEnforcement, End, Endpoint, Image, ImageKind, InstallId, Listed, Observed, ObservedState,
+    SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec, label,
+};
+use krishiv_platform_types::{PlatformId as _, SandboxId};
+use krishiv_sandbox_protocol::Sensitive;
+use serde_json::{Map, Value};
+use tokio::net::TcpStream;
+use uuid::Uuid;
+
+use crate::client::BollardEngine;
+use crate::engine::{ContainerInfo, ContainerStatus, Engine, EngineError};
+use crate::gvisor::Runtime;
+
+/// The name of this backend.
+pub const KIND: &str = "docker";
+
+/// Docker's setting for how many networks it can make. Each sandbox takes one.
+const POOLS: &str = "default-address-pools";
+
+/// What is half-made for longer than this was left by a create that was cut off.
+const LEFT_AFTER: Duration = Duration::from_mins(10);
+
+/// How long the agent may take to accept a connection on this machine before it counts as not listening yet.
+const ACCEPT_LIMIT: Duration = Duration::from_secs(1);
+
+/// How much of the agent's output goes into the error of a sandbox that did not start.
+const OUTPUT_LIMIT: usize = 1024;
+
+/// The agent's exit code when the hard deadline ended the sandbox.
+const DEADLINE_CODE: i64 = 124;
+
+/// An image, pinned by the digest of its content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinnedImage {
+    /// The image's name.
+    pub reference: String,
+    /// `sha256:` and 64 hex digits.
+    pub digest: String,
+}
+
+/// Who may call the agents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Callers {
+    /// The certificate authority of the callers, as PEM.
+    pub ca: String,
+    /// The name in the certificate of the caller that controls sandboxes.
+    pub control: String,
+    /// The name in the certificate of the caller that reaches the ports of a session, if there is one.
+    pub data: Option<String>,
+}
+
+/// What an agent proves itself with.
+#[derive(Debug, Clone)]
+pub struct AgentIdentity {
+    /// Its certificate, as PEM.
+    pub certificate: String,
+    /// The private key of it, as PEM.
+    pub key: Sensitive,
+}
+
+/// Gives each sandbox's agent its identity: always the same one for the same sandbox.
+pub type AgentKeys = Arc<dyn Fn(SandboxId) -> Result<AgentIdentity, String> + Send + Sync>;
+
+/// How the backend is set up.
+#[derive(Clone)]
+pub struct DockerConfig {
+    /// This install. Sandboxes of another one are left alone.
+    pub install: InstallId,
+    /// The path of `krishiv-sandboxd` in the images.
+    pub agent: PathBuf,
+    /// The path of `krishiv-sandbox-files` in the images.
+    pub helper: PathBuf,
+    /// Who may call the agents.
+    pub callers: Callers,
+    /// The agents' identities.
+    pub keys: AgentKeys,
+    /// An image with the agent in it, to check gVisor with. Without one, gVisor is not used.
+    pub probe_image: Option<PinnedImage>,
+    /// The socket of the Docker Engine.
+    pub socket: PathBuf,
+}
+
+impl fmt::Debug for DockerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DockerConfig")
+            .field("install", &self.install)
+            .field("agent", &self.agent)
+            .field("helper", &self.helper)
+            .field("callers", &self.callers)
+            .field("probe_image", &self.probe_image)
+            .field("socket", &self.socket)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The `docker` backend.
+#[derive(Debug)]
+pub struct DockerSandboxes<E: Engine = BollardEngine> {
+    inner: Arc<Inner<E>>,
+}
+
+impl<E: Engine> Clone for DockerSandboxes<E> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Inner<E> {
+    engine: E,
+    config: DockerConfig,
+    runtime: Runtime,
+    /// One lock for each sandbox that something is done to now.
+    turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl DockerSandboxes {
+    /// Opens the backend on the engine behind the configured socket.
+    ///
+    /// # Errors
+    /// [`SandboxError::Unavailable`] when no engine answers there, or one that cannot run sandboxes.
+    pub async fn open(config: DockerConfig) -> Result<Self, SandboxError> {
+        let engine = BollardEngine::open(&config.socket)
+            .await
+            .map_err(|e| engine_error(&e))?;
+        Self::with_engine(engine, config).await
+    }
+}
+
+impl<E: Engine> DockerSandboxes<E> {
+    /// Opens the backend on an engine: chooses the runtime and removes what a cut-off create left.
+    ///
+    /// # Errors
+    /// [`SandboxError::Unavailable`] when the engine does not answer, or runs without root.
+    pub async fn with_engine(engine: E, config: DockerConfig) -> Result<Self, SandboxError> {
+        let info = engine.info().await.map_err(|e| engine_error(&e))?;
+        if info.rootless {
+            return Err(unavailable(
+                "the Docker Engine runs without root, so the addresses of its containers are not reachable",
+            ));
+        }
+        let runtime = gvisor::choose(&engine, &config, &info).await;
+        let inner = Inner {
+            engine,
+            config,
+            runtime,
+            turns: Mutex::default(),
+        };
+        inner.sweep().await?;
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+
+    /// Runs `work` to its end, also when the caller stops waiting: a half-done create or destroy is never left.
+    async fn to_the_end<T, F, W>(&self, work: W) -> Result<T, SandboxError>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, SandboxError>> + Send + 'static,
+        W: FnOnce(Arc<Inner<E>>) -> F,
+    {
+        tokio::spawn(work(Arc::clone(&self.inner)))
+            .await
+            .map_err(|e| unavailable(format!("the operation did not end: {e}")))?
+    }
+}
+
+impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
+    fn kind(&self) -> &'static str {
+        KIND
+    }
+
+    async fn capabilities(&self) -> SandboxCaps {
+        SandboxCaps {
+            image: Some(ImageKind::Pinned),
+            isolation: self.inner.runtime.isolation,
+            isolation_limit: self.inner.runtime.limit.clone(),
+            data_channel: true,
+            port: true,
+            // A list of allowed hosts needs the proxy, which is not there yet.
+            egress: EgressEnforcement::None,
+            ingress: false,
+            separates_customer_code: false,
+            limits_enforced: true,
+            max_lifetime: None,
+        }
+    }
+
+    async fn create(&self, spec: &SandboxSpec) -> Result<SandboxRef, SandboxError> {
+        self.inner.accept(spec)?;
+        let spec = spec.clone();
+        self.to_the_end(|inner| async move { inner.create(&spec).await })
+            .await
+    }
+
+    async fn expose(&self, r: &SandboxRef, port: u16) -> Result<Endpoint, SandboxError> {
+        let id = self.inner.id_of(r)?;
+        let found = self.inner.find(id).await?.ok_or(SandboxError::NotFound)?;
+        if port == 0 {
+            return Err(invalid("port 0 is no port"));
+        }
+        if port == start::AGENT_PORT {
+            return Err(invalid(format!("port {port} is the sandbox's own")));
+        }
+        if found.labels.get(start::INET).is_none_or(|v| v != "true") {
+            return Err(invalid(
+                "the sandbox has no network, so nothing in it listens",
+            ));
+        }
+        let address = found
+            .address
+            .ok_or_else(|| unavailable("the sandbox has no address: it does not run"))?;
+        Ok(Endpoint::Tcp(SocketAddr::new(address, port)))
+    }
+
+    async fn destroy(&self, r: &SandboxRef) -> Result<(), SandboxError> {
+        let id = self.inner.id_of(r)?;
+        self.destroy_id(id).await
+    }
+
+    async fn destroy_id(&self, id: SandboxId) -> Result<(), SandboxError> {
+        self.to_the_end(move |inner| async move {
+            let turn = inner.turn(id);
+            let _turn = turn.lock().await;
+            inner.clear(id).await
+        })
+        .await
+    }
+
+    async fn observe(&self, r: &SandboxRef) -> Result<Observed, SandboxError> {
+        let id = self.inner.id_of(r)?;
+        self.inner.observe(id).await
+    }
+
+    async fn list(&self, install: &InstallId) -> Result<Vec<Listed>, SandboxError> {
+        self.inner.list(*install).await
+    }
+}
+
+impl<E: Engine> Inner<E> {
+    fn accept(&self, spec: &SandboxSpec) -> Result<(), SandboxError> {
+        spec.validate().map_err(|e| invalid(e.to_string()))?;
+        if spec.install != self.config.install {
+            return Err(invalid("the sandbox belongs to another install"));
+        }
+        if matches!(spec.image, Image::Host) {
+            return Err(invalid("a sandbox in a container needs a pinned image"));
+        }
+        if spec.local_user.is_some() {
+            return Err(invalid(
+                "only local-process runs a sandbox as a user of this machine",
+            ));
+        }
+        mounts::check(spec, &self.config)
+    }
+
+    async fn create(&self, spec: &SandboxSpec) -> Result<SandboxRef, SandboxError> {
+        let turn = self.turn(spec.id);
+        let _turn = turn.lock().await;
+        if let Some(found) = self.find(spec.id).await? {
+            if found.labels.get(label::SPEC_HASH).map(String::as_str) != Some(spec.hash().as_str())
+            {
+                return Err(SandboxError::SpecMismatch(spec.id));
+            }
+            match (found.status, found.address) {
+                // A create that was cut off. Its files may hold the first credential of an earlier try.
+                (ContainerStatus::Created, _) => {}
+                (ContainerStatus::Running, Some(address)) => {
+                    return Ok(self.reference(spec.id, Some(address)));
+                }
+                (ContainerStatus::Running | ContainerStatus::Exited, _) => {
+                    return Err(unavailable(
+                        "the sandbox ended before its address was known",
+                    ));
+                }
+            }
+        }
+        self.clear(spec.id).await?;
+        self.make(spec).await
+    }
+
+    async fn make(&self, spec: &SandboxSpec) -> Result<SandboxRef, SandboxError> {
+        let Image::Pinned { reference, digest } = &spec.image else {
+            return Err(invalid("a sandbox in a container needs a pinned image"));
+        };
+        let image = self
+            .engine
+            .image(reference, digest)
+            .await
+            .map_err(|e| engine_error(&e))?
+            .ok_or_else(|| {
+                unavailable(format!(
+                    "the image {reference}@{digest} is not in the Docker Engine, which does not pull it by itself"
+                ))
+            })?;
+        // The name is free now. If another program takes it first, the sandbox is that program's: nothing is cleared.
+        self.engine
+            .create_network(&start::network(spec))
+            .await
+            .map_err(|e| engine_error(&e))?;
+        let made = self.start(spec, image).await;
+        if made.is_err() {
+            // The error that counts is the first one. The next create, destroy or start of platformd clears the rest.
+            let _ = self.clear(spec.id).await;
+        }
+        made
+    }
+
+    async fn start(&self, spec: &SandboxSpec, image: String) -> Result<SandboxRef, SandboxError> {
+        let name = start::name(spec.id);
+        let gateway = self
+            .engine
+            .network(&name)
+            .await
+            .map_err(|e| engine_error(&e))?
+            .and_then(|network| network.gateway)
+            .ok_or_else(|| unavailable("the sandbox's network has no gateway"))?;
+        let identity = (self.config.keys)(spec.id)
+            .map_err(|e| unavailable(format!("the agent's key is not made: {e}")))?;
+        let agent = start::agent_config(spec, &self.config, identity, gateway)?;
+        let own = start::own_folder(&agent)
+            .map_err(|e| unavailable(format!("the sandbox's folder is not packed: {e}")))?;
+        self.engine
+            .create_container(&start::container(spec, &self.config, image, &self.runtime))
+            .await
+            .map_err(|e| engine_error(&e))?;
+        mounts::check_links(&self.engine, &name, spec, &self.config).await?;
+        self.engine
+            .upload(&name, start::OWN_FOLDER, own)
+            .await
+            .map_err(|e| engine_error(&e))?;
+        self.engine
+            .start(&name)
+            .await
+            .map_err(|e| engine_error(&e))?;
+        let found = self.find(spec.id).await?;
+        if let Some(address) = found
+            .filter(|found| found.status == ContainerStatus::Running)
+            .and_then(|found| found.address)
+        {
+            return Ok(self.reference(spec.id, Some(address)));
+        }
+        let output = self
+            .engine
+            .output(&name, OUTPUT_LIMIT)
+            .await
+            .unwrap_or_default();
+        Err(unavailable(format!(
+            "the sandbox ended at its start: {output}"
+        )))
+    }
+
+    async fn observe(&self, id: SandboxId) -> Result<Observed, SandboxError> {
+        let Some(found) = self.find(id).await? else {
+            return Ok(state(ObservedState::Absent));
+        };
+        match found.status {
+            // Half-made: by a create that runs now, or by one that was cut off.
+            ContainerStatus::Created if self.turn(id).try_lock().is_err() => {
+                Ok(state(ObservedState::Starting))
+            }
+            ContainerStatus::Created => Ok(state(ObservedState::Ended)),
+            ContainerStatus::Running => {
+                let listens = match found.address {
+                    Some(address) => accepts(SocketAddr::new(address, start::AGENT_PORT)).await,
+                    None => false,
+                };
+                Ok(state(if listens {
+                    ObservedState::Running
+                } else {
+                    ObservedState::Starting
+                }))
+            }
+            ContainerStatus::Exited => self.ended(id, &found).await,
+        }
+    }
+
+    /// How a sandbox ended. The agent's record says it; without one, what the engine saw.
+    async fn ended(&self, id: SandboxId, found: &ContainerInfo) -> Result<Observed, SandboxError> {
+        let path = start::end_file().display().to_string();
+        let archive = self
+            .engine
+            .download(&start::name(id), &path, start::END_ARCHIVE_LIMIT)
+            .await;
+        let record = match archive {
+            Ok(archive) => archive.as_deref().and_then(start::end_record),
+            // No record of the agent's is this large, and the sandbox has ended all the same.
+            Err(EngineError::TooLarge(_)) => None,
+            Err(e) => return Err(engine_error(&e)),
+        };
+        let (finished_at, end) = match record {
+            Some(record) => (
+                Timestamp::from_millisecond(record.at_ms)
+                    .ok()
+                    .or(found.finished_at),
+                record.end,
+            ),
+            None if found.oom_killed => (found.finished_at, End::OutOfMemory),
+            None if found.exit_code == Some(DEADLINE_CODE) => (found.finished_at, End::Deadline),
+            None => (found.finished_at, End::Unknown),
+        };
+        Ok(Observed {
+            state: ObservedState::Ended,
+            finished_at,
+            end: Some(end),
+        })
+    }
+
+    async fn list(&self, install: InstallId) -> Result<Vec<Listed>, SandboxError> {
+        let mut listed = Vec::new();
+        for found in self
+            .engine
+            .containers(label::INSTALL, &install.0.to_string())
+            .await
+            .map_err(|e| engine_error(&e))?
+        {
+            let Some(id) = sandbox_of(&found.labels) else {
+                continue;
+            };
+            if found.status == ContainerStatus::Created {
+                continue;
+            }
+            // The list has no addresses. A container that is gone by now is no sandbox any more.
+            let Some(found) = self
+                .engine
+                .container(&found.name)
+                .await
+                .map_err(|e| engine_error(&e))?
+            else {
+                continue;
+            };
+            listed.push(Listed {
+                id,
+                sandbox: reference(install, id, found.address),
+                created_at: found.created_at.unwrap_or(Timestamp::UNIX_EPOCH),
+            });
+        }
+        Ok(listed)
+    }
+
+    /// The sandbox's container.
+    async fn find(&self, id: SandboxId) -> Result<Option<ContainerInfo>, SandboxError> {
+        let found = self
+            .engine
+            .container(&start::name(id))
+            .await
+            .map_err(|e| engine_error(&e))?;
+        if let Some(found) = &found {
+            self.own(&found.labels)?;
+        }
+        Ok(found)
+    }
+
+    /// Removes the container with its files, and then the network.
+    async fn clear(&self, id: SandboxId) -> Result<(), SandboxError> {
+        let name = start::name(id);
+        if self.find(id).await?.is_some() {
+            self.engine
+                .remove_container(&name)
+                .await
+                .map_err(|e| engine_error(&e))?;
+        }
+        let network = self
+            .engine
+            .network(&name)
+            .await
+            .map_err(|e| engine_error(&e))?;
+        if let Some(network) = network {
+            self.own(&network.labels)?;
+            self.engine
+                .remove_network(&name)
+                .await
+                .map_err(|e| engine_error(&e))?;
+        }
+        Ok(())
+    }
+
+    /// Removes what creates that were cut off have left, and containers of a check of gVisor.
+    async fn sweep(&self) -> Result<(), SandboxError> {
+        let install = self.config.install.0.to_string();
+        let now = Timestamp::now();
+        // Another platformd may be at work on what is younger.
+        let left = |created_at: Option<Timestamp>| {
+            created_at.is_some_and(|at| {
+                Duration::try_from(now.duration_since(at)).is_ok_and(|age| age > LEFT_AFTER)
+            })
+        };
+        let containers = self
+            .engine
+            .containers(label::INSTALL, &install)
+            .await
+            .map_err(|e| engine_error(&e))?;
+        for found in containers {
+            let half_made = match sandbox_of(&found.labels) {
+                Some(_) => found.status == ContainerStatus::Created,
+                None => found.name.starts_with(start::PREFIX),
+            };
+            if half_made && left(found.created_at) {
+                self.engine
+                    .remove_container(&found.name)
+                    .await
+                    .map_err(|e| engine_error(&e))?;
+            }
+        }
+        let networks = self
+            .engine
+            .networks(label::INSTALL, &install)
+            .await
+            .map_err(|e| engine_error(&e))?;
+        for network in networks {
+            let Some(id) = sandbox_of(&network.labels) else {
+                continue;
+            };
+            if left(network.created_at) && self.find(id).await?.is_none() {
+                self.engine
+                    .remove_network(&start::name(id))
+                    .await
+                    .map_err(|e| engine_error(&e))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn own(&self, labels: &BTreeMap<String, String>) -> Result<(), SandboxError> {
+        if labels.get(label::INSTALL) == Some(&self.config.install.0.to_string()) {
+            Ok(())
+        } else {
+            Err(foreign(
+                "the container or network of this name belongs to another install",
+            ))
+        }
+    }
+
+    fn reference(&self, id: SandboxId, address: Option<IpAddr>) -> SandboxRef {
+        reference(self.config.install, id, address)
+    }
+
+    fn id_of(&self, r: &SandboxRef) -> Result<SandboxId, SandboxError> {
+        let install = files::uuid_field(&r.fields, "install").map_err(foreign)?;
+        if install != self.config.install.0 {
+            return Err(foreign("the sandbox belongs to another install"));
+        }
+        files::uuid_field(&r.fields, "sandbox")
+            .map(SandboxId::from_uuid)
+            .map_err(foreign)
+    }
+
+    fn turn(&self, id: SandboxId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut turns = self.turns.lock().unwrap_or_else(PoisonError::into_inner);
+        turns.retain(|_, turn| Arc::strong_count(turn) > 1);
+        Arc::clone(turns.entry(id.as_uuid()).or_default())
+    }
+}
+
+/// What finds a sandbox again. One that has ended has no address: port 0 leads nowhere.
+fn reference(install: InstallId, id: SandboxId, address: Option<IpAddr>) -> SandboxRef {
+    let mut fields = Map::new();
+    fields.insert("install".to_owned(), Value::String(install.0.to_string()));
+    fields.insert(
+        "sandbox".to_owned(),
+        Value::String(id.as_uuid().to_string()),
+    );
+    SandboxRef {
+        fields,
+        channel: Endpoint::Tcp(address.map_or_else(
+            || SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+            |address| SocketAddr::new(address, start::AGENT_PORT),
+        )),
+    }
+}
+
+fn sandbox_of(labels: &BTreeMap<String, String>) -> Option<SandboxId> {
+    let id = Uuid::parse_str(labels.get(label::SANDBOX)?).ok()?;
+    Some(SandboxId::from_uuid(id))
+}
+
+async fn accepts(address: SocketAddr) -> bool {
+    matches!(
+        tokio::time::timeout(ACCEPT_LIMIT, TcpStream::connect(address)).await,
+        Ok(Ok(_))
+    )
+}
+
+fn state(state: ObservedState) -> Observed {
+    Observed {
+        state,
+        finished_at: None,
+        end: None,
+    }
+}
+
+fn invalid(reason: impl Into<String>) -> SandboxError {
+    SandboxError::Invalid {
+        reason: reason.into(),
+    }
+}
+
+fn foreign(reason: impl Into<String>) -> SandboxError {
+    SandboxError::ForeignRef {
+        reason: reason.into(),
+    }
+}
+
+fn unavailable(reason: impl Into<String>) -> SandboxError {
+    SandboxError::Unavailable {
+        reason: reason.into(),
+    }
+}
+
+fn engine_error(e: &EngineError) -> SandboxError {
+    match e {
+        EngineError::PoolsUsedUp(_) => SandboxError::LimitReached {
+            setting: POOLS.to_owned(),
+        },
+        other => unavailable(format!("the Docker Engine: {other}")),
+    }
+}
