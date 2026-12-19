@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Copyright 2026 Krishiv AI
 -- The organization's quotas (`tenancy.md` section 5, PL6, PL7) and the vCPUs running at once that the start of a
--- compute is checked against. A missing row is no limit.
+-- compute is checked against. A missing row or a null limit is no limit.
 SET lock_timeout = '5s';
 
 CREATE TABLE org_quotas (
@@ -11,7 +11,8 @@ CREATE TABLE org_quotas (
     -- Both null: the organization's own quota.
     holder_kind text CHECK (holder_kind <> ''),
     holder_id uuid,
-    limit_value bigint NOT NULL CHECK (limit_value >= 0),
+    -- Null: the limit was removed. The row stays, so that its version never starts again (the `ETag`).
+    limit_value bigint CHECK (limit_value >= 0),
     unit text NOT NULL CHECK (unit <> ''),
     version bigint NOT NULL DEFAULT 1 CHECK (version > 0),
     CHECK ((holder_kind IS NULL) = (holder_id IS NULL)),
@@ -41,8 +42,9 @@ STABLE
 SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $fn$
-    SELECT coalesce(sum(s.vcpus), 0)::bigint
-    FROM computes c JOIN compute_size_vcpus s ON s.name = c.size
+    -- A size the table lacks counts as the largest integer: with a limit set, nothing more starts.
+    SELECT coalesce(sum(coalesce(s.vcpus, 2147483647)), 0)::bigint
+    FROM computes c LEFT JOIN compute_size_vcpus s ON s.name = c.size
     WHERE c.org_id = nullif(current_setting('krishiv.org_id', true), '')::uuid
       AND c.deleted_at IS NULL AND c.backend <> 'registered' AND c.id IS DISTINCT FROM leave_out
       -- Running, or starting: a queued start keeps `desired_state = stopped` until it is admitted.

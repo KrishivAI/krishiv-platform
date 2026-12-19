@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_running_vcpus($3) AS \"used!\", c.backend <> 'registered' AS \"counted!\", (SELECT vcpus FROM compute_size_vcpus s WHERE s.name = coalesce($4, c.size)) AS \"asked\", (SELECT vcpus FROM compute_size_vcpus s WHERE s.name = c.size) AS \"held\", org_running_vcpus(NULL) > org_running_vcpus($3) AS \"counts!\" FROM computes c WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
+  "query": "SELECT org_running_vcpus($3) AS \"used!\", coalesce($4, c.size) AS \"size!\", c.backend <> 'registered' AS \"counted!\", (SELECT vcpus FROM compute_size_vcpus s WHERE s.name = coalesce($4, c.size)) AS \"asked\", (SELECT vcpus FROM compute_size_vcpus s WHERE s.name = c.size) AS \"held\", org_running_vcpus(NULL) > org_running_vcpus($3) AS \"counts!\" FROM computes c WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
   "describe": {
     "columns": [
       {
@@ -11,24 +11,30 @@
       },
       {
         "ordinal": 1,
+        "name": "size!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
         "name": "counted!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "asked",
         "type_info": "Int4",
         "origin": "Expression"
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "held",
         "type_info": "Int4",
         "origin": "Expression"
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "counts!",
         "type_info": "Bool",
         "origin": "Expression"
@@ -47,8 +53,9 @@
       null,
       null,
       null,
+      null,
       null
     ]
   },
-  "hash": "19c72cc7e7251adee687b98ffe437dc194b8bf8065d9f5390f488bfe8c28c421"
+  "hash": "789287c27b8eb0d0c7cfc4eea152a846306b866bb6edc9b5607a8c7e79c83773"
 }

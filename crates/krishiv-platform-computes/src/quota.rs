@@ -3,7 +3,7 @@
 //! The organization's limit on vCPUs running at once (`org_quotas`, PL7), checked in the transaction that admits a
 //! start or a larger size. A compute counts while it should run (`desired_state = running`) or its start is in the
 //! queue of starts, in every workspace of the organization; a `registered` compute runs on nobody's machines here and does
-//! not count. No row is no limit.
+//! not count. No row, or a null limit, is no limit.
 
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::{Map, Value};
@@ -11,14 +11,25 @@ use serde_json::{Map, Value};
 use crate::claims::ComputeKey;
 use crate::start::AskError;
 
-/// The class of the refusal at the limit.
-pub const KRISHIV_COMPUTE_QUOTA_EXCEEDED: &str = "KRISHIV_COMPUTE_QUOTA_EXCEEDED";
+pub use crate::sizes::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
 
 /// The name of the quota in `org_quotas`.
 pub const COMPUTE_VCPUS: &str = "compute_vcpus";
 
+/// What `org_running_vcpus` and the check take for a size with no known vCPUs.
+const UNKNOWN_VCPUS: i64 = 2_147_483_647;
+
+/// Why the limit cannot count: a size that `compute_size_vcpus` lacks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Uncounted {
+    /// The size that was asked for.
+    Asked(String),
+    /// The size of another compute that runs or is starting.
+    Running,
+}
+
 /// What a refusal at the limit says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Over {
     /// The organization's limit.
     pub limit: i64,
@@ -26,16 +37,30 @@ pub struct Over {
     pub used: i64,
     /// The vCPUs of the compute that was asked for.
     pub asked: i64,
+    /// Set where the limit cannot count; `used` and `asked` are then 0.
+    pub uncounted: Option<Uncounted>,
 }
 
 impl Over {
     /// What the refusal says.
     #[must_use]
     pub fn message(&self) -> String {
-        format!(
-            "The compute needs {} vCPUs; {} of the organization's {} are in use (quota {COMPUTE_VCPUS}).",
-            self.asked, self.used, self.limit
-        )
+        let cannot = format!(
+            "so the organization's limit of {} vCPUs cannot count it (quota {COMPUTE_VCPUS}).",
+            self.limit
+        );
+        match &self.uncounted {
+            Some(Uncounted::Asked(size)) => {
+                format!("The size {size} has no known number of vCPUs, {cannot}")
+            }
+            Some(Uncounted::Running) => {
+                format!("A running compute's size has no known number of vCPUs, {cannot}")
+            }
+            None => format!(
+                "The compute needs {} vCPUs; {} of the organization's {} are in use (quota {COMPUTE_VCPUS}).",
+                self.asked, self.used, self.limit
+            ),
+        }
     }
 
     /// The refusal's API error (PL5).
@@ -67,7 +92,7 @@ pub(crate) async fn admit_vcpus(
     )
     .fetch_optional(&mut *tx)
     .await?
-    else {
+    .flatten() else {
         return Ok(());
     };
     sqlx::query_scalar!(
@@ -78,7 +103,7 @@ pub(crate) async fn admit_vcpus(
     .await?;
     // A statement of its own, after the lock: its snapshot has what the start before it committed.
     let row = sqlx::query!(
-        "SELECT org_running_vcpus($3) AS \"used!\", c.backend <> 'registered' AS \"counted!\", \
+        "SELECT org_running_vcpus($3) AS \"used!\", coalesce($4, c.size) AS \"size!\", c.backend <> 'registered' AS \"counted!\", \
              (SELECT vcpus FROM compute_size_vcpus s WHERE s.name = coalesce($4, c.size)) AS \"asked\", \
              (SELECT vcpus FROM compute_size_vcpus s WHERE s.name = c.size) AS \"held\", \
              org_running_vcpus(NULL) > org_running_vcpus($3) AS \"counts!\" \
@@ -93,19 +118,30 @@ pub(crate) async fn admit_vcpus(
     if !row.counted {
         return Ok(());
     }
-    // A size the table lacks cannot be counted: the largest number refuses it.
-    let asked = row.asked.map_or(i64::MAX, i64::from);
+    // A size the table lacks cannot be counted: it is refused.
+    let asked = row.asked.map_or(UNKNOWN_VCPUS, i64::from);
     // A compute that counts already and gets no larger is never refused, also over a limit lowered since it started.
     // A resize of one that does not count asks for nothing: its next start is checked.
     let no_larger = row.held.is_some_and(|held| asked <= i64::from(held));
     if (row.counts && no_larger) || (!row.counts && size.is_some()) {
         return Ok(());
     }
-    if row.used.saturating_add(asked) > limit {
+    let uncounted = if row.asked.is_none() {
+        Some(Uncounted::Asked(row.size))
+    } else {
+        (row.used >= UNKNOWN_VCPUS).then_some(Uncounted::Running)
+    };
+    if uncounted.is_some() || row.used.saturating_add(asked) > limit {
+        let (used, asked) = if uncounted.is_some() {
+            (0, 0)
+        } else {
+            (row.used, asked)
+        };
         return Err(AskError::Quota(Over {
             limit,
-            used: row.used,
+            used,
             asked,
+            uncounted,
         }));
     }
     Ok(())

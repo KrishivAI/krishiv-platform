@@ -148,7 +148,7 @@ pub struct Woken {
 type Last = Option<(Instant, Answer)>;
 
 /// What a call answered; a `202` or a per-compute `429` is repeated from memory inside [`IDEMPOTENT_FOR`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Answer {
     /// A start was made, or one made before stands.
     Starting {
@@ -218,7 +218,8 @@ impl WakeApi {
             *id == compute_id
                 || Arc::strong_count(slot) > 1
                 || slot.try_lock().map_or(true, |last| {
-                    last.is_some_and(|(at, _)| now.duration_since(at) < self.window)
+                    last.as_ref()
+                        .is_some_and(|(at, _)| now.duration_since(*at) < self.window)
                 })
         });
         Arc::clone(recent.entry(compute_id).or_default())
@@ -346,8 +347,9 @@ async fn wake(
     let slot = api.slot(compute_id, now);
     let mut last = slot.lock().await;
     let remembered = last
+        .as_ref()
         .filter(|(at, _)| now.duration_since(*at) < api.window)
-        .map(|(_, answer)| answer);
+        .map(|(_, answer)| answer.clone());
     // A start is repeated only while it stands: one that lost its place in the queue meanwhile is asked again.
     let remembered = match remembered {
         Some(Answer::Starting { .. }) => stands(&api.store, &key).await?,
@@ -362,7 +364,7 @@ async fn wake(
             // Only a start is remembered: a refusal runs the gate again on the next call, so a cause lifted since
             // is seen at once; a source's own limit is not another source's answer.
             if matches!(answer, Answer::Starting { .. } | Answer::Limited) {
-                *last = Some((Instant::now(), answer));
+                *last = Some((Instant::now(), answer.clone()));
             }
             answer
         }
