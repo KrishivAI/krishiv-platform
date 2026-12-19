@@ -24,7 +24,7 @@ use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::ApiError;
 use uuid::Uuid;
 
-use crate::computes_mount::{failure, read_operations};
+use crate::computes_mount::{failure, open_install_outside, read_operations};
 use crate::mcp_statements;
 use crate::serve::{ServeError, step};
 
@@ -82,8 +82,7 @@ impl RouterProgram {
     }
 }
 
-/// The wake route's outside causes: an open install has none but whether the organization is the operations one
-/// (as [`crate::computes_mount`]).
+/// The wake route's outside causes: those of an open install.
 #[derive(Debug)]
 struct Wakes(Store);
 
@@ -93,13 +92,7 @@ impl WakeAccess for Wakes {
             let operations = read_operations(&self.0, compute.org_id)
                 .await
                 .map_err(|e| failure(&e))?;
-            Ok(Outside {
-                plan: false,
-                spending_cap: false,
-                quota: false,
-                org_certificate_issued: true,
-                in_operations_workspace: operations,
-            })
+            Ok(open_install_outside(operations))
         })
     }
 }

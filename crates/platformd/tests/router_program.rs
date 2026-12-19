@@ -12,7 +12,7 @@
 use std::error::Error;
 use std::net::SocketAddr;
 use std::os::unix::fs::DirBuilderExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use krishiv_platform_computes::admission::Admission;
@@ -27,7 +27,7 @@ use krishiv_router::server::Router;
 use platformd::router_program::RouterProgram;
 use platformd::serve::{ServeConfig, start};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::TcpStream;
+use tokio::net::{TcpStream, UnixStream};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -134,14 +134,14 @@ fn private_dir() -> Result<PathBuf, Box<dyn Error>> {
     Ok(dir)
 }
 
-#[tokio::test]
-async fn the_router_follows_the_table_and_wakes_a_stopped_compute() -> TestResult {
-    let db = TestDb::new().await?;
-    let key = stopped_compute(&db).await?;
-    let dir = private_dir()?;
-    let socket = dir.join("programs.sock");
+/// `serve` with a program socket, whose router is the user `router_uid`.
+fn serve_config(
+    db: &TestDb,
+    socket: &Path,
+    router_uid: u32,
+) -> Result<ServeConfig, Box<dyn Error>> {
     let any: SocketAddr = "127.0.0.1:0".parse()?;
-    let config = ServeConfig {
+    Ok(ServeConfig {
         app: db.options(Role::App),
         cross_org: db.options(Role::CrossOrg),
         position: db.options(Role::Position),
@@ -152,9 +152,9 @@ async fn the_router_follows_the_table_and_wakes_a_stopped_compute() -> TestResul
         console_dir: None,
         console_url: "https://console.krishiv.test".to_owned(),
         forwarded: None,
-        programs_socket: Some(socket.clone()),
+        programs_socket: Some(socket.to_path_buf()),
         router: Some(RouterProgram {
-            uid: rustix::process::geteuid().as_raw(),
+            uid: router_uid,
             domain: DOMAIN.to_owned(),
         }),
         compute_internal: None,
@@ -165,7 +165,32 @@ async fn the_router_follows_the_table_and_wakes_a_stopped_compute() -> TestResul
         admission: Admission::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
-    };
+    })
+}
+
+/// The status of one request on the program socket.
+async fn status(socket: &Path, request_line: &str) -> Result<u16, Box<dyn Error>> {
+    let mut stream = UnixStream::connect(socket).await?;
+    let request = format!(
+        "{request_line} HTTP/1.1\r\nhost: platformd\r\ncontent-type: application/json\r\n\
+         content-length: 2\r\nconnection: close\r\n\r\n{{}}"
+    );
+    stream.write_all(request.as_bytes()).await?;
+    let mut answer = [0; 12];
+    tokio::time::timeout(Duration::from_secs(30), stream.read_exact(&mut answer)).await??;
+    Ok(std::str::from_utf8(&answer)?
+        .get(9..)
+        .ok_or("no status")?
+        .parse()?)
+}
+
+#[tokio::test]
+async fn the_router_follows_the_table_and_wakes_a_stopped_compute() -> TestResult {
+    let db = TestDb::new().await?;
+    let key = stopped_compute(&db).await?;
+    let dir = private_dir()?;
+    let socket = dir.join("programs.sock");
+    let config = serve_config(&db, &socket, rustix::process::geteuid().as_raw())?;
     let started = start(&config).await?;
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let serving = tokio::spawn(started.run(async move {
@@ -216,5 +241,39 @@ async fn the_router_follows_the_table_and_wakes_a_stopped_compute() -> TestResul
     tokio::time::timeout(Duration::from_secs(20), serving).await???;
     routing.abort();
     std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_program_is_refused_the_other_programs_routes() -> TestResult {
+    let db = TestDb::new().await?;
+    let own = rustix::process::geteuid().as_raw();
+    let wake = format!("POST /internal/v1/computes/{}:wake", Uuid::new_v4());
+    // The router is another user: this one is platformd's MCP alone. Then this user is the router alone.
+    for (router_uid, refused) in [
+        (
+            own + 1,
+            vec!["GET /internal/v1/router-table", wake.as_str()],
+        ),
+        (own, vec!["POST /internal/v1/mcp/statements"]),
+    ] {
+        let dir = private_dir()?;
+        let socket = dir.join("programs.sock");
+        let started = start(&serve_config(&db, &socket, router_uid)?).await?;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let serving = tokio::spawn(started.run(async move {
+            let _ = stopped.await;
+        }));
+        for request in refused {
+            assert_eq!(
+                status(&socket, request).await?,
+                403,
+                "{router_uid}: {request}"
+            );
+        }
+        let _ = stop.send(());
+        tokio::time::timeout(Duration::from_secs(20), serving).await???;
+        std::fs::remove_dir_all(&dir)?;
+    }
     Ok(())
 }

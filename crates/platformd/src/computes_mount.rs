@@ -286,14 +286,19 @@ impl ComputeAccess for RoleComputes {
             let operations = read_operations(&self.store, caller.org_id)
                 .await
                 .map_err(|e| failure(&e))?;
-            Ok(Outside {
-                plan: false,
-                spending_cap: false,
-                quota: false,
-                org_certificate_issued: true,
-                in_operations_workspace: operations,
-            })
+            Ok(open_install_outside(operations))
         })
+    }
+}
+
+/// An open install's outside causes of a refused start: none, but whether the organization is the operations one.
+pub(crate) fn open_install_outside(operations: bool) -> Outside {
+    Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: operations,
     }
 }
 

@@ -52,6 +52,7 @@
 //! and a statement may run in a writable engine session (every one is read-only today), which needs the rule for
 //! an agent's principal (no credential of one reaches this route today: an agent holds no `api_tokens` row and no session).
 
+use crate::computes_mount::open_install_outside;
 use jiff::Timestamp;
 use std::sync::Arc;
 
@@ -331,13 +332,7 @@ impl StatementAccess for DecisionStatements {
             let operations = read_operations(&self.store, caller.org_id)
                 .await
                 .map_err(|e| failure(&e))?;
-            Ok(Outside {
-                plan: false,
-                spending_cap: false,
-                quota: false,
-                org_certificate_issued: true,
-                in_operations_workspace: operations,
-            })
+            Ok(open_install_outside(operations))
         })
     }
 }

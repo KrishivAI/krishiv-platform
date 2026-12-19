@@ -29,10 +29,10 @@
 //! source's alone: it is never repeated to another source from memory. Rows past the hour are deleted with each
 //! count and by the housekeeping work [`wakes_work`].
 //!
-//! **Owed in this module**: guard 4 (`api_only`) once `computes` has its `wake` column; the route is mounted by
-//! `platformd` with its [`WakeAccess`] in the row that carries's end-to-end test ("ten connections, one start").
-//! The path's compute id is the UUID text the router's table carries today; a typed compute id replaces it when
-//! the table route spells one.
+//! **Owed in this module**: guard 4 (`api_only`) once `computes` has its `wake` column. `platformd` mounts the
+//! route on its program socket with its [`WakeAccess`] when an install has a router (`router_program`). The path's
+//! compute id is the UUID text the router's table carries today; a typed compute id replaces it when the table route
+//! spells one.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
