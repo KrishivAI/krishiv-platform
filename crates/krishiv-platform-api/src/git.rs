@@ -311,8 +311,9 @@ pub struct Take<'a> {
     pub path: &'a str,
     /// The copy's owner.
     pub principal_id: Uuid,
-    /// The side object's key in the hidden volume.
-    pub side_key: &'a str,
+    /// The side object's key in the hidden volume; `None`: the side deleted the path. A side named here that is not
+    /// in the store is refused ([`GitFilesError::Absent`]), never read as a delete.
+    pub side_key: Option<&'a str>,
     /// The path's token judged under the `:resolve` lock; `None` for a path with no file.
     pub if_version: Option<Uuid>,
 }
@@ -368,6 +369,10 @@ pub trait GitFiles: Send + Sync + 'static {
 }
 
 /// The catalog's writes that put a lost operation's files back, and a `take`, implemented by the catalog.
+///
+/// **One prepared write per transaction:** commit each [`Prepared`] in a transaction of its own. A write that only
+/// checks the head locks the file without the schema's quota row, so a second write committed after it in the same
+/// transaction would take the two locks in the order opposite to an ordinary save's.
 pub trait GitPutBack: Send + Sync + 'static {
     /// Step one of a put-back, outside any transaction of the caller's: the object copy and the path read.
     fn prepare_put_back<'a>(

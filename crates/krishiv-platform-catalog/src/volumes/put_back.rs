@@ -257,9 +257,11 @@ async fn prepare_undelete<B: StorageBackend>(
     let path =
         FilePath::new(&row.try_get::<String, _>("path")?).map_err(|_| HandleError::Absent)?;
     let path_key = key_at(&location, &path);
+    // Read without a lock: the commit judges it again, the live row first; a lock here, after the deleted row's,
+    // would take the two in the opposite order.
     let live: Option<(Uuid, Uuid, Option<String>)> = sqlx::query_as(
         "SELECT id, version_token, copied_etag FROM volume_files \
-         WHERE volume_id = $1 AND path = $2 AND deleted_at IS NULL AND version_seq > 0 FOR SHARE",
+         WHERE volume_id = $1 AND path = $2 AND deleted_at IS NULL AND version_seq > 0",
     )
     .bind(volume_id)
     .bind(path.as_str())
@@ -435,19 +437,33 @@ async fn prepare_create<B: StorageBackend>(
     prepared.map_err(lost)
 }
 
-/// A `take`: the side object becomes the work-tree path's new version (a new file when the path has none); an absent
-/// side deletes the path.
+/// A `take`: the side object becomes the work-tree path's new version (a new file when the path has none); no side
+/// deletes the path. A named side that is not in the store is refused: a lost upload must not read as a delete.
 async fn prepare_take<B: StorageBackend>(
     files: &CatalogGitFiles<B>,
     tenant: Tenant,
     take: &Take<'_>,
 ) -> Result<Step, GitFilesError> {
     let path = FilePath::new(take.path).map_err(|_| GitFilesError::Path)?;
-    let side = FilePath::new(take.side_key).map_err(|_| GitFilesError::Path)?;
+    let side = take
+        .side_key
+        .map(|key| FilePath::new(key).map_err(|_| GitFilesError::Path))
+        .transpose()?;
     if !path.visible() {
         return Err(GitFilesError::Path);
     }
     let prepared: Result<Step, RestoreError> = async {
+        let Some(side) = side else {
+            return Ok(match take.if_version {
+                Some(if_version) => Step::Delete {
+                    volume_id: take.volume_id,
+                    path: path.clone(),
+                    if_version,
+                    principal_id: take.principal_id,
+                },
+                None => Step::Nothing,
+            });
+        };
         let mut tx = files.store.workspace(tenant.org_id, tenant.workspace_id).await?;
         let sides: String = sqlx::query_scalar(
             "SELECT v.location FROM volumes v \
@@ -462,17 +478,11 @@ async fn prepare_take<B: StorageBackend>(
         .ok_or(HandleError::Absent)?;
         tx.commit().await?;
         let side_key = key_at(&sides, &side);
-        let Some(object) = files.backend.stat(&Prefix::key(&side_key)?).await? else {
-            return Ok(match take.if_version {
-                Some(if_version) => Step::Delete {
-                    volume_id: take.volume_id,
-                    path: path.clone(),
-                    if_version,
-                    principal_id: take.principal_id,
-                },
-                None => Step::Nothing,
-            });
-        };
+        let object = files
+            .backend
+            .stat(&Prefix::key(&side_key)?)
+            .await?
+            .ok_or(HandleError::Absent)?;
         let mut tx = files.store.workspace(tenant.org_id, tenant.workspace_id).await?;
         let (location, _) = live_volume(&mut tx, take.volume_id).await?;
         let handle = match take.if_version {

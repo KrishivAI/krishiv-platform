@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use krishiv_platform_api::git::{
     CopyFolder, GitFiles, GitFilesError, GitFuture, GitOperations, GitPutBack, HeldVersion,
-    PutBack, Source, Tenant, TieKind, TiedCut, TiedDelete, TiedHandle,
+    PutBack, Source, Take, Tenant, TieKind, TiedCut, TiedDelete, TiedHandle,
 };
 use krishiv_platform_catalog::volumes::git::CatalogGitFiles;
 use krishiv_platform_ext::storage::folder::FolderBackend;
@@ -18,6 +18,9 @@ use krishiv_platform_store::TenantTx;
 use uuid::Uuid;
 
 mod common;
+
+/// Where the fixture's hidden volume of Git repositories keeps its files.
+const SIDES: &str = "w/git/1/";
 
 use common::{Folder, TestResult, Vol, volume};
 
@@ -161,6 +164,104 @@ impl Fixture {
         self.files.commit_prepared(&mut tx, prepared).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// A `take`, prepared and committed as the Git module does.
+    async fn take(&self, take: &Take<'_>) -> Result<(), Box<dyn Error>> {
+        let prepared = self.files.prepare_take(self.tenant(), take).await?;
+        let mut tx = self.tx().await?;
+        self.files.commit_prepared(&mut tx, prepared).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Makes the workspace's hidden volume of Git repositories, its files at `SIDES`.
+    async fn git_repositories(&self) -> TestResult {
+        let mut tx = self.tx().await?;
+        let object = Uuid::new_v4();
+        sqlx::query(
+            "WITH s AS (INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+                    SELECT $1, $2, gen_random_uuid(), catalog_id, '__workspace', '__workspace', $3, $3 \
+                    FROM schemas LIMIT 1 RETURNING id) \
+             INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, created_by) \
+             SELECT $1, $2, $4, id, 'volume', 'volume', '__git_repositories', '__git_repositories', $3, $3 FROM s",
+        )
+        .bind(self.v.org)
+        .bind(self.v.ws)
+        .bind(self.v.person)
+        .bind(object)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO volumes (org_id, workspace_id, object_id, kind, location, versions, created_by) \
+             VALUES ($1, $2, $3, 'managed', $4, false, $5)",
+        )
+        .bind(self.v.org)
+        .bind(self.v.ws)
+        .bind(object)
+        .bind(SIDES)
+        .bind(self.v.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Makes the work tree's schema the person's own, with a quota of `limit` bytes.
+    async fn personal(&self, limit: &str) -> TestResult {
+        let mut tx = self.v.db.store.organization(self.v.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+             VALUES ($1, $2, 'person', 'ana', 'ana', 'ana@example.com', 'ana@example.com')",
+        )
+        .bind(self.v.org)
+        .bind(self.v.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.tx().await?;
+        sqlx::query("UPDATE schemas SET personal_of = $1 WHERE name = 's'")
+            .bind(self.v.person)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspace_settings (org_id, workspace_id, key, value) \
+             VALUES ($1, $2, 'schema.personal_quota_bytes', $3)",
+        )
+        .bind(self.v.org)
+        .bind(self.v.ws)
+        .bind(limit)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The operation id of the file's newest version.
+    async fn last_operation(&self, file: Uuid) -> Result<Option<Uuid>, Box<dyn Error>> {
+        let mut tx = self.tx().await?;
+        Ok(sqlx::query_scalar(
+            "SELECT git_operation_id FROM file_versions WHERE file_id = $1 \
+             ORDER BY version_seq DESC NULLS LAST LIMIT 1",
+        )
+        .bind(file)
+        .fetch_one(&mut *tx)
+        .await?)
+    }
+
+    /// The live file at `path`: its id, version number, size and whether its last version was put back.
+    async fn at(&self, path: &str) -> Result<Option<(Uuid, i64, i64, bool)>, Box<dyn Error>> {
+        let mut tx = self.tx().await?;
+        Ok(sqlx::query_as(
+            "SELECT f.id, f.version_seq, v.size, h.put_back FROM volume_files f \
+             JOIN file_versions v ON (v.file_id, v.version_seq) = (f.id, f.version_seq) \
+             JOIN file_write_handles h ON h.id = v.handle_id \
+             WHERE f.volume_id = $1 AND f.path = $2 AND f.deleted_at IS NULL AND f.version_seq > 0",
+        )
+        .bind(self.v.volume)
+        .bind(path)
+        .fetch_optional(&mut *tx)
+        .await?)
     }
 
     /// The file's token and version number.
@@ -503,5 +604,159 @@ async fn a_put_back_delete_holds_to_the_judged_token() -> TestResult {
     let ties = f.files.file_ties(&mut tx, file, op).await?;
     assert!(ties.deleted_at.is_some());
     assert_eq!(ties.deleted_by_operation, None, "the person's delete");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_take_writes_the_side_and_no_side_deletes_the_path() -> TestResult {
+    let f = fixture().await?;
+    f.git_repositories().await?;
+    f.folder.put("w/git/1/r/sides/a.ours", b"ours")?;
+    let take = |path, side_key: Option<&'static str>, if_version| Take {
+        volume_id: f.v.volume,
+        path,
+        principal_id: f.v.person,
+        side_key,
+        if_version,
+    };
+
+    // A path with no file gets a new one, a write like any (not a put-back), tied to no operation.
+    f.take(&take("git/repo/new.txt", Some("r/sides/a.ours"), None))
+        .await?;
+    let made = f.at("git/repo/new.txt").await?.ok_or("no file made")?;
+    assert_eq!((made.1, made.2, made.3), (1, 4, false));
+    assert_eq!(f.last_operation(made.0).await?, None);
+
+    // A file at the path gets the side as its next version, held to the judged token.
+    let op = f.ops.start();
+    let (file, token) = f.written_twice(op, "git/repo/a.txt").await?;
+    let stale = take(
+        "git/repo/a.txt",
+        Some("r/sides/a.ours"),
+        Some(Uuid::new_v4()),
+    );
+    assert!(matches!(
+        f.files.prepare_take(f.tenant(), &stale).await,
+        Err(GitFilesError::Changed)
+    ));
+    assert_eq!(f.head(file).await?, (token, 2));
+    // A named side that is not in the store is refused, never read as a delete.
+    let lost = take("git/repo/a.txt", Some("r/sides/never"), Some(token));
+    assert!(matches!(
+        f.files.prepare_take(f.tenant(), &lost).await,
+        Err(GitFilesError::Absent)
+    ));
+    assert_eq!(f.head(file).await?, (token, 2));
+    f.take(&take("git/repo/a.txt", Some("r/sides/a.ours"), Some(token)))
+        .await?;
+    assert_eq!(f.at("git/repo/a.txt").await?, Some((file, 3, 4, false)));
+    assert_eq!(f.last_operation(file).await?, None);
+
+    // No side deletes the path at its token, and does nothing at a path with no file.
+    let (now, _) = f.head(file).await?;
+    f.take(&take("git/repo/a.txt", None, Some(now))).await?;
+    assert_eq!(f.at("git/repo/a.txt").await?, None);
+    f.take(&take("git/repo/none.txt", None, None)).await?;
+    assert_eq!(f.at("git/repo/none.txt").await?, None);
+
+    // A path a person cannot see is refused before anything is read.
+    let hidden = take(".staging/x", Some("r/sides/a.ours"), None);
+    assert!(matches!(
+        f.files.prepare_take(f.tenant(), &hidden).await,
+        Err(GitFilesError::Path)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_take_is_held_to_the_quota_and_a_put_back_is_not() -> TestResult {
+    let f = fixture().await?;
+    f.git_repositories().await?;
+    f.folder.put("w/git/1/r/sides/a.ours", b"ours")?;
+    let op = f.ops.start();
+    let (file, token) = f.written_twice(op, "git/repo/a.txt").await?;
+    f.ops.lose(op);
+    // The schema already holds more than its quota.
+    f.personal("1").await?;
+    let take = Take {
+        volume_id: f.v.volume,
+        path: "git/repo/b.txt",
+        principal_id: f.v.person,
+        side_key: Some("r/sides/a.ours"),
+        if_version: None,
+    };
+    let prepared = f.files.prepare_take(f.tenant(), &take).await?;
+    let mut tx = f.tx().await?;
+    assert!(matches!(
+        f.files.commit_prepared(&mut tx, prepared).await,
+        Err(GitFilesError::OverQuota)
+    ));
+    drop(tx);
+    assert_eq!(f.at("git/repo/b.txt").await?, None);
+    // A put-back in the same schema passes.
+    let restore = PutBack::Restore {
+        from: Source {
+            file_id: file,
+            version_seq: 1,
+        },
+        if_version: token,
+    };
+    f.put_back(&restore).await?;
+    assert_eq!(f.head(file).await?.1, 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_undelete_replaces_the_operations_own_file_at_the_path() -> TestResult {
+    let f = fixture().await?;
+    let op = f.ops.start();
+    let gone = f.deleted(op, "git/repo/a.txt").await?;
+    f.delete_done(gone).await?;
+    let made = f.cut(op, "git/repo/a.txt", None).await?;
+    let own = f.file_of(&made).await?;
+    let (token, _) = f.commit(own, &made).await?;
+    f.ops.lose(op);
+    let undelete = PutBack::Undelete {
+        file_id: gone,
+        if_version: Some(token),
+        replaces: Some(own),
+    };
+    f.put_back(&undelete).await?;
+    let mut tx = f.tx().await?;
+    let mut rows: Vec<(Uuid, bool)> = f
+        .files
+        .rows_at(&mut tx, f.v.volume, "git/repo/a.txt")
+        .await?
+        .into_iter()
+        .map(|row| (row.file_id, row.deleted))
+        .collect();
+    rows.sort_by_key(|row| row.1);
+    assert_eq!(rows, [(gone, false), (own, true)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_commit_and_the_voiding_of_its_operation_never_both_win() -> TestResult {
+    let f = fixture().await?;
+    for round in 0..10 {
+        let op = f.ops.start();
+        let path = format!("git/repo/{round}.txt");
+        let cut = f.cut(op, &path, None).await?;
+        let file = f.file_of(&cut).await?;
+        let void = async {
+            let mut tx = f.tx().await?;
+            let ended = f.files.void_operation(&mut tx, op).await?;
+            tx.commit().await?;
+            Ok::<_, Box<dyn Error>>(ended)
+        };
+        let (committed, voided) = tokio::join!(f.commit(file, &cut), void);
+        match (committed, voided?) {
+            (Ok(_), 0) => {}
+            (Err(e), 1) => assert_eq!(refusal(Err::<(), _>(e)), "KRISHIV_FILE_HANDLE_ENDED"),
+            (committed, voided) => {
+                return Err(format!("round {round}: {committed:?} and {voided} ended").into());
+            }
+        }
+    }
     Ok(())
 }
