@@ -196,7 +196,10 @@ impl StatementApi {
                 catalog: None,
                 schema: None,
                 parameters: statement.parameters,
-                only_reads: false,
+                // Another module (a dashboard, a notebook's shared cell) may run SQL that someone else wrote, with
+                // the caller's rights: it only reads, so a reader is never made to write. A caller that must write
+                // gets an argument of its own, never this default.
+                only_reads: true,
             };
             match begin(self, &compute, run).await {
                 Ok(row) => started.push(Ok(StatementId::from_uuid(row.id))),

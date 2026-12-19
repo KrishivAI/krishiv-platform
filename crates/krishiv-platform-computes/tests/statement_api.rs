@@ -68,6 +68,8 @@ struct Script {
     hold_first: Option<Arc<tokio::sync::Notify>>,
     /// Every submit gets no answer.
     silent_submits: bool,
+    /// As a read-only session must: a submit that says it only reads and is an `INSERT` is refused.
+    refuse_writes_that_only_read: bool,
     submitted: Vec<Submission>,
     cancelled: Vec<Target>,
     released: Vec<Target>,
@@ -95,6 +97,16 @@ impl StatementEngine for Engine {
                 script.submitted.push(s.clone());
                 if script.silent_submits {
                     return Err(NoAnswer("no answer".into()));
+                }
+                if script.refuse_writes_that_only_read
+                    && s.only_reads
+                    && s.text.starts_with("INSERT")
+                {
+                    // A class of this test's engine only: the platform passes the engine's refusal on as it is.
+                    return Ok(Submitted::Refused(failure(
+                        "TEST_WRITE_IN_READ_ONLY",
+                        "read only",
+                    )));
                 }
                 let hold = if script.submitted.len() == 1 {
                     script.hold_first.clone()
@@ -1756,6 +1768,36 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
         assert_eq!(refused.map_err(class).err(), Some(answer));
     }
     assert_eq!(w.engine.script().submitted.len(), 2);
+    // Started for another module, every statement only reads: a write reaches the engine marked so, and is refused.
+    assert!(w.engine.script().submitted.iter().all(|s| s.only_reads));
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .remove(&w.key.compute_id);
+    w.engine.script().refuse_writes_that_only_read = true;
+    let write = StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        recorder: &recorder,
+        statements: vec![StartStatement {
+            text: "INSERT INTO t VALUES (1)".to_owned(),
+            parameters: Parameters::default(),
+        }],
+    };
+    let started = api.start(&caller, write).await?;
+    let id = started.into_iter().next().ok_or("one statement")??;
+    let body = w
+        .state_until(&id.to_string(), |b| b["state"] == "failed")
+        .await?;
+    assert_eq!(body["error"]["class"], "TEST_WRITE_IN_READ_ONLY", "{body}");
+    assert!(
+        w.engine
+            .script()
+            .submitted
+            .last()
+            .is_some_and(|s| s.only_reads)
+    );
     Ok(())
 }
 
