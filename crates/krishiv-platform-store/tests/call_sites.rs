@@ -333,6 +333,9 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // compute member (RT-T1).
     ("crates/krishiv-router/src/stream.rs", "::connect("),
     ("crates/krishiv-router/src/conn.rs", "::connect("),
+    // The sandbox agent's `dial` sees which TCP ports answer, no database: the check that the machine's firewall
+    // closes them to sandboxes (NB1-4).
+    ("crates/krishiv-sandboxd/src/dial.rs", "::connect("),
     // The S3 test transport opens a TCP socket to the object store (`TcpStream::connect`), not a database
     // connection; it is test infrastructure (krishiv-platform-ext-tests, `publish = false`).
     (
@@ -343,6 +346,21 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // checked resolver gave, ID1-4 part 1b), not a database connection.
     (
         "crates/krishiv-platform-outbound/src/client.rs",
+        "::connect(",
+    ),
+    // The sandbox agent's channel, no database: `local-process` probes whether an agent listens on its sandbox's
+    // Unix socket, and the conformance suite opens its client's side of the channel (NB1-4).
+    (
+        "crates/krishiv-platform-sandbox-local/src/lib.rs",
+        "::connect(",
+    ),
+    (
+        "crates/krishiv-platform-sandbox-conformance/src/client.rs",
+        "::connect(",
+    ),
+    // `docker` asks whether the agent in a sandbox's container accepts a TCP connection yet; no database (NB1-4).
+    (
+        "crates/krishiv-platform-sandbox-docker/src/lib.rs",
         "::connect(",
     ),
 ];
