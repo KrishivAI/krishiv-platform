@@ -15,6 +15,7 @@ pub mod access;
 pub mod console;
 mod db;
 pub mod forwarded;
+pub mod health;
 pub mod home;
 pub mod housekeeping;
 pub mod idempotency;
@@ -25,6 +26,7 @@ mod router;
 pub mod run_as;
 pub mod sandboxes;
 pub mod serve;
+pub mod system_health;
 pub mod usage;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};

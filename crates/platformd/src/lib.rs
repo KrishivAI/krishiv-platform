@@ -28,6 +28,7 @@ pub mod serve;
 pub mod setup;
 mod statement_access;
 pub mod status;
+pub mod system_health;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 
@@ -42,6 +43,8 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::samples::route::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
+    // Self-hosted only: not in the frame's entries, so only `platformd` serves it.
+    entries.extend(krishiv_platform_api::system_health::system_health_entries());
     entries
 }
 
