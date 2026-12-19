@@ -7,6 +7,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
+use jiff::Timestamp;
 use krishiv_platform_sandbox_backend::{Egress, MountSource, SandboxError, SandboxSpec, label};
 use krishiv_platform_types::{PlatformId as _, SandboxId};
 use krishiv_sandbox_protocol::{
@@ -14,10 +15,10 @@ use krishiv_sandbox_protocol::{
     Sensitive,
 };
 
-use crate::engine::{ContainerMount, ContainerSpec, MountKind, NetworkSpec};
+use crate::engine::{ContainerMount, ContainerSpec, HostName, MountKind, NetworkSpec, Purpose};
 use crate::gvisor::Runtime;
 use crate::mounts::TMP;
-use crate::{AgentIdentity, DockerConfig, invalid, unavailable};
+use crate::{AgentIdentity, DockerConfig, invalid, proxy, unavailable};
 
 /// What the names of this backend's containers and networks begin with.
 pub(crate) const PREFIX: &str = "krishiv-sbx-";
@@ -42,7 +43,12 @@ const USER: SandboxUser = SandboxUser {
 pub(crate) const END_ARCHIVE_LIMIT: usize = 16 << 10;
 
 pub(crate) fn name(id: SandboxId) -> String {
-    format!("{PREFIX}{}", id.as_uuid().simple())
+    format!("{PREFIX}{}", key(id))
+}
+
+/// What follows the prefix in the sandbox's name, and the sandbox's key in the egress proxy's list.
+pub(crate) fn key(id: SandboxId) -> String {
+    id.as_uuid().simple().to_string()
 }
 
 /// The path of a file in the sandbox's own folder.
@@ -75,10 +81,13 @@ fn labels(spec: &SandboxSpec) -> BTreeMap<String, String> {
     .into()
 }
 
-pub(crate) fn network(spec: &SandboxSpec) -> NetworkSpec {
+pub(crate) fn network(spec: &SandboxSpec, proxied: bool) -> NetworkSpec {
     NetworkSpec {
         name: name(spec.id),
-        internal: !has_inet(spec),
+        // With the proxy, the proxy is the only way out.
+        internal: proxied || !has_inet(spec),
+        // The sandbox knows the proxy by its address.
+        fixed_addresses: proxied,
         labels: labels(spec),
     }
 }
@@ -88,6 +97,7 @@ pub(crate) fn container(
     config: &DockerConfig,
     image: String,
     runtime: &Runtime,
+    proxy: Option<IpAddr>,
 ) -> ContainerSpec {
     let volumes = spec.mounts.iter().map(|mount| ContainerMount {
         kind: match &mount.source {
@@ -117,8 +127,14 @@ pub(crate) fn container(
         host_names: spec
             .in_cell_endpoints
             .iter()
-            .map(|endpoint| endpoint.name.clone())
+            .map(|endpoint| endpoint.name.as_str())
+            .chain(proxy.map(|_| proxy::HOST))
+            .map(|name| HostName {
+                name: name.to_owned(),
+                address: proxy,
+            })
             .collect(),
+        purpose: Purpose::Sandbox,
         memory_bytes: spec.size.memory_bytes,
         cpu_millis: spec.size.cpu_millis,
         tmp_bytes: spec.size.memory_bytes / 2,
@@ -132,11 +148,18 @@ pub(crate) fn agent_config(
     config: &DockerConfig,
     identity: AgentIdentity,
     toward: IpAddr,
+    proxied: bool,
 ) -> Result<Vec<u8>, SandboxError> {
     let any = match toward {
         IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
         IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
     };
+    let mut env = if proxied {
+        proxy::variables(spec)
+    } else {
+        BTreeMap::new()
+    };
+    env.extend(spec.env.clone());
     let home = own("home");
     let values = own("values");
     let write = [home.clone(), PathBuf::from(TMP), values.clone()]
@@ -174,7 +197,7 @@ pub(crate) fn agent_config(
             argv,
             is_work: true,
         }),
-        env: spec.env.clone(),
+        env,
         deadline_ms: spec.hard_limit_at.as_millisecond(),
         limits: SandboxLimits {
             inet: has_inet(spec),
@@ -215,7 +238,7 @@ pub(crate) fn own_folder(agent_config: &[u8]) -> io::Result<Vec<u8>> {
     archive.into_inner()
 }
 
-fn add(
+pub(crate) fn add(
     archive: &mut tar::Builder<Vec<u8>>,
     name: &str,
     kind: tar::EntryType,
@@ -228,6 +251,7 @@ fn add(
     header.set_uid(owner.uid.into());
     header.set_gid(owner.gid.into());
     header.set_mode(mode);
+    header.set_mtime(Timestamp::now().as_second().try_into().unwrap_or_default());
     header.set_size(u64::try_from(content.len()).map_err(io::Error::other)?);
     archive.append_data(&mut header, name, content)
 }

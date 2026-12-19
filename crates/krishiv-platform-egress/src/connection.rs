@@ -34,8 +34,8 @@ use crate::wanted::Forward;
 const HEAD: Duration = Duration::from_secs(30);
 /// How long a name may take to resolve, and one address to take a connection.
 const REACH: Duration = Duration::from_secs(10);
-/// The most lookups that run at once for one sandbox. The system's resolver takes a thread for each, out of a number
-/// that all sandboxes share, and keeps it until the name servers answered or were given up.
+/// The most lookups that run at once for one sandbox. The system's resolver takes a thread for each, out of
+/// those that all sandboxes share ([`crate::runtime()`]), and keeps it until the name servers answered or were given up.
 pub(crate) const LOOKUPS: usize = 8;
 /// The most addresses of a name that are tried.
 const ADDRESSES: usize = 4;

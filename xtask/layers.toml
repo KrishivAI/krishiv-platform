@@ -9,6 +9,7 @@ ignore = ["xtask"]
 # Allowed layer-3 to layer-3 edges, each `"from -> to"` with its reason: starts empty.
 l3_edges = [
   "krishiv-platform-tenancy -> krishiv-platform-identity", # TN1-1 handlers on the tenancy entries and shapes SH1-1 keeps in identity
+  "krishiv-platform-sandbox-docker -> krishiv-platform-egress", # the backend writes the rules the proxy container reads, in the proxy's own types
 ]
 
 # Engine crates the platform may link: a reviewed line each, with its reason. Any other
