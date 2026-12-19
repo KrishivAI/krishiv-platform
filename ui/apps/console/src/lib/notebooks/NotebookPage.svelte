@@ -615,18 +615,24 @@
   }
 
   let runningAll = $state(false);
+  // "Run all" met a Python cell while the notebook has no session to run it.
+  let noSessionStop = $state(false);
 
   /** "Run all": each cell after the one above it ended, to the first that fails (Jupyter's order). */
   async function runAll(): Promise<void> {
     if (!nb || runningAll) return;
     runningAll = true;
+    noSessionStop = false;
     const load = loadNo;
     try {
       for (const id of nb.cells.map((c) => c.id)) {
         if (gone || load !== loadNo) return;
         // Read now: the person may have changed or deleted the cell while those above it ran.
         const c = nb?.cells.find((x) => x.id === id);
-        if (c && !(await execute(c))) return;
+        if (c && !(await execute(c))) {
+          noSessionStop = c.kind === "python" && !session;
+          return;
+        }
       }
     } finally {
       runningAll = false;
@@ -934,6 +940,9 @@
           <Icon name="warn" /><span>{m.moveFailed(moveFailed)}</span>
           <button type="button" class="k-btn k-btn--sm" onclick={() => void followPicker()}>{m.tryAgain()}</button>
         </p>
+      {/if}
+      {#if noSessionStop && !session}
+        <p class="k-callout nb-note" role="status"><Icon name="info" /><span>{m.runAllNoSession()}</span></p>
       {/if}
       {#if outputNote}
         <p class="k-callout nb-note" role="status"><Icon name="info" /><span>{outputNote}</span></p>

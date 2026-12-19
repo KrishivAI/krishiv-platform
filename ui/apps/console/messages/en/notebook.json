@@ -29,6 +29,7 @@
   "storedLabel": "Stored in the file",
   "toolbar": "Notebook actions",
   "runAll": "Run all",
+  "runAllNoSession": "Run all stopped at a Python cell: this notebook has no Python session. SQL cells can still run one by one.",
   "addCell": "Add cell",
   "addSql": "SQL",
   "addPython": "Python",

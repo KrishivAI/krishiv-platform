@@ -29,6 +29,7 @@
   "storedLabel": "[Štöréd îñ thé fîlé ······]",
   "toolbar": "[Ñötéböök áçtîöñš ·····]",
   "runAll": "[Rüñ áll ·]",
+  "runAllNoSession": "[Rüñ áll štöppéd át á Pýthöñ çéll: thîš ñötéböök háš ñö Pýthöñ šéššîöñ. ŠQL çéllš çáñ štîll rüñ öñé bý öñé. ·········································]",
   "addCell": "[Ådd çéll ··]",
   "addSql": "[ŠQL ·]",
   "addPython": "[Pýthöñ ·]",

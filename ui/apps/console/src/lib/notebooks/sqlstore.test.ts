@@ -148,6 +148,9 @@ describe("outputsOf and storedSql", () => {
 
   it("tells a result that is gone from a server that did not answer", () => {
     expect(isNotKept(named(404, "X"))).toBe(true);
+    expect(isNotKept(named(410, "X"))).toBe(true);
+    expect(isNotKept(named(401, "X"))).toBe(false);
+    expect(isNotKept(named(403, "X"))).toBe(false);
     expect(isNotKept(named(429, "X"))).toBe(false);
     expect(isNotKept(named(503, "X"))).toBe(false);
     expect(isNotKept(new Error("offline"))).toBe(false);

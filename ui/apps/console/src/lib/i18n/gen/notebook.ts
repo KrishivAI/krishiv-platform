@@ -36,6 +36,7 @@ export const storedFailed = (): string => msg("notebook", "storedFailed", "Could
 export const storedLabel = (): string => msg("notebook", "storedLabel", "Stored in the file");
 export const toolbar = (): string => msg("notebook", "toolbar", "Notebook actions");
 export const runAll = (): string => msg("notebook", "runAll", "Run all");
+export const runAllNoSession = (): string => msg("notebook", "runAllNoSession", "Run all stopped at a Python cell: this notebook has no Python session. SQL cells can still run one by one.");
 export const addCell = (): string => msg("notebook", "addCell", "Add cell");
 export const addSql = (): string => msg("notebook", "addSql", "SQL");
 export const addPython = (): string => msg("notebook", "addPython", "Python");

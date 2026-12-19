@@ -391,6 +391,17 @@ test("a SQL cell runs without a notebook session, and says when its result could
   expect(relay.statements).toHaveLength(1);
 });
 
+test("Run all without a notebook session says why it stopped at a Python cell", async ({ page }) => {
+  const relay = await open(page, { overrides: { [`POST ${SESSIONS}`]: { status: 503, json: {} } } });
+  const said = page.getByRole("status").filter({ hasText: "Run all stopped at a Python cell" });
+  const all = page.getByRole("button", { name: "Run all" });
+  await expect(all).toBeEnabled();
+  await expect(said).toHaveCount(0);
+  await all.click();
+  await expect(said).toBeVisible();
+  expect(relay.statements).toHaveLength(1); // the SQL cell above it ran
+});
+
 test("a followed run whose result is gone says so, and Clear takes a stored result away", async ({ page }) => {
   const store = outputStore(page, [{ ...SQL_CELL, state: "running", outputs: [] }]);
   await open(page, { before: store.route });

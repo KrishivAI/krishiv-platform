@@ -171,9 +171,8 @@ export function totalOf(run: SqlRun): number | undefined {
   return run.page && !run.page.next_page_token ? read : undefined;
 }
 
-/** A failed follow that says the result is gone (not a server that did not answer). */
-export const isNotKept = (e: unknown): boolean =>
-  e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 429;
+/** A failed follow that says the result is gone; a lapsed sign-in or a server that did not answer says nothing of it. */
+export const isNotKept = (e: unknown): boolean => e instanceof ApiError && (e.status === 404 || e.status === 410);
 
 /** A stored SQL result as the page draws it. */
 export type StoredSql = {
