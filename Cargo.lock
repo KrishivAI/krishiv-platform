@@ -2399,6 +2399,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-backend-common"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "krishiv-platform-logring",
+ "rustix",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-catalog"
 version = "0.1.0"
 dependencies = [
@@ -2443,7 +2456,6 @@ name = "krishiv-platform-compute-backend"
 version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
- "rustix",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
@@ -2468,6 +2480,7 @@ version = "0.1.0"
 dependencies = [
  "bollard",
  "jiff 0.2.46",
+ "krishiv-platform-backend-common",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-conformance",
  "serde",
@@ -2504,6 +2517,7 @@ dependencies = [
  "http-body-util",
  "jiff 0.2.46",
  "krishiv-platform-api",
+ "krishiv-platform-backend-common",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-conformance",
  "krishiv-platform-engine-client",
@@ -2787,6 +2801,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-sandbox-conformance"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "krishiv-platform-sandbox-backend",
+ "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "krishiv-platform-sandbox-docker"
+version = "0.1.0"
+dependencies = [
+ "bollard",
+ "jiff 0.2.46",
+ "krishiv-platform-backend-common",
+ "krishiv-platform-sandbox-backend",
+ "krishiv-platform-sandbox-conformance",
+ "krishiv-platform-sandboxes",
+ "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
+ "krishiv-sandboxd",
+ "p256",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "uuid",
+ "x509-cert",
+ "zeroize",
+]
+
+[[package]]
+name = "krishiv-platform-sandbox-local"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "krishiv-platform-backend-common",
+ "krishiv-platform-logring",
+ "krishiv-platform-sandbox-backend",
+ "krishiv-platform-sandbox-conformance",
+ "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
+ "krishiv-sandboxd",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-sandboxes"
 version = "0.1.0"
 dependencies = [
@@ -2925,6 +2999,7 @@ dependencies = [
  "krishiv-sandbox-protocol",
  "landlock",
  "libc",
+ "nix",
  "p256",
  "rustix",
  "rustls",

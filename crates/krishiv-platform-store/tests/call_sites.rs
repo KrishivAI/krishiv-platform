@@ -334,6 +334,21 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
         "crates/krishiv-platform-outbound/src/client.rs",
         "::connect(",
     ),
+    // The sandbox agent's channel, no database: `local-process` probes whether an agent listens on its sandbox's
+    // Unix socket, and the conformance suite opens its client's side of the channel (NB1-4).
+    (
+        "crates/krishiv-platform-sandbox-local/src/lib.rs",
+        "::connect(",
+    ),
+    (
+        "crates/krishiv-platform-sandbox-conformance/src/client.rs",
+        "::connect(",
+    ),
+    // `docker` asks whether the agent in a sandbox's container accepts a TCP connection yet; no database (NB1-4).
+    (
+        "crates/krishiv-platform-sandbox-docker/src/lib.rs",
+        "::connect(",
+    ),
 ];
 
 /// Rule 1.1.1: module code never sees a pool or opens a connection of its own. Module crates depend on `sqlx` for

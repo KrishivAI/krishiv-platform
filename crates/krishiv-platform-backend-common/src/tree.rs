@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Removal of a member's tree that customer code may have made unremovable: [`remove_tree`] for `platformd`'s
-//! delete of a member running as `platformd`'s user (on `local`, and the directory a `docker` member may write),
+//! Removal of a tree that customer code may have made unremovable: [`remove_tree`] for `platformd`'s delete of a
+//! member or sandbox that ran as `platformd`'s user (on `local`, and the directory a `docker` member may write),
 //! [`empty`] for the `clean` helper, which runs as the member's user. Both walk a tree of any depth with a bounded
 //! number of descriptors: customer code may make a tree deeper than the descriptor limit, and a tree that cannot be
 //! removed would hold its user back for good.
@@ -31,7 +31,7 @@ pub fn empty(dir: &Path) -> io::Result<()> {
 
 /// Removes the directory `dir` and everything in it; one already gone is not an error. `dir` and every directory
 /// below it are given back the owner's `rwx` first, so a tree customer code made unremovable (`mkdir x; touch
-/// x/f; chmod 500 x`, or `chmod 000 x`: the member runs as `platformd`'s user) goes too.
+/// x/f; chmod 500 x`, or `chmod 000 x`: the code ran as `platformd`'s user) goes too.
 ///
 /// # Errors
 /// `dir` is not a directory (a symlink is refused), or an entry could not be removed.
@@ -61,7 +61,7 @@ fn give_back(fd: &OwnedFd) -> io::Result<()> {
 /// (`unlinkat(REMOVEDIR)`), then as a file or symlink (`ENOTDIR`); the walk goes down only into a directory that
 /// is not empty (`ENOTEMPTY`), with `openat` (`O_PATH | O_NOFOLLOW`, so a symlink is unlinked, never followed),
 /// giving it its owner's `rwx` before listing it. Back up through `..`, whose device and inode must be the ones
-/// it went down from (it runs after the member's processes are ended, so nothing should move the tree; if
+/// it went down from (it runs after the processes that used it are ended, so nothing should move the tree; if
 /// something does the walk stops with an error instead of removing elsewhere), the parent is listed again from
 /// its start, where the emptied directory now goes at its `rmdir`. A level is listed again until a listing finds
 /// nothing (customer code chooses how many entries a directory has). Held at once: the current directory, its

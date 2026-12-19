@@ -84,13 +84,13 @@ use serde_json::Value;
 use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
 
-use crate::backend::tree::remove_tree;
 use crate::backend::{
     BackendCaps, BackendError, BackendRef, CLIENT_CA_PATH, COMPUTE_INTERNAL_URL, ClientEndpoints,
     ComputeBackend, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
     MemberToken, Observed, ObservedState, TrustMaterial, WriterLost, check_client_ca,
     check_compute_internal,
 };
+use krishiv_platform_backend_common::tree::remove_tree;
 
 mod acl;
 pub mod admin_probe;

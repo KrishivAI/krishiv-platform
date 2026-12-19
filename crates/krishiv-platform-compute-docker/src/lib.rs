@@ -66,7 +66,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use jiff::Timestamp;
-use krishiv_platform_compute_backend::tree::remove_tree;
+use krishiv_platform_backend_common::tree::remove_tree;
 use krishiv_platform_compute_backend::{
     BackendCaps, BackendError, BackendRef, CLIENT_CA_PATH, COMPUTE_INTERNAL_URL, ClientEndpoints,
     ComputeBackend, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
