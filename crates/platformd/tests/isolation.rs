@@ -141,6 +141,14 @@ const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/operations/{op}", Class::ById),
     ("/api/v1/w/{ws}/home", Class::Workspace),
     (
+        "/api/v1/org/flags",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own refusal tests"),
+    ),
+    (
+        "/api/v1/org/flags/{flag}",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own refusal tests"),
+    ),
+    (
         "/api/v1/w/{ws}/webhooks",
         Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
     ),
@@ -151,6 +159,10 @@ const CLASSES: &[(&str, Class)] = &[
     (
         "/api/v1/w/{ws}/webhooks/{webhook}/deliveries",
         Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
+    ),
+    (
+        "/api/v1/w/{ws}/flags",
+        Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
     ),
     ("/api/v1/auth/setup/{code}", Class::PreAuth),
     ("/api/v1/auth/oidc/{provider}/callback", Class::PreAuth),

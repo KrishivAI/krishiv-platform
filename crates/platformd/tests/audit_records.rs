@@ -287,7 +287,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 76;
+const OPERATIONS: usize = 80;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -428,25 +428,31 @@ fn text(body: &Value, field: &str) -> Result<String, Box<dyn Error>> {
 
 /// The served operations with no allowed call here: they need an authenticator, an operation that can be cancelled, a
 /// second step, a running compute and a workspace that could not be made. The tests of their crates make them.
-const WITHOUT_ALLOWED: [&str; 7] = [
+const WITHOUT_ALLOWED: [&str; 10] = [
     "add_passkey_finish",
     "cancel_operation",
     "cancel_org_operation",
     // `503` until the install has a secrets store; `platformd`'s `webhook_routes` tests make one over a double.
     "create_webhook",
+    // The build declares no flag, so the three flag writes answer `404`; `flag_routes` tests them over its own.
+    "delete_flag_rule",
     "regenerate_my_recovery_codes",
     "restart_compute",
     "retry_workspace",
+    "set_flag_rule",
+    "update_flag",
 ];
 
 /// The served operations with no failing call here, and why.
-const WITHOUT_FAILED: [&str; 9] = [
+const WITHOUT_FAILED: [&str; 12] = [
     // Fails only of an error of ours.
     "add_passkey_begin",
     // `404` for a request that is not there, was decided or has ended; else only an error of ours.
     "approve_device_request",
     // Fails for an expired statement (`410`) and a compute that does not answer (`503`): the computes crate's tests.
     "cancel_statement",
+    // As under `WITHOUT_ALLOWED`: no declared flag.
+    "delete_flag_rule",
     // `404` for a session or a token that is not the caller's; else only an error of ours.
     "delete_my_session",
     "delete_my_token",
@@ -456,8 +462,10 @@ const WITHOUT_FAILED: [&str; 9] = [
     "explain_access",
     // Fails only of an error of ours.
     "revoke_my_sessions",
+    "set_flag_rule",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
+    "update_flag",
 ];
 
 /// The catalog's writes (drops, schema create, comment changes, rename) and the trash's undrops and purges, which
@@ -790,6 +798,18 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     run.fails("delete_webhook", stale(&webhook, Value::Null))
         .await?;
     run.made("delete_webhook", to(&webhook)).await?;
+
+    // A flag an earlier release declared.
+    let mut tx = run.w.db.store.organization(run.w.org).await?;
+    sqlx::query("INSERT INTO flags (org_id, key, owner_id) VALUES ($1, 'old.flag', $2)")
+        .bind(run.w.org)
+        .bind(ravi)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    run.fails("delete_flag", stale("old.flag", Value::Null))
+        .await?;
+    run.made("delete_flag", to("old.flag")).await?;
 
     // Last: a deleted workspace takes no other call, and a revoked session makes none.
     run.fails("delete_workspace", stale(&home, Value::Null))

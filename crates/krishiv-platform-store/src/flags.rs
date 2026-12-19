@@ -370,3 +370,16 @@ pub async fn evaluate(
         })
         .collect())
 }
+
+/// Whether the organization has the workspace.
+///
+/// # Errors
+/// The database refused the read.
+pub async fn workspace_exists(tx: &mut TenantTx, workspace: Uuid) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = $1) AS "found!""#,
+        workspace,
+    )
+    .fetch_one(&mut **tx)
+    .await?)
+}

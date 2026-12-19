@@ -51,6 +51,7 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),
+    ("flag", "flag"),
     ("id", "object"),
     ("key", "workspace_setting"),
     ("op", "operation"),
@@ -58,6 +59,8 @@ pub const OBJECT_PARAMS: &[(&str, &str)] = &[
     ("principal", "principal"),
     ("provider", "oidc_provider"),
     ("sch", "schema"),
+    ("scope", "flag_scope"),
+    ("scope_id", "flag_scope"),
     ("service_principal", "service_principal"),
     ("session", "session"),
     ("statement", "statement"),
@@ -326,6 +329,12 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "credential" => id::<CredentialId>(text),
+        // A key as the table takes it; a flag's scope is not named.
+        "flag" => ((3..=64).contains(&text.len())
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.".contains(&b)))
+        .then(|| text.to_owned()),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
         "principal" => id::<PersonId>(text)
