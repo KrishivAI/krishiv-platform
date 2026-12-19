@@ -32,9 +32,10 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use crate::bundles::{self, BUNDLE_BYTES, Bundle, NotStored};
+use crate::by::By;
 use crate::compare::compare;
 use crate::deploy;
-use crate::download::{self, By, Files};
+use crate::download::{self, Files};
 use crate::plan::{self, BUNDLE_GONE, Kinds, PLAN_BYTES, PlanRequest, ProjectPlan};
 use crate::planned::{self, Maker, NewPlan};
 use crate::reads::{
@@ -382,10 +383,11 @@ impl Projects {
 
     async fn put_bundle(
         &self,
-        caller: &Caller,
+        by: By,
         (ws, project, version): (&str, &str, &str),
         request: Request,
     ) -> Result<(), ApiError> {
+        let caller = &by.caller;
         let workspace = workspace_of(ws)?.as_uuid();
         self.may_upload(caller, ws, project).await?;
         if !is_name(project) {
@@ -440,7 +442,7 @@ impl Projects {
                 NotStored::Full(full) => self.full(full),
                 NotStored::Store(e) => store_error(e),
             })?;
-        deploy::lost(&mut tx, &removed.lost, "upload").await?;
+        deploy::lost(&mut tx, &removed.lost, "upload", Some(by)).await?;
         tx.commit().await.map_err(store_error)
     }
 
@@ -561,10 +563,11 @@ impl Projects {
     /// A plan of `at` for the caller: see [`crate::plan`] and [`crate::planned`].
     async fn plan(
         &self,
-        caller: &Caller,
+        by: By,
         at: &TargetPath,
         request: PlanRequest,
     ) -> Result<ProjectPlan, ApiError> {
+        let caller = &by.caller;
         let workspace = workspace_of(&at.ws)?.as_uuid();
         if !(is_name(&at.project) && is_name(&at.target)) {
             return Err(ApiError::not_found());
@@ -579,6 +582,7 @@ impl Projects {
                 .map_err(|e| store_error(e.into()))?;
         let maker = Maker {
             sees,
+            by,
             org: caller.org_id,
             workspace,
             project: &at.project,
@@ -626,7 +630,7 @@ impl Projects {
             drift: serde_json::to_value(&compared.drift)
                 .map_err(|_| store_error(plan::odd("a drift list that is not JSON")))?,
         };
-        let expires_at = planned::store(&mut tx, (caller.org_id, workspace), new, self.limits)
+        let expires_at = planned::store(&mut tx, (caller.org_id, workspace), new, self.limits, by)
             .await
             .map_err(|e| match e {
                 planned::NotStored::Full(full) => self.full(full),
@@ -654,12 +658,13 @@ impl Projects {
     /// `Idempotency-Key` in the same transaction.
     async fn deploy(
         &self,
-        caller: &Caller,
+        by: By,
         at: &TargetPath,
         person: Option<&str>,
         request: DeployRequest,
         reservation: Option<&Reservation>,
     ) -> Result<StoredAnswer, ApiError> {
+        let caller = &by.caller;
         let workspace = workspace_of(&at.ws)?.as_uuid();
         let plan = request
             .plan
@@ -680,7 +685,7 @@ impl Projects {
         let id = deploy::accept(
             &mut tx,
             (&self.kinds, &*self.holds),
-            caller,
+            by,
             accept,
             self.limits,
         )
@@ -709,15 +714,16 @@ impl Projects {
     /// Asks to cancel a deployment; see [`CANCEL`].
     async fn cancel(
         &self,
-        caller: &Caller,
+        by: By,
         at: &TargetPath,
         id: &str,
         person: Option<&str>,
     ) -> Result<(StatusCode, ApiJson<ProjectDeploymentDetail>), ApiError> {
+        let caller = &by.caller;
         let deployment = reads::deployment_id(id)?.as_uuid();
         let (mut tx, _, found) = self.find(caller, at, person).await?;
         let target = found.row.ok_or_else(ApiError::not_found)?;
-        deploy::cancel(&mut tx, target, deployment).await?;
+        deploy::cancel(&mut tx, by, target, deployment).await?;
         let detail = reads::one_deployment(&mut tx, &found, id).await?;
         tx.commit().await.map_err(store_error)?;
         Ok((StatusCode::ACCEPTED, ApiJson(detail)))
@@ -903,10 +909,16 @@ where
     let router = router.mount(
         &PUT_BUNDLE,
         move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
               Path((ws, project, version)): Path<(String, String, String)>,
               request: Request| async move {
             upload
-                .put_bundle(&signed_in(caller)?, (&ws, &project, &version), request)
+                .put_bundle(
+                    by_of(caller, token, support)?,
+                    (&ws, &project, &version),
+                    request,
+                )
                 .await
                 .map(|()| StatusCode::NO_CONTENT)
                 .map_err(HttpError)
@@ -917,10 +929,12 @@ where
     let router = router.mount(
         &PLAN,
         move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
               Path(at): Path<TargetPath>,
               ApiJson(request): ApiJson<PlanRequest>| async move {
             planner
-                .plan(&signed_in(caller)?, &at, request)
+                .plan(by_of(caller, token, support)?, &at, request)
                 .await
                 .map(ApiJson)
                 .map_err(HttpError)
@@ -930,13 +944,15 @@ where
     let router = router.mount(
         &DEPLOY,
         move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
               IdempotentRequest(reservation): IdempotentRequest,
               Path(at): Path<TargetPath>,
               ApiQuery(query): ApiQuery<TargetQuery>,
               ApiJson(request): ApiJson<DeployRequest>| async move {
             deployer
                 .deploy(
-                    &signed_in(caller)?,
+                    by_of(caller, token, support)?,
                     &at,
                     query.person.as_deref(),
                     request,
@@ -951,10 +967,12 @@ where
     let router = router.mount(
         &CANCEL,
         move |caller: Option<Extension<Caller>>,
+              token: Option<Extension<CallerToken>>,
+              support: Option<Extension<SupportId>>,
               Path((ws, project, target, id)): Path<(String, String, String, String)>,
               ApiQuery(query): ApiQuery<TargetQuery>,
               body: Bytes| async move {
-            let caller = signed_in(caller)?;
+            let by = by_of(caller, token, support)?;
             no_fields(&body).map_err(HttpError)?;
             let at = TargetPath {
                 ws,
@@ -962,7 +980,7 @@ where
                 target,
             };
             canceller
-                .cancel(&caller, &at, &id, query.person.as_deref())
+                .cancel(by, &at, &id, query.person.as_deref())
                 .await
                 .map_err(HttpError)
         },
@@ -980,6 +998,19 @@ where
                 .map_err(HttpError)
         },
     )
+}
+
+/// Who sent the request, from what the frame put on it.
+fn by_of(
+    caller: Option<Extension<Caller>>,
+    token: Option<Extension<CallerToken>>,
+    support: Option<Extension<SupportId>>,
+) -> Result<By, HttpError> {
+    Ok(By {
+        caller: signed_in(caller)?,
+        token: token.map(|Extension(token)| token),
+        support: support.map(|Extension(support)| support),
+    })
 }
 
 fn mount_reads<S>(router: ApiRouter<S>, projects: &Projects) -> Result<ApiRouter<S>, MountError>
@@ -1040,11 +1071,7 @@ where
               support: Option<Extension<SupportId>>,
               Path((ws, project, target, id)): Path<(String, String, String, String)>,
               ApiQuery(query): ApiQuery<TargetQuery>| async move {
-            let by = By {
-                caller: signed_in(caller)?,
-                token: token.map(|Extension(token)| token),
-                support: support.map(|Extension(support)| support),
-            };
+            let by = by_of(caller, token, support)?;
             let at = TargetPath {
                 ws,
                 project,

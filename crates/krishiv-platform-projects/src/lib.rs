@@ -5,6 +5,7 @@
 //! YAML or unpacks a bundle.
 
 pub mod bundles;
+pub mod by;
 pub mod compare;
 pub mod deploy;
 pub mod download;

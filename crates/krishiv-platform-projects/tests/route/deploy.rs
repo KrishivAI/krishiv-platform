@@ -3,14 +3,15 @@
 //! `POST .../targets/{target}/deployments`: a plan becomes a deployment once, only for who made it, only while the
 //! target and every object it changes are as the plan saw them, and a repeat of the request answers the same.
 
+use krishiv_platform_api::CallerToken;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
 use krishiv_platform_api::project_kind::ProjectKind;
 use krishiv_platform_projects::deploy::{
-    CANCEL, ENDED, LOSE, OBJECT_MOVED, PLAN_GONE, TARGET_MOVED,
+    ACCEPT, CANCEL, ENDED, LOSE, OBJECT_MOVED, PLAN_GONE, TARGET_MOVED,
 };
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{ProjectDeploymentId, ProjectPlanId};
+use krishiv_platform_types::{PersonId, ProjectDeploymentId, ProjectPlanId, TokenId};
 use serde_json::json;
 
 use super::plan::{MAKER_ANN, Schemas, actions, body, counts, plan};
@@ -416,8 +417,8 @@ async fn a_deploy_that_needs_the_room_of_an_older_deployment_takes_its_files_and
         sqlx::query_as("SELECT id, storage::text FROM project_deployments ORDER BY id")
             .fetch_all(&mut *tx)
             .await?;
-    let lost: Vec<(String, Value)> = sqlx::query_as(
-        "SELECT object_id, details FROM audit_records WHERE action = $1 ORDER BY at, id",
+    let lost: Vec<(String, Value, Option<String>)> = sqlx::query_as(
+        "SELECT object_id, details, principal_id FROM audit_records WHERE action = $1 ORDER BY at, id",
     )
     .bind(LOSE)
     .fetch_all(&mut *tx)
@@ -435,7 +436,8 @@ async fn a_deploy_that_needs_the_room_of_an_older_deployment_takes_its_files_and
         lost,
         vec![(
             ProjectDeploymentId::from_uuid(oldest).to_string(),
-            json!({"cause": "deploy"})
+            json!({"cause": "deploy"}),
+            Some(PersonId::from_uuid(w.ann).to_string())
         )]
     );
     // Only the upload of `four` is left.
@@ -454,6 +456,22 @@ async fn cancel(w: &World, app: &Router, id: &str) -> TestResult<(StatusCode, Va
     let status = response.status();
     let body = to_bytes(response.into_body(), 1 << 20).await?;
     Ok((status, serde_json::from_slice(&body)?))
+}
+
+/// Who each record of `action` names: the principal, the token and the support id.
+async fn named(
+    w: &World,
+    action: &str,
+) -> TestResult<Vec<(Option<String>, Option<String>, Option<String>)>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let rows = sqlx::query_as(
+        "SELECT principal_id, token_id, support_id FROM audit_records WHERE action = $1",
+    )
+    .bind(action)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(rows)
 }
 
 /// Whether someone asked to cancel the only deployment.
@@ -495,7 +513,8 @@ async fn an_admin_or_the_owner_cancels_an_applying_deployment_once_and_not_an_en
         maker: Some(w.ann),
         admin: Some(w.bob),
     };
-    let bob = app(&w, w.bob, admin, &kinds)?;
+    let token = TokenId::from_uuid(Uuid::new_v4());
+    let bob = app(&w, w.bob, admin, &kinds)?.layer(Extension(CallerToken(token)));
     let (status, answer) = cancel(&w, &bob, &id).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
     assert_eq!(answer["id"], id.as_str(), "{answer}");
@@ -506,6 +525,21 @@ async fn an_admin_or_the_owner_cancels_an_applying_deployment_once_and_not_an_en
     let cancels = actions(&w).await?;
     let cancels = cancels.iter().filter(|a| *a == CANCEL).count();
     assert_eq!(cancels, 1);
+    // Each record names who asked; the admin's with their token and support id.
+    let ann_id = Some(PersonId::from_uuid(w.ann).to_string());
+    let bob_id = Some(PersonId::from_uuid(w.bob).to_string());
+    let cancelled = named(&w, CANCEL).await?;
+    let [(who, with, support)] = cancelled.as_slice() else {
+        return Err(format!("not one record: {cancelled:?}").into());
+    };
+    assert_eq!((who, with), (&bob_id, &Some(token.to_string())));
+    // The frame gives every request its support id.
+    assert!(support.is_some());
+    let created = named(&w, ACCEPT).await?;
+    assert!(
+        matches!(created.as_slice(), [(who, None, Some(_))] if *who == ann_id),
+        "{created:?}"
+    );
     // A deployment that is not the target's, or not one at all.
     let other = ProjectDeploymentId::from_uuid(Uuid::new_v4()).to_string();
     assert_eq!(cancel(&w, &ann, &other).await?.0, StatusCode::NOT_FOUND);

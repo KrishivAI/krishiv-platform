@@ -9,13 +9,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use krishiv_platform_api::store_error;
 use krishiv_platform_store::records::audit::{
-    AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
+    AuditRecord, Object, Outcome, RecordTable, write_record,
 };
 use krishiv_platform_store::{StoreError, TenantTx};
-use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId, ServicePrincipalId};
+use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::by::By;
 use crate::compare::{Current, Held};
 use crate::plan::{
     Kinds, LIVE_PLANS, PERSON_ROWS, PLAN_HOURS, PROJECTS, TARGET_NAMES, TARGET_TAKEN, odd,
@@ -61,6 +62,8 @@ pub struct Base {
 pub struct Maker<'a> {
     /// What they may.
     pub sees: Sees,
+    /// Who they are, for the records.
+    pub by: By,
     /// The organization.
     pub org: Uuid,
     /// The workspace.
@@ -282,25 +285,7 @@ async fn record(
     kind: &'static str,
     id: Uuid,
 ) -> Result<(), ApiError> {
-    let principal_kind: String = sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
-        .bind(at.sees.caller)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(refused)?;
-    let (party, principal) = match principal_kind.as_str() {
-        "person" => (
-            PrincipalKind::Person,
-            PersonId::from_uuid(at.sees.caller).to_string(),
-        ),
-        "agent" => (
-            PrincipalKind::Agent,
-            ServicePrincipalId::from_uuid(at.sees.caller).to_string(),
-        ),
-        _ => (
-            PrincipalKind::Service,
-            ServicePrincipalId::from_uuid(at.sees.caller).to_string(),
-        ),
-    };
+    let signature = at.by.signature(tx).await?;
     let object = id.to_string();
     let details = [("project", at.project), ("target", at.target)];
     let mut record = AuditRecord::new(
@@ -309,11 +294,7 @@ async fn record(
         action,
         Outcome::Allowed,
     );
-    record.principal = Some(Party {
-        id: &principal,
-        name: None,
-        kind: party,
-    });
+    signature.sign(&mut record);
     record.object = Some(Object {
         kind,
         id: Some(&object),
@@ -499,6 +480,7 @@ pub async fn store(
     (org, workspace): (Uuid, Uuid),
     plan: NewPlan<'_>,
     limits: Limits,
+    by: By,
 ) -> Result<String, NotStored> {
     // The target's row is locked, so no other plan of it is made meanwhile.
     sqlx::query(
@@ -526,7 +508,7 @@ pub async fn store(
     };
     let removed = make_room(&mut storage, &want, limits).map_err(NotStored::Full)?;
     stored::write(tx, &removed).await.map_err(store_error)?;
-    crate::deploy::lost(tx, &removed.lost, "plan").await?;
+    crate::deploy::lost(tx, &removed.lost, "plan", Some(by)).await?;
     sqlx::query(
         "INSERT INTO project_blobs (org_id, workspace_id, hash, bytes, size) VALUES ($1, $2, $3, $4, $5) \
          ON CONFLICT (org_id, workspace_id, hash) DO NOTHING",

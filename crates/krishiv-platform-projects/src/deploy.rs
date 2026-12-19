@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::by::By;
 use crate::compare::{ABSENT, Action, Change, Drift};
 use crate::order;
 use crate::plan::{self, Kinds};
@@ -94,7 +95,7 @@ struct StoredSame {
     seen: String,
 }
 
-/// Accepts the plan of `at` for `caller`, in `tx`, and answers the new deployment's id. The caller commits.
+/// Accepts the plan of `at` for the caller of `by`, in `tx`, and answers the new deployment's id. The caller commits.
 ///
 /// # Errors
 /// `409` when the plan is gone, the target or an object moved; `403` for a missing right; [`NotStored::Full`] at
@@ -102,10 +103,11 @@ struct StoredSame {
 pub async fn accept(
     tx: &mut TenantTx,
     (kinds, holds): (&Kinds, &dyn HoldsCheck),
-    caller: &Caller,
+    by: By,
     at: Accept<'_>,
     limits: Limits,
 ) -> Result<Uuid, NotStored> {
+    let caller = &by.caller;
     let deployer = caller.principal_id;
     let Some(plan) = read_plan(tx, at).await? else {
         return Err(plan_gone().into());
@@ -199,7 +201,7 @@ pub async fn accept(
     };
     let removed = make_room(&mut storage, &want, limits).map_err(NotStored::Full)?;
     stored::write(tx, &removed).await.map_err(store_error)?;
-    lost(tx, &removed.lost, "deploy").await?;
+    lost(tx, &removed.lost, "deploy", Some(by)).await?;
 
     let id = Uuid::now_v7();
     let ends = stored.changes.is_empty();
@@ -264,6 +266,7 @@ pub async fn accept(
         .await
         .map_err(refused)?;
     let record_id = ProjectDeploymentId::from_uuid(id).to_string();
+    let signature = by.signature(tx).await?;
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
         RecordTable::Workspace,
@@ -275,6 +278,7 @@ pub async fn accept(
         id: Some(&record_id),
         name: None,
     });
+    signature.sign(&mut record);
     write_record(tx, &record).await.map_err(store_error)?;
     Ok(id)
 }
@@ -284,7 +288,7 @@ pub async fn accept(
 ///
 /// # Errors
 /// `404` if the target has no such deployment, `409` ([`ENDED`]) if it has ended; the store refused.
-pub async fn cancel(tx: &mut TenantTx, target: Uuid, id: Uuid) -> Result<(), ApiError> {
+pub async fn cancel(tx: &mut TenantTx, by: By, target: Uuid, id: Uuid) -> Result<(), ApiError> {
     let row: Option<(String, bool)> = sqlx::query_as(
         "SELECT outcome, cancel_asked_at IS NOT NULL FROM project_deployments \
          WHERE target_id = $1 AND id = $2 FOR UPDATE",
@@ -312,6 +316,7 @@ pub async fn cancel(tx: &mut TenantTx, target: Uuid, id: Uuid) -> Result<(), Api
         .await
         .map_err(refused)?;
     let text = ProjectDeploymentId::from_uuid(id).to_string();
+    let signature = by.signature(tx).await?;
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
         RecordTable::Workspace,
@@ -323,16 +328,27 @@ pub async fn cancel(tx: &mut TenantTx, target: Uuid, id: Uuid) -> Result<(), Api
         id: Some(&text),
         name: None,
     });
+    signature.sign(&mut record);
     write_record(tx, &record).await.map_err(store_error)?;
     Ok(())
 }
 
 /// Writes the record of each deployment of `ids` that lost its files and resources, with `cause`: the request that
-/// needed the room (`upload`, `plan`, `deploy`), the removal of a target, or the loop.
+/// needed the room (`upload`, `plan`, `deploy`), the removal of a target, or the loop. `by` is who made that request;
+/// the loop has nobody to name.
 ///
 /// # Errors
 /// The store refused.
-pub async fn lost(tx: &mut TenantTx, ids: &BTreeSet<Uuid>, cause: &str) -> Result<(), ApiError> {
+pub async fn lost(
+    tx: &mut TenantTx,
+    ids: &BTreeSet<Uuid>,
+    cause: &str,
+    by: Option<By>,
+) -> Result<(), ApiError> {
+    let signature = match by {
+        Some(by) if !ids.is_empty() => Some(by.signature(tx).await?),
+        _ => None,
+    };
     for id in ids {
         let text = ProjectDeploymentId::from_uuid(*id).to_string();
         let details = [("cause", cause)];
@@ -348,6 +364,9 @@ pub async fn lost(tx: &mut TenantTx, ids: &BTreeSet<Uuid>, cause: &str) -> Resul
             name: None,
         });
         record.details = &details;
+        if let Some(signature) = &signature {
+            signature.sign(&mut record);
+        }
         write_record(tx, &record).await.map_err(store_error)?;
     }
     Ok(())
