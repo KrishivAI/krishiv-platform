@@ -65,6 +65,20 @@ jiff = { version = "0.2.38", default-features = false, features = [
   "tzdb-bundle-always",
   "tzdb-zoneinfo",
 ] }
+# The kubernetes backend and operator only (rustls with aws-lc, no ring).
+# k8s-openapi at the earliest Kubernetes it supports (1.33).
+k8s-openapi = { version = "0.29.0", default-features = false, features = ["std", "v1_33", "schemars"] }
+kube = { version = "5.3.0", default-features = false, features = [
+  "client",
+  "rustls-tls",
+  "aws-lc-rs",
+  "runtime",
+  "derive",
+] }
+# `krishiv-operator fetch` only (wall in xtask/layers.toml): exact pins. ruzstd is
+# pure Rust (no C zstd); tar without xattr.
+ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
+tar = { version = "=0.4.47", default-features = false }
 krishiv-notebook-format = { path = "crates/krishiv-notebook-format" }
 krishiv-platform-agent = { path = "crates/krishiv-platform-agent" }
 krishiv-platform-access = { path = "crates/krishiv-platform-access" }
@@ -78,6 +92,7 @@ krishiv-platform-collector = { path = "crates/krishiv-platform-collector" }
 krishiv-platform-compute-backend = { path = "crates/krishiv-platform-compute-backend" }
 krishiv-platform-logring = { path = "crates/krishiv-platform-logring" }
 krishiv-platform-compute-conformance = { path = "crates/krishiv-platform-compute-conformance" }
+krishiv-platform-compute-kubernetes = { path = "crates/krishiv-platform-compute-kubernetes" }
 krishiv-platform-computes = { path = "crates/krishiv-platform-computes" }
 krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client" }
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
@@ -151,6 +166,8 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 utoipa = { version = "6.0", default-features = false, features = ["macros"] }
 socket2 = { version = "0.6.5", default-features = false }
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
+# JSON Schema of the KrishivCompute CRD (TA2.6), the version kube derives against.
+schemars = { version = "1.2.3", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 # Test-only scratch directories (unique names; 0700 set by the caller), never std::env::temp_dir() names (semgrep temp-dir).
 tempfile = { version = "3.27", default-features = false }
