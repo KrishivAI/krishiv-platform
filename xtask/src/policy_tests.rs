@@ -137,7 +137,7 @@ on:
   pull_request:
 jobs:
   a:
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('[\"self-hosted\",\"vps2\"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/local
@@ -233,6 +233,19 @@ fn workflow_lint_refuses_vps2_for_a_fork_pull_request() {
     assert!(workflow_lint("x.yml", push).is_empty());
     let hosted = "on:\n  pull_request:\njobs:\n  a:\n    runs-on: ubuntu-latest\n";
     assert!(workflow_lint("x.yml", hosted).is_empty());
+}
+
+#[test]
+fn workflow_lint_refuses_a_guard_that_sends_the_merge_queue_to_vps2() {
+    let queue_arm = "github.event_name != 'merge_group' && ";
+    assert!(SAME_REPO_GUARD.contains(queue_arm));
+    let job = |runs_on: &str| {
+        format!("on:\n  pull_request:\n  merge_group:\njobs:\n  a:\n    runs-on: {runs_on}\n")
+    };
+    assert!(workflow_lint("x.yml", &job(SAME_REPO_GUARD)).is_empty());
+    let errors = workflow_lint("x.yml", &job(&SAME_REPO_GUARD.replace(queue_arm, "")));
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("x.yml:6: vps2 on a pull_request workflow without"));
 }
 
 #[test]

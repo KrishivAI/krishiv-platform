@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# The PR gate. Runs on vps2, the self-hosted runner, for pushes, the merge queue and pull requests from branches of this repository; a pull
-# request from a fork runs every job on a GitHub-hosted runner (go-public, vps2 only for trusted branches; `workflow-lint` refuses an
-# unguarded vps2 job here). The fork's own workflow file is what runs, so the boundary against a hostile fork is GitHub's "require approval
-# for all external contributors" (owner setting at go-public). `gates-ready` is the one check the ruleset names: it fails when any job failed,
+# The PR gate. A push to main and a nightly or dispatched run use vps2, the self-hosted runner. A pull request and the merge queue use
+# GitHub-hosted runners (`workflow-lint` refuses an unguarded vps2 job here): vps2 does one job at a time, and the queue drops an entry whose
+# checks take over two hours, so on vps2 a queue of six entries dropped them all. The light jobs' runner is in the Celesto note below.
+# A fork's own workflow file is what runs, so the boundary against a hostile fork is GitHub's "require approval for all external
+# contributors" (owner setting at go-public). `gates-ready` is the one check the ruleset names: it fails when any job failed,
 # or was skipped other than by the path filter of `changes`. Branch protection on `main` requires `gates-ready` alone, never the single jobs:
 # GitHub counts a skipped job as a passed required check (a failed `changes` leaves `security-review` skipped), and `gates-ready` reads the
 # results and refuses that. Checks that need code not written yet (migrations, rls, isolation, audit-coverage, authz-generated,
@@ -62,7 +63,7 @@ jobs:
     # run, and the heavy work (the database and compute tests, sqlx, rust-docs, openapi, generated, semgrep, osv,
     # security-review) is skipped. `gates-ready` stays red on a draft, so a draft never looks merge-ready;
     # `ready_for_review`, and every push to a ready pull request, run the whole gate (owner rule "Draft first").
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     # 30, not 10: on a miss of the cached xtask (xtask.sh) the build waits for a slot in the runner's build queue
@@ -132,7 +133,7 @@ jobs:
   rust:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     # 45, not 30: on a loaded runner a cold build plus the tests can pass 30, and a cancel at the cap costs the full
@@ -257,7 +258,7 @@ jobs:
     # min; `full` above): gates-ready requires it there. Not on a draft.
     needs: changes
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true' && needs.changes.outputs.full == 'true'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 30
@@ -288,7 +289,7 @@ jobs:
     # (essential PR checks), and the queue.
     needs: changes
     if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 10
@@ -327,7 +328,7 @@ jobs:
     # PR checks), and the queue.
     needs: changes
     if: needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 15
@@ -350,7 +351,7 @@ jobs:
   machete:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 15
@@ -366,7 +367,7 @@ jobs:
     needs: changes
     # Path-scoped on a pull request: `text` from `changes`; always outside one.
     if: needs.changes.outputs.text == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 10
@@ -411,7 +412,7 @@ jobs:
     needs: changes
     # Path-scoped on a pull request: `.github/` or `xtask/` changed; always outside one.
     if: needs.changes.outputs.workflows == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 10
@@ -433,7 +434,7 @@ jobs:
     needs: changes
     # Every pull request (essential PR checks), and the queue.
     if: needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 15
@@ -462,7 +463,7 @@ jobs:
   secrets:
     needs: changes
     if: github.event_name == 'pull_request'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 10
@@ -488,7 +489,7 @@ jobs:
     # still run). A fork's PR never gets the secret, so the job refuses it until a maintainer has searched its head
     # (status `private-terms/owner-run`, set by github-actions on that sha only). The merge queue, a push to main and
     # nightly search the whole history instead.
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       statuses: read
@@ -571,7 +572,7 @@ jobs:
     # request the base commit's copy of the script runs, so a PR that edits it does not change the check its own
     # tree gets (the PR's own copy only when the base has none).
     if: github.event.repository.visibility == 'public'
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 10
@@ -615,7 +616,7 @@ jobs:
     # fails every merge group: the platform lead clears it (a fix, or an ignore with its reason and date in
     # osv-scanner.toml), as for any red run. Not on a draft (`heavy`).
     if: needs.changes.outputs.heavy == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 10
@@ -650,7 +651,7 @@ jobs:
 
   pr-policy:
     if: github.event_name == 'pull_request'
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
     # 30: the xtask steps below may wait for a build slot on a cache miss (xtask.sh).
@@ -732,7 +733,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' && needs.changes.outputs.heavy == 'true' &&
       (startsWith(github.base_ref, 'release/') || contains(github.event.pull_request.labels.*.name, 'release'))
-    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
       pull-requests: read
@@ -827,7 +828,7 @@ jobs:
   gates-ready:
     needs: [changes, rust, rust-docs, openapi, generated, machete, text-lint, workflow-lint, semgrep, secrets, private-terms, public-scrub, osv, pr-policy, security-review, ui]
     if: ${{ !cancelled() }}
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-latest' || vars.KRISHIV_CELESTO != 'off' && contains(fromJSON('["pull_request","push","merge_group"]'), github.event_name) && 'celesto-memory' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     permissions: {}
     timeout-minutes: 5
     steps:
