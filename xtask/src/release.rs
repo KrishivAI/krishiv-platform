@@ -1191,8 +1191,8 @@ fn all_candidates(
 }
 
 /// The newest of `candidates` (newest first) whose Actions run counts for the gates: [`gates_workflow`] accepts it
-/// (`ci.yml`, on `sha`, a push to `default` or its merge queue). With that run's id and JSON. Candidates no newer
-/// than `after` are left out, and so is a check run of a run that does not count (a `pull_request` run of
+/// (`ci.yml`, on `sha`, the merge queue of `default`). With that run's id and JSON. Candidates no newer
+/// than `after` are left out, and so is a check run of a run that does not count (a `pull_request` or `push` run of
 /// `ci.yml`, another workflow's job of that name): it neither passes nor hides an eligible one (CodeRabbit
 /// 4e03512).
 fn newest_eligible(
@@ -1229,7 +1229,7 @@ fn run_attempt(json: &str, what: &str) -> Result<u64, String> {
 
 /// The gates rule: a release is cut only from a commit whose gates passed on it. `api` reads a GitHub API path
 /// (`gh api`). Of the `gates-ready` check runs by GitHub Actions on `sha` whose run counts (a run of `ci.yml` on
-/// `sha` from a push to the default branch or its merge queue; any other is skipped), the newest must have passed
+/// `sha` from the default branch's merge queue; any other is skipped), the newest must have passed
 /// and be that run's passing `gates-ready` job of its current attempt. After the jobs were read, no newer such
 /// check run, no newer attempt of the run and no newer counting run of `ci.yml` on `sha` may exist (one started
 /// meanwhile supersedes it, even before its `gates-ready` job has a check run), and every older counting run must
@@ -1244,7 +1244,7 @@ pub(crate) fn gates_rule(
     let candidates = all_candidates(api, sha)?;
     let (chosen, run_id, run) = newest_eligible(api, candidates, sha, &default, 0)?.ok_or_else(|| {
         format!(
-            "{GATES_CHECK} of {GATES_WORKFLOW} (by GitHub Actions, from a push to `{default}` or its merge queue) \
+            "{GATES_CHECK} of {GATES_WORKFLOW} (by GitHub Actions, from the merge queue of `{default}`) \
              has not run on {sha}"
         )
     })?;
@@ -1416,7 +1416,7 @@ pub(crate) fn default_branch(json: &str) -> Result<String, String> {
 
 /// The gates rule, run part: `json` is `GET /repos/{owner}/{repo}/actions/runs/{id}` for the chosen check's run,
 /// `default` the repository's default branch ([`default_branch`]). It must be [`GATES_WORKFLOW`] on the same commit,
-/// from a push to `default` or its merge queue.
+/// from the merge queue of `default`.
 pub(crate) fn gates_workflow(json: &str, sha: &str, default: &str) -> Result<String, String> {
     let doc: serde_json::Value =
         serde_json::from_str(json).map_err(|e| format!("the gates run of {sha}: {e}"))?;
@@ -1434,18 +1434,16 @@ pub(crate) fn gates_workflow(json: &str, sha: &str, default: &str) -> Result<Str
         ));
     }
     // A `pull_request` run carries the PR head as `head_sha` but runs the `ci.yml` of the merge with its base, so a
-    // PR from the release commit into a branch with another `ci.yml` could pass it. Only a push to the default
-    // branch or its merge queue counts (Fable 06d12cb, nit 5).
+    // PR from the release commit into a branch with another `ci.yml` could pass it. A push to the
+    // default branch runs the light checks only. So only the default branch's merge queue counts (Fable 06d12cb,
+    // nit 5).
     let branch = field("head_branch");
-    let on_default = !default.is_empty()
-        && match field("event") {
-            "push" => branch == default,
-            "merge_group" => branch.starts_with(&format!("gh-readonly-queue/{default}/")),
-            _ => false,
-        };
-    if !on_default {
+    let in_queue = !default.is_empty()
+        && field("event") == "merge_group"
+        && branch.starts_with(&format!("gh-readonly-queue/{default}/"));
+    if !in_queue {
         return Err(format!(
-            "the {GATES_CHECK} run of {sha} is a `{}` run on `{branch}`; only a push to the default branch `{default}` or its merge queue counts",
+            "the {GATES_CHECK} run of {sha} is a `{}` run on `{branch}`; only a run of the merge queue of the default branch `{default}` counts",
             field("event")
         ));
     }

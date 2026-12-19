@@ -20,6 +20,7 @@ pub mod client;
 pub mod codec;
 #[cfg(feature = "fake")]
 pub mod fake;
+pub mod params;
 pub mod proto;
 
 pub use admin::{AdminClient, Version};
@@ -27,3 +28,4 @@ pub use client::{
     APPLIED, CERTIFICATE_NAME, CERTIFICATE_REFUSED, CLIENT_TYPE, CallError, EngineClient,
     EngineError, ErrorKept, Ids, OperationState, READ_ONLY, Release, TlsMaterial,
 };
+pub use params::{ParamType, ParamValue, Parameters, SqlProto, TypeProto, ValueProto};
