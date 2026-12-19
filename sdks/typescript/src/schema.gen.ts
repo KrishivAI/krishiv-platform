@@ -2176,6 +2176,8 @@ export interface components {
             id: string;
             /** @description The name. */
             name: string;
+            /** @description What the caller may do with it. */
+            privileges: components["schemas"]["ObjectPrivilege"][];
             /** @description When it last changed. */
             updated_at: string;
             /**
@@ -2795,6 +2797,8 @@ export interface components {
             id: string;
             /** @description `person`, `service` or `agent`. */
             kind: string;
+            /** @description The display name; the id again when the principal is gone. */
+            name: string;
         };
         /** @description What changed between two kept versions. */
         ObjectDiff: {
@@ -2858,6 +2862,8 @@ export interface components {
             /** @description The new comment; `null` removes it; left out, it stays. */
             comment?: string | null;
         };
+        /** @description What the caller may do with an object. */
+        ObjectPrivilege: ("READ" | "WRITE" | "MANAGE") | string;
         /** @description One object in a list, without its document. */
         ObjectSummary: {
             /** @description When it was created (RFC 3339). */
@@ -2868,6 +2874,8 @@ export interface components {
             id: string;
             /** @description The name, unique among the workspace's objects of the kind. */
             name: string;
+            /** @description What the caller may do with it. */
+            privileges: components["schemas"]["ObjectPrivilege"][];
             /** @description The document's title. */
             title: string;
             /** @description When it last changed. */
@@ -3508,6 +3516,8 @@ export interface components {
             id: string;
             /** @description The name. */
             name: string;
+            /** @description What the caller may do with it. */
+            privileges: components["schemas"]["ObjectPrivilege"][];
             /** @description When it last changed. */
             updated_at: string;
             /**

@@ -89,8 +89,12 @@ async fn the_life_of_an_alert() -> TestResult {
     for (field, value) in [
         ("name", json!("few")),
         ("state", json!("pending")),
-        ("run_as", json!({"kind": "person", "id": me})),
-        ("created_by", json!({"kind": "person", "id": me})),
+        ("run_as", json!({"kind": "person", "id": me, "name": "me"})),
+        (
+            "created_by",
+            json!({"kind": "person", "id": me, "name": "me"}),
+        ),
+        ("privileges", json!(["READ", "WRITE", "MANAGE"])),
         ("saved_query_version", json!(1)),
         ("query_changed", json!(false)),
         ("last_evaluated_at", Value::Null),
@@ -231,7 +235,9 @@ async fn an_alert_of_another_is_absent_to_read_and_forbidden_to_change() -> Test
     assert_eq!(listed.body["items"], json!([]));
 
     let reader = app(&f, f.other, &["read"])?;
-    assert_eq!(get(&reader, &uri).await?.status, StatusCode::OK);
+    let read = get(&reader, &uri).await?;
+    assert_eq!(read.status, StatusCode::OK);
+    assert_eq!(read.body["privileges"], json!(["READ"]));
     assert_eq!(get(&reader, &evaluations).await?.status, StatusCode::OK);
     let changed = patch(&reader, &uri, json!({"enabled": false}), "\"1\"").await?;
     assert_eq!(changed.status, StatusCode::FORBIDDEN, "{}", changed.body);
@@ -241,6 +247,7 @@ async fn an_alert_of_another_is_absent_to_read_and_forbidden_to_change() -> Test
 
     let turned = patch(&writer, &uri, json!({"enabled": false}), "\"1\"").await?;
     assert_eq!(turned.status, StatusCode::OK, "{}", turned.body);
+    assert_eq!(turned.body["privileges"], json!(["READ", "WRITE"]));
     let on = patch(&writer, &uri, json!({"enabled": true}), "\"2\"").await?;
     assert_eq!(on.status, StatusCode::FORBIDDEN, "{}", on.body);
     assert_eq!(on.class(), "KRISHIV_ALERT_RUN_AS_NOT_ALLOWED");
@@ -252,6 +259,8 @@ async fn an_alert_of_another_is_absent_to_read_and_forbidden_to_change() -> Test
     assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
     let other = PersonId::from_uuid(f.other.principal_id).to_string();
     assert_eq!(saved.body["run_as"]["id"], other.as_str());
+    assert_eq!(saved.body["run_as"]["name"], "other");
+    assert_eq!(saved.body["created_by"]["name"], "me");
     assert_eq!(saved.body["enabled"], true);
 
     let admin = app(&f, f.other, ADMIN)?;
@@ -371,7 +380,14 @@ async fn alerts_and_evaluations_come_in_pages() -> TestResult {
     let named = get(&mine, &format!("{alerts}?name=many")).await?;
     assert_eq!(names(&named), ["many"]);
     let reader = app(&f, f.other, &["read"])?;
-    assert_eq!(names(&get(&reader, &alerts).await?), ["few", "many"]);
+    let theirs = get(&reader, &alerts).await?;
+    assert_eq!(names(&theirs), ["few", "many"]);
+    for (page, expected) in [
+        (&first, json!(["READ", "WRITE", "MANAGE"])),
+        (&theirs, json!(["READ"])),
+    ] {
+        assert_eq!(page.body["items"][0]["privileges"], expected);
+    }
     let own = get(&reader, &format!("{alerts}?created_by=me")).await?;
     assert_eq!(names(&own), Vec::<String>::new());
     let someone = get(&reader, &format!("{alerts}?created_by=ana")).await?;

@@ -240,6 +240,7 @@ class DashboardObject(TypedDict):
     document: Required[dict[str, Any]]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     updated_at: Required[str]
     version: Required[int]
 
@@ -595,6 +596,7 @@ class ObjectAuthor(TypedDict):
 
     id: Required[str]
     kind: Required[str]
+    name: Required[str]
 
 
 ObjectDiff = TypedDict(
@@ -641,6 +643,7 @@ class ObjectSummary(TypedDict):
     created_by: Required["ObjectAuthor"]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     title: Required[str]
     updated_at: Required[str]
     version: Required[int]
@@ -1000,6 +1003,7 @@ class SavedQueryObject(TypedDict):
     document: Required[dict[str, Any]]
     id: Required[str]
     name: Required[str]
+    privileges: Required[list["ObjectPrivilege"]]
     updated_at: Required[str]
     version: Required[int]
 
@@ -1345,6 +1349,8 @@ InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
 LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
+ObjectPrivilege: TypeAlias = Union[Literal["READ", "WRITE", "MANAGE"], str]
+
 OidcProviderId: TypeAlias = str
 
 OperationId: TypeAlias = str
@@ -1495,6 +1501,7 @@ __all__ = [
     "ObjectDiff",
     "ObjectItem",
     "ObjectPatch",
+    "ObjectPrivilege",
     "ObjectSummary",
     "ObjectVersion",
     "OidcBegin",

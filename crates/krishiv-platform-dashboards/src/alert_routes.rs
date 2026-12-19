@@ -35,14 +35,15 @@ use crate::alert::Alert;
 use crate::alert_store::{
     self, ALERT, AlertChange, AlertError, AlertRow, EvaluationRow, MAX_ENABLED, Saved,
 };
+use crate::api::ObjectPrivilege;
 use crate::evaluate::Evaluations;
 use crate::planned::{
     AlertEvaluation, AlertObject, CREATE_ALERT, CreateAlert, DELETE_ALERT, EVALUATE_ALERT,
     GET_ALERT, LIST_ALERTS, LIST_EVALUATIONS, UPDATE_ALERT, UpdateAlert,
 };
 use crate::routes::{
-    Act, Dashboards, ListQuery, PageQuery, Readable, author, bad_field, cut, internal, object_body,
-    page, recorded_as, refused, signed_in, workspace_of,
+    Act, Dashboards, ListQuery, PageQuery, Readable, author, bad_field, creator, cut, internal,
+    object_body, on_row, page, recorded_as, refused, signed_in, workspace_of,
 };
 use crate::store::{self, ListFilter, StoreError};
 
@@ -112,7 +113,7 @@ pub(crate) fn alert_refused(error: AlertError) -> ApiError {
     }
 }
 
-fn object_of(row: AlertRow) -> Result<AlertObject, ApiError> {
+fn object_of(row: AlertRow, privileges: Vec<ObjectPrivilege>) -> Result<AlertObject, ApiError> {
     Ok(AlertObject {
         id: AlertId::from_uuid(row.id).to_string(),
         name: row.name,
@@ -121,13 +122,18 @@ fn object_of(row: AlertRow) -> Result<AlertObject, ApiError> {
         state: row.state,
         state_since: time_text(row.state_since_micros)?,
         last_evaluated_at: row.last_evaluated_micros.map(time_text).transpose()?,
-        run_as: author(row.run_as, row.run_as_kind.as_deref()),
+        run_as: author(
+            row.run_as,
+            row.run_as_kind.as_deref(),
+            row.run_as_name.as_deref(),
+        ),
         query_changed: row.query_changed,
         saved_query_version: row.query_version,
-        created_by: author(row.head.created_by, row.head.created_by_kind.as_deref()),
+        created_by: creator(&row.head),
         created_at: time_text(row.head.created_micros)?,
         updated_at: time_text(row.head.updated_micros)?,
         version: row.version,
+        privileges,
     })
 }
 
@@ -278,6 +284,8 @@ impl Dashboards {
             },
         };
         let all = !mine && self.holds_on(caller, "read", ALERT, ws).await?;
+        // Without `all` the page holds the caller's own only.
+        let on_others = self.privileges(caller, ALERT, ws, !all).await?;
         let filter = ListFilter {
             created_by: (!all).then_some(caller.principal_id),
             name: query.name.as_deref(),
@@ -293,7 +301,13 @@ impl Dashboards {
             .last()
             .filter(|_| more)
             .map(|last| encode(vec![json!(last.name)], &filters, now));
-        let items = rows.into_iter().map(object_of).collect::<Result<_, _>>()?;
+        let items = rows
+            .into_iter()
+            .map(|row| {
+                let privileges = on_row(caller, &row.head, &on_others);
+                object_of(row, privileges)
+            })
+            .collect::<Result<_, _>>()?;
         Ok(page(items, next))
     }
 
@@ -325,7 +339,7 @@ impl Dashboards {
                 .await?;
             let row = Self::alert_row(tx, at, id, &alert).await?;
             let tag = ETag(row.version).text();
-            let object = serde_json::to_value(object_of(row)?)
+            let object = serde_json::to_value(object_of(row, ObjectPrivilege::ALL.to_vec())?)
                 .map_err(|_| internal("an alert does not serialize"))?;
             let location = format!("/api/v1/w/{}/alerts/{alert}", WorkspaceId::from_uuid(ws));
             let answer = StoredAnswer::new(StatusCode::CREATED, object)
@@ -341,11 +355,12 @@ impl Dashboards {
     }
 
     async fn get_alert(&self, caller: &Caller, ws: Uuid, text: &str) -> Result<Response, ApiError> {
-        let id = self.readable_alert(caller, ws, text).await?.id;
+        let alert = self.readable_alert(caller, ws, text).await?;
+        let privileges = self.privileges(caller, ALERT, ws, alert.own).await?;
         let mut tx = self.begin(caller, ws).await?;
-        let row = Self::alert_row(&mut tx, (caller.org_id, ws), id, text).await?;
+        let row = Self::alert_row(&mut tx, (caller.org_id, ws), alert.id, text).await?;
         tx.rollback().await.map_err(store_error)?;
-        Ok((ETag(row.version), ApiJson(object_of(row)?)).into_response())
+        Ok((ETag(row.version), ApiJson(object_of(row, privileges)?)).into_response())
     }
 
     async fn update_alert(
@@ -359,6 +374,7 @@ impl Dashboards {
         let body: UpdateAlert = object_body(body)?;
         let change = change_of(&body)?;
         let alert = self.changeable_alert(caller, "write", ws, text).await?;
+        let privileges = self.privileges(caller, ALERT, ws, alert.own).await?;
         let reads_all = change.saved.is_some() && self.reads_queries(caller, ws).await?;
         let at = (caller.org_id, ws);
         let alert_id = AlertId::from_uuid(alert.id).to_string();
@@ -382,7 +398,7 @@ impl Dashboards {
         }
         .await;
         let row = act.end(attempt, &on, made).await?;
-        Ok((ETag(row.version), ApiJson(object_of(row)?)).into_response())
+        Ok((ETag(row.version), ApiJson(object_of(row, privileges)?)).into_response())
     }
 
     async fn delete_alert(

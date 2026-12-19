@@ -360,7 +360,11 @@ async fn the_life_of_a_dashboard() -> TestResult {
     let uri = format!("{boards}/{}", made.id());
     assert_eq!(made.location.as_deref(), Some(uri.as_str()));
     let me = PersonId::from_uuid(f.me.principal_id).to_string();
-    assert_eq!(made.body["created_by"]["id"], me.as_str());
+    // Nobody in this store has a name, as for one who is gone: the id stands in for it.
+    for field in ["id", "name"] {
+        assert_eq!(made.body["created_by"][field], me.as_str(), "{field}");
+    }
+    assert_eq!(made.body["privileges"], json!(["READ", "WRITE", "MANAGE"]));
 
     let read = get(&app, &uri).await?;
     assert_eq!((read.status, &read.body), (StatusCode::OK, &made.body));
@@ -501,7 +505,22 @@ async fn a_list_pages_by_name_and_keeps_its_filters() -> TestResult {
     assert_eq!(names(&rest), ["c"]);
     assert!(rest.body["next_page_token"].is_null());
 
-    assert_eq!(names(&get(&admin, &queries).await?).len(), 5);
+    let all = get(&admin, &queries).await?;
+    assert_eq!(names(&all).len(), 5);
+    let reader = get(&app(&f, f.other, &["read"])?, &queries).await?;
+    for (caller, page, others, own) in [
+        ("admin", &all, json!(["READ", "WRITE", "MANAGE"]), "theirs"),
+        ("reader", &reader, json!(["READ"]), "theirs"),
+    ] {
+        for item in page.body["items"].as_array().ok_or("no items")? {
+            let expected = if item["name"] == own {
+                json!(["READ", "WRITE", "MANAGE"])
+            } else {
+                others.clone()
+            };
+            assert_eq!(item["privileges"], expected, "{caller}: {item}");
+        }
+    }
     assert_eq!(
         names(&get(&admin, &format!("{queries}?created_by=me")).await?),
         ["theirs"]
@@ -555,6 +574,69 @@ async fn another_persons_object_is_absent_and_a_reader_changes_nothing() -> Test
     }
     let unchanged = get(&mine, &uri).await?;
     assert_eq!(unchanged.body, made.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_says_what_its_caller_may_do() -> TestResult {
+    let f = Fixture::with_principals().await?;
+    let mine = app(&f, f.me, &[])?;
+    let queries = f.path("saved-queries");
+    let made = make(&mine, &queries, "revenue", query("SELECT 1")).await?;
+    assert_eq!(made.body["created_by"]["name"], "me");
+    let uri = format!("{queries}/{}", made.id());
+
+    for (verbs, expected) in [
+        (&["read"][..], json!(["READ"])),
+        (&["read", "write"], json!(["READ", "WRITE"])),
+        (&["read", "manage"], json!(["READ", "MANAGE"])),
+        (ADMIN, json!(["READ", "WRITE", "MANAGE"])),
+    ] {
+        let theirs = app(&f, f.other, verbs)?;
+        let read = get(&theirs, &uri).await?;
+        assert_eq!(read.body["privileges"], expected, "{verbs:?}");
+        assert_eq!(read.body["created_by"]["name"], "me", "{verbs:?}");
+        let listed = get(&theirs, &queries).await?;
+        assert_eq!(listed.body["items"][0]["privileges"], expected, "{verbs:?}");
+    }
+
+    let writer = app(&f, f.other, &["read", "write"])?;
+    let change = json!({"document": query("SELECT 2")});
+    let saved = send(&writer, "PATCH", &uri, Some(change), Some("\"1\"")).await?;
+    assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
+    let back = Some(json!({"number": 1}));
+    let restored = send(
+        &writer,
+        "POST",
+        &format!("{uri}:restore"),
+        back,
+        Some("\"2\""),
+    )
+    .await?;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    for reply in [&saved, &restored] {
+        assert_eq!(reply.body["privileges"], json!(["READ", "WRITE"]));
+        assert_eq!(reply.body["created_by"]["name"], "me");
+    }
+
+    // A version names its author, and grants nothing of its own.
+    let versions = get(&writer, &format!("{uri}/versions")).await?;
+    let authors: Vec<_> = versions.body["items"]
+        .as_array()
+        .ok_or("no versions")?
+        .iter()
+        .map(|v| (v["author"]["name"].as_str(), v.get("privileges")))
+        .collect();
+    assert_eq!(
+        authors,
+        [
+            (Some("other"), None),
+            (Some("other"), None),
+            (Some("me"), None)
+        ]
+    );
+    let first = get(&writer, &format!("{uri}/versions/1")).await?;
+    assert_eq!(first.body["author"]["name"], "me", "{}", first.body);
     Ok(())
 }
 

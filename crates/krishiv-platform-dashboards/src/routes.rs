@@ -57,7 +57,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::api::{ObjectAuthor, ObjectDiff, ObjectSummary, ObjectVersion, RestoreVersion, request};
+use crate::api::{
+    ObjectAuthor, ObjectDiff, ObjectPrivilege, ObjectSummary, ObjectVersion, RestoreVersion,
+    request,
+};
 use crate::diff::diff;
 use crate::document::Dashboard;
 use crate::run::RUN_DASHBOARD;
@@ -111,6 +114,7 @@ pub struct Parts<D> {
     created_by: ObjectAuthor,
     created_at: String,
     updated_at: String,
+    privileges: Vec<ObjectPrivilege>,
 }
 
 macro_rules! resource {
@@ -164,6 +168,8 @@ macro_rules! resource {
             pub updated_at: String,
             /// The version, also the `ETag`; a change, a delete and a restore take it in `If-Match`.
             pub version: u64,
+            /// What the caller may do with it.
+            pub privileges: Vec<ObjectPrivilege>,
         }
 
         #[doc = concat!("A kept version of a ", $label, " with its document.")]
@@ -206,6 +212,7 @@ macro_rules! resource {
                     created_at: parts.created_at,
                     updated_at: parts.updated_at,
                     version: parts.stored.version,
+                    privileges: parts.privileges,
                 }
             }
         }
@@ -619,37 +626,56 @@ pub(crate) fn object_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiErro
     })
 }
 
-/// A principal's API form; one with no row reads as a person.
-pub(crate) fn author(id: Uuid, kind: Option<&str>) -> ObjectAuthor {
+/// A principal's API form; one with no row reads as a person whose name is the id.
+pub(crate) fn author(id: Uuid, kind: Option<&str>, name: Option<&str>) -> ObjectAuthor {
     let text = match kind {
         Some("service") => ServicePrincipalId::from_uuid(id).to_string(),
         _ => PersonId::from_uuid(id).to_string(),
     };
     ObjectAuthor {
         kind: kind.unwrap_or("person").to_owned(),
+        name: name.unwrap_or(&text).to_owned(),
         id: text,
     }
 }
 
-fn object_of<D: Resource>(stored: Stored<D>, head: &Head) -> Result<D::Object, ApiError> {
+/// The creator of an object.
+pub(crate) fn creator(head: &Head) -> ObjectAuthor {
+    author(
+        head.created_by,
+        head.created_by_kind.as_deref(),
+        head.created_by_name.as_deref(),
+    )
+}
+
+fn object_of<D: Resource>(
+    stored: Stored<D>,
+    head: &Head,
+    privileges: Vec<ObjectPrivilege>,
+) -> Result<D::Object, ApiError> {
     Ok(D::Object::from(Parts {
         id: D::Id::from_uuid(stored.id).to_string(),
         stored,
-        created_by: author(head.created_by, head.created_by_kind.as_deref()),
+        created_by: creator(head),
         created_at: time_text(head.created_micros)?,
         updated_at: time_text(head.updated_micros)?,
+        privileges,
     }))
 }
 
-fn summary_of<D: Resource>(row: &ListRow) -> Result<ObjectSummary, ApiError> {
+fn summary_of<D: Resource>(
+    row: &ListRow,
+    privileges: Vec<ObjectPrivilege>,
+) -> Result<ObjectSummary, ApiError> {
     Ok(ObjectSummary {
         id: D::Id::from_uuid(row.id).to_string(),
         name: row.name.clone(),
         title: row.title.clone(),
-        created_by: author(row.head.created_by, row.head.created_by_kind.as_deref()),
+        created_by: creator(&row.head),
         created_at: time_text(row.head.created_micros)?,
         updated_at: time_text(row.head.updated_micros)?,
         version: row.version,
+        privileges,
     })
 }
 
@@ -657,10 +683,26 @@ fn version_of(row: &VersionRow) -> Result<ObjectVersion, ApiError> {
     Ok(ObjectVersion {
         id: row.n.to_string(),
         number: row.n,
-        author: author(row.author, row.author_kind.as_deref()),
+        author: author(
+            row.author,
+            row.author_kind.as_deref(),
+            row.author_name.as_deref(),
+        ),
         saved_at: time_text(row.at_micros)?,
         note: row.note.clone(),
     })
+}
+
+/// What the caller may do with one object of a list: all of it with its own.
+pub(crate) fn on_row(
+    caller: &Caller,
+    head: &Head,
+    on_others: &[ObjectPrivilege],
+) -> Vec<ObjectPrivilege> {
+    if head.created_by == caller.principal_id {
+        return ObjectPrivilege::ALL.to_vec();
+    }
+    on_others.to_vec()
 }
 
 /// Cuts `rows` to a page of `size`; whether there are more.
@@ -784,6 +826,30 @@ impl Dashboards {
     ) -> Result<bool, ApiError> {
         let params = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
         self.holds.holds(caller, verb, kind, &params).await
+    }
+
+    /// What a caller that reads an object of the kind may do with it; `own` when the caller made it. Asks
+    /// [`HoldsCheck`]: not for a caller that holds a transaction.
+    pub(crate) async fn privileges(
+        &self,
+        caller: &Caller,
+        kind: &'static str,
+        ws: Uuid,
+        own: bool,
+    ) -> Result<Vec<ObjectPrivilege>, ApiError> {
+        if own {
+            return Ok(ObjectPrivilege::ALL.to_vec());
+        }
+        let mut held = vec![ObjectPrivilege::Read];
+        for (verb, privilege) in [
+            ("write", ObjectPrivilege::Write),
+            ("manage", ObjectPrivilege::Manage),
+        ] {
+            if self.holds_on(caller, verb, kind, ws).await? {
+                held.push(privilege);
+            }
+        }
+        Ok(held)
     }
 
     pub(crate) async fn begin(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, ApiError> {
@@ -919,6 +985,8 @@ impl Dashboards {
         if query.name.as_deref().is_some_and(|n| n.contains('\0')) {
             return Err(bad_field("name", "cannot hold the character U+0000"));
         }
+        // Without `all` the page holds the caller's own only.
+        let on_others = self.privileges(caller, D::KIND.word(), ws, !all).await?;
         let filter = ListFilter {
             created_by: (!all).then_some(caller.principal_id),
             name: query.name.as_deref(),
@@ -934,7 +1002,10 @@ impl Dashboards {
             .last()
             .filter(|_| more)
             .map(|last| encode(vec![json!(last.name)], &filters, now));
-        let items = rows.iter().map(summary_of::<D>).collect::<Result<_, _>>()?;
+        let items = rows
+            .iter()
+            .map(|row| summary_of::<D>(row, on_row(caller, &row.head, &on_others)))
+            .collect::<Result<_, _>>()?;
         Ok(page(items, next))
     }
 
@@ -966,7 +1037,8 @@ impl Dashboards {
                 WorkspaceId::from_uuid(ws),
                 D::COLLECTION,
             );
-            let answer = Self::answer(tx, at, stored, StatusCode::CREATED)
+            let all = ObjectPrivilege::ALL.to_vec();
+            let answer = Self::answer(tx, at, stored, StatusCode::CREATED, all)
                 .await?
                 .location(location);
             idempotency::store_answer(tx, reservation, &answer).await?;
@@ -983,13 +1055,14 @@ impl Dashboards {
         at: (Uuid, Uuid),
         stored: Stored<D>,
         status: StatusCode,
+        privileges: Vec<ObjectPrivilege>,
     ) -> Result<StoredAnswer, ApiError> {
         let (_, head) = store::head(tx, D::KIND, at, stored.id)
             .await
             .map_err(refused)?
             .ok_or_else(|| internal("the object just written is not found"))?;
         let tag = ETag(stored.version).text();
-        let object = serde_json::to_value(object_of(stored, &head)?)
+        let object = serde_json::to_value(object_of(stored, &head, privileges)?)
             .map_err(|_| internal("an object does not serialize"))?;
         Ok(StoredAnswer::new(status, object).etag(tag))
     }
@@ -1001,11 +1074,18 @@ impl Dashboards {
         id: &str,
     ) -> Result<Response, ApiError> {
         let object = self.readable::<D>(caller, ws, id).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
         let mut tx = self.begin(caller, ws).await?;
         let found = Self::found::<D>(&mut tx, (caller.org_id, ws), &object, id).await?;
         tx.rollback().await.map_err(store_error)?;
         let tag = ETag(found.stored.version);
-        Ok((tag, ApiJson(object_of(found.stored, &found.head)?)).into_response())
+        Ok((
+            tag,
+            ApiJson(object_of(found.stored, &found.head, privileges)?),
+        )
+            .into_response())
     }
 
     async fn update<D: Resource>(
@@ -1018,6 +1098,9 @@ impl Dashboards {
         let (caller, ws) = (act.caller, act.ws);
         let (document, note): (D, Option<String>) = object_body::<D::Update>(body)?.into();
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
         let reads_all =
             !document.saved_query_names().is_empty() && self.reads_queries(caller, ws).await?;
         let at = (caller.org_id, ws);
@@ -1048,7 +1131,7 @@ impl Dashboards {
             .map_err(refused)?
             .ok_or_else(|| not_found::<D>(id))?;
             act.allowed(tx, &on).await?;
-            Self::answer(tx, at, stored, StatusCode::OK).await
+            Self::answer(tx, at, stored, StatusCode::OK, privileges).await
         }
         .await;
         Ok(act.end(attempt, &on, made).await?.into_response())
@@ -1188,6 +1271,9 @@ impl Dashboards {
         let body: RestoreVersion = object_body(body)?;
         let at = (caller.org_id, ws);
         let object = self.changeable::<D>(caller, "write", ws, id).await?;
+        let privileges = self
+            .privileges(caller, D::KIND.word(), ws, object.own)
+            .await?;
         // Asked always: the old document is read in the transaction.
         let reads_all = self.reads_queries(caller, ws).await?;
         let object_id = D::Id::from_uuid(object.id).to_string();
@@ -1219,7 +1305,7 @@ impl Dashboards {
             .map_err(refused)?
             .ok_or_else(|| not_found::<D>(id))?;
             act.allowed(tx, &on).await?;
-            let answer = Self::answer(tx, at, stored, StatusCode::OK).await?;
+            let answer = Self::answer(tx, at, stored, StatusCode::OK, privileges).await?;
             idempotency::store_answer(tx, reservation, &answer).await?;
             Ok(answer)
         }

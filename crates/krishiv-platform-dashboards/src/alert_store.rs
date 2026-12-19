@@ -94,6 +94,8 @@ pub struct AlertRow {
     pub run_as: Uuid,
     /// That principal's kind; `None` when no principal row is left.
     pub run_as_kind: Option<String>,
+    /// That principal's display name, as its kind.
+    pub run_as_name: Option<String>,
     /// The saved query's version it runs.
     pub query_version: u64,
     /// Whether the saved query has changed or is gone since.
@@ -331,11 +333,11 @@ macro_rules! select_alerts {
             "SELECT a.id, a.name, a.document::text AS document, a.version, a.enabled, s.state, \
                     (extract(epoch FROM s.state_since) * 1000000)::bigint AS state_since, \
                     (extract(epoch FROM s.last_evaluated_at) * 1000000)::bigint AS last_evaluated, \
-                    a.run_as, r.kind AS run_as_kind, a.query_version, \
+                    a.run_as, r.kind AS run_as_kind, r.name AS run_as_name, a.query_version, \
                     NOT EXISTS (SELECT 1 FROM saved_queries q \
                                 WHERE q.org_id = a.org_id AND q.workspace_id = a.workspace_id AND q.id = a.query_id \
                                   AND q.version = a.query_version AND q.deleted_at IS NULL) AS query_changed, \
-                    a.created_by, c.kind AS created_by_kind, \
+                    a.created_by, c.kind AS created_by_kind, c.name AS created_by_name, \
                     (extract(epoch FROM a.created_at) * 1000000)::bigint AS created, \
                     (extract(epoch FROM a.updated_at) * 1000000)::bigint AS updated \
              FROM alerts a \
@@ -482,11 +484,13 @@ fn alert_row(row: &PgRow) -> Result<AlertRow, AlertError> {
         last_evaluated_micros: row.try_get("last_evaluated")?,
         run_as: row.try_get("run_as")?,
         run_as_kind: row.try_get("run_as_kind")?,
+        run_as_name: row.try_get("run_as_name")?,
         query_version: version_of(row.try_get("query_version")?),
         query_changed: row.try_get("query_changed")?,
         head: Head {
             created_by: row.try_get("created_by")?,
             created_by_kind: row.try_get("created_by_kind")?,
+            created_by_name: row.try_get("created_by_name")?,
             created_micros: row.try_get("created")?,
             updated_micros: row.try_get("updated")?,
         },

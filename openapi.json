@@ -1012,6 +1012,13 @@
             "description": "The name.",
             "type": "string"
           },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          },
           "updated_at": {
             "description": "When it last changed.",
             "type": "string"
@@ -1030,7 +1037,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
         ],
         "type": "object"
       },
@@ -2836,11 +2844,16 @@
           "kind": {
             "description": "`person`, `service` or `agent`.",
             "type": "string"
+          },
+          "name": {
+            "description": "The display name; the id again when the principal is gone.",
+            "type": "string"
           }
         },
         "required": [
           "kind",
-          "id"
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -2961,6 +2974,23 @@
         },
         "type": "object"
       },
+      "ObjectPrivilege": {
+        "anyOf": [
+          {
+            "enum": [
+              "READ",
+              "WRITE",
+              "MANAGE"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What the caller may do with an object.",
+        "x-krishiv-open": true
+      },
       "ObjectSummary": {
         "description": "One object in a list, without its document.",
         "properties": {
@@ -2979,6 +3009,13 @@
           "name": {
             "description": "The name, unique among the workspace's objects of the kind.",
             "type": "string"
+          },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
           },
           "title": {
             "description": "The document's title.",
@@ -3002,7 +3039,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
         ],
         "type": "object"
       },
@@ -4525,6 +4563,13 @@
             "description": "The name.",
             "type": "string"
           },
+          "privileges": {
+            "description": "What the caller may do with it.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectPrivilege"
+            },
+            "type": "array"
+          },
           "updated_at": {
             "description": "When it last changed.",
             "type": "string"
@@ -4543,7 +4588,8 @@
           "created_by",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "privileges"
         ],
         "type": "object"
       },
