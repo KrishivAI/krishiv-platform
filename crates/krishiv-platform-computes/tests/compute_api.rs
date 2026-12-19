@@ -1858,6 +1858,28 @@ async fn a_compute_of_0_1_and_a_registered_one_are_fixed() -> TestResult {
         .json("PATCH", &format!("{}/far", w.base()), &auto, None)
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    // Bounds would do nothing there, so they are refused as `mode: auto` is (review of #43, P3 3); an empty or
+    // removed `auto` is not a bound.
+    let bounds = serde_json::json!({ "auto": { "concurrency_max": 8 } });
+    let (status, _, c) = w
+        .json("PATCH", &format!("{}/far", w.base()), &bounds, None)
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    assert!(c.to_string().contains("takes no `auto` bounds"), "{c}");
+    for nothing in [
+        serde_json::json!({ "auto": null }),
+        serde_json::json!({ "auto": {} }),
+    ] {
+        let (status, _, c) = w
+            .json("PATCH", &format!("{}/far", w.base()), &nothing, None)
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{nothing}: {c}");
+    }
+    body["name"] = "bounded".into();
+    body["auto"] = serde_json::json!({ "idle_timeout_min_s": 120 });
+    let (status, _, c) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{c}");
+    body.as_object_mut().ok_or("body")?.remove("auto");
     body["name"] = "further".into();
     body["mode"] = "auto".into();
     let (status, _, c) = w.json("POST", &w.base(), &body, None).await?;
@@ -2503,4 +2525,820 @@ async fn an_action_leaves_a_record_at_its_accept_and_one_at_its_end() -> TestRes
         assert_eq!(r["compute"], compute.as_str());
     }
     Ok(())
+}
+
+/// Auto's loop (RT2-a1): a compute in mode `auto` with its idle timeout free (600 s, no bounds), its evidence counted
+/// from a fixed day, and the loop's clock on that day.
+mod auto_loop {
+    use jiff::{SignedDuration, Timestamp};
+    use krishiv_platform_computes::auto_idle::Reason;
+    use krishiv_platform_computes::auto_loop::{AutoSteps, DecisionsRemoval};
+    use krishiv_platform_store::queue::housekeeping::Work;
+
+    use super::*;
+
+    const S: SignedDuration = SignedDuration::from_secs(120);
+
+    fn at(text: &str) -> Result<Timestamp, Box<dyn Error>> {
+        Ok(text.parse::<Timestamp>()?)
+    }
+
+    async fn auto_compute(
+        w: &World,
+        name: &str,
+        label: char,
+    ) -> Result<ComputeKey, Box<dyn Error>> {
+        let id = w.compute(name, "shared", label).await?;
+        w.exec(
+            "UPDATE computes SET mode = 'auto', pinned = '{}', auto_since = '2026-12-10T00:00:00Z' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            id,
+        )
+        .await?;
+        Ok(ComputeKey {
+            org_id: w.org,
+            workspace_id: w.ws,
+            compute_id: id,
+        })
+    }
+
+    /// An interval of a new member that a person started at `from`, ended by `reason` at `to` (open when `None`).
+    async fn interval(
+        w: &World,
+        key: &ComputeKey,
+        from: &str,
+        to: Option<&str>,
+        kind: &str,
+    ) -> TestResult {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query(
+            "INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, \
+             started_at, stopped_at, stop_reason, billable, bill_reason, start_kind, start_path) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'c', gen_random_uuid(), 'small', $4::timestamptz, \
+             $5::timestamptz, CASE WHEN $5::timestamptz IS NULL THEN NULL ELSE 'IdleStop' END, true, 'normal', \
+             $6, 'cold')",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(key.compute_id)
+        .bind(from)
+        .bind(to)
+        .bind(kind)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn stored(w: &World, key: &ComputeKey) -> Result<(Value, Value, String), Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let row: (Value, Value, String) = sqlx::query_as(
+            "SELECT auto_values, auto_bounds, auto_since::text FROM computes WHERE id = $1",
+        )
+        .bind(key.compute_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        Ok(row)
+    }
+
+    fn steps(w: &World, max: u32) -> Result<AutoSteps, Box<dyn Error>> {
+        Ok(AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(max)?,
+            S,
+            None,
+        ))
+    }
+
+    #[tokio::test]
+    async fn three_unused_stops_shorten_once_and_a_return_lengthens_again() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'a').await?;
+        let loop_ = steps(&w, 86_400)?;
+        for (from, to) in [
+            ("2026-12-10T08:00:00Z", "2026-12-10T08:30:00Z"),
+            ("2026-12-10T09:00:00Z", "2026-12-10T09:30:00Z"),
+        ] {
+            interval(&w, &key, from, Some(to), "person").await?;
+        }
+        // Two unused stops: nothing.
+        assert_eq!(loop_.step(&key, at("2026-12-10T11:00:00Z")?).await?, None);
+        interval(
+            &w,
+            &key,
+            "2026-12-10T10:00:00Z",
+            Some("2026-12-10T10:30:00Z"),
+            "person",
+        )
+        .await?;
+        // The third is pending until 10:42 (T 600 s + S 120 s).
+        assert_eq!(loop_.step(&key, at("2026-12-10T10:41:00Z")?).await?, None);
+        let d = loop_
+            .step(&key, at("2026-12-10T11:00:00Z")?)
+            .await?
+            .ok_or("a decision")?;
+        assert_eq!((d.from, d.to, d.reason), (600, 450, Reason::Unused));
+        assert_eq!(
+            stored(&w, &key).await?.0,
+            serde_json::json!({ "idle_timeout": 450 })
+        );
+        // The same three stops do not shorten again, past the 15 minutes too.
+        assert_eq!(loop_.step(&key, at("2026-12-10T12:00:00Z")?).await?, None);
+        // A crash restart after a new stop is no return; a person's start within T + S (450 + 120 s) is.
+        interval(
+            &w,
+            &key,
+            "2026-12-10T12:10:00Z",
+            Some("2026-12-10T12:20:00Z"),
+            "person",
+        )
+        .await?;
+        interval(
+            &w,
+            &key,
+            "2026-12-10T12:21:00Z",
+            Some("2026-12-10T12:22:00Z"),
+            "crash",
+        )
+        .await?;
+        interval(&w, &key, "2026-12-10T12:29:00Z", None, "person").await?;
+        let d = loop_
+            .step(&key, at("2026-12-10T12:30:00Z")?)
+            .await?
+            .ok_or("a decision")?;
+        // Longer by a half (675 s), but never above the compute's own 600 s without a bound.
+        assert_eq!((d.from, d.to, d.reason), (450, 600, Reason::Returned));
+
+        let (status, _, page) = w
+            .read(&format!("{}/etl/decisions?page_size=1", w.base()))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["items"][0]["reason"], "idle_returned");
+        assert_eq!(page["items"][0]["from"], 450);
+        assert_eq!(page["items"][0]["to"], 600);
+        let token = page["next_page_token"].as_str().ok_or("a next page")?;
+        let (_, _, next) = w
+            .read(&format!(
+                "{}/etl/decisions?page_size=1&page_token={token}",
+                w.base()
+            ))
+            .await?;
+        assert_eq!(next["items"][0]["reason"], "idle_unused");
+        assert_eq!(next["next_page_token"], Value::Null);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_interval_holds_a_second_change_and_the_install_maximum_does_not() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'b').await?;
+        for h in ["08", "09", "10"] {
+            let from = format!("2026-12-10T{h}:00:00Z");
+            let to = format!("2026-12-10T{h}:30:00Z");
+            interval(&w, &key, &from, Some(&to), "person").await?;
+        }
+        let d = steps(&w, 86_400)?
+            .step(&key, at("2026-12-10T11:00:00Z")?)
+            .await?;
+        assert_eq!(d.map(|d| d.to), Some(450));
+        // A return at once: held by the 15 minutes.
+        interval(
+            &w,
+            &key,
+            "2026-12-10T11:01:00Z",
+            Some("2026-12-10T11:02:00Z"),
+            "person",
+        )
+        .await?;
+        interval(&w, &key, "2026-12-10T11:05:00Z", None, "person").await?;
+        assert_eq!(
+            steps(&w, 86_400)?
+                .step(&key, at("2026-12-10T11:10:00Z")?)
+                .await?,
+            None
+        );
+        // The install's maximum lowered under Auto's 450 s: cut at once, outside the interval.
+        let d = steps(&w, 300)?
+            .step(&key, at("2026-12-10T11:11:00Z")?)
+            .await?
+            .ok_or("a repair")?;
+        assert_eq!((d.from, d.to, d.reason), (450, 300, Reason::InstallMax));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_pinned_timeout_or_a_fixed_compute_never_moves() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'c').await?;
+        for h in ["08", "09", "10"] {
+            let from = format!("2026-12-10T{h}:00:00Z");
+            let to = format!("2026-12-10T{h}:30:00Z");
+            interval(&w, &key, &from, Some(&to), "person").await?;
+        }
+        let now = at("2026-12-10T11:00:00Z")?;
+        for change in [
+            "UPDATE computes SET pinned = '{idle_timeout}' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            "UPDATE computes SET pinned = '{}', mode = 'fixed' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        ] {
+            w.exec(change, key.compute_id).await?;
+            assert_eq!(steps(&w, 86_400)?.step(&key, now).await?, None, "{change}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_patch_starts_the_evidence_again_and_keeps_a_later_releases_keys() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'd').await?;
+        let uri = format!("{}/etl", w.base());
+        w.exec(
+            "UPDATE computes SET auto_bounds = '{\"later_bound\": 7}', \
+                    auto_values = '{\"idle_timeout\": 500, \"later_value\": 1}' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.compute_id,
+        )
+        .await?;
+        // A start or a stop leaves the reset point.
+        interval(
+            &w,
+            &key,
+            "2026-12-10T08:00:00Z",
+            Some("2026-12-10T08:30:00Z"),
+            "person",
+        )
+        .await?;
+        let (_, _, before) = stored(&w, &key).await?;
+        assert!(before.starts_with("2026-12-10 00:00:00"), "{before}");
+        // A change of the bounds: the evidence starts again, and the keys this version does not know stay.
+        let change = serde_json::json!({ "auto": { "idle_timeout_min_s": 120 } });
+        let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        let (values, bounds, since) = stored(&w, &key).await?;
+        assert!(!since.starts_with("2026-12-10"), "{since}");
+        assert_eq!(
+            bounds,
+            serde_json::json!({ "later_bound": 7, "idle_timeout_min_s": 120 })
+        );
+        assert_eq!(
+            values,
+            serde_json::json!({ "idle_timeout": 500, "later_value": 1 })
+        );
+        // `auto: null` removes every bound; `fixed` every value.
+        for change in [
+            serde_json::json!({ "auto": null }),
+            serde_json::json!({ "mode": "fixed" }),
+        ] {
+            let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+            assert_eq!(status, StatusCode::OK, "{c}");
+        }
+        let (values, bounds, _) = stored(&w, &key).await?;
+        assert_eq!(
+            (values, bounds),
+            (serde_json::json!({}), serde_json::json!({}))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn decisions_past_30_days_are_removed_and_a_hidden_compute_has_none() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'e').await?;
+        let insert = "INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, \
+                      from_value, to_value, reason) VALUES ($1, $2, gen_random_uuid(), $3, now() - interval '31 days', \
+                      'idle_timeout', 600, 450, 'idle_unused')";
+        w.exec(insert, key.compute_id).await?;
+        w.exec(&insert.replace("31 days", "1 day"), key.compute_id)
+            .await?;
+        let mut tx = w.db.store.cross_organization().await?;
+        let work = DecisionsRemoval;
+        while matches!(
+            work.run(&mut tx, Timestamp::now()).await?,
+            krishiv_platform_store::queue::housekeeping::Step::More
+        ) {}
+        tx.commit().await?;
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        assert_eq!(page["items"].as_array().map(Vec::len), Some(1), "{page}");
+        // RUN without USE: hidden, so absent.
+        w.access.set(key.compute_id, vec![Privilege::Run]);
+        let (status, _, _) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_housekeeping_runs_a_step_for_every_auto_compute_and_counts_it() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'f').await?;
+        // A fixed compute beside it is not listed.
+        w.compute("other", "shared", 'g').await?;
+        for h in ["08", "09", "10"] {
+            let from = format!("2026-12-10T{h}:00:00Z");
+            let to = format!("2026-12-10T{h}:30:00Z");
+            interval(&w, &key, &from, Some(&to), "person").await?;
+        }
+        let metrics = Arc::new(Metrics::new());
+        let work = krishiv_platform_computes::auto_loop::auto_work(
+            &w.db.store,
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        );
+        let names: Vec<&str> = work.iter().map(|p| p.name()).collect();
+        assert_eq!(names, ["computes.auto", "computes.auto_decisions"]);
+        assert_eq!(work[0].period(), SignedDuration::from_secs(60));
+        assert!(format!("{:?}", steps(&w, 600)?).contains("AutoSteps"));
+        let mut tx = w.db.store.cross_organization().await?;
+        work[0].run(&mut tx, at("2026-12-10T11:00:00Z")?).await?;
+        tx.commit().await?;
+        assert_eq!(
+            stored(&w, &key).await?.0,
+            serde_json::json!({ "idle_timeout": 450 })
+        );
+        let text = metrics.render();
+        assert!(
+            text.contains("krishiv_platform_auto_decisions_total{knob=\"idle_timeout\",reason=\"idle_unused\"} 1"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    /// Three stops, each a person's start of a new member at `HH:00` ended by an idle stop at `HH:30`.
+    async fn stops_at(w: &World, key: &ComputeKey, hours: &[&str]) -> TestResult {
+        for h in hours {
+            let from = format!("2026-12-10T{h}:00:00Z");
+            let to = format!("2026-12-10T{h}:30:00Z");
+            interval(w, key, &from, Some(&to), "person").await?;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_return_at_the_ceiling_gives_way_to_the_unused_stops_after_it() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'h').await?;
+        // A stop at 08:30 that someone came back after at 08:31; then three stops no one came back after.
+        interval(
+            &w,
+            &key,
+            "2026-12-10T08:00:00Z",
+            Some("2026-12-10T08:30:00Z"),
+            "person",
+        )
+        .await?;
+        interval(
+            &w,
+            &key,
+            "2026-12-10T08:31:00Z",
+            Some("2026-12-10T09:00:00Z"),
+            "person",
+        )
+        .await?;
+        stops_at(&w, &key, &["10", "11"]).await?;
+        // The return asks for 900 s, but the ceiling is the compute's own 600 s: it gives way to the unused stops.
+        let d = steps(&w, 86_400)?
+            .step(&key, at("2026-12-10T12:00:00Z")?)
+            .await?
+            .ok_or("a decision")?;
+        assert_eq!((d.from, d.to, d.reason), (600, 450, Reason::Unused));
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        let signals = &page["items"][0]["signals"];
+        assert_eq!(
+            (&signals["stops_returned"], &signals["stops_unused"]),
+            (&serde_json::json!(1), &serde_json::json!(3)),
+            "{page}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_return_never_lowers_a_persons_timeout_above_a_lowered_install_maximum() -> TestResult
+    {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'i').await?;
+        interval(
+            &w,
+            &key,
+            "2026-12-10T08:00:00Z",
+            Some("2026-12-10T08:30:00Z"),
+            "person",
+        )
+        .await?;
+        interval(&w, &key, "2026-12-10T08:31:00Z", None, "person").await?;
+        // The compute's own 600 s, the install's maximum lowered to 300 s, no value of Auto's: nothing.
+        assert_eq!(
+            steps(&w, 300)?
+                .step(&key, at("2026-12-10T09:00:00Z")?)
+                .await?,
+            None
+        );
+        assert_eq!(stored(&w, &key).await?.0, serde_json::json!({}));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_repair_stops_at_the_minimum_and_is_not_written_twice() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'j').await?;
+        w.exec(
+            "UPDATE computes SET auto_bounds = '{\"idle_timeout_min_s\": 400}', \
+                    auto_values = '{\"idle_timeout\": 500}' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.compute_id,
+        )
+        .await?;
+        // The install's maximum lowered to 300 s, under the compute's minimum of 400 s: Auto's 500 s goes down to
+        // the minimum, which is what the reads put in effect.
+        let d = steps(&w, 300)?
+            .step(&key, at("2026-12-10T09:00:00Z")?)
+            .await?
+            .ok_or("a repair")?;
+        assert_eq!((d.from, d.to, d.reason), (500, 400, Reason::InstallMax));
+        let (status, _, c) = w.read(&format!("{}/etl", w.base())).await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        assert_eq!(c["effective"]["idle_timeout"], 400, "{c}");
+        assert_eq!(
+            steps(&w, 300)?
+                .step(&key, at("2026-12-10T09:01:00Z")?)
+                .await?,
+            None
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_loop_works_in_batches_and_a_locked_compute_fails_alone() -> TestResult {
+        use krishiv_platform_computes::auto_loop::BATCH;
+        use krishiv_platform_store::queue::housekeeping::Step;
+
+        let w = World::new().await?;
+        let mut keys = Vec::new();
+        for (n, label) in ('k'..='z').take(usize::try_from(BATCH)? + 1).enumerate() {
+            keys.push(auto_compute(&w, &format!("c{n}"), label).await?);
+        }
+        let metrics = Arc::new(Metrics::new());
+        let loop_ = AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        );
+        let now = at("2026-12-10T11:00:00Z")?;
+        let mut tx = w.db.store.cross_organization().await?;
+        assert_eq!(loop_.run(&mut tx, now).await?, Step::More);
+        assert_eq!(loop_.run(&mut tx, now).await?, Step::Done);
+        // A pass starts again from the first compute.
+        assert_eq!(loop_.run(&mut tx, now).await?, Step::More);
+        tx.rollback().await?;
+
+        // One compute's claim row held by another transaction: its step fails after the lock timeout, counted, and
+        // the next compute's step still runs.
+        let (held, other) = (keys[0], keys[1]);
+        stops_at(&w, &other, &["08", "09", "10"]).await?;
+        let mut holder = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query("SELECT 1 FROM compute_claims WHERE compute_id = $1 FOR UPDATE")
+            .bind(held.compute_id)
+            .execute(&mut *holder)
+            .await?;
+        let fresh = AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        );
+        let mut tx = w.db.store.cross_organization().await?;
+        while fresh.run(&mut tx, now).await? == Step::More {}
+        tx.rollback().await?;
+        holder.rollback().await?;
+        assert_eq!(
+            stored(&w, &other).await?.0,
+            serde_json::json!({ "idle_timeout": 450 })
+        );
+        let text = metrics.render();
+        assert!(
+            text.contains("krishiv_platform_auto_step_errors_total 1"),
+            "{text}"
+        );
+        Ok(())
+    }
+
+    /// RT2-a2: a member of `key`'s compute in `state`, and its id.
+    async fn member(w: &World, key: &ComputeKey, state: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut admin = w.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new) \
+             VALUES ($1, $2, $3, $4, 'small', $5, 'start', true)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(id)
+        .bind(key.compute_id)
+        .bind(state)
+        .execute(&mut admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// A `query_live` row of `member`: running since `started` seconds before `now` (queued when `None`), submitted
+    /// `submitted` seconds before it.
+    async fn live(
+        w: &World,
+        key: &ComputeKey,
+        member: Uuid,
+        query: &str,
+        now: Timestamp,
+        submitted: i64,
+        started: Option<i64>,
+    ) -> TestResult {
+        let ago = |s: i64| (now - SignedDuration::from_secs(s)).to_string();
+        let mut admin = w.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, member_id, state, \
+             submitted_at, started_at, seq) VALUES ($1, $2, $3, 's', $4, $5, $6, $7::timestamptz, $8::timestamptz, 1)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(key.compute_id.to_string())
+        .bind(query)
+        .bind(member.to_string())
+        .bind(if started.is_some() { "running" } else { "queued" })
+        .bind(ago(submitted))
+        .bind(started.map(ago))
+        .execute(&mut admin)
+        .await?;
+        Ok(())
+    }
+
+    /// Four 20-minute queries fill four slots and two wait behind them.
+    async fn full_with_a_queue(
+        w: &World,
+        key: &ComputeKey,
+        member: Uuid,
+        now: Timestamp,
+    ) -> TestResult {
+        for n in 0..4 {
+            live(w, key, member, &format!("r{n}"), now, 1200, Some(1200)).await?;
+        }
+        live(w, key, member, "q0", now, 400, None).await?;
+        live(w, key, member, "q1", now, 30, None).await
+    }
+
+    async fn concurrency_of(w: &World) -> Result<Value, Box<dyn Error>> {
+        let (status, _, c) = w.read(&format!("{}/etl", w.base())).await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        Ok(c["effective"]["concurrency"].clone())
+    }
+
+    #[tokio::test]
+    async fn concurrency_does_not_move_while_its_limit_is_pending() -> TestResult {
+        use krishiv_platform_computes::auto_loop::{ConcurrencyStep, Hold};
+
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'h').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        full_with_a_queue(&w, &key, m, now).await?;
+        let mut windows = HashMap::new();
+        assert_eq!(
+            steps(&w, 86_400)?
+                .concurrency_step(&key, now, &mut windows)
+                .await?,
+            ConcurrencyStep::Held(Hold::Pending)
+        );
+        assert!(windows.is_empty(), "no signal is read while pending");
+        // The housekeeping counts the hold.
+        let metrics = Arc::new(Metrics::new());
+        let loop_ = AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        );
+        let mut tx = w.db.store.cross_organization().await?;
+        loop_.run(&mut tx, now).await?;
+        tx.rollback().await?;
+        let text = metrics.render();
+        assert!(
+            text.contains("krishiv_platform_auto_held_total{reason=\"pending\"} 1"),
+            "{text}"
+        );
+        assert_eq!(concurrency_of(&w).await?, 4);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn long_queries_that_fill_every_slot_raise_concurrency_once_in_force() -> TestResult {
+        use krishiv_platform_computes::auto_loop::ConcurrencyStep;
+
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'i').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        // A dead member's two open rows count for nothing: alone they give no decision.
+        let dead = member(&w, &key, "stopped").await?;
+        live(&w, &key, dead, "d0", now, 600, Some(600)).await?;
+        live(&w, &key, dead, "d1", now, 600, None).await?;
+        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        assert_eq!(
+            loop_
+                .concurrency_step(&key, now, &mut HashMap::new())
+                .await?,
+            ConcurrencyStep::Nothing
+        );
+        full_with_a_queue(&w, &key, m, now).await?;
+        let step = loop_
+            .concurrency_step(&key, now, &mut HashMap::new())
+            .await?;
+        let ConcurrencyStep::Changed(d) = step else {
+            return Err(format!("{step:?}").into());
+        };
+        assert_eq!((d.from, d.to, d.reason), (4, 6, Reason::QueueWait));
+        assert_eq!(concurrency_of(&w).await?, 6);
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        let item = &page["items"][0];
+        assert_eq!(
+            (&item["knob"], &item["reason"]),
+            (&"concurrency".into(), &"queue_wait".into()),
+            "{page}"
+        );
+        assert_eq!(item["signals"]["queries"], 6, "{page}");
+        // The 15 minutes hold a second change.
+        assert_eq!(
+            loop_
+                .concurrency_step(
+                    &key,
+                    now + SignedDuration::from_mins(1),
+                    &mut HashMap::new()
+                )
+                .await?,
+            ConcurrencyStep::Nothing
+        );
+        // A pinned `concurrency`, or a compute with no limit, never moves.
+        for change in [
+            "UPDATE computes SET pinned = '{concurrency}' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            "UPDATE computes SET pinned = '{}', limits = '{}', auto_values = '{}' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        ] {
+            w.exec(change, key.compute_id).await?;
+            let later = now + SignedDuration::from_mins(20);
+            assert_eq!(
+                loop_
+                    .concurrency_step(&key, later, &mut HashMap::new())
+                    .await?,
+                ConcurrencyStep::Nothing,
+                "{change}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_change_of_the_limits_starts_the_concurrency_evidence_again() -> TestResult {
+        use krishiv_platform_computes::auto_loop::ConcurrencyStep;
+
+        let w = World::new().await?;
+        krishiv_platform_store::records::partitions::ensure(&w.db.store).await?;
+        let key = auto_compute(&w, "etl", 'k').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        full_with_a_queue(&w, &key, m, now).await?;
+        // A running row whose query ended 10 minutes ago lingers: it counts for nothing (review of #161, P3 3).
+        live(&w, &key, m, "gone", now, 1200, Some(1200)).await?;
+        let mut admin = w.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, member_id, \
+             state, started_at, queued_ns, wall_ns, seq, ended_by) \
+             VALUES ($1, $2, $3, 's', 'gone', $4::timestamptz, $5, 'finished', $4::timestamptz - interval '5 seconds', \
+             0, 5000000000, 1, 'engine')",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(key.compute_id.to_string())
+        .bind((now - SignedDuration::from_mins(10)).to_string())
+        .bind(m.to_string())
+        .execute(&mut admin)
+        .await?;
+        // A person's change of another limit starts the evidence again: the window is not yet wholly after it.
+        let uri = format!("{}/etl", w.base());
+        let change = serde_json::json!({ "limits": { "max_queued": 10 } });
+        let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        let (_, _, since) = stored(&w, &key).await?;
+        assert!(!since.starts_with("2026-12-10"), "{since}");
+        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        assert_eq!(
+            loop_
+                .concurrency_step(&key, now, &mut HashMap::new())
+                .await?,
+            ConcurrencyStep::Nothing
+        );
+        // Five minutes after the change, the same signals raise it; the lingering row is not among the queries.
+        w.exec(
+            "UPDATE computes SET auto_since = now() - interval '6 minutes' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.compute_id,
+        )
+        .await?;
+        let step = loop_
+            .concurrency_step(&key, now, &mut HashMap::new())
+            .await?;
+        let ConcurrencyStep::Changed(d) = step else {
+            return Err(format!("{step:?}").into());
+        };
+        assert_eq!((d.from, d.to), (4, 6));
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        assert_eq!(page["items"][0]["signals"]["queries"], 6, "{page}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_housekeeping_raises_concurrency_once_in_force() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'l').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        full_with_a_queue(&w, &key, m, now).await?;
+        let metrics = Arc::new(Metrics::new());
+        let loop_ = AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        )
+        .assume_concurrency_enforced();
+        let mut tx = w.db.store.cross_organization().await?;
+        loop_.run(&mut tx, now).await?;
+        tx.rollback().await?;
+        assert_eq!(concurrency_of(&w).await?, 6);
+        let text = metrics.render();
+        assert!(
+            text.contains(
+                "krishiv_platform_auto_decisions_total{knob=\"concurrency\",reason=\"queue_wait\"} 1"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("reason=\"pending\""), "{text}");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn out_of_memory_aborts_in_two_slices_lower_concurrency() -> TestResult {
+        use krishiv_platform_computes::auto_loop::{ConcurrencyStep, Hold};
+
+        let w = World::new().await?;
+        krishiv_platform_store::records::partitions::ensure(&w.db.store).await?;
+        let key = auto_compute(&w, "etl", 'j').await?;
+        let now = Timestamp::now();
+        let m = member(&w, &key, "running").await?;
+        let mut admin = w.db.connect_admin().await?;
+        // Five ended queries, one a minute; the first and the fourth aborted out of memory, without usage columns.
+        for n in 0..5_i64 {
+            let ended = (now - SignedDuration::from_secs(30 + 60 * n)).to_string();
+            let oom = n == 0 || n == 3;
+            sqlx::query(
+                "INSERT INTO query_history (org_id, workspace_id, compute_id, session_id, query_id, ended_at, \
+                 member_id, state, error_class, started_at, queued_ns, wall_ns, seq, ended_by) \
+                 VALUES ($1, $2, $3, 's', $4, $5::timestamptz, $6, $7, $8, \
+                 CASE WHEN $9 THEN NULL ELSE $5::timestamptz - interval '5 seconds' END, \
+                 CASE WHEN $9 THEN NULL ELSE 0 END, CASE WHEN $9 THEN NULL ELSE 5000000000 END, $10, 'engine')",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .bind(key.compute_id.to_string())
+            .bind(format!("e{n}"))
+            .bind(&ended)
+            .bind(m.to_string())
+            .bind(if oom { "failed" } else { "finished" })
+            .bind(oom.then_some("KRISHIV_QUERY_ABORTED_OUT_OF_MEMORY"))
+            .bind(oom)
+            .bind(n + 1)
+            .execute(&mut admin)
+            .await?;
+        }
+        let loop_ = steps(&w, 86_400)?.assume_concurrency_enforced();
+        let step = loop_
+            .concurrency_step(&key, now, &mut HashMap::new())
+            .await?;
+        let ConcurrencyStep::Changed(d) = step else {
+            return Err(format!("{step:?}").into());
+        };
+        assert_eq!((d.from, d.to, d.reason), (4, 3, Reason::Oom));
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        assert_eq!(page["items"][0]["signals"]["oom_aborts"], 2, "{page}");
+        // A full compute with a queue beside one abort: the raise is held, not written.
+        sqlx::query("DELETE FROM query_history WHERE query_id = 'e3'")
+            .execute(&mut admin)
+            .await?;
+        sqlx::query("DELETE FROM compute_auto_decisions")
+            .execute(&mut admin)
+            .await?;
+        full_with_a_queue(&w, &key, m, now).await?;
+        assert_eq!(
+            loop_
+                .concurrency_step(&key, now, &mut HashMap::new())
+                .await?,
+            ConcurrencyStep::Held(Hold::Oom)
+        );
+        Ok(())
+    }
 }

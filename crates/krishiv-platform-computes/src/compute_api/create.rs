@@ -290,8 +290,19 @@ pub(super) fn mode(word: &str, registered: bool) -> Result<Mode, HttpError> {
     }
 }
 
-/// Reads the full `auto` bounds.
-pub(super) fn bounds(rules: &ComputeRules, value: &serde_json::Value) -> Result<Bounds, HttpError> {
+/// Reads the full `auto` bounds. A registered compute takes none, as it takes no `mode: auto`: nothing would use them.
+pub(super) fn bounds(
+    rules: &ComputeRules,
+    value: &serde_json::Value,
+    registered: bool,
+) -> Result<Bounds, HttpError> {
+    if registered && value.as_object().is_none_or(|bounds| !bounds.is_empty()) {
+        return Err(refused_field(
+            KRISHIV_COMPUTE_LIMIT_INVALID,
+            "auto",
+            "A registered compute is `fixed` and takes no `auto` bounds: the platform does not configure its server.",
+        ));
+    }
     Bounds::from_json(value, rules.idle).map_err(|e| {
         refused_field(
             KRISHIV_COMPUTE_LIMIT_INVALID,
@@ -314,7 +325,7 @@ fn new_auto(
             None => Mode::Auto,
         },
         bounds: match &body.auto {
-            Some(value) => bounds(rules, value)?,
+            Some(value) => bounds(rules, value, registered)?,
             None => Bounds::default(),
         },
         ..Auto::default()
