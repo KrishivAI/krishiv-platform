@@ -183,7 +183,7 @@ pub struct Values {
 }
 
 /// The fields of [`Bounds`] this version reads.
-const BOUNDS_FIELDS: &[&str] = &[
+pub(crate) const BOUNDS_FIELDS: &[&str] = &[
     "idle_timeout_min_s",
     "idle_timeout_max_s",
     "concurrency_min",
@@ -191,20 +191,19 @@ const BOUNDS_FIELDS: &[&str] = &[
 ];
 
 /// The fields of [`Values`] this version reads.
-const VALUES_FIELDS: &[&str] = &["idle_timeout", "concurrency"];
+pub(crate) const VALUES_FIELDS: &[&str] = &["idle_timeout", "concurrency"];
 
-/// A stored object with only the `fields` this version knows; anything that is not an object is left as it is, for
-/// the read to refuse.
-fn known_fields(stored: &Value, fields: &[&str]) -> Value {
-    match stored {
-        Value::Object(map) => Value::Object(
+/// A stored object with only the `fields` this version knows; `None` for anything that is not an object (serde would
+/// read a struct from an array too), which the read refuses.
+fn known_fields(stored: &Value, fields: &[&str]) -> Option<Value> {
+    stored.as_object().map(|map| {
+        Value::Object(
             map.iter()
                 .filter(|(k, _)| fields.contains(&k.as_str()))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
-        ),
-        other => other.clone(),
-    }
+        )
+    })
 }
 
 /// A compute's mode with all that Auto keeps on its row.
@@ -249,11 +248,13 @@ impl Auto {
         }
         Ok(Self {
             mode: Mode::parse(mode).unwrap_or(Mode::Fixed),
-            bounds: Bounds::deserialize(known_fields(bounds, BOUNDS_FIELDS))
-                .map_err(|_| ParseError::new("auto_bounds", &bounds.to_string()))?,
+            bounds: known_fields(bounds, BOUNDS_FIELDS)
+                .and_then(|v| Bounds::deserialize(v).ok())
+                .ok_or_else(|| ParseError::new("auto_bounds", &bounds.to_string()))?,
             pinned: known,
-            values: Values::deserialize(known_fields(values, VALUES_FIELDS))
-                .map_err(|_| ParseError::new("auto_values", &values.to_string()))?,
+            values: known_fields(values, VALUES_FIELDS)
+                .and_then(|v| Values::deserialize(v).ok())
+                .ok_or_else(|| ParseError::new("auto_values", &values.to_string()))?,
             unknown_pinned,
         })
     }

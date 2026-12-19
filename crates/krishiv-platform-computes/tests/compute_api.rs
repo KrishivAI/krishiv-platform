@@ -2526,3 +2526,339 @@ async fn an_action_leaves_a_record_at_its_accept_and_one_at_its_end() -> TestRes
     }
     Ok(())
 }
+
+/// Auto's loop (RT2-a1): a compute in mode `auto` with its idle timeout free (600 s, no bounds), its evidence counted
+/// from a fixed day, and the loop's clock on that day.
+mod auto_loop {
+    use jiff::{SignedDuration, Timestamp};
+    use krishiv_platform_computes::auto_idle::Reason;
+    use krishiv_platform_computes::auto_loop::{AutoSteps, DecisionsRemoval};
+    use krishiv_platform_store::queue::housekeeping::Work;
+
+    use super::*;
+
+    const S: SignedDuration = SignedDuration::from_secs(120);
+
+    fn at(text: &str) -> Result<Timestamp, Box<dyn Error>> {
+        Ok(text.parse::<Timestamp>()?)
+    }
+
+    async fn auto_compute(
+        w: &World,
+        name: &str,
+        label: char,
+    ) -> Result<ComputeKey, Box<dyn Error>> {
+        let id = w.compute(name, "shared", label).await?;
+        w.exec(
+            "UPDATE computes SET mode = 'auto', pinned = '{}', auto_since = '2026-12-10T00:00:00Z' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            id,
+        )
+        .await?;
+        Ok(ComputeKey {
+            org_id: w.org,
+            workspace_id: w.ws,
+            compute_id: id,
+        })
+    }
+
+    /// An interval of a new member that a person started at `from`, ended by `reason` at `to` (open when `None`).
+    async fn interval(
+        w: &World,
+        key: &ComputeKey,
+        from: &str,
+        to: Option<&str>,
+        kind: &str,
+    ) -> TestResult {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query(
+            "INSERT INTO compute_intervals (org_id, workspace_id, id, compute_id, compute_name, member_id, size, \
+             started_at, stopped_at, stop_reason, billable, bill_reason, start_kind, start_path) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'c', gen_random_uuid(), 'small', $4::timestamptz, \
+             $5::timestamptz, CASE WHEN $5::timestamptz IS NULL THEN NULL ELSE 'IdleStop' END, true, 'normal', \
+             $6, 'cold')",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(key.compute_id)
+        .bind(from)
+        .bind(to)
+        .bind(kind)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn stored(w: &World, key: &ComputeKey) -> Result<(Value, Value, String), Box<dyn Error>> {
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        let row: (Value, Value, String) = sqlx::query_as(
+            "SELECT auto_values, auto_bounds, auto_since::text FROM computes WHERE id = $1",
+        )
+        .bind(key.compute_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        Ok(row)
+    }
+
+    fn steps(w: &World, max: u32) -> Result<AutoSteps, Box<dyn Error>> {
+        Ok(AutoSteps::new(
+            w.db.store.clone(),
+            IdleRange::up_to(max)?,
+            S,
+            None,
+        ))
+    }
+
+    #[tokio::test]
+    async fn three_unused_stops_shorten_once_and_a_return_lengthens_again() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'a').await?;
+        let loop_ = steps(&w, 86_400)?;
+        for (from, to) in [
+            ("2026-12-10T08:00:00Z", "2026-12-10T08:30:00Z"),
+            ("2026-12-10T09:00:00Z", "2026-12-10T09:30:00Z"),
+        ] {
+            interval(&w, &key, from, Some(to), "person").await?;
+        }
+        // Two unused stops: nothing.
+        assert_eq!(loop_.step(&key, at("2026-12-10T11:00:00Z")?).await?, None);
+        interval(
+            &w,
+            &key,
+            "2026-12-10T10:00:00Z",
+            Some("2026-12-10T10:30:00Z"),
+            "person",
+        )
+        .await?;
+        // The third is pending until 10:42 (T 600 s + S 120 s).
+        assert_eq!(loop_.step(&key, at("2026-12-10T10:41:00Z")?).await?, None);
+        let d = loop_
+            .step(&key, at("2026-12-10T11:00:00Z")?)
+            .await?
+            .ok_or("a decision")?;
+        assert_eq!((d.from, d.to, d.reason), (600, 450, Reason::Unused));
+        assert_eq!(
+            stored(&w, &key).await?.0,
+            serde_json::json!({ "idle_timeout": 450 })
+        );
+        // The same three stops do not shorten again, past the 15 minutes too.
+        assert_eq!(loop_.step(&key, at("2026-12-10T12:00:00Z")?).await?, None);
+        // A crash restart after a new stop is no return; a person's start within T + S (450 + 120 s) is.
+        interval(
+            &w,
+            &key,
+            "2026-12-10T12:10:00Z",
+            Some("2026-12-10T12:20:00Z"),
+            "person",
+        )
+        .await?;
+        interval(
+            &w,
+            &key,
+            "2026-12-10T12:21:00Z",
+            Some("2026-12-10T12:22:00Z"),
+            "crash",
+        )
+        .await?;
+        interval(&w, &key, "2026-12-10T12:29:00Z", None, "person").await?;
+        let d = loop_
+            .step(&key, at("2026-12-10T12:30:00Z")?)
+            .await?
+            .ok_or("a decision")?;
+        // Longer by a half (675 s), but never above the compute's own 600 s without a bound.
+        assert_eq!((d.from, d.to, d.reason), (450, 600, Reason::Returned));
+
+        let (status, _, page) = w
+            .read(&format!("{}/etl/decisions?page_size=1", w.base()))
+            .await?;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["items"][0]["reason"], "idle_returned");
+        assert_eq!(page["items"][0]["from"], 450);
+        assert_eq!(page["items"][0]["to"], 600);
+        let token = page["next_page_token"].as_str().ok_or("a next page")?;
+        let (_, _, next) = w
+            .read(&format!(
+                "{}/etl/decisions?page_size=1&page_token={token}",
+                w.base()
+            ))
+            .await?;
+        assert_eq!(next["items"][0]["reason"], "idle_unused");
+        assert_eq!(next["next_page_token"], Value::Null);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_interval_holds_a_second_change_and_the_install_maximum_does_not() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'b').await?;
+        for h in ["08", "09", "10"] {
+            let from = format!("2026-12-10T{h}:00:00Z");
+            let to = format!("2026-12-10T{h}:30:00Z");
+            interval(&w, &key, &from, Some(&to), "person").await?;
+        }
+        let d = steps(&w, 86_400)?
+            .step(&key, at("2026-12-10T11:00:00Z")?)
+            .await?;
+        assert_eq!(d.map(|d| d.to), Some(450));
+        // A return at once: held by the 15 minutes.
+        interval(
+            &w,
+            &key,
+            "2026-12-10T11:01:00Z",
+            Some("2026-12-10T11:02:00Z"),
+            "person",
+        )
+        .await?;
+        interval(&w, &key, "2026-12-10T11:05:00Z", None, "person").await?;
+        assert_eq!(
+            steps(&w, 86_400)?
+                .step(&key, at("2026-12-10T11:10:00Z")?)
+                .await?,
+            None
+        );
+        // The install's maximum lowered under Auto's 450 s: cut at once, outside the interval.
+        let d = steps(&w, 300)?
+            .step(&key, at("2026-12-10T11:11:00Z")?)
+            .await?
+            .ok_or("a repair")?;
+        assert_eq!((d.from, d.to, d.reason), (450, 300, Reason::InstallMax));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_pinned_timeout_or_a_fixed_compute_never_moves() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'c').await?;
+        for h in ["08", "09", "10"] {
+            let from = format!("2026-12-10T{h}:00:00Z");
+            let to = format!("2026-12-10T{h}:30:00Z");
+            interval(&w, &key, &from, Some(&to), "person").await?;
+        }
+        let now = at("2026-12-10T11:00:00Z")?;
+        for change in [
+            "UPDATE computes SET pinned = '{idle_timeout}' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            "UPDATE computes SET pinned = '{}', mode = 'fixed' WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        ] {
+            w.exec(change, key.compute_id).await?;
+            assert_eq!(steps(&w, 86_400)?.step(&key, now).await?, None, "{change}");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_patch_starts_the_evidence_again_and_keeps_a_later_releases_keys() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'd').await?;
+        let uri = format!("{}/etl", w.base());
+        w.exec(
+            "UPDATE computes SET auto_bounds = '{\"later_bound\": 7}', \
+                    auto_values = '{\"idle_timeout\": 500, \"later_value\": 1}' \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.compute_id,
+        )
+        .await?;
+        // A start or a stop leaves the reset point.
+        interval(
+            &w,
+            &key,
+            "2026-12-10T08:00:00Z",
+            Some("2026-12-10T08:30:00Z"),
+            "person",
+        )
+        .await?;
+        let (_, _, before) = stored(&w, &key).await?;
+        assert!(before.starts_with("2026-12-10 00:00:00"), "{before}");
+        // A change of the bounds: the evidence starts again, and the keys this version does not know stay.
+        let change = serde_json::json!({ "auto": { "idle_timeout_min_s": 120 } });
+        let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+        assert_eq!(status, StatusCode::OK, "{c}");
+        let (values, bounds, since) = stored(&w, &key).await?;
+        assert!(!since.starts_with("2026-12-10"), "{since}");
+        assert_eq!(
+            bounds,
+            serde_json::json!({ "later_bound": 7, "idle_timeout_min_s": 120 })
+        );
+        assert_eq!(
+            values,
+            serde_json::json!({ "idle_timeout": 500, "later_value": 1 })
+        );
+        // `auto: null` removes every bound; `fixed` every value.
+        for change in [
+            serde_json::json!({ "auto": null }),
+            serde_json::json!({ "mode": "fixed" }),
+        ] {
+            let (status, _, c) = w.json("PATCH", &uri, &change, None).await?;
+            assert_eq!(status, StatusCode::OK, "{c}");
+        }
+        let (values, bounds, _) = stored(&w, &key).await?;
+        assert_eq!(
+            (values, bounds),
+            (serde_json::json!({}), serde_json::json!({}))
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn decisions_past_30_days_are_removed_and_a_hidden_compute_has_none() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'e').await?;
+        let insert = "INSERT INTO compute_auto_decisions (org_id, workspace_id, id, compute_id, decided_at, knob, \
+                      from_value, to_value, reason) VALUES ($1, $2, gen_random_uuid(), $3, now() - interval '31 days', \
+                      'idle_timeout', 600, 450, 'idle_unused')";
+        w.exec(insert, key.compute_id).await?;
+        w.exec(&insert.replace("31 days", "1 day"), key.compute_id)
+            .await?;
+        let mut tx = w.db.store.cross_organization().await?;
+        let work = DecisionsRemoval;
+        while matches!(
+            work.run(&mut tx, Timestamp::now()).await?,
+            krishiv_platform_store::queue::housekeeping::Step::More
+        ) {}
+        tx.commit().await?;
+        let (_, _, page) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        assert_eq!(page["items"].as_array().map(Vec::len), Some(1), "{page}");
+        // RUN without USE: hidden, so absent.
+        w.access.set(key.compute_id, vec![Privilege::Run]);
+        let (status, _, _) = w.read(&format!("{}/etl/decisions", w.base())).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_housekeeping_runs_a_step_for_every_auto_compute_and_counts_it() -> TestResult {
+        let w = World::new().await?;
+        let key = auto_compute(&w, "etl", 'f').await?;
+        // A fixed compute beside it is not listed.
+        w.compute("other", "shared", 'g').await?;
+        for h in ["08", "09", "10"] {
+            let from = format!("2026-12-10T{h}:00:00Z");
+            let to = format!("2026-12-10T{h}:30:00Z");
+            interval(&w, &key, &from, Some(&to), "person").await?;
+        }
+        let metrics = Arc::new(Metrics::new());
+        let work = krishiv_platform_computes::auto_loop::auto_work(
+            &w.db.store,
+            IdleRange::up_to(86_400)?,
+            S,
+            Some(Arc::clone(&metrics)),
+        );
+        let names: Vec<&str> = work.iter().map(|p| p.name()).collect();
+        assert_eq!(names, ["computes.auto", "computes.auto_decisions"]);
+        assert_eq!(work[0].period(), SignedDuration::from_secs(60));
+        assert!(format!("{:?}", steps(&w, 600)?).contains("AutoSteps"));
+        let mut tx = w.db.store.cross_organization().await?;
+        work[0].run(&mut tx, at("2026-12-10T11:00:00Z")?).await?;
+        tx.commit().await?;
+        assert_eq!(
+            stored(&w, &key).await?.0,
+            serde_json::json!({ "idle_timeout": 450 })
+        );
+        let text = metrics.render();
+        assert!(
+            text.contains("krishiv_platform_auto_decisions_total{knob=\"idle_timeout\",reason=\"idle_unused\"} 1"),
+            "{text}"
+        );
+        Ok(())
+    }
+}
