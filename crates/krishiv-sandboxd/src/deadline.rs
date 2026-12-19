@@ -3,11 +3,14 @@
 //! The hard deadline: a thread of its own that shares nothing with the channels, so a full queue, a slow peer or a
 //! fault there cannot hold it up. It goes by the wall clock and looks again every second, because a machine that
 //! slept or a corrected clock moves the time under a longer wait.
+//!
+//! The thread writes no message: the agent's standard error is also the command's, and user code can fill it or close
+//! its other end. The exit code says what happened.
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::processes::{self, Registry};
+use crate::processes::Registry;
 
 /// Exit code: the deadline passed, and everything in the sandbox was ended.
 pub const DEADLINE: u8 = 124;
@@ -39,9 +42,9 @@ impl Deadline {
             .name("deadline".to_owned())
             .spawn(move || {
                 watched.wait();
-                eprintln!("krishiv-sandboxd: the deadline passed; ending the sandbox");
                 registry.close();
-                processes::kill_all();
+                // What is left after its limit cannot be ended. The launcher ends the cgroup or the container.
+                let _ = registry.kill_all();
                 std::process::exit(i32::from(DEADLINE));
             })?;
         Ok(deadline)

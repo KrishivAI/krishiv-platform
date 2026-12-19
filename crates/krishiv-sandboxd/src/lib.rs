@@ -38,6 +38,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use krishiv_sandbox_protocol::AgentConfig;
+use rustix::event::{PollFd, PollFlags, Timespec};
 
 pub use deadline::DEADLINE;
 pub use enter::{NOT_CONFINED, NOT_FOUND, NOT_STARTED};
@@ -69,8 +70,30 @@ pub fn files_main(args: impl IntoIterator<Item = OsString>) -> u8 {
     helper::run(args.into_iter())
 }
 
+/// Writes a message to standard error, and drops it when it cannot be written at once.
+///
+/// Never `eprintln!` here: the sandbox's command has the same standard error. It can fill the pipe, set it not to
+/// wait, or outlive the reader, and `eprintln!` then waits for ever or panics.
+pub(crate) fn note(text: std::fmt::Arguments<'_>) {
+    let message = format!("krishiv-sandboxd: {text}\n");
+    // As much as a pipe that has room takes without waiting (`PIPE_BUF`).
+    let message = message.as_bytes();
+    let message = message.get(..4096).unwrap_or(message);
+    let to = rustix::stdio::stderr();
+    let mut ready = [PollFd::new(&to, PollFlags::OUT)];
+    let now = Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    if matches!(rustix::event::poll(&mut ready, Some(&now)), Ok(1..)) {
+        let _ = rustix::io::write(to, message);
+    }
+}
+
 fn usage() -> u8 {
-    eprintln!("usage: krishiv-sandboxd run <configuration file>");
+    note(format_args!(
+        "usage: krishiv-sandboxd run <configuration file>"
+    ));
     USAGE
 }
 
@@ -78,7 +101,7 @@ fn run(file: &Path) -> u8 {
     match read_config(file).and_then(|config| Ok((config, own_path()?))) {
         Ok((config, exe)) => agent::run(config, exe),
         Err(e) => {
-            eprintln!("krishiv-sandboxd: {e}");
+            note(format_args!("{e}"));
             NOT_RUN
         }
     }

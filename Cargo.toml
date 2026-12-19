@@ -154,7 +154,15 @@ serde = { version = "1.0.229", default-features = false, features = ["std", "der
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 # Test-only scratch directories (unique names; 0700 set by the caller), never std::env::temp_dir() names (semgrep temp-dir).
 tempfile = { version = "3.27", default-features = false }
-rustix = { version = "1.1", default-features = false, features = ["std", "fs", "net", "process", "stdio", "thread"] }
+rustix = { version = "1.1", default-features = false, features = [
+  "std",
+  "event",
+  "fs",
+  "net",
+  "process",
+  "stdio",
+  "thread",
+] }
 sha2 = { version = "0.11", default-features = false }
 # query.state's subject id is a UUIDv5 (`uuid::Builder::from_sha1_bytes`): the RustCrypto hash already in the lock, not
 # uuid's `v5` feature (a second SHA-1 crate).
