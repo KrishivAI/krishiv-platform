@@ -35,8 +35,9 @@ use crate::auth::{self, McpToken, McpTokenError, McpTokenRequest};
 use crate::device_routes::{
     INVALID_GRANT, UNSUPPORTED_GRANT_TYPE, device_failure, grant_error, not_ready, public_record,
 };
-use crate::mcp_routes::{UNKNOWN_CLIENT, database, member_of, workspace_of};
+use crate::mcp_routes::{Target, UNKNOWN_CLIENT, database, member_of, workspace_at};
 use crate::mcp_sign_in::{self, CODE_PREFIX, Grant, REFRESH_PREFIX, Spent};
+use crate::own::open;
 use crate::routes::{AuthApi, Caller as From, commit, internal, store_failure};
 use crate::signer::{MCP_TOKEN_LIFE, McpSubject};
 
@@ -142,7 +143,7 @@ pub(crate) async fn issue(
     let client: McpClientId = required("client_id", form.client_id.as_deref())?
         .parse()
         .map_err(|_| unknown())?;
-    let workspace = workspace_of(
+    let target = Target::of(
         &api.origin(),
         required("resource", form.resource.as_deref())?,
     )
@@ -175,6 +176,13 @@ pub(crate) async fn issue(
         ))
     })?;
 
+    let mut tx = open(&api, org_id).await?;
+    let workspace = workspace_at(&mut tx, org_id, &target)
+        .await
+        .map_err(database)?;
+    commit(tx).await?;
+    // A name that is no workspace's answers as a bad code does, so the route tells no names.
+    let workspace = workspace.ok_or_else(refused)?;
     let mut tx = api
         .store()
         .workspace(org_id, workspace.as_uuid())

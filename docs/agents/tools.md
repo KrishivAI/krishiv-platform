@@ -36,7 +36,8 @@ record, `mcp_statement.run`, which never holds the statement's text. In this ver
 An address without a compute uses the workspace's default MCP compute; without one, the answer is
 `KRISHIV_MCP_NO_COMPUTE`. A stopped compute is started. When it is not ready in time, nothing ran and the answer is
 `KRISHIV_MCP_COMPUTE_STARTING`: call again. When `max_seconds` ends, the rows read so far are the answer and the
-statement is cancelled; it is also cancelled when the rows reach a cap or the client hangs up.
+statement is cancelled; it is also cancelled when the rows reach a cap or the client hangs up. When the time ends
+before the first rows, the answer has none, and the audit record's state is `cancelled`.
 
 One person can have 4 `run_query` calls running at once in a workspace, over all their clients and sessions. A fifth is
 refused with `KRISHIV_AGENT_LIMIT_EXCEEDED` and does not run ([Limits](limits.md)).

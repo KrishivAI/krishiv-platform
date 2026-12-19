@@ -677,7 +677,7 @@ async fn a_token_the_platform_no_longer_holds_is_401_not_a_tool_result() {
         "{challenge}"
     );
     // The class is the platform's: nothing of it reaches the agent (read whole).
-    assert_eq!(answer.raw, "");
+    assert_eq!(answer.raw, "sign in to continue");
 }
 
 #[tokio::test]

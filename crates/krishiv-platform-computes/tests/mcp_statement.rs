@@ -266,6 +266,17 @@ impl World {
         Err(format!("not closed: {:?}", self.row().await?).into())
     }
 
+    /// Waits until the session of the one submitted statement is released, the last step of every end.
+    async fn released(&self) -> TestResult {
+        for _ in 0..500 {
+            if !self.engine.script().released.is_empty() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("the session was never released".into())
+    }
+
     /// Waits until the engine was asked `count` times for rows.
     async fn reading(&self, count: usize) -> TestResult {
         for _ in 0..500 {
@@ -591,12 +602,40 @@ async fn a_submit_slower_than_the_time_is_followed_to_its_end_and_cleaned_up() -
         .map_err(|e| format!("{e:?}"))?;
     assert!(rows.timed_out && rows.rows.is_empty());
     assert_eq!(w.engine.script().submitted.len(), 1);
-    // The engine has no session to free before its submit is over.
+    // The engine has no session to free before its submit is over, and the row does not say that it ended.
     assert!(w.engine.script().released.is_empty());
+    assert_eq!(w.row().await?.ok_or("no row")?.0, "pending");
     hold.notify_one();
     assert_eq!(w.closed().await?.0, "cancelled");
     assert_eq!(w.cancels(), 1);
     assert!(w.engine.script().limits.is_empty());
+    Ok(())
+}
+
+/// The statement may still run, so the row says nothing else: the housekeeping finds it open, and stops it.
+#[tokio::test]
+async fn a_cancel_without_an_answer_leaves_the_row_open() -> TestResult {
+    // Stopped while its rows were read, and stopped before its submit was over.
+    for (label, slow_submit, open) in [("mcp14", false, "running"), ("mcp15", true, "pending")] {
+        let w = World::serving(label, Vec::new()).await?;
+        let hold = Arc::new(tokio::sync::Notify::new());
+        {
+            let mut script = w.engine.script();
+            script.cancel = None;
+            script.hold = slow_submit.then(|| hold.clone());
+        }
+        let rows = w
+            .run(w.statement(10, 1_000, Duration::from_secs(2)))
+            .await
+            .map_err(|e| format!("{label}: {e:?}"))?;
+        assert!(rows.timed_out, "{label}");
+        hold.notify_one();
+        w.released().await?;
+        assert_eq!(w.cancels(), 1, "{label}");
+        let (state, class, member) = w.row().await?.ok_or("no row")?;
+        assert_eq!((state.as_str(), class), (open, None), "{label}");
+        assert!(member.is_some(), "{label}");
+    }
     Ok(())
 }
 

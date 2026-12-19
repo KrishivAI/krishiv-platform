@@ -29,6 +29,7 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiJson, ApiQuery, HttpError};
 use krishiv_platform_store::records::audit::{self, Object, write_record};
 use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{ApiError, McpClientId, PlatformId, Secret, SupportId, WorkspaceId};
 use sqlx::PgConnection;
 use url::Url;
@@ -202,15 +203,20 @@ async fn get_consent(
 ) -> Result<Response, HttpError> {
     let signed = signed(signed_in)?;
     let mut tx = open(&api, signed.org_id).await?;
-    let asked = checked(&api, &mut tx, signed.org_id, &request).await;
+    let asked = checked(&api, &mut tx, signed.org_id, &request)
+        .await
+        .map_err(Fault::shown)?;
+    let workspace = workspace_at(&mut tx, signed.org_id, &asked.target)
+        .await
+        .map_err(database)?;
     commit(tx).await?;
-    let asked = asked.map_err(Fault::shown)?;
-    let workspace = usable(&api, signed.org_id, asked.workspace, signed.principal_id).await?;
+    let workspace_id = workspace.ok_or_else(|| HttpError(ApiError::not_found()))?;
+    let workspace_name = usable(&api, signed.org_id, workspace_id, signed.principal_id).await?;
     Ok(ApiJson(ClientConsent {
         client_name: asked.client.name,
         redirect_uri: asked.redirect_uri.to_owned(),
-        workspace_id: asked.workspace,
-        workspace_name: workspace,
+        workspace_id,
+        workspace_name,
     })
     .into_response())
 }
@@ -262,14 +268,18 @@ async fn decided<'a>(
     let asked = checked(api, tx, org_id, &body.request)
         .await
         .map_err(Fault::shown)?;
+    let workspace = workspace_at(tx, org_id, &asked.target)
+        .await
+        .map_err(database)?;
     let code = if body.allow {
+        let workspace = workspace.ok_or_else(|| HttpError(ApiError::not_found()))?;
         // Read beside the transaction, which is the organization's: the code's redeem asks again.
-        usable(api, org_id, asked.workspace, principal).await?;
+        usable(api, org_id, workspace, principal).await?;
         let consent = Consent {
             client: asked.client.id,
             redirect_uri: asked.redirect_uri,
             challenge: asked.challenge,
-            workspace: asked.workspace.as_uuid(),
+            workspace: workspace.as_uuid(),
             principal,
             session,
         };
@@ -282,7 +292,10 @@ async fn decided<'a>(
         None
     };
     let id = McpClientId::from_uuid(asked.client.id).to_string();
-    let workspace = asked.workspace.to_string();
+    let workspace = workspace.map(|w| w.to_string());
+    let mut details = vec![("decision", if body.allow { "allow" } else { "deny" })];
+    // A refusal is good for an address that names no workspace, and says nothing of that.
+    details.extend(workspace.as_deref().map(|w| ("workspace", w)));
     context
         .record(
             tx,
@@ -292,10 +305,7 @@ async fn decided<'a>(
                 id: Some(&id),
                 name: Some(&asked.client.name),
             },
-            &[
-                ("decision", if body.allow { "allow" } else { "deny" }),
-                ("workspace", &workspace),
-            ],
+            &details,
         )
         .await?;
     Ok((asked, code))
@@ -308,7 +318,7 @@ struct Asked<'a> {
     redirect_uri: &'a str,
     redirect: Url,
     challenge: &'a str,
-    workspace: WorkspaceId,
+    target: Target,
 }
 
 /// Why a request is refused, by who is told.
@@ -367,22 +377,19 @@ async fn checked<'a>(
         )));
     };
     match rest(api, request) {
-        Ok((challenge, workspace)) => Ok(Asked {
+        Ok((challenge, target)) => Ok(Asked {
             client,
             redirect_uri,
             redirect,
             challenge,
-            workspace,
+            target,
         }),
         Err(error) => Err(Fault::Client { error, redirect }),
     }
 }
 
 /// The checks whose fault goes to the client: the challenge and the workspace, or RFC 6749's (RFC 8707's) `error`.
-fn rest<'a>(
-    api: &AuthApi,
-    request: &'a ClientRequest,
-) -> Result<(&'a str, WorkspaceId), &'static str> {
+fn rest<'a>(api: &AuthApi, request: &'a ClientRequest) -> Result<(&'a str, Target), &'static str> {
     if request
         .state
         .as_ref()
@@ -401,24 +408,81 @@ fn rest<'a>(
         .filter(|c| mcp_sign_in::is_challenge(c))
         .filter(|_| request.code_challenge_method.as_deref() == Some("S256"))
         .ok_or("invalid_request")?;
-    let workspace = request
+    let target = request
         .resource
         .as_deref()
-        .and_then(|r| workspace_of(&api.origin(), r))
+        .and_then(|r| Target::of(&api.origin(), r))
         .ok_or("invalid_target")?;
-    Ok((challenge, workspace))
+    Ok((challenge, target))
 }
 
-/// The MCP address of `workspace` at the console's `origin`.
-fn mcp_address(origin: &str, workspace: WorkspaceId) -> String {
-    format!("{origin}/w/{workspace}/mcp")
+/// The workspace an MCP address names. The shape alone is checked here; [`workspace_at`] looks the name up.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Id(WorkspaceId),
+    /// The key of the name.
+    Name(String),
 }
 
-/// The workspace whose MCP address `resource` is, letter for letter.
-pub(crate) fn workspace_of(origin: &str, resource: &str) -> Option<WorkspaceId> {
-    let (_, rest) = resource.rsplit_once("/w/")?;
-    let workspace = rest.strip_suffix("/mcp")?.parse().ok()?;
-    (mcp_address(origin, workspace) == resource).then_some(workspace)
+impl Target {
+    /// The workspace named by `resource`, an MCP address at the console's `origin`: `/w/{workspace}/mcp`, or
+    /// `/w/{workspace}/mcp/c/{compute}`, which only chooses where the statements run. A program sends the address
+    /// that the MCP server's metadata names, which is the one the person gave it.
+    pub(crate) fn of(origin: &str, resource: &str) -> Option<Self> {
+        let path = resource.strip_prefix(origin)?.strip_prefix("/w/")?;
+        if path.contains(['?', '#']) {
+            return None;
+        }
+        let segments: Vec<&str> = path.split('/').collect();
+        let workspace = match segments.as_slice() {
+            [workspace, "mcp"] => workspace,
+            [workspace, "mcp", "c", compute] if !decoded(compute)?.is_empty() => workspace,
+            _ => return None,
+        };
+        let workspace = decoded(workspace).filter(|w| !w.is_empty())?;
+        Some(
+            workspace
+                .parse()
+                .map_or_else(|_| Self::Name(name_key(&workspace)), Self::Id),
+        )
+    }
+}
+
+/// One path segment without its percent-encoding; `None` when that is broken or is not UTF-8.
+fn decoded(segment: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(segment.len());
+    let mut bytes = segment.bytes();
+    while let Some(byte) = bytes.next() {
+        out.push(if byte == b'%' {
+            let mut digit = || char::from(bytes.next()?).to_digit(16);
+            let (high, low) = (digit()?, digit()?);
+            u8::try_from(high * 16 + low).ok()?
+        } else {
+            byte
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The id of the workspace `target` names, read in a transaction of the organization. An id is not looked up: the
+/// caller asks for the member. Nobody but a signed-in person or the holder of a code may learn the answer.
+pub(crate) async fn workspace_at(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    target: &Target,
+) -> Result<Option<WorkspaceId>, sqlx::Error> {
+    let key = match target {
+        Target::Id(id) => return Ok(Some(*id)),
+        Target::Name(key) => key,
+    };
+    let found: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM workspaces WHERE org_id = $1 AND name_key = $2 AND deleted_at IS NULL",
+    )
+    .bind(org_id)
+    .bind(key)
+    .fetch_optional(conn)
+    .await?;
+    Ok(found.map(|(id,)| WorkspaceId::from_uuid(id)))
 }
 
 /// The name of `workspace` when it is live and the person is an active member, themselves or through an active team.
@@ -514,27 +578,58 @@ mod tests {
     use url::Url;
     use uuid::Uuid;
 
-    use super::{STATE_BYTES, answered, mcp_address, workspace_of};
+    use super::{STATE_BYTES, Target, answered};
 
     const ORIGIN: &str = "https://krishiv.example.com";
 
     #[test]
-    fn a_resource_is_one_workspaces_address_letter_for_letter() {
+    fn a_resource_names_a_workspace_by_id_or_by_name_with_or_without_a_compute() {
         let workspace = WorkspaceId::from_uuid(Uuid::from_u128(7));
-        let address = mcp_address(ORIGIN, workspace);
-        assert_eq!(workspace_of(ORIGIN, &address), Some(workspace));
+        let name = |key: &str| Some(Target::Name(key.to_owned()));
+        for (path, target) in [
+            (format!("{workspace}/mcp"), Some(Target::Id(workspace))),
+            (
+                format!("{workspace}/mcp/c/etl"),
+                Some(Target::Id(workspace)),
+            ),
+            ("default/mcp".to_owned(), name("default")),
+            ("Default/mcp/c/big%20one".to_owned(), name("default")),
+            ("a%2Cb%3d%C3%89/mcp".to_owned(), name("a,b=\u{e9}")),
+        ] {
+            assert_eq!(
+                Target::of(ORIGIN, &format!("{ORIGIN}/w/{path}")),
+                target,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_resource_that_is_no_mcp_address_of_this_console_names_nothing() {
+        let workspace = WorkspaceId::from_uuid(Uuid::from_u128(7));
+        let address = format!("{ORIGIN}/w/{workspace}/mcp");
         for other in [
             format!("{address}/"),
             format!("{address}?x=1"),
+            format!("{address}#x"),
             address.replace("https", "http"),
             address.replace("krishiv.", "evil."),
+            address.replace(".com", ".com.evil.example"),
             address.to_uppercase(),
             format!("{ORIGIN}/w/{workspace}"),
             format!("{ORIGIN}/w//mcp"),
             format!("{ORIGIN}/w/x/w/{workspace}/mcp"),
+            format!("{address}/c"),
+            format!("{address}/c/"),
+            format!("{address}/c/etl/more"),
+            format!("{address}/d/etl"),
+            format!("{ORIGIN}/w/a%2/mcp"),
+            format!("{ORIGIN}/w/a%zz/mcp"),
+            format!("{ORIGIN}/w/a%+1/mcp"),
+            format!("{ORIGIN}/w/%FF/mcp"),
             String::new(),
         ] {
-            assert_eq!(workspace_of(ORIGIN, &other), None, "{other}");
+            assert_eq!(Target::of(ORIGIN, &other), None, "{other}");
         }
     }
 

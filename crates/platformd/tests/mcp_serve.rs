@@ -21,7 +21,6 @@ use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PlatformId as _, WorkspaceId};
 use platformd::compute_loop::LocalComputes;
 use platformd::compute_specs::LocalEngine;
 use platformd::init::{self, parse_args};
@@ -220,9 +219,37 @@ impl World {
         http(self.public, "POST", path, &headers, &body.to_string()).await
     }
 
-    /// Registers a client, has the person consent to it and changes the code for an access token.
-    async fn sign_in(&self) -> Result<String, Box<dyn Error>> {
-        let resource = format!("{CONSOLE_URL}/w/{}/mcp", WorkspaceId::from_uuid(self.ws));
+    /// The `resource` that the answer to a call without a token at `path` leads a client to.
+    async fn advertised(&self, path: &str) -> Result<String, Box<dyn Error>> {
+        let answer = http(
+            self.public,
+            "POST",
+            path,
+            &[("content-type", "application/json")],
+            &initialize().to_string(),
+        )
+        .await?;
+        assert_eq!(answer.status, 401, "{}", answer.body);
+        let challenge = answer.header("www-authenticate").ok_or("no challenge")?;
+        let metadata = challenge
+            .split_once("resource_metadata=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .ok_or_else(|| format!("no metadata address: {challenge}"))?
+            .0;
+        let path = metadata
+            .strip_prefix(CONSOLE_URL)
+            .ok_or_else(|| format!("another origin: {metadata}"))?;
+        let answer = http(self.public, "GET", path, &[], "").await?;
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let body = answer.json()?;
+        Ok(body["resource"].as_str().ok_or("no resource")?.to_owned())
+    }
+
+    /// As a client given only the address `path`: finds where to sign in, registers, has the person consent and changes
+    /// the code for an access token.
+    async fn sign_in(&self, path: &str) -> Result<String, Box<dyn Error>> {
+        let resource = self.advertised(path).await?;
+        assert_eq!(resource, format!("{CONSOLE_URL}{path}"));
         let body = json!({"client_name": "Editor", "redirect_uris": [REGISTERED]});
         let answer = http(
             self.public,
@@ -386,28 +413,8 @@ async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_o
     let w = World::new("/nonexistent/krishiv", 21_510..=21_519).await?;
 
     // Nobody is signed in yet: the answer says where to begin, and that address is served.
-    let answer = http(
-        w.public,
-        "POST",
-        "/w/default/mcp",
-        &[("content-type", "application/json")],
-        &initialize().to_string(),
-    )
-    .await?;
-    assert_eq!(answer.status, 401, "{}", answer.body);
-    let challenge = answer.header("www-authenticate").ok_or("no challenge")?;
-    let metadata = challenge
-        .split_once("resource_metadata=\"")
-        .and_then(|(_, rest)| rest.split_once('"'))
-        .ok_or_else(|| format!("no metadata address: {challenge}"))?
-        .0;
-    let path = metadata
-        .strip_prefix(CONSOLE_URL)
-        .ok_or_else(|| format!("another origin: {metadata}"))?;
-    let answer = http(w.public, "GET", path, &[], "").await?;
-    assert_eq!(answer.status, 200, "{}", answer.body);
-
-    let token = w.sign_in().await?;
+    // `sign_in` follows it.
+    let token = w.sign_in("/w/default/mcp").await?;
     let session = w.open(&token).await?;
     let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
     let answer = w
@@ -451,20 +458,34 @@ async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_o
     .await?;
     assert_eq!(answer.status, 403, "{}", answer.body);
 
-    // The token is for this workspace's address: not for another workspace, nor for one compute of this one.
+    // The token is for this workspace: refused at another one, and as a bearer of the platform's API.
     let other = Uuid::new_v4();
+    let label = format!("ws-{}", other.simple());
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+        .bind(&label)
+        .execute(&mut admin)
+        .await?;
     sqlx::query(
         "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
          VALUES ($1, $2, 'other', 'other', $3, 'local')",
     )
     .bind(w.org)
     .bind(other)
-    .bind(format!("ws-{}", other.simple()))
+    .bind(&label)
     .execute(&mut admin)
     .await?;
-    for path in ["/w/other/mcp", "/w/default/mcp/c/default"] {
-        let answer = w.mcp(path, &token, None, initialize()).await?;
-        assert_eq!(answer.status, 401, "{path}: {}", answer.body);
+    let answer = w.mcp("/w/other/mcp", &token, None, initialize()).await?;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+    let api = [("authorization", bearer.as_str())];
+    let answer = http(w.public, "GET", "/api/v1/me", &api, "").await?;
+    assert_eq!(answer.status, 401, "{}", answer.body);
+
+    // The address with a compute only chooses the compute: the workspace's token works there, and so does a sign-in
+    // that starts there.
+    let chosen = "/w/default/mcp/c/default";
+    for token in [&token, &w.sign_in(chosen).await?] {
+        let answer = w.mcp(chosen, token, None, initialize()).await?;
+        assert_eq!(answer.status, 200, "{}", answer.body);
     }
 
     // Signed out everywhere, the person's token ends with the consent, well before its own time.
@@ -540,7 +561,7 @@ async fn select(w: &World, admin: &mut sqlx::PgConnection, members: &mut Vec<Uui
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
-    let token = w.sign_in().await?;
+    let token = w.sign_in("/w/default/mcp").await?;
     let session = w.open(&token).await?;
     let call = run_query(&json!({"sql": "SELECT 40 + 2 AS answer"}));
     let answer = w

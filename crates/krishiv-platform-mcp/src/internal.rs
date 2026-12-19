@@ -246,7 +246,7 @@ pub enum StatementOutcome {
     Failed,
     /// A policy, a grant or the read-only session refused it.
     Refused,
-    /// The role went away before the end.
+    /// The role went away before the end, or the statement's time was up before its first rows.
     Cancelled,
 }
 
@@ -351,7 +351,7 @@ pub fn no_compute() -> ApiError {
 /// the connection: `cancelled`; a backend panicked: `failed`).
 ///
 /// Each write runs in its own task, so a drop of the handler's future while the store is slow cannot stop it: the
-/// statement ran.1a and owe one record for every end. A write's error that no answer carries any more goes to the
+/// statement ran, and each end owes one record. A write's error that no answer carries any more goes to the
 /// [`LostWriteLog`].
 struct Pending {
     audit: Arc<dyn StatementAudit>,
@@ -580,11 +580,9 @@ async fn answer(
     }
     let mut pending = Pending::new(backends, request);
     match statement(backends, request, caps, &mut pending).await {
-        Ok((text, query_id)) => {
+        Ok((text, query_id, outcome)) => {
             // Rows without their record are not given: the record is the onboarding step and the audit trail.
-            pending
-                .end(StatementOutcome::Succeeded, Some(query_id), None, None)
-                .await?;
+            pending.end(outcome, Some(query_id), None, None).await?;
             Ok(text)
         }
         Err(error) => {
@@ -619,7 +617,7 @@ async fn statement(
     request: &StatementRequest,
     caps: StatementCaps,
     pending: &mut Pending,
-) -> Result<(StatementText, String), ApiError> {
+) -> Result<(StatementText, String, StatementOutcome), ApiError> {
     if let Some(kind) = find_secret(&request.sql) {
         return Err(secret_in_argument("sql", kind, None));
     }
@@ -628,7 +626,14 @@ async fn statement(
     backends.computes.may_run(request, &compute).await?;
     let rows = backends.computes.run(request, &compute, caps).await?;
     let text = render(&rows, caps);
-    Ok((StatementText { text }, rows.query_id))
+    // No column is known when the time was up before the engine's first answer: nothing came back, so this is not
+    // a query that ran (the onboarding counts those).
+    let outcome = if rows.timed_out && rows.columns.is_empty() {
+        StatementOutcome::Cancelled
+    } else {
+        StatementOutcome::Succeeded
+    };
+    Ok((StatementText { text }, rows.query_id, outcome))
 }
 
 /// The text of `rows`: a header line, then one line a row, cells split by ` | `; `NULL` for a SQL null; a cell
