@@ -68,12 +68,14 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
+use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
@@ -116,6 +118,7 @@ use krishiv_platform_store::{Store, StoreConfig, StoreError};
 use krishiv_platform_tenancy::runner::{StepFailure, WorkspaceCreate};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 
+use crate::capability_lists::{CREATES, PAGES};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
@@ -826,12 +829,14 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         metrics: Arc::clone(&metrics),
         ..FrameConfig::default()
     };
+    // One check for the gate and for `/me/capabilities`, so the console's menu cannot differ from the routes.
+    let access: Arc<dyn AccessCheck> = Arc::new(RoleCheck::new(store.clone()));
     let router = ApiRouter::new(public_table, Listener::Public)
         .authenticate(axum::middleware::from_fn_with_state(
             auth.clone(),
             authenticate,
         ))
-        .access(Arc::new(RoleCheck::new(store.clone())))
+        .access(Arc::clone(&access))
         .denials(
             Denials::new(store.clone(), Arc::clone(&clock)).settings(
                 krishiv_platform_tenancy::settings::KEYS
@@ -858,6 +863,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
+    let router = mount_capabilities(router, &Capabilities::new(access, PAGES, CREATES))?;
     let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
     let router = krishiv_platform_tenancy::mount(router)?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;

@@ -96,6 +96,34 @@ If you cannot see an object, it does not exist for you. You see an object when y
 `USE` on every object above it. Otherwise the API answers `404`, as it does for an object that does not
 exist. A grant on a child does not make its parent visible.
 
+## What you can do in a workspace
+
+`GET /api/v1/w/{ws}/me/capabilities` answers what you may do in a workspace. The console builds its menu from it.
+
+```json
+{
+  "verbs": { "compute": ["CREATE"] },
+  "pages": ["home", "catalog", "sql", "computes", "queries", "usage"],
+  "closed": [
+    { "page": "access", "reason": "role" },
+    { "page": "jobs", "reason": "phase" }
+  ]
+}
+```
+
+- `verbs` names the kinds of object that can be created directly in the workspace, each with `CREATE` when you may create
+  one and an empty list when you may not. A kind that this release cannot create is not listed.
+- `pages` names the console pages that are open to you.
+- `closed` names every other page with a reason: `role` (your roles, or the scope of your token, do not cover it) or
+  `phase` (this release does not have it yet). Later releases may add reasons.
+
+Each call makes the decision again, with the same rule as the routes themselves. A page is open, and a kind has
+`CREATE`, only when the route behind it would admit you. An open page can still show less to you than to an admin: for example, `queries` shows
+your own queries and those on computes that you manage.
+
+An organization admin who is not a member of the workspace gets the pages that manage it (`access`, `settings`). Anyone
+else who is not a member gets `404`. A token that is limited to other workspaces gets `403`.
+
 ## What a statement may do
 
 In 0.1 a statement on a compute (from the console or `/statements`) only reads, and it reads tables by name.

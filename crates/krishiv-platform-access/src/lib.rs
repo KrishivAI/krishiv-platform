@@ -10,13 +10,15 @@
 //! [`purge`] deletes a purged securable's, and [`explain`] its `access:explain` (section 4 rule 6); [`org_grant_routes`]
 //! serves `/org/grants` and holds the one writer of `org_grants`; [`workspace_admin`] gives the identity
 //! module's member routes the same decision under the same locks. [`run_as`] decides whether work may run as a principal
-//! (`USE` on a service principal).
+//! (`USE` on a service principal), and [`capabilities`] reports the caller's console pages and creatable kinds in a
+//! workspace.
 //!
 //! **One shape for both scopes.** `GET`, `POST` and `DELETE` of `…/grants` take and answer the same types on the
 //! workspace and on the organization; `POST` adds the verbs of [`grants::GrantChange`] and `DELETE` removes them, so the
 //! share dialog sends only the verbs that differ (section 6a: no level route).
 
 pub mod cache;
+pub mod capabilities;
 pub mod check;
 pub mod decide;
 pub mod decision;
@@ -43,5 +45,6 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = Vec::new();
     entries.extend(grants::entries());
     entries.extend(roles::entries());
+    entries.extend(capabilities::entries());
     entries
 }
