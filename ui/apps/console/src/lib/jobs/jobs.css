@@ -1,0 +1,290 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The Jobs pages' layout: the strip of recent runs, one mark a run, newest on the left. */
+/* The filter's label is its touch target (U6: 44 px). */
+.jb-check {
+  min-height: 44px;
+}
+.jb-check input {
+  margin: 0;
+}
+.jb-quiet {
+  color: var(--muted);
+  font-size: 13px;
+}
+.jb-name {
+  font-weight: 600;
+  margin-right: 8px;
+}
+.jb-strip {
+  display: inline-flex;
+  gap: 3px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  vertical-align: middle;
+}
+.jb-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.jb-dot--ok {
+  background: var(--ok);
+}
+.jb-dot--info {
+  background: var(--info);
+}
+.jb-dot--warn {
+  background: var(--warn);
+}
+/* A failed run is a square as well as red, so the strip does not lean on colour alone. */
+.jb-dot--err {
+  background: var(--err);
+  border-radius: 1px;
+}
+.jb-triggers {
+  margin: 0;
+  padding-left: 18px;
+}
+.jb-code-actions {
+  display: flex;
+  gap: 8px;
+  margin-bottom: var(--space-2);
+}
+.jb-code {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  margin: 0;
+  overflow: auto;
+  padding: var(--space-2);
+}
+/* Five tabs: longer words wrap to a second row on a phone instead of scrolling out of sight. */
+@media (max-width: 767px) {
+  .jb-tabs {
+    flex-wrap: wrap;
+  }
+}
+.jb-failure {
+  border: 1px solid var(--err);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: var(--space-4);
+}
+.jb-failure p {
+  margin: 4px 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.jb-facts {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 0;
+  margin: 0 0 var(--space-4);
+  color: var(--muted);
+}
+.jb-pass {
+  font-size: 14px;
+  margin: var(--space-3) 0 var(--space-2);
+}
+.jb-query + .jb-query {
+  margin-left: 8px;
+}
+/* An error class is one long word: it breaks where it must, so six attempt columns fit a 768 px tablet. */
+.k-grid td.jb-error {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Schedule ---------- */
+/* Seven equal day columns beside the hour: a long job name breaks inside its own. */
+.jb-week {
+  table-layout: fixed;
+}
+.k-grid.jb-week :is(th, td) {
+  height: auto;
+  padding: 10px 8px;
+  vertical-align: top;
+  white-space: normal;
+}
+.jb-week :is(th, td) + :is(th, td) {
+  border-left: 1px solid var(--border);
+}
+.k-grid.jb-week .jb-hour {
+  white-space: nowrap;
+  width: 88px;
+}
+.jb-plans {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.jb-plan {
+  border-left: 3px solid var(--info);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  overflow-wrap: anywhere;
+  padding-left: 8px;
+}
+.jb-plan a {
+  font-weight: 600;
+  min-width: 0;
+}
+.jb-plan .k-badge {
+  height: auto;
+  max-width: 100%;
+  overflow-wrap: normal;
+  padding-inline: 6px;
+  white-space: normal;
+}
+.jb-plan .k-badge::before {
+  flex: none;
+}
+.jb-plan-last {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  min-width: 0;
+}
+.jb-plan-time {
+  flex-basis: 100%;
+}
+.jb-plan--paused,
+.jb-plan--paused a {
+  border-color: var(--border);
+  color: var(--muted);
+}
+.jb-day {
+  margin-bottom: var(--space-4);
+}
+.jb-day h2 {
+  font-size: 15px;
+  margin: 0 0 var(--space-2);
+}
+.jb-cut {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: var(--space-3);
+}
+
+/* ---------- Job editor (JobForm.svelte) ---------- */
+.jb-form {
+  max-width: 880px;
+}
+/* Only the inline margin: a block margin here would outrank `.stack > * + *` and close the gap above a nested
+   fieldset (Runs after, Parameters, the next task). */
+.jb-form fieldset {
+  border: 0;
+  margin-inline: 0;
+  padding: 0;
+  min-width: 0;
+}
+.jb-form legend {
+  padding: 0;
+}
+/* Around the whole form: a job that a project deploys is shown, not changed. */
+.jb-readonly {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.jb-add {
+  justify-self: start;
+}
+.jb-task {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.jb-task:last-of-type {
+  border-bottom: 0;
+}
+.jb-task-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+}
+.jb-task-head h3 {
+  margin: 0;
+  font: 600 15px/22px var(--font-text);
+  overflow-wrap: anywhere;
+}
+.jb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--space-3);
+}
+.jb-grid--3 {
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+}
+.jb-num {
+  max-width: 160px;
+}
+.jb-statement {
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+.jb-statement .k-btn {
+  justify-self: start;
+}
+.jb-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.jb-param {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: end;
+}
+.jb-param > .k-field-msg {
+  grid-column: 1 / -1;
+}
+.jb-preview .k-label {
+  margin: 0 0 var(--space-1);
+}
+.jb-fires {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+/* The UTC time wraps under the local one on a phone, never over it. */
+.jb-fires li {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
+
+/* A run's parameters: name and value side by side. */
+.jb-params {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0 0 var(--space-4);
+}
+.jb-params dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

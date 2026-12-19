@@ -3,7 +3,7 @@
 // The computes pages' reads as query options, keyed under the workspace, so `compute.state` on the workspace
 // stream refreshes them all.
 import { ApiError, api, body } from "#lib/api/client.ts";
-import { keys } from "#lib/query.ts";
+import { frameKeys as keys } from "#lib/frame-query.ts";
 
 /** The sessions tab polls every 10 s while the page is visible. */
 export const SESSIONS_POLL_MS = 10_000;

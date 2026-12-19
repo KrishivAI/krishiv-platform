@@ -1242,15 +1242,11 @@ test.describe("data in", () => {
     expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
   });
 
-  test("a CSV file's row links to Table from a file on it", async ({ page }) => {
+  test("a CSV file's row does not lead to Table from a file yet: the server cannot load a file", async ({ page }) => {
     await openVolume(page);
     await page.getByRole("button", { name: "incoming/" }).click();
-    await expect(page.getByRole("link", { name: "Make a table from a.csv" })).toHaveAttribute(
-      "href",
-      "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Fa.csv",
-    );
-    await page.getByRole("button", { name: "landing" }).click();
-    await expect(page.getByRole("link", { name: /Make a table/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Download a.csv" })).toBeVisible();
+    await expect(page.locator('a[href*="__new-table"]')).toHaveCount(0);
   });
 
   /** `read_file` answered with the next of `answers` (the last one again past the list); the paths asked for, as

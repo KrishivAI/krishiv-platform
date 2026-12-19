@@ -15,7 +15,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
   import { api, ApiError, ifMatch } from "#lib/api/client.ts";
-  import { keys } from "#lib/query.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import {

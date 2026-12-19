@@ -6,7 +6,7 @@
 // connection names a secret.
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { keys } from "#lib/query.ts";
+import { catalogKeys as keys } from "./keys.ts";
 import { PAGE_PREFIX } from "./objects.ts";
 
 type Schemas = components["schemas"];

@@ -170,8 +170,6 @@
   "filesUploadAgain": "Upload again",
   "filesUploadsLabel": "Uploads",
   "filesActions": "Actions",
-  "filesMakeTable": "Make a table",
-  "filesMakeTableOf": "Make a table from {file}",
   "filesDownload": "Download {name}",
   "filesDownloadShort": "Download",
   "filesDownloadFolderStore": "This volume's storage gives out no download links. Copy the file with krishiv fs cp.",

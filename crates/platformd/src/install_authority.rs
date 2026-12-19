@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The install authority as `serve` keeps it (`computes.md` section 6.8, HQ1-2 (a)): the directory
+//! The install authority as `serve` keeps it (HQ1-2 (a)): the directory
 //! [`crate::serve::AUTHORITY_DIR`] names, the root fingerprint the install keeps (`install_settings` key
 //! [`krishiv_platform_store::AUTHORITY_FINGERPRINT_KEY`]), the `install_authority.create` record of `install_audit_records` and
 //! `platformd`'s program certificate from it (role [`ROLE_STATEMENTS`]). `serve` makes the authority; `platformd init` does
@@ -23,9 +23,11 @@
 //! the fingerprint and is written to the setting at the next start, with a new record.
 //!
 //! **Expiry:** an authority past an issuing certificate's `notAfter` is refused (`install_authority_expired`); one
-//! with less than [`RENEW_WARNING`] left is logged when the authority is read, once a process (event
-//! `install_authority`, detail `expires`); a process that stays up is warned again only by row HQ1-2c's
-//! housekeeping, which also renews the issuing certificates from the root.
+//! with less than [`RENEW_WARNING`] left is logged when the authority is read. Hourly housekeeping renews the issuing
+//! certificates from the root ([`renewal`]), so `serve` starts with ended ones (or ones that are not valid yet, signed
+//! by a clock that was ahead), renews them at once and reads the authority after that; such a root stops it.
+
+pub mod renewal;
 
 use std::fmt;
 use std::io;
@@ -34,13 +36,15 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_identity::authority::{
-    Authority, AuthorityError, CREATE_ACTION, ProgramCertificate, ROLE_STATEMENTS,
+    Authority, AuthorityError, CREATE_ACTION, ISSUER_RENEW_LEFT, ProgramCertificate,
+    ROLE_STATEMENTS,
 };
 use krishiv_platform_store::Store;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object as AuditObject, Outcome as RecordOutcome, RecordTable,
 };
-use tokio::sync::Mutex;
+use krishiv_platform_telemetry::metrics::Metrics;
+use tokio::sync::{Mutex, Notify};
 use uuid::Uuid;
 
 use crate::serve::{ServeError, log, step};
@@ -48,13 +52,31 @@ use crate::serve::{ServeError, log, step};
 /// The reason word when the directory holds another authority than the one the install recorded.
 pub const MISMATCH: &str = "install_authority_mismatch";
 /// Less than this left on an issuing certificate is logged when the authority is read.
-pub const RENEW_WARNING: Duration = Duration::from_secs(30 * 24 * 3600);
+pub const RENEW_WARNING: Duration = ISSUER_RENEW_LEFT;
 
 /// The install authority's source: the store, the directory and, once read, the program certificate.
 pub struct InstallAuthority {
     store: Store,
     dir: PathBuf,
     certificate: Mutex<Option<Arc<ProgramCertificate>>>,
+    metrics: Arc<Metrics>,
+    /// Told by the housekeeping work that a renewal is asked for.
+    asked: Arc<Notify>,
+}
+
+/// What the install keeps about its authority.
+struct Kept {
+    install: String,
+    /// The fingerprint in `install_settings`.
+    setting: Option<String>,
+    /// The setting, else the newest creation record's fingerprint (`Some(None)`: a record without one).
+    recorded: Option<Option<String>>,
+}
+
+/// `time` in whole seconds since the epoch.
+fn unix_seconds(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 impl fmt::Debug for InstallAuthority {
@@ -66,19 +88,50 @@ impl fmt::Debug for InstallAuthority {
 }
 
 impl InstallAuthority {
-    /// The authority in `dir`, not yet read.
+    /// The authority in `dir`, not yet read; its end and its failed renewals go to `metrics`.
     #[must_use]
-    pub fn new(store: Store, dir: PathBuf) -> Self {
+    pub fn new(store: Store, dir: PathBuf, metrics: Arc<Metrics>) -> Self {
         Self {
             store,
             dir,
             certificate: Mutex::new(None),
+            metrics,
+            asked: Arc::new(Notify::new()),
         }
     }
 
     /// The authority's directory.
     pub(crate) fn dir(&self) -> &std::path::Path {
         &self.dir
+    }
+
+    /// What the install keeps about its authority; `None` before `init`.
+    async fn kept(&self) -> Result<Option<Kept>, ServeError> {
+        let Some(identity) =
+            step("the install identity read", self.store.install_identity()).await?
+        else {
+            return Ok(None);
+        };
+        let setting = step(
+            "the install authority fingerprint read",
+            self.store.install_authority_fingerprint(),
+        )
+        .await?;
+        let recorded = match &setting {
+            Some(fingerprint) => Some(Some(fingerprint.clone())),
+            None => {
+                step(
+                    "the install authority record read",
+                    self.store.install_event_fingerprint(CREATE_ACTION),
+                )
+                .await?
+            }
+        };
+        Ok(Some(Kept {
+            install: identity.org_id.to_string(),
+            setting,
+            recorded,
+        }))
     }
 
     /// `platformd`'s program certificate: read (or made, see the module doc) at the first call after `init`,
@@ -93,27 +146,14 @@ impl InstallAuthority {
         if let Some(certificate) = &*cached {
             return Ok(Some(Arc::clone(certificate)));
         }
-        let Some(identity) =
-            step("the install identity read", self.store.install_identity()).await?
+        let Some(Kept {
+            install,
+            setting,
+            recorded,
+        }) = self.kept().await?
         else {
             log("install_authority", "none before init");
             return Ok(None);
-        };
-        let install = identity.org_id.to_string();
-        let kept = step(
-            "the install authority fingerprint read",
-            self.store.install_authority_fingerprint(),
-        )
-        .await?;
-        let recorded = match &kept {
-            Some(fingerprint) => Some(Some(fingerprint.clone())),
-            None => {
-                step(
-                    "the install authority record read",
-                    self.store.install_event_fingerprint(CREATE_ACTION),
-                )
-                .await?
-            }
         };
         let authority = match recorded {
             Some(fingerprint) => {
@@ -131,7 +171,7 @@ impl InstallAuthority {
                         found,
                     });
                 }
-                if kept.is_none() {
+                if setting.is_none() {
                     self.record(&install, &authority).await?;
                 }
                 log("install_authority", "read");
@@ -169,14 +209,15 @@ impl InstallAuthority {
             .duration_since(SystemTime::now())
             .map_or(true, |left| left < RENEW_WARNING)
         {
-            let secs = end
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
             log(
                 "install_authority",
-                &format!("expires: an issuing certificate ends at {secs} (unix seconds); renew it"),
+                &format!(
+                    "expires: a certificate ends at {} (unix seconds); housekeeping renews the issuing ones",
+                    unix_seconds(end)
+                ),
             );
         }
+        self.metrics.install_authority_not_after(unix_seconds(end));
         let certificate = Arc::new(ProgramCertificate::new(
             Arc::new(authority),
             ROLE_STATEMENTS,
@@ -238,10 +279,11 @@ async fn blocking<T: Send + 'static>(
 #[cfg(test)]
 mod tests {
     use krishiv_platform_computes::statement_api::STATEMENT_GROUPS;
-    use krishiv_platform_identity::authority::STATEMENTS_GROUP;
+    use krishiv_platform_identity::authority::{STATEMENTS_GROUP, WRITES_GROUP};
 
     #[test]
     fn the_program_impersonates_the_group_the_statement_path_sends() {
-        assert_eq!(STATEMENT_GROUPS.first().copied(), Some(STATEMENTS_GROUP));
+        assert_eq!(STATEMENT_GROUPS, [STATEMENTS_GROUP]);
+        assert!(!STATEMENT_GROUPS.contains(&WRITES_GROUP));
     }
 }

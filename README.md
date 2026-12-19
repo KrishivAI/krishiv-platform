@@ -1,6 +1,8 @@
-<h1 align="center">Krishiv Platform</h1>
-
-<h3 align="center">The open lakehouse for humans and agents.</h3>
+<p align="center">
+  <a href="https://krishiv.ai">
+    <img src="docs/assets/krishiv-platform-banner.svg" alt="Krishiv Platform: the open lakehouse for humans and agents. Iceberg REST catalog, Spark SQL and PySpark, access control, MCP" width="100%">
+  </a>
+</p>
 
 <p align="center">
   One copy of your data as Apache Iceberg tables, one Iceberg REST catalog and one access model, one Rust engine
@@ -22,6 +24,12 @@ catalog**, built around the [Krishiv Engine](https://github.com/KrishivAI/krishi
 engine written in Rust that runs Apache Spark SQL and PySpark workloads over Spark Connect. The platform adds what is
 needed around an engine: the catalog, computes that start on demand and stop when idle, sign-in and access control,
 query history and a web console. People, teams and a Model Context Protocol (MCP) server for AI agents come after 0.1.
+
+| | |
+|---|---|
+| **What** | A self-hosted lakehouse: your data as Apache Iceberg tables, a built-in Iceberg REST catalog, on-demand compute on the [Krishiv Engine](https://github.com/KrishivAI/krishiv-engine), sign-in, access control and a web console. |
+| **Why** | One copy of the data and one access model for the people, applications and AI agents that use it, on machines you run. |
+| **How** | Install it with Docker on one Linux machine ([Install](#install)), sign in, load the sample data and query it from the console. |
 
 > **Status: early.** 0.1 is the first version: for one person on one machine, to try, not for production data. The
 > [releases page](https://github.com/KrishivAI/krishiv-platform/releases) lists what is published. APIs, database

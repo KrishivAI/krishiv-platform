@@ -172,13 +172,10 @@ async fn read(
         .bind(&ids)
         .fetch_all(&mut *tx)
         .await?;
-    let workspaces: Vec<(Uuid, String)> = if ids.is_empty() {
+    let workspaces = if ids.is_empty() {
         Vec::new()
     } else {
-        sqlx::query_as(WORKSPACES)
-            .bind(org_id)
-            .fetch_all(&mut *tx)
-            .await?
+        live_workspaces(&mut tx, org_id).await?
     };
     tx.rollback().await?;
 
@@ -216,24 +213,64 @@ async fn read(
             },
         ));
     }
+    for (member, role) in memberships(store, org_id, &workspaces, &ids).await? {
+        if let Some((_, person)) = people.iter_mut().find(|(_, p)| p.id.as_uuid() == member) {
+            person.workspaces.push(role);
+        }
+    }
+    Ok((people, more))
+}
+
+/// The organization's live workspaces, by name fold, as [`memberships`] takes them; read in the caller's
+/// organization transaction.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn live_workspaces(
+    conn: &mut sqlx::PgConnection,
+    org_id: Uuid,
+) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
+    sqlx::query_as(WORKSPACES)
+        .bind(org_id)
+        .fetch_all(&mut *conn)
+        .await
+}
+
+/// The direct workspace memberships of `ids` (people, teams or service principals) in `workspaces` (id and name,
+/// in the order the answer keeps), each with the strongest role bound to the member there (`member` for none):
+/// one [`Store::workspace`] transaction per workspace (see the module doc), none when `ids` is empty.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn memberships(
+    store: &Store,
+    org_id: Uuid,
+    workspaces: &[(Uuid, String)],
+    ids: &[Uuid],
+) -> Result<Vec<(Uuid, WorkspaceRole)>, StoreError> {
+    let mut found = Vec::new();
+    if ids.is_empty() {
+        return Ok(found);
+    }
     for (workspace, workspace_name) in workspaces {
-        let mut tx = store.workspace(org_id, workspace).await?;
+        let mut tx = store.workspace(org_id, *workspace).await?;
         let members: Vec<(Uuid, String)> = sqlx::query_as(MEMBERS)
             .bind(org_id)
-            .bind(workspace)
-            .bind(&ids)
+            .bind(*workspace)
+            .bind(ids)
             .fetch_all(&mut *tx)
             .await?;
         tx.rollback().await?;
         for (member, role) in members {
-            if let Some((_, person)) = people.iter_mut().find(|(_, p)| p.id.as_uuid() == member) {
-                person.workspaces.push(WorkspaceRole {
-                    id: WorkspaceId::from_uuid(workspace),
+            found.push((
+                member,
+                WorkspaceRole {
+                    id: WorkspaceId::from_uuid(*workspace),
                     name: workspace_name.clone(),
                     role,
-                });
-            }
+                },
+            ));
         }
     }
-    Ok((people, more))
+    Ok(found)
 }

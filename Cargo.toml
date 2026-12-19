@@ -63,6 +63,8 @@ jiff = { version = "0.2.38", default-features = false, features = [
   "tzdb-bundle-always",
   "tzdb-zoneinfo",
 ] }
+krishiv-notebook-format = { path = "crates/krishiv-notebook-format" }
+krishiv-platform-agent = { path = "crates/krishiv-platform-agent" }
 krishiv-platform-access = { path = "crates/krishiv-platform-access" }
 krishiv-platform-api = { path = "crates/krishiv-platform-api" }
 krishiv-platform-http = { path = "crates/krishiv-platform-http" }
@@ -80,12 +82,15 @@ krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
 krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }
 krishiv-platform-mcp-vocabulary = { path = "crates/krishiv-platform-mcp-vocabulary" }
 krishiv-platform-dashboards = { path = "crates/krishiv-platform-dashboards" }
+krishiv-platform-projects = { path = "crates/krishiv-platform-projects" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
+krishiv-platform-sandbox-backend = { path = "crates/krishiv-platform-sandbox-backend" }
 krishiv-platform-store = { path = "crates/krishiv-platform-store" }
 krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }
 krishiv-platform-tenancy = { path = "crates/krishiv-platform-tenancy" }
 krishiv-platform-testkit = { path = "crates/krishiv-platform-testkit" }
 krishiv-platform-types = { path = "crates/krishiv-platform-types" }
+krishiv-sandbox-protocol = { path = "crates/krishiv-sandbox-protocol" }
 # errno names only (the router's accept loop); already in the lockfile through tokio.
 libc = { version = "0.2.191", default-features = false }
 # `cargo xtask log-calls` reads sources as tokens, with their lines.

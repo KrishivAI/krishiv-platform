@@ -3,7 +3,7 @@
 // U6's page gates on every page, against the built files under the production header: at 4 widths x 2 themes, no
 // sideways scroll, nothing off-screen, clipped or overlapping, axe WCAG 2.0-2.2 A and AA, no CSP violation or
 // console error, touch targets at 390; long text (the en-XA pseudo-locale) at 390 and 1440 with the same layout
-// checks; keyboard focus that reaches every control in order, visibly, and leaves the page after the last; no
+// checks; every other supported screen size, phone to 32:9, with the page in the middle (`SCREENS`); keyboard focus that reaches every control in order, visibly, and leaves the page after the last; no
 // animation under reduced motion. A new page is added to PAGES with the number of controls it has (a radio group
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
@@ -30,7 +30,7 @@ import {
 const PAGES: {
   path: string;
   ready: string;
-  longReady?: string;
+  longReady?: string | RegExp;
   controls: number;
   part?: string;
   overrides?: Overrides;
@@ -52,12 +52,12 @@ const PAGES: {
   },
   { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
   { path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login", controls: 2 },
-  { path: "/w/acme", ready: "Home", controls: 15 },
+  { path: "/w/acme", ready: "Home", controls: 16 },
   // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
   {
     path: "/w/acme/onboarding",
     ready: "Set up with your agent",
-    controls: 25,
+    controls: 26,
     // With the right to create a connection, so the connection form's entry is audited too.
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
@@ -66,27 +66,27 @@ const PAGES: {
       },
     },
   },
-  { path: "/w/acme/computes", ready: "Computes", controls: 24 },
+  { path: "/w/acme/computes", ready: "Computes", controls: 25 },
   {
     path: "/w/acme/computes/new",
     ready: "New compute",
-    controls: 22,
+    controls: 23,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 28 },
-  { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 22, part: "#advisor-h" },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 29 },
+  { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 23, part: "#advisor-h" },
   {
     path: "/w/acme/computes/etl-m?tab=workload",
     ready: "etl-m",
     longReady: "etl-m",
-    controls: 20,
+    controls: 21,
     part: "#workload-h",
   },
-  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 21 },
-  { path: "/w/acme/access", ready: "Access", controls: 31 },
-  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 26 },
-  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 20 },
-  { path: "/w/acme/settings", ready: "Settings", controls: 20 },
+  { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 22 },
+  { path: "/w/acme/access", ready: "Access", controls: 32 },
+  { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 27 },
+  { path: "/w/acme/access?tab=explain", ready: "Access", controls: 21 },
+  { path: "/w/acme/settings", ready: "Settings", controls: 21 },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 25 },
@@ -101,14 +101,14 @@ const PAGES: {
     controls: 17,
   },
   { path: "/org/sign-in", ready: "Sign-in", controls: 23 },
-  { path: "/w/acme/sql", ready: "SQL editor", controls: 22 },
+  { path: "/w/acme/sql", ready: "SQL editor", controls: 23 },
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Catalog", controls: 19 },
+  { path: "/w/acme/catalog", ready: "Catalog", controls: 20 },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "main.sales",
     longReady: "main.sales",
-    controls: 27,
+    controls: 28,
     part: "form h2",
     overrides: SCHEMA_PAGE,
   },
@@ -116,23 +116,23 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 17,
+    controls: 18,
     overrides: lookedUp("tbl_order", "table", "main.sales.order"),
   },
   {
     path: "/w/acme/catalog/main/raw/landing",
     ready: "main.raw.landing",
     longReady: "main.raw.landing",
-    controls: 21,
+    controls: 22,
     part: "[role=tabpanel] input[type=file]",
     overrides: VOLUME_PAGE,
   },
-  { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
-  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 17 },
+  { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 22, overrides: DROPPED_PAGE },
+  { path: "/w/acme/catalog/__new-table", ready: "Table from a file", controls: 18 },
   {
     path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
     ready: "Table from a file",
-    controls: 23,
+    controls: 24,
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
         json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
@@ -143,7 +143,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect",
     ready: "Register a database",
-    controls: 22,
+    controls: 23,
     part: "[id$='-secret']",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
@@ -155,7 +155,7 @@ const PAGES: {
   {
     path: "/w/acme/catalog/__connect?connection=con_crm",
     ready: "Register a database",
-    controls: 20,
+    controls: 21,
     part: "[id$='-schemas']",
     overrides: EXTERNAL,
   },
@@ -163,7 +163,7 @@ const PAGES: {
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 17,
+    controls: 18,
     part: "table",
     overrides: EXTERNAL,
   },
@@ -172,7 +172,7 @@ const PAGES: {
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "main.sales.order",
     longReady: "main.sales.order",
-    controls: 25,
+    controls: 26,
     part: "[role=tabpanel] form h2",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -182,8 +182,59 @@ const PAGES: {
       "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": { json: { allowed: true, chain: [] } },
     },
   },
+  { path: "/w/acme/jobs", ready: "Jobs", controls: 24 },
+  {
+    path: "/w/acme/jobs/daily_device_stats",
+    ready: "daily_device_stats",
+    longReady: "daily_device_stats",
+    controls: 24,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/runs/run_212",
+    ready: "Run run_212",
+    longReady: /run_212/,
+    controls: 24,
+  },
+  {
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    controls: 28,
+  },
+  { path: "/w/acme/jobs/new", ready: "New job", controls: 32 },
+  { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 21 },
+  {
+    path: "/w/acme/jobs/daily_device_stats/edit",
+    ready: "Edit daily_device_stats",
+    longReady: /daily_device_stats/,
+    controls: 50,
+  },
+  { path: "/w/acme/notebooks/fil_01jf0nbdaily", ready: "late devices", longReady: "late devices", controls: 37 },
+  { path: "/w/acme/projects", ready: "Projects", controls: 20 },
+  {
+    path: "/w/acme/projects/sales/targets/prod",
+    ready: "sales, target prod",
+    longReady: /sales/,
+    controls: 22,
+  },
+  {
+    path: "/w/acme/projects/sales/targets/prod/deployments/pdep_3",
+    ready: "Deployment c3c3c3c3c3c3",
+    longReady: /c3c3c3c3c3c3/,
+    controls: 21,
+  },
 ];
 const WIDTHS = [390, 768, 1024, 1440];
+// The other supported screens, from the narrowest phone to 32:9. Colours and names do not change with the size, so axe
+// runs at WIDTHS only.
+const PHONE: [number, number] = [360, 800];
+const SCREENS: [number, number][] = [
+  [1280, 800],
+  [1920, 1080],
+  [2560, 1440],
+  [3440, 1440],
+  [3840, 1600],
+  [5120, 1440],
+];
 const LONG_TEXT_WIDTHS = [390, 1440];
 const THEMES = ["light", "dark"] as const;
 const MIN_TARGET = 40; // U6: a control under 40 px fails (44 px goal)
@@ -260,7 +311,64 @@ async function layoutProblems(page: Page): Promise<string[]> {
   });
 }
 
+/** On any screen: the page in the middle of its area (or as wide as it), tabs in one row, lines that can be read. */
+async function screenProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const visible = (el: Element) => el.checkVisibility({ visibilityProperty: true });
+    const pages = [...document.querySelectorAll<HTMLElement>(".k-page, main.auth > *")].filter(visible);
+    if (pages.length === 0) out.push("no page to measure");
+    for (const el of pages) {
+      const r = el.getBoundingClientRect();
+      const area = el.parentElement?.getBoundingClientRect();
+      if (!area) continue;
+      const left = r.left - area.left;
+      const right = area.right - r.right;
+      if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
+    }
+    for (const row of document.querySelectorAll<HTMLElement>("[role=tablist]")) {
+      // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
+      if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
+      const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());
+      const first = tabs[0];
+      if (first && tabs.some((t) => t.top >= first.bottom - 1)) out.push(`tabs wrap: ${row.className}`);
+    }
+    for (const p of document.querySelectorAll<HTMLElement>("main p")) {
+      if (!visible(p)) continue;
+      const text = document.createRange();
+      text.selectNodeContents(p);
+      const widest = Math.max(0, ...[...text.getClientRects()].map((r) => r.width));
+      // A character of the console's font is about half its size wide.
+      const characters = Math.round(widest / (parseFloat(getComputedStyle(p).fontSize) / 2));
+      if (characters > 100) out.push(`long line: ${characters} characters "${p.textContent?.trim().slice(0, 40)}"`);
+    }
+    return out;
+  });
+}
+
 for (const { path, ready, longReady, controls, part, overrides } of PAGES) {
+  for (const theme of THEMES) {
+    // Loaded once as a phone and once as a desktop (some pages choose what is open when they load), then resized.
+    for (const sizes of [[PHONE], SCREENS]) {
+      const [first = PHONE] = sizes;
+      test.describe(`${path} ${theme} screens from ${first[0]}`, () => {
+        test.use({ viewport: { width: first[0], height: first[1] }, colorScheme: theme });
+        test("nothing off-screen, clipped or overlapping; the page in the middle", async ({ page }) => {
+          const problems = await open(page, path, ready, overrides, part);
+          for (const [width, height] of sizes) {
+            await page.setViewportSize({ width, height });
+            // Two frames: the resize's own layout, then what a resize listener changed.
+            await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+            expect([...(await layoutProblems(page)), ...(await screenProblems(page))], `${width}x${height}`).toEqual(
+              [],
+            );
+          }
+          expect(problems).toEqual([]);
+        });
+      });
+    }
+  }
+
   for (const theme of THEMES) {
     for (const width of WIDTHS) {
       test.describe(`${path} ${theme} ${width}`, () => {

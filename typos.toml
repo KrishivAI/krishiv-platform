@@ -2,6 +2,8 @@
 extend-exclude = ["*.lock", ".sqlx/", "openapi.json"]
 
 [default.extend-words]
+# `setpriv --inh-caps`: the inheritable capability set.
+inh = "inh"
 # POSIX open flag `O_WRONLY` (rustix `OFlags::WRONLY`), not a misspelling.
 WRONLY = "WRONLY"
 # The `flate2` crate (deflate streams), not a misspelling of "flat".

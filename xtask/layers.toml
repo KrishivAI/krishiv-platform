@@ -34,10 +34,15 @@ krishiv-platform-outbound = 1
 # Module crates (O3, O4): shapes and handlers; they meet only through krishiv-platform-api.
 krishiv-platform-identity = 3
 krishiv-platform-access = 3
+# Agents as principals, their limits, proposals and activity records.
+krishiv-platform-agent = 3
 # The platform MCP role (ARCH-CHANGE-1): a service crate, no store.
 krishiv-platform-mcp = 3
 # The compute backend interface and its conformance suite (layer 2): no store, no sqlx.
 krishiv-platform-compute-backend = 1
+# The sandbox backend interface, and the frames of the agent inside every sandbox (an Apache-2.0 island).
+krishiv-platform-sandbox-backend = 1
+krishiv-sandbox-protocol = 1
 # The records collector: no store, no database role [AU-R15].
 krishiv-platform-collector = 1
 krishiv-platform-compute-conformance = 2
@@ -45,11 +50,14 @@ krishiv-platform-compute-conformance = 2
 krishiv-platform-engine-client = 1
 # The log writer's rings and its `krishiv-logwriter` binary (sandboxes.md, the log writer): std only, no store.
 krishiv-platform-logring = 1
+# The notebook file (`.ipynb`): read, checked and written; no store, no network. The relay and the jobs runner use it.
+krishiv-notebook-format = 1
 krishiv-platform-catalog = 3
 krishiv-platform-tenancy = 3
 # Test-only (publish = false): product crates take it as a dev-dependency only.
 krishiv-platform-testkit = 4
 krishiv-platform-computes = 3
+krishiv-platform-projects = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3

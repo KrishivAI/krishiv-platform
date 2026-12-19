@@ -17,13 +17,8 @@
 - Added: console, a volume's Files tab: its files by folder, and uploads of up to 100 files, each sent part by
   part straight to storage and then completed, one file at a time; each says whether it waits, is checked or is being
   sent, and a failed one is cancelled and offers "Upload again". An object store host the browser's policy cannot
-  name (one with `_`) is logged at start, and only uploads from the browser need another address. A CSV, TSV,
-  JSON or Parquet file has a "Make a table" link. Draft: the routes are not served yet.
-- Added: console, Table from a file (`/w/{ws}/catalog/__new-table`, "+ New"): pick a volume's file or upload one,
-  check the first 1,000 rows as your compute reads them (`read_files`) with a proposed type per column, each one
-  correctable, and choose what happens to values a type cannot hold (they become empty, the column stays text, or
-  stop); then create a table, add the rows to one (columns matched by name) or replace one, with the statement
-  shown before it runs. It ends on the table's page. Draft: the routes are not served yet.
+  name (one with `_`) is logged at start, and only uploads from the browser need another address. Draft: the
+  routes are not served yet.
 - Added: console, grants beside the object: a table, view or volume page has a Grants tab, and a catalog or schema page
   lists its grants. They show who holds which right and where it comes from; a person with MANAGE can grant and
   revoke there. Draft: the routes are not served yet.
@@ -31,7 +26,7 @@
   (it names a secret, never a password), test it and give the database a catalog name. A connection's page shows what
   the test found, its limits and open sessions; the database's schemas, tables and columns are listed live in the
   Catalog and in the SQL editor's tree. Draft: the routes are not served yet.
-- Changed: console, the console's own pages under the Catalog start with `__` (`__deleted`, `__new-table`), a
+- Changed: console, the console's own pages under the Catalog start with `__` (`__deleted`, `__connect`), a
   prefix the catalog already reserves at every level, so no name a person can create is taken.
 - Internal: console skeletons of the Catalog explorer, object pages, the catalog API's
   draft shapes (browse, lookup, comment, commits, dropped list, undrop, purge; volume files and uploads) in the
