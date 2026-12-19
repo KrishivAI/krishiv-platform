@@ -2768,6 +2768,7 @@ dependencies = [
 name = "krishiv-platform-sandboxes"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "getrandom 0.4.3",
  "hmac",
  "jiff 0.2.46",
@@ -2777,13 +2778,16 @@ dependencies = [
  "krishiv-platform-testkit",
  "krishiv-platform-types",
  "krishiv-sandbox-protocol",
+ "rustls",
  "serde_json",
  "sha2",
+ "signature",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
+ "x509-cert",
  "zeroize",
 ]
 
@@ -2898,7 +2902,10 @@ dependencies = [
  "krishiv-sandbox-protocol",
  "landlock",
  "libc",
+ "p256",
  "rustix",
+ "rustls",
+ "rustls-webpki",
  "seccompiler",
  "serde",
  "serde_json",
@@ -2906,7 +2913,9 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "webpki-root-certs",
+ "x509-cert",
 ]
 
 [[package]]

@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aws-lc-rs = { workspace = true }
 getrandom = { workspace = true }
 hmac = { workspace = true }
 jiff = { workspace = true }
@@ -20,13 +21,16 @@ krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }
 krishiv-sandbox-protocol = { workspace = true }
+rustls = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+signature = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v7"] }
+x509-cert = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]

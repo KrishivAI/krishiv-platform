@@ -25,17 +25,24 @@ krishiv-sandbox-protocol = { workspace = true }
 landlock = { workspace = true }
 libc = { workspace = true }
 rustix = { workspace = true }
+rustls = { workspace = true }
 seccompiler = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "signal", "sync", "time"] }
+tokio-rustls = { workspace = true }
+webpki = { workspace = true }
 webpki-root-certs = { workspace = true }
 
 [dev-dependencies]
+p256 = { workspace = true, features = ["alloc", "pem"] }
+# Only for its `oid` feature, without which p256 cannot sign a certificate.
+sha2 = { workspace = true, features = ["oid"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
+x509-cert = { workspace = true }
 
 [lints]
 workspace = true

@@ -18,11 +18,12 @@ use krishiv_sandbox_protocol::{
     MAX_VALUES, PutFile, PutIdentity, Refusal, RefusalCode, SandboxLimits,
 };
 use tokio::io::AsyncWriteExt as _;
-use tokio::net::unix::{OwnedReadHalf, pipe};
+use tokio::net::unix::pipe;
 
 use crate::agent::Agent;
 use crate::channel::{ChannelError, Reader, Writer, refusal};
 use crate::data::{Failed, receiver, sender};
+use crate::listen::Incoming;
 use crate::processes::Running;
 
 /// How long one step may take, of the helper or of the caller.
@@ -123,7 +124,7 @@ impl Helper {
 /// Writes one file from the caller's pieces.
 pub(crate) async fn put(
     agent: &Agent,
-    reader: &mut Reader<OwnedReadHalf>,
+    reader: &mut Reader<Incoming>,
     writer: &Writer,
     put: PutFile,
 ) -> Result<(), Failed> {
@@ -140,7 +141,7 @@ pub(crate) async fn put(
 
 async fn put_through(
     helper: &mut Helper,
-    reader: &mut Reader<OwnedReadHalf>,
+    reader: &mut Reader<Incoming>,
     put: PutFile,
 ) -> Result<(), Failed> {
     let mut left = put.size;
@@ -186,10 +187,7 @@ async fn put_through(
 }
 
 /// The next frame of the helper, unless the caller leaves or speaks first.
-async fn answer(
-    helper: &mut Helper,
-    reader: &mut Reader<OwnedReadHalf>,
-) -> Result<DataReply, Failed> {
+async fn answer(helper: &mut Helper, reader: &mut Reader<Incoming>) -> Result<DataReply, Failed> {
     tokio::select! {
         reply = helper.reply() => Ok(reply?),
         frame = reader.next::<DataRequest>() => Err(match frame {
@@ -207,7 +205,7 @@ async fn pass_on(writer: &Writer, reply: &DataReply) -> Result<(), Failed> {
 /// Sends one file, up to its `max_size`.
 pub(crate) async fn get(
     agent: &Agent,
-    reader: &mut Reader<OwnedReadHalf>,
+    reader: &mut Reader<Incoming>,
     writer: &Writer,
     get: GetFile,
 ) -> Result<(), Failed> {
@@ -233,7 +231,7 @@ pub(crate) async fn get(
 /// Sends what a folder holds, up to its `max_entries`.
 pub(crate) async fn list(
     agent: &Agent,
-    reader: &mut Reader<OwnedReadHalf>,
+    reader: &mut Reader<Incoming>,
     writer: &Writer,
     list: ListFiles,
 ) -> Result<(), Failed> {

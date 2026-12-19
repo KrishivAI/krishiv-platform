@@ -18,19 +18,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use krishiv_sandbox_protocol::{
-    AgentConfig, ChannelFrame as _, ControlRequest, Credential, DataRequest, End, Endpoint,
-    FileName, IdentityFile, Open, PutIdentity, Refusal, RefusalCode, SandboxLimits, Sensitive,
-    Status, UserState, VERSION,
+    AgentConfig, ChannelFrame as _, ControlReply, ControlRequest, Credential, DataReply,
+    DataRequest, End, FileName, IdentityFile, Open, PutIdentity, Refusal, RefusalCode,
+    SandboxLimits, Sensitive, Status, UserState, VERSION,
 };
 use rustix::process::DumpableBehavior;
 use sha2::{Digest as _, Sha256};
-use tokio::net::{UnixListener, UnixStream};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
 
 use crate::channel::{Reader, Writer, refusal};
 use crate::deadline::{Deadline, now_ms};
+use crate::listen::{Caller, Connection, Listener};
 use crate::processes::{self, Registry, Running};
 use crate::{control, data, enter, files, note, trust};
 
@@ -38,6 +38,8 @@ use crate::{control, data, enter, files, note, trust};
 pub(crate) const FIRST_FRAME: Duration = Duration::from_secs(10);
 /// How long the other side has to take the last frames.
 pub(crate) const LAST_FRAMES: Duration = Duration::from_secs(10);
+/// How long the agent reads on after its last frame, so that the caller gets it.
+const LINGER: Duration = Duration::from_secs(2);
 /// Connections that have not been answered yet, at most. Where user code runs as one of the peers (a sandbox without a
 /// user of its own), it can hold all of them by saying nothing, [`FIRST_FRAME`] long each, and so keep the manager
 /// out. The deadline does not depend on a connection, and a launcher's kill does not either.
@@ -91,8 +93,7 @@ async fn serve(config: AgentConfig, exe: PathBuf, registry: Arc<Registry>) -> Re
     let deadline = Deadline::start(config.deadline_ms, Arc::clone(&registry))
         .map_err(|e| format!("the deadline cannot be watched: {e}"))?;
     let mut term = signal(SignalKind::terminate()).map_err(|e| format!("SIGTERM: {e}"))?;
-    let Endpoint::Unix { path, peers } = config.endpoint.clone();
-    let listener = UnixListener::bind(&path).map_err(|e| format!("the socket: {e}"))?;
+    let listener = Listener::bind(config.endpoint.clone()).await?;
 
     let agent = Arc::new(Agent::new(config, exe, registry, deadline));
     let opening = Arc::new(Semaphore::new(OPENING));
@@ -101,13 +102,11 @@ async fn serve(config: AgentConfig, exe: PathBuf, registry: Arc<Registry>) -> Re
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
-                    if !is_peer(&stream, &peers) {
-                        continue;
-                    }
+                Ok(None) => {}
+                Ok(Some(caller)) => {
                     // Too many at once: this one is closed unanswered, and the caller tries again.
                     if let Ok(permit) = Arc::clone(&opening).try_acquire_owned() {
-                        tokio::spawn(connection(Arc::clone(&agent), stream, permit));
+                        tokio::spawn(connection(Arc::clone(&agent), caller, permit));
                     }
                 }
                 Err(e) => {
@@ -133,30 +132,57 @@ async fn serve(config: AgentConfig, exe: PathBuf, registry: Arc<Registry>) -> Re
     }
 }
 
-fn is_peer(stream: &UnixStream, peers: &[u32]) -> bool {
-    rustix::net::sockopt::socket_peercred(stream).is_ok_and(|p| peers.contains(&p.uid.as_raw()))
-}
-
 /// One connection, on the channel its first frame belongs to.
-async fn connection(agent: Arc<Agent>, stream: UnixStream, opening: OwnedSemaphorePermit) {
-    let (read, write) = stream.into_split();
+async fn connection(agent: Arc<Agent>, caller: Caller, opening: OwnedSemaphorePermit) {
+    // One limit for both: a caller who is slow to show who they are has less time for the frame.
+    let limit = Instant::now() + FIRST_FRAME;
+    let Ok(Some(connection)) = tokio::time::timeout_at(limit, caller.open()).await else {
+        return;
+    };
+    let Connection {
+        read,
+        write,
+        access,
+        lingers,
+    } = connection;
     let mut reader = Reader::new(read);
     let (writer, mut written) = Writer::start(write);
-    match tokio::time::timeout(FIRST_FRAME, reader.kind()).await {
+    match tokio::time::timeout_at(limit, reader.kind()).await {
         Ok(Ok(kind)) if ControlRequest::KINDS.contains(&kind) => {
-            control::serve(&agent, &mut reader, writer, opening).await;
+            if access.control {
+                control::serve(&agent, &mut reader, writer, opening).await;
+            } else {
+                let reply = ControlReply::Refused(wrong_caller());
+                let _ = writer.send(&reply).await;
+                drop((writer, opening));
+            }
         }
         Ok(Ok(kind)) if DataRequest::KINDS.contains(&kind) => {
-            data::serve(&agent, &mut reader, writer, opening).await;
+            if access.data {
+                data::serve(&agent, &mut reader, writer, opening).await;
+            } else {
+                let reply = DataReply::Refused(wrong_caller());
+                let _ = writer.send(&reply).await;
+                drop((writer, opening));
+            }
         }
-        _ => drop(writer),
+        _ => drop((writer, opening)),
     }
     if tokio::time::timeout(LAST_FRAMES, &mut written)
         .await
         .is_err()
     {
         written.abort();
+    } else if lingers {
+        let _ = tokio::time::timeout(LINGER, reader.drain()).await;
     }
+}
+
+fn wrong_caller() -> Refusal {
+    refusal(
+        RefusalCode::NotAllowed,
+        "the caller's certificate does not open this channel",
+    )
 }
 
 /// The credential the next control connection must show, as its hash.
