@@ -2551,9 +2551,9 @@ export interface components {
             /** @description The principal. */
             principal: components["schemas"]["PrincipalRef"];
         };
-        /** @description The body that makes or renames a team, a service principal or an organization (a merge patch for a rename). */
+        /** @description The body that makes or renames a team or a service principal (a merge patch for a rename). */
         Named: {
-            /** @description The name. */
+            /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
             name: string;
         };
         /** @description The body that adds a member. */

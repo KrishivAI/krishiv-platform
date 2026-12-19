@@ -2787,6 +2787,7 @@ dependencies = [
  "axum",
  "jiff 0.2.46",
  "krishiv-platform-api",
+ "krishiv-platform-catalog",
  "krishiv-platform-identity",
  "krishiv-platform-store",
  "krishiv-platform-testkit",
