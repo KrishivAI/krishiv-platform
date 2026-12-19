@@ -17,6 +17,9 @@
 //! `loadTable` does. It is read after the transaction ends, for [`METADATA_WITHIN`] at most. When it cannot be read the
 //! answer leaves them out and the server logs why: what the catalog's own rows say is still true.
 //!
+//! **A `PATCH` that was allowed and then fails** (a stale `If-Match`, a lock that waited too long) takes the change back
+//! and leaves one `failed` record ([`Attempt`]).
+//!
 //! Not here yet: the audited read of another person's personal schema (AU-T4b), as for `loadTable`.
 
 use std::collections::BTreeMap;
@@ -26,7 +29,7 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::{Path, RawQuery};
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_api::audited::{Changed, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::IdempotentRequest;
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
@@ -528,15 +531,22 @@ impl BrowseRoutes {
         row: Row,
         rights: &dyn TrashRights,
     ) -> Result<ObjectItem, Stop> {
+        let table = table_of(&mut tx, &row, rights).await?;
+        tx.commit().await?;
+        self.shown(caller, row, rights, table).await
+    }
+
+    /// The item of `row` as `rights` show it, with the columns of `table`: the one [`table_of`] gave.
+    async fn shown(
+        &self,
+        caller: &Caller,
+        row: Row,
+        rights: &dyn TrashRights,
+        table: Option<TableRow>,
+    ) -> Result<ObjectItem, Stop> {
         let function = row.kind()? == SecurableKind::Function;
         let reads = row.may(rights, if function { Need::Run } else { Need::Read })?;
         let body = function && row.may(rights, Need::Manage)?;
-        let table = if reads && !function {
-            table_by_id(&mut tx, row.id).await?
-        } else {
-            None
-        };
-        tx.commit().await?;
         let secured = row
             .secured
             .as_deref()
@@ -758,24 +768,47 @@ impl BrowseRoutes {
                 "You may not change this object.",
             ));
         }
-        let current = u64::try_from(row.version)
-            .map_err(|_| internal(Cause::new("a row's version is negative")))?;
-        if_match.check(current)?;
-        if let Some(comment) = comment {
-            let (version, updated_at): (i64, i64) = sqlx::query_as(
-                "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
-                 RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint",
-            )
-            .bind(id)
-            .bind(&comment)
-            .fetch_one(&mut *tx)
-            .await?;
-            row.comment = comment;
-            row.version = version;
-            row.updated_at = updated_at;
-            altered(&mut tx, caller, workspace, &row, kind, recorder).await?;
+        // Allowed: from here a failure takes the change back and leaves a `failed` record.
+        let (id_text, name) = (row.id.to_string(), row.full_name());
+        let on = Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: kind.word(),
+                id: Some(&id_text),
+                name: Some(&name),
+            },
+            changes: &[],
+            details: &[],
+            compute_id: None,
+        };
+        let mut attempt = Attempt::begin(tx).await?;
+        let made = async {
+            let current = u64::try_from(row.version)
+                .map_err(|_| internal(Cause::new("a row's version is negative")))?;
+            if_match.check(current)?;
+            let tx = attempt.tx();
+            if let Some(comment) = comment {
+                let (version, updated_at): (i64, i64) = sqlx::query_as(
+                    "UPDATE objects SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
+                     RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint",
+                )
+                .bind(id)
+                .bind(&comment)
+                .fetch_one(&mut **tx)
+                .await?;
+                row.comment = comment;
+                row.version = version;
+                row.updated_at = updated_at;
+                altered(tx, caller, workspace, &row, kind, recorder).await?;
+            }
+            table_of(tx, &row, rights.as_ref()).await
         }
-        self.item(tx, caller, row, rights.as_ref()).await
+        .await
+        .map_err(unrecorded);
+        let table = attempt
+            .end(recorder, &routes::OBJECT_PATCH, &on, made)
+            .await?;
+        self.shown(caller, row, rights.as_ref(), table).await
     }
 
     /// The answer of a request on `id`, its refusal recorded.
@@ -817,6 +850,18 @@ impl BrowseRoutes {
             }
         }
     }
+}
+
+/// The table row of `row`, read in `tx`, when `rights` let the caller read it and it is no function.
+async fn table_of(
+    tx: &mut TenantTx,
+    row: &Row,
+    rights: &dyn TrashRights,
+) -> Result<Option<TableRow>, Stop> {
+    if row.kind()? == SecurableKind::Function || !row.may(rights, Need::Read)? {
+        return Ok(None);
+    }
+    Ok(table_by_id(tx, row.id).await?)
 }
 
 /// The record and the event of a changed comment; neither holds its text.
