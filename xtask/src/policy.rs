@@ -464,7 +464,7 @@ pub(crate) fn workflow_lint(file: &str, text: &str) -> Vec<String> {
             .or_else(|| trimmed.strip_prefix("- uses:"))
         {
             let uses = uses.trim().trim_matches(['"', '\'']);
-            if !uses.starts_with("./") && !pinned(uses) {
+            if !uses.starts_with("./") && !own_action(uses) && !pinned(uses) {
                 errors.push(format!(
                     "{at}: `{uses}` is not pinned to a full commit (or a docker digest)"
                 ));
@@ -762,6 +762,17 @@ fn trigger_named(line: &str, t: &str) -> bool {
             && line
                 .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .any(|w| w == t))
+}
+
+/// `$/.github/actions/<name>`: an action of this repository at the workflow's own commit, as zizmor asks for it. Only
+/// composite actions: the checks of a called workflow (`reusable_permissions`) follow `./` paths and would miss a `$/`.
+fn own_action(uses: &str) -> bool {
+    uses.strip_prefix("$/.github/actions/").is_some_and(|name| {
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    })
 }
 
 /// `owner/repo@<40 hex>` or `docker://image@sha256:<64 hex>`.
