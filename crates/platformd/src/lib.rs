@@ -25,6 +25,7 @@ mod mounts;
 pub mod object_store;
 pub mod probe;
 pub mod program_engine;
+pub mod run_as;
 pub mod serve;
 pub mod settings_file;
 pub mod setup;
@@ -33,6 +34,7 @@ pub mod status;
 pub mod trash;
 mod trash_gate;
 pub mod upgrade_check;
+pub mod webhook_sender;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 

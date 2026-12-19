@@ -16,7 +16,7 @@ pub struct XorgGrant {
     pub why: &'static str,
 }
 
-/// The cross-organization role's named writes on tenant tables, exactly.
+/// The cross-organization role's named writes on tenant tables, exactly (with `webhooks::GRANTS`).
 pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
         table: "workspaces",

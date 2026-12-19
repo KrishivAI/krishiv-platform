@@ -31,6 +31,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_store::queue::CLOCK_SLACK;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -586,15 +587,22 @@ pub async fn claim(
 ) -> Result<Option<ComputeClaim>, StoreError> {
     let lease_us = micros(lease, "lease")?;
     let now_us = now.as_microsecond();
+    // A right clock writes a lease at most `lease` ahead: one further than that plus the slack was written by a
+    // clock that was wrong, and counts as lapsed, as in the queue's claim.
+    let ahead_us = now_us + lease_us + micros(CLOCK_SLACK, "slack")?;
     let mut tx = store.cross_organization().await?;
     // With no holder set: every organization's due claims (the `cross_org` policy reads only).
     let due = sqlx::query!(
-        "SELECT org_id, workspace_id, compute_id FROM compute_claims \
+        "SELECT org_id, workspace_id, compute_id, \
+             coalesce(lease_until > to_timestamp($3::bigint / 1000000.0), false) AS \"ahead!\" \
+         FROM compute_claims \
          WHERE due_at <= to_timestamp($1::bigint / 1000000.0) \
-           AND (lease_until IS NULL OR lease_until <= to_timestamp($1::bigint / 1000000.0)) \
+           AND (lease_until IS NULL OR lease_until <= to_timestamp($1::bigint / 1000000.0) \
+             OR lease_until > to_timestamp($3::bigint / 1000000.0)) \
          ORDER BY due_at, compute_id LIMIT $2",
         now_us,
         CANDIDATES,
+        ahead_us,
     )
     .fetch_all(&mut *tx)
     .await?;
@@ -614,7 +622,8 @@ pub async fn claim(
                  SELECT org_id, workspace_id, compute_id FROM compute_claims \
                  WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
                    AND due_at <= to_timestamp($5::bigint / 1000000.0) \
-                   AND (lease_until IS NULL OR lease_until <= to_timestamp($5::bigint / 1000000.0)) \
+                   AND (lease_until IS NULL OR lease_until <= to_timestamp($5::bigint / 1000000.0) \
+                     OR lease_until > to_timestamp($7::bigint / 1000000.0)) \
                  FOR UPDATE SKIP LOCKED) \
              RETURNING lease_epoch, (extract(epoch FROM due_at) * 1000000)::bigint AS \"due_us!\"",
             key.org_id,
@@ -623,17 +632,24 @@ pub async fn claim(
             holder,
             now_us,
             lease_us,
+            ahead_us,
         )
         .fetch_optional(&mut *tx)
         .await?;
-        if let Some(row) = epoch {
+        if let Some(claimed) = epoch {
+            if row.ahead {
+                tracing::warn!(
+                    compute_id = %key.compute_id,
+                    "claimed a compute whose lease was too far ahead: a worker's clock is or was wrong"
+                );
+            }
             hold(&mut tx, None).await?;
             tx.commit().await?;
             return Ok(Some(ComputeClaim {
                 key,
                 holder,
-                epoch: row.lease_epoch,
-                due_at: time(row.due_us, "due_at")?,
+                epoch: claimed.lease_epoch,
+                due_at: time(claimed.due_us, "due_at")?,
             }));
         }
     }

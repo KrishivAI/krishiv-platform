@@ -62,6 +62,7 @@ use helper::{
     policies_of,
 };
 
+mod webhooks;
 mod xorg_grants;
 pub use xorg_grants::{XORG_GRANTS, XorgGrant};
 
@@ -314,6 +315,11 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("audit_records", "at"),
     ("org_audit_records", "at"),
 ];
+
+/// [`XORG_GRANTS`] and the lists kept in files of their own.
+fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
+    XORG_GRANTS.iter().chain(webhooks::GRANTS)
+}
 
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
 /// table and command: each column is checked as `<privilege> (<col>)`, exactly as an entry of [`XORG_GRANTS`].
@@ -1409,8 +1415,7 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             .map(|(_, c)| (POSITION.to_owned(), format!("SELECT ({c})"))),
     );
     out.extend(
-        XORG_GRANTS
-            .iter()
+        xorg_grants()
             .filter(|g| g.table == table)
             .map(|g| (XORG.to_owned(), g.privilege.to_owned())),
     );
