@@ -15,6 +15,11 @@
 //! that all sandboxes of the install share ([`EgressProxy`]). It lets through what the sandbox's rules allow and
 //! forwards the ports of the endpoints inside the cell. What it has to do is kept in its own container.
 //!
+//! Docker leaves the ports of this machine open to every sandbox, whichever network it is on; only the machine's
+//! firewall closes them. With [`DockerConfig::wall_ports`] the backend checks that from a container, when it opens,
+//! every 15 minutes and before it makes a sandbox, and makes none while one of the ports can be reached. It never
+//! changes the firewall.
+//!
 //! Docker enforces the processor, memory and process limits, which is what [`SandboxCaps::limits_enforced`] says.
 //! For an install with a single person only, for now: nothing enforces the disk size, so a sandbox can fill the disk
 //! that holds Docker's data. That has to be settled before an install for several people may choose this backend.
@@ -27,6 +32,7 @@ mod gvisor;
 mod mounts;
 mod proxy;
 mod start;
+mod wall;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -60,6 +66,9 @@ const POOLS: &str = "default-address-pools";
 
 /// What is half-made for longer than this was left by a create that was cut off.
 const LEFT_AFTER: Duration = Duration::from_mins(10);
+
+/// What the names of the containers and networks of the backend's own checks begin with.
+const PROBE_PREFIX: &str = "krishiv-sbx-probe-";
 
 /// How long the agent may take to accept a connection on this machine before it counts as not listening yet.
 const ACCEPT_LIMIT: Duration = Duration::from_secs(1);
@@ -122,6 +131,11 @@ pub struct DockerConfig {
     /// The egress proxy. Without one a sandbox with a way out may reach every host, and no list of
     /// hosts is enforced. Destroy all sandboxes before taking it away again.
     pub proxy: Option<EgressProxy>,
+    /// The TCP ports of this machine that no sandbox may reach, for an install with several people: those of
+    /// `platformd` and its roles, and of a database on this machine. While one can be reached, or the check cannot
+    /// be made, no sandbox is made. The check needs [`Self::probe_image`] and [`Self::proxy`]. Without ports there
+    /// is no check, and [`SandboxCaps::separates_customer_code`] is false.
+    pub wall_ports: Vec<u16>,
 }
 
 /// How to run the egress proxy, one container for all sandboxes of the install.
@@ -146,6 +160,7 @@ impl fmt::Debug for DockerConfig {
             .field("probe_image", &self.probe_image)
             .field("socket", &self.socket)
             .field("proxy", &self.proxy)
+            .field("wall_ports", &self.wall_ports)
             .finish_non_exhaustive()
     }
 }
@@ -170,6 +185,8 @@ struct Inner<E> {
     config: DockerConfig,
     runtime: Runtime,
     proxy: Option<proxy::Keeper>,
+    /// `None` when no ports are set to check.
+    wall: Option<wall::Keeper>,
     /// One lock for each sandbox that something is done to now.
     turns: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -204,18 +221,34 @@ impl<E: Engine> DockerSandboxes<E> {
             .proxy
             .clone()
             .map(|proxy| proxy::Keeper::new(proxy, config.install.0.to_string()));
+        let wall = (!config.wall_ports.is_empty()).then(wall::Keeper::new);
         let inner = Arc::new(Inner {
             engine,
             config,
             runtime,
             proxy,
+            wall,
             turns: Mutex::default(),
         });
         inner.sweep().await?;
         if inner.proxy.is_some() {
             tokio::spawn(renew(Arc::downgrade(&inner)));
         }
+        if inner.wall.is_some() {
+            // An open machine is no reason not to open: the sandboxes that run already are still looked after.
+            let _ = inner.look_at_wall().await;
+            tokio::spawn(watch_wall(Arc::downgrade(&inner)));
+        }
         Ok(Self { inner })
+    }
+
+    /// Why [`SandboxCaps::separates_customer_code`] is false, by the last check; `None` when it is true.
+    #[must_use]
+    pub fn separation_limit(&self) -> Option<String> {
+        match &self.inner.wall {
+            None => Some("no ports of this machine are set to check its firewall with".to_owned()),
+            Some(wall) => wall.last().err().map(|open| open.reason),
+        }
     }
 
     /// Runs `work` to its end, also when the caller stops waiting: a half-done create or destroy is never left.
@@ -249,7 +282,7 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
                 EgressEnforcement::None
             },
             ingress: false,
-            separates_customer_code: false,
+            separates_customer_code: self.separation_limit().is_none(),
             limits_enforced: true,
             max_lifetime: None,
         }
@@ -381,7 +414,25 @@ impl<E: Engine> Inner<E> {
             }
         }
         self.clear(spec.id).await?;
+        self.look_at_wall().await.map_err(|open| {
+            if open.pools_used_up {
+                engine_error(&EngineError::PoolsUsedUp(open.reason))
+            } else {
+                unavailable(open.reason)
+            }
+        })?;
         self.make(spec).await
+    }
+
+    /// Checks that sandboxes do not reach this machine, if that is asked for.
+    async fn look_at_wall(&self) -> Result<(), wall::Open> {
+        match &self.wall {
+            None => Ok(()),
+            Some(wall) => {
+                let runtime = self.runtime.name.as_deref();
+                wall.look(&self.engine, &self.config, runtime).await
+            }
+        }
     }
 
     async fn make(&self, spec: &SandboxSpec) -> Result<SandboxRef, SandboxError> {
@@ -592,27 +643,37 @@ impl<E: Engine> Inner<E> {
         Ok(())
     }
 
-    /// Removes what creates that were cut off have left, and containers of a check of gVisor.
-    async fn sweep(&self) -> Result<(), SandboxError> {
+    /// Removes the containers and networks that checks which were cut off have left.
+    async fn sweep_probes(&self) -> Result<(), EngineError> {
         let install = self.config.install.0.to_string();
         let now = Timestamp::now();
-        // Another platformd may be at work on what is younger.
-        let left = |created_at: Option<Timestamp>| {
-            created_at.is_some_and(|at| {
-                Duration::try_from(now.duration_since(at)).is_ok_and(|age| age > LEFT_AFTER)
-            })
-        };
+        for found in self.engine.containers(label::INSTALL, &install).await? {
+            if found.name.starts_with(PROBE_PREFIX) && is_left(now, found.created_at) {
+                self.engine.remove_container(&found.name).await?;
+            }
+        }
+        for found in self.engine.networks(label::INSTALL, &install).await? {
+            if found.name.starts_with(PROBE_PREFIX) && is_left(now, found.created_at) {
+                self.engine.remove_network(&found.name).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes what creates and checks that were cut off have left.
+    async fn sweep(&self) -> Result<(), SandboxError> {
+        self.sweep_probes().await.map_err(|e| engine_error(&e))?;
+        let install = self.config.install.0.to_string();
+        let now = Timestamp::now();
         let containers = self
             .engine
             .containers(label::INSTALL, &install)
             .await
             .map_err(|e| engine_error(&e))?;
         for found in containers {
-            let half_made = match sandbox_of(&found.labels) {
-                Some(_) => found.status == ContainerStatus::Created,
-                None => found.name.starts_with(start::PREFIX),
-            };
-            if half_made && left(found.created_at) {
+            let half_made =
+                sandbox_of(&found.labels).is_some() && found.status == ContainerStatus::Created;
+            if half_made && is_left(now, found.created_at) {
                 self.engine
                     .remove_container(&found.name)
                     .await
@@ -628,7 +689,7 @@ impl<E: Engine> Inner<E> {
             let Some(id) = sandbox_of(&network.labels) else {
                 continue;
             };
-            if left(network.created_at) && self.find(id).await?.is_none() {
+            if is_left(now, network.created_at) && self.find(id).await?.is_none() {
                 self.remove_network(id).await?;
             }
         }
@@ -701,6 +762,28 @@ async fn renew<E: Engine>(inner: Weak<Inner<E>>) {
             tracing::warn!(error = %e, "the egress proxy's rules were not confirmed");
         }
     }
+}
+
+/// Checks the machine's firewall for as long as the backend is there, also when no sandbox is made.
+async fn watch_wall<E: Engine>(inner: Weak<Inner<E>>) {
+    loop {
+        tokio::time::sleep(wall::EVERY).await;
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if let Err(e) = inner.sweep_probes().await {
+            tracing::warn!(error = %e, "what earlier checks left was not removed");
+        }
+        // The result is kept, and a change of it is logged.
+        let _ = inner.look_at_wall().await;
+    }
+}
+
+/// Another platformd may be at work on what is younger.
+fn is_left(now: Timestamp, created_at: Option<Timestamp>) -> bool {
+    created_at.is_some_and(|at| {
+        Duration::try_from(now.duration_since(at)).is_ok_and(|age| age > LEFT_AFTER)
+    })
 }
 
 async fn accepts(address: SocketAddr) -> bool {

@@ -9,6 +9,7 @@
 
 mod channels;
 mod confinement;
+mod dial;
 mod files;
 mod lifecycle;
 mod support;

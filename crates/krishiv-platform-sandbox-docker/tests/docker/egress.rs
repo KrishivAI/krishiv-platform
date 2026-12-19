@@ -92,7 +92,10 @@ async fn a_sandbox_reaches_its_endpoint_through_the_proxy_and_nothing_else() -> 
     };
     docker.config.proxy = Some(proxy(&docker, "/opt/krishiv/proxy"));
     let endpoint = format!("krishiv-test-endpoint-{}", docker.config.install.0.simple());
-    let got = way_out(&mut docker, &endpoint).await;
+    let mut got = wall(&mut docker).await;
+    if got.is_ok() {
+        got = way_out(&mut docker, &endpoint).await;
+    }
     docker.clear().await?;
     remove_proxy(&docker, &endpoint).await?;
     got
@@ -129,6 +132,41 @@ async fn at(endpoint: &str, command: &[&str]) -> Result<String> {
         .args(["exec", endpoint])
         .args(command))
     .await
+}
+
+/// The check of the firewall says what a listener on this machine sees, whether or not this machine has a firewall.
+async fn wall(docker: &mut Docker) -> Result {
+    let listener = std::net::TcpListener::bind(("0.0.0.0", 0))?;
+    listener.set_nonblocking(true)?;
+    let port = listener.local_addr()?.port();
+    docker.config.wall_ports = vec![port];
+    docker.config.probe_image = Some(PinnedImage {
+        reference: crate::IMAGE.to_owned(),
+        digest: docker.image.clone(),
+    });
+    let backend = docker.open().await?;
+    let spec = docker.task("exec true");
+    let made = backend.create(&spec).await;
+    let separates = backend.capabilities().await.separates_customer_code;
+    let reason = backend.separation_limit();
+    docker.config.wall_ports = Vec::new();
+    docker.config.probe_image = None;
+    let reached = listener.accept().is_ok();
+    match (&made, &reason) {
+        (Ok(_), None) if separates && !reached => {}
+        (Err(_), Some(reason))
+            if !separates && reached && reason.contains(&format!("port {port} ")) => {}
+        _ => {
+            return Err(format!(
+                "reached: {reached}, separates: {separates}, {reason:?}, {made:?}"
+            )
+            .into());
+        }
+    }
+    if let Ok(made) = made {
+        backend.destroy(&made).await?;
+    }
+    Ok(())
 }
 
 /// Errors are returned and not asserted, so that the proxy is removed in every case.
