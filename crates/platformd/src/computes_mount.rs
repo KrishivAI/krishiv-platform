@@ -188,7 +188,7 @@ impl RoleComputes {
     }
 }
 
-fn failure(e: &StoreError) -> ApiError {
+pub(crate) fn failure(e: &StoreError) -> ApiError {
     ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
         .with_cause(krishiv_platform_api::store_cause(e))
 }
@@ -315,7 +315,7 @@ async fn read_principal(
 }
 
 /// Whether the organization is the operations organization.
-async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError> {
+pub(crate) async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError> {
     let mut tx = store.organization(org_id).await?;
     let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM organizations WHERE id = $1")
         .bind(org_id)

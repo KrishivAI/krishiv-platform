@@ -1,0 +1,1 @@
+- Added: with `KRISHIV_PROGRAMS_ROUTER_UID` and `KRISHIV_ROUTER_DOMAIN` set, `platformd serve` gives `krishiv-router` its address table and `:wake` call on the program socket; the router runs as that user, in `platformd`'s group.

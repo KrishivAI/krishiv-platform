@@ -44,6 +44,7 @@ uuid = { workspace = true, features = ["v4"] }
 axum = { workspace = true }
 krishiv-platform-engine-client = { workspace = true, features = ["fake"] }
 krishiv-platform-testkit = { workspace = true }
+krishiv-router = { path = "../krishiv-router" }
 krishiv-platform-types = { workspace = true }
 rustls = { workspace = true }
 serde_json = { workspace = true }

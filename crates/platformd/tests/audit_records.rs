@@ -117,6 +117,7 @@ impl World {
             forwarded: None,
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
+            router: None,
             compute_internal: None,
             authority_dir: None,
             computes: None,

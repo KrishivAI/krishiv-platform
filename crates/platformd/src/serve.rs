@@ -43,10 +43,11 @@
 //! the statement routes run over fail-closed stand-ins until their real sides exist (`mounts`, core gap W2).
 //!
 //! **Program-internal socket** ([`LISTEN_PROGRAMS`], optional; unset: no such listener): the all-in-one form of
-//! the program-internal listener, a Unix socket whose peers are proven by their user id. Only `platformd`'s own
-//! user is a program there, as `Platformd` in the role `platform-mcp`: the MCP role of the same process or
-//! container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
-//! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
+//! the program-internal listener, a Unix socket whose peers are proven by their user id. `platformd`'s own user is
+//! `Platformd` in the role `platform-mcp` (the MCP role of the same process or container) and gets the MCP
+//! statement route (`POST /internal/v1/mcp/statements`, [`crate::mcp_statements`]), fail closed past the token and
+//! compute checks. With a router ([`crate::router_program`]) its user gets the address table's stream and the wake
+//! call too. The socket drains with the public listener; the table streams are ended when the shutdown starts.
 
 use std::fmt;
 use std::future::Future;
@@ -68,7 +69,6 @@ use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
 use krishiv_platform_api::home::{Home, mount_home};
 use krishiv_platform_api::idempotency::Idempotency;
-use krishiv_platform_api::internal::{PeerPrograms, Program};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::serve::{
     OpsProbe, ProbeFuture, bind_unix, ops_entries, ops_router, serve_tcp, serve_unix,
@@ -76,7 +76,7 @@ use krishiv_platform_api::serve::{
 use krishiv_platform_api::usage::{Usage, mount_usage};
 use krishiv_platform_api::{
     ApiRouter, FrameConfig, Listener, Metrics, MountError, Protocol, RouteEntry, RouteProblem,
-    RouteTable, VERSION, frame_entries,
+    RouteTable, frame_entries,
 };
 use krishiv_platform_catalog::iceberg::commit::route::Commits;
 use krishiv_platform_catalog::iceberg::routes::{
@@ -86,16 +86,17 @@ use krishiv_platform_catalog::iceberg::routes::{
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
+use krishiv_platform_computes::router_stream::{ChangesRemoval, Relay};
 use krishiv_platform_computes::start_queue;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
 use krishiv_platform_computes::statements::statements_work;
+use krishiv_platform_computes::wake_route::wakes_work;
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::authority::{AuthorityError, ProgramCertificate};
 use krishiv_platform_identity::credential::passkey::Party;
 use krishiv_platform_identity::oidc_client::OutboundOidcClient;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
-use krishiv_platform_mcp::internal::{MCP_ROLE, STATEMENTS, run_statement};
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_records::queries::{Queries, mount_queries, query_entries};
 use krishiv_platform_store::migrate::{self, Release, SchemaCompat};
@@ -128,9 +129,9 @@ use crate::compute_loop::{self, LocalComputes};
 use crate::computes_mount::{self, RoleComputes, SetupComputes};
 use crate::install_authority::InstallAuthority;
 use crate::log_text::log_error;
-use crate::mcp_statements;
 use crate::mounts::{self, PublicState};
 use crate::program_engine::ProgramEngine;
+use crate::router_program::{self, RouterProgram};
 use crate::settings_file::Settings;
 
 /// The file holding the application role's database URL.
@@ -353,6 +354,8 @@ pub struct ServeConfig {
     pub console_url: String,
     /// The program-internal socket's path ([`LISTEN_PROGRAMS`]); `None`: no program-internal listener.
     pub programs_socket: Option<PathBuf>,
+    /// The install's router ([`RouterProgram::from_vars`]); `None`: the socket serves it nothing.
+    pub router: Option<RouterProgram>,
     /// The compute-internal listener's address ([`LISTEN_COMPUTE_INTERNAL`]); `None`: no compute-internal listener.
     pub compute_internal: Option<SocketAddr>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
@@ -384,6 +387,7 @@ impl fmt::Debug for ServeConfig {
             .field("forwarded", &self.forwarded)
             .field("console_url", &self.console_url)
             .field("programs_socket", &self.programs_socket)
+            .field("router", &self.router)
             .field("compute_internal", &self.compute_internal)
             .field("authority_dir", &self.authority_dir)
             .field("computes", &self.computes)
@@ -424,6 +428,14 @@ impl ServeConfig {
             )));
         }
         let published = published_on_loopback(&var)?;
+        let programs_socket = var(LISTEN_PROGRAMS)
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        let router = RouterProgram::from_vars(
+            &var,
+            rustix::process::geteuid().as_raw(),
+            programs_socket.is_some(),
+        )?;
         Ok(Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
@@ -438,9 +450,8 @@ impl ServeConfig {
                 .map(PathBuf::from),
             forwarded: forwarded(&var)?,
             console_url: console_url(&var).map_err(|e| ServeError::Config(e.to_string()))?,
-            programs_socket: var(LISTEN_PROGRAMS)
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from),
+            programs_socket,
+            router,
             compute_internal: match var(LISTEN_COMPUTE_INTERNAL).filter(|a| !a.is_empty()) {
                 Some(_) => Some(check_compute_internal(addr(LISTEN_COMPUTE_INTERNAL)?)?),
                 None => None,
@@ -676,6 +687,8 @@ pub struct Started {
     storage_folder: Option<PathBuf>,
     /// The compute loop's part of `[admission]`.
     admission: Admission,
+    /// The router table's stream, closed when the shutdown starts: a graceful drain waits for open answers.
+    relay: Option<Arc<Relay>>,
 }
 
 impl fmt::Debug for Started {
@@ -968,9 +981,18 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         None => public_router,
     };
 
-    let programs_router = match &config.programs_socket {
-        Some(_) => Some(programs_router(&store, metrics).await?),
-        None => None,
+    let (programs_router, relay) = match &config.programs_socket {
+        Some(_) => {
+            let (router, relay) = router_program::programs_router(
+                &store,
+                metrics,
+                config.router.as_ref(),
+                config.admission,
+            )
+            .await?;
+            (Some(router), relay)
+        }
+        None => (None, None),
     };
 
     let compute_internal_router = match config.compute_internal {
@@ -1021,6 +1043,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         computes: config.computes.clone(),
         storage_folder: config.storage_root.as_ref().map(|r| r.folder().to_owned()),
         admission: config.admission,
+        relay,
     })
 }
 
@@ -1044,35 +1067,6 @@ fn rp_id(console_url: &str) -> String {
         _ => host,
     };
     name.to_ascii_lowercase()
-}
-
-/// The program-internal router: the MCP statement route over the store, its callers proven by their socket peer's
-/// user id, of which only this process's own is a program (`Platformd`, role `platform-mcp`).
-async fn programs_router(store: &Store, metrics: Arc<Metrics>) -> Result<Router, ServeError> {
-    // The install's organization names the install; before `platformd init` there is none, and no token row exists
-    // either, so every statement is refused at the token check. Read once: a `serve` started before `init` keeps
-    // the nil id until a restart. No check of this socket's routes reads it (the statement route's object is
-    // `CheckedByHandler`); read it per request once a route here does.
-    let install_id = step("the install identity read", store.install_identity())
-        .await?
-        .map_or(Uuid::nil(), |identity| identity.org_id);
-    let own_uid = rustix::process::geteuid().as_raw();
-    let peers = PeerPrograms::new(
-        install_id,
-        [(own_uid, (Program::Platformd, MCP_ROLE.to_owned()))].into(),
-    );
-    let table = RouteTable::new(vec![&VERSION, &STATEMENTS]).map_err(ServeError::Table)?;
-    Ok(
-        ApiRouter::internal(table, Listener::ProgramInternal, Arc::new(peers))?
-            .mount(&STATEMENTS, run_statement)?
-            .finish(
-                mcp_statements::backends(store),
-                FrameConfig {
-                    metrics,
-                    ..FrameConfig::default()
-                },
-            )?,
-    )
 }
 
 async fn bind(addr: SocketAddr) -> Result<TcpListener, ServeError> {
@@ -1157,6 +1151,9 @@ impl Started {
             // The statements' housekeeping asks the members with the statement routes' engine (HQ1-2b).
             .chain(statements_work(Arc::new(EngineReattach::new(self.engine))))
             .chain([Arc::new(runner) as _])
+            // The router's table changes and wakes are written whether or not a router reads them.
+            .chain([Arc::new(ChangesRemoval) as _])
+            .chain(wakes_work())
             .chain([Arc::new(crate::trash::trash_purge(|held| {
                 log("trash_purge_held", held)
             })) as _])
@@ -1341,6 +1338,9 @@ impl Started {
         self.ready.serving.store(false, Ordering::Release);
         // A send fails only when every receiver is gone: nothing is left to stop then.
         let _ = stage.send(1);
+        if let Some(relay) = &self.relay {
+            relay.close();
+        }
         log("stopping", "draining the public listener");
         let public_ended = match public_ended {
             Some(ended) => ended,

@@ -67,6 +67,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         forwarded: None,
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
+        router: None,
         compute_internal: None,
         authority_dir: None,
         computes: None,
