@@ -8588,6 +8588,675 @@
         }
       }
     },
+    "/api/v1/w/{ws}/git-copies": {
+      "get": {
+        "operationId": "list_git_copies",
+        "summary": "The caller's own working copies of Git repositories. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The copies.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCopyList"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}": {
+      "get": {
+        "operationId": "get_git_copy",
+        "summary": "One working copy as the last operation left it; starts nothing. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The copy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCopy"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}/operations/{o}": {
+      "get": {
+        "operationId": "get_git_operation",
+        "summary": "One operation of the copy. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The operation's id.",
+            "in": "path",
+            "name": "o",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:status": {
+      "post": {
+        "operationId": "refresh_git_status",
+        "summary": "Reads the copy's changes again. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:pull": {
+      "post": {
+        "operationId": "pull_git_copy",
+        "summary": "Fetches and merges the remote branch; conflicts leave the copy merging. 409 `KRISHIV_GIT_MERGING` while a merge is open. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:commit": {
+      "post": {
+        "operationId": "commit_git_copy",
+        "summary": "Commits the chosen paths, notebooks without outputs. While merging, `paths` is empty and every settled path goes in; 409 `KRISHIV_GIT_CONFLICTS` while a conflict is unsettled. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["message", "paths"],
+                "additionalProperties": false,
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:push": {
+      "post": {
+        "operationId": "push_git_copy",
+        "summary": "Pushes the branch. The operation fails with `KRISHIV_GIT_PUSH_REJECTED` when the remote has new commits. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:checkout": {
+      "post": {
+        "operationId": "checkout_git_branch",
+        "summary": "Switches the branch, or creates it from the current commit. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["branch"],
+                "additionalProperties": false,
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "create": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:discard": {
+      "post": {
+        "operationId": "discard_git_changes",
+        "summary": "Puts the paths back to the last commit; added files are deleted. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["paths"],
+                "additionalProperties": false,
+                "properties": {
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:abort-merge": {
+      "post": {
+        "operationId": "abort_git_merge",
+        "summary": "Gives the merge up and puts the files back as they were before the pull. 409 `KRISHIV_GIT_NOT_MERGING` without one. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The operation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}:resolve": {
+      "post": {
+        "operationId": "resolve_git_conflict",
+        "summary": "Settles one conflicted file with a whole side, or with the file as it is now. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["path", "take"],
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "take": {
+                    "type": "string",
+                    "enum": ["mine", "theirs", "edited"]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The conflict as it is now. Not yet in notebooks section 15, which names no status for this answer: 200 is the console's proposal.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitConflict"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/w/{ws}/git-copies/{c}/conflicts/{path}": {
+      "get": {
+        "operationId": "get_git_conflict",
+        "summary": "One conflict: the size and hash of its sides, without their content. Not yet served: the notebooks backend's shape as the console proposes it.",
+        "parameters": [
+          {
+            "description": "The workspace's id or its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The Git copy's id.",
+            "in": "path",
+            "name": "c",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The file's path in the repository, as one segment.",
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conflict.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitConflict"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/w/{ws}/notebook-presence/{file}": {
       "get": {
         "operationId": "get_notebook_presence",
@@ -11355,6 +12024,212 @@
               },
               "name": {
                 "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "GitCopyList": {
+        "type": "object",
+        "required": ["copies"],
+        "properties": {
+          "copies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitCopy"
+            }
+          }
+        }
+      },
+      "GitCopy": {
+        "type": "object",
+        "required": ["id", "repo_url", "branch", "folder", "merging", "changes", "changes_total", "conflicts"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "repo_url": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "folder": {
+            "type": "string",
+            "description": "The copy's folder: its files lie under `git/{folder}/` of the caller's own volume."
+          },
+          "secret": {
+            "type": "object",
+            "required": ["id", "name"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "description": "The secret the remote is read and written with; absent for a public repository."
+          },
+          "head": {
+            "type": "string",
+            "description": "The last commit; absent before the first."
+          },
+          "ahead": {
+            "type": "integer",
+            "description": "Commits the remote branch does not have; absent when the branch has no remote branch."
+          },
+          "behind": {
+            "type": "integer",
+            "description": "Commits of the remote branch the copy does not have, as of the last fetch."
+          },
+          "merging": {
+            "type": "boolean"
+          },
+          "changes": {
+            "type": "array",
+            "description": "At most 1,000; `changes_total` counts all.",
+            "items": {
+              "$ref": "#/components/schemas/GitChange"
+            }
+          },
+          "changes_total": {
+            "type": "integer"
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GitConflict"
+            }
+          },
+          "status_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the changes were last read; absent before the first time."
+          },
+          "operation": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/GitOperation"
+              }
+            ],
+            "description": "The operation queued or running now."
+          }
+        }
+      },
+      "GitChange": {
+        "type": "object",
+        "required": ["path", "change"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "change": {
+            "type": "string",
+            "enum": ["added", "changed", "deleted"],
+            "x-krishiv-open": true
+          }
+        }
+      },
+      "GitConflict": {
+        "type": "object",
+        "required": ["path", "state", "mine", "theirs"],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": ["unsettled", "mine", "theirs", "edited"],
+            "x-krishiv-open": true
+          },
+          "mine": {
+            "$ref": "#/components/schemas/GitSide"
+          },
+          "theirs": {
+            "$ref": "#/components/schemas/GitSide"
+          }
+        }
+      },
+      "GitSide": {
+        "type": "object",
+        "properties": {
+          "absent": {
+            "type": "boolean",
+            "description": "True when this side deleted the file; the other fields are absent then."
+          },
+          "size": {
+            "type": "integer"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "relay_path": {
+            "type": "string",
+            "description": "Where the data plane serves the side's bytes, with a ticket asked with `git_copy_id`."
+          }
+        }
+      },
+      "GitOperation": {
+        "type": "object",
+        "required": ["id", "kind", "state", "started_at"],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["clone", "status", "pull", "commit", "push", "checkout", "discard", "abort_merge"],
+            "x-krishiv-open": true
+          },
+          "state": {
+            "type": "string",
+            "enum": ["queued", "running", "done", "failed"],
+            "x-krishiv-open": true
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "error": {
+            "$ref": "#/components/schemas/GitOperationError"
+          }
+        }
+      },
+      "GitOperationError": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string",
+            "description": "Text of the Git client or the remote; shown as text only."
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "recovered": {
+            "type": "array",
+            "description": "Files kept under another name when an operation was lost.",
+            "items": {
+              "type": "object",
+              "required": ["path", "recovered_path"],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "recovered_path": {
+                  "type": "string"
+                }
               }
             }
           }
