@@ -17,6 +17,8 @@ export const filesFolder = (): string => msg("files", "filesFolder", "Folder");
 export const filesMore = (): string => msg("files", "filesMore", "Load more");
 export const filesUpload = (): string => msg("files", "filesUpload", "Upload files");
 export const filesUploadTo = (values: { folder: string | number }): string => msg("files", "filesUploadTo", "Uploads go to {folder}", values);
+export const filesDrop = (): string => msg("files", "filesDrop", "You can also drop files here.");
+export const filesNoFolders = (): string => msg("files", "filesNoFolders", "Folders were left out. Open a folder and drop the files in it instead.");
 export const filesTooMany = (values: { max: string | number }): string => msg("files", "filesTooMany", "Choose at most {max} files at once.", values);
 export const filesWaiting = (): string => msg("files", "filesWaiting", "Waiting");
 export const filesChecking = (values: { percent: string | number }): string => msg("files", "filesChecking", "Checking {percent}%", values);

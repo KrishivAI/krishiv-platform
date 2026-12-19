@@ -10,6 +10,8 @@
   "filesMore": "[Löád möré ··]",
   "filesUpload": "[Üplöád fîléš ···]",
   "filesUploadTo": "[Üplöádš gö tö {folder} ·······]",
+  "filesDrop": "[Yöü çáñ álšö dröp fîléš héré. ··········]",
+  "filesNoFolders": "[Földérš wéré léft öüt. Öpéñ á földér áñd dröp thé fîléš îñ ît îñštéád. ··························]",
   "filesTooMany": "[Çhööšé át möšt {max} fîléš át öñçé. ············]",
   "filesWaiting": "[Wáîtîñg ·]",
   "filesChecking": "[Çhéçkîñg {percent}% ······]",

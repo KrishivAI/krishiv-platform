@@ -41,7 +41,8 @@
 
   let changes = $state<FileChanges>();
 
-  function open(next: string) {
+  /** Opens a folder of the volume; the Files page opens the root again with it. */
+  export function open(next: string) {
     prefix = next;
     const url = new URL(page.url.href);
     if (next === "") url.searchParams.delete("prefix");
@@ -119,9 +120,7 @@
     queue = queue.then(() => send(u));
   }
 
-  function chosen(e: Event & { currentTarget: HTMLInputElement }) {
-    const files = [...(e.currentTarget.files ?? [])];
-    e.currentTarget.value = "";
+  function add(files: File[]) {
     tooMany = files.length > MAX_FILES_AT_ONCE;
     if (tooMany) return;
     const added = files.map((file) => ({
@@ -138,6 +137,39 @@
       const u = uploads.find((x) => x.key === a.key);
       if (u) enqueue(u);
     }
+  }
+
+  function chosen(e: Event & { currentTarget: HTMLInputElement }) {
+    const files = [...(e.currentTarget.files ?? [])];
+    e.currentTarget.value = "";
+    folders = false;
+    add(files);
+  }
+
+  /** Files held over the list. A dragged link or text is not ours, and neither is what is held over an open dialog. */
+  let over = $state(false);
+  /** The last drop held a folder: only its files can be read by a browser, one by one, so folders are left out. */
+  let folders = $state(false);
+  const ours = (e: DragEvent) =>
+    (e.dataTransfer?.types.includes("Files") ?? false) && !(e.target instanceof Element && e.target.closest("dialog"));
+  function held(e: DragEvent) {
+    if (!ours(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    over = true;
+  }
+  function left(e: DragEvent & { currentTarget: HTMLElement }) {
+    if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) over = false;
+  }
+  function dropped(e: DragEvent) {
+    over = false;
+    if (!ours(e)) return;
+    e.preventDefault();
+    const items = [...(e.dataTransfer?.items ?? [])].filter((i) => i.kind === "file");
+    const files = items.filter((i) => !i.webkitGetAsEntry()?.isDirectory);
+    folders = files.length < items.length;
+    const read = files.map((i) => i.getAsFile()).filter((f) => f !== null);
+    if (read.length > 0) add(read);
   }
 
   // One download at a time: the link is asked for at each click (it lasts at most 15 minutes) and followed in this
@@ -168,7 +200,15 @@
   const percent = (u: Upload) => (u.file.size === 0 ? 100 : Math.floor((u.at / u.file.size) * 100));
 </script>
 
-<div class="f-wrap">
+<div
+  class="f-wrap"
+  class:f-over={over}
+  role="group"
+  aria-label={tabFiles()}
+  ondragover={held}
+  ondragleave={left}
+  ondrop={dropped}
+>
   <nav class="f-crumbs" aria-label={m.filesBreadcrumb()}>
     <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => open("")}>{name}</button>
     {#each crumbs(prefix) as c (c.prefix)}
@@ -183,11 +223,13 @@
       <input class="f-input" type="file" multiple onchange={chosen} />
     </label>
     <span class="f-muted">{m.filesUploadTo({ folder: prefix === "" ? m.filesRoot() : prefix })}</span>
+    <span class="f-muted f-drop">{m.filesDrop()}</span>
     <button class="k-btn k-btn--sm k-btn--ghost" type="button" onclick={() => changes?.deleted()}>
       {m.filesDeletedOpen()}
     </button>
   </div>
   {#if tooMany}<p role="alert">{m.filesTooMany({ max: MAX_FILES_AT_ONCE })}</p>{/if}
+  {#if folders}<p role="alert">{m.filesNoFolders()}</p>{/if}
 
   {#if uploads.length > 0}
     <ul class="f-uploads" aria-label={m.filesUploadsLabel()}>
@@ -311,6 +353,16 @@
   .f-wrap {
     display: grid;
     gap: var(--space-3);
+  }
+  .f-over {
+    outline: 2px dashed var(--focus);
+    outline-offset: var(--space-2);
+  }
+  /* Nothing can be dragged into the page with a finger. */
+  @media not all and (any-hover: hover) {
+    .f-drop {
+      display: none;
+    }
   }
   .f-crumbs,
   .f-actions {

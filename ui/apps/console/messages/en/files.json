@@ -10,6 +10,8 @@
   "filesMore": "Load more",
   "filesUpload": "Upload files",
   "filesUploadTo": "Uploads go to {folder}",
+  "filesDrop": "You can also drop files here.",
+  "filesNoFolders": "Folders were left out. Open a folder and drop the files in it instead.",
   "filesTooMany": "Choose at most {max} files at once.",
   "filesWaiting": "Waiting",
   "filesChecking": "Checking {percent}%",

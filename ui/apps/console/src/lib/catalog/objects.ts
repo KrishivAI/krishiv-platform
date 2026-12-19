@@ -37,10 +37,12 @@ export function addressName(segments: readonly string[]): string | undefined {
 
 /**
  * The name parts in a page's address, `/w/{ws}/catalog/{part}[/{part}…]`, each decoded on its own: a name may hold a
- * `/` (`%2F`), which the router's rest parameter decodes before anyone can split it.
+ * `/` (`%2F`), which the router's rest parameter decodes before anyone can split it. The Files page writes a volume's
+ * name the same way under `/files/`.
  */
-export function addressParts(pathname: string): string[] {
-  const rest = /\/w\/[^/]+\/catalog\/(.*)$/.exec(pathname)?.[1] ?? "";
+export function addressParts(pathname: string, under: "catalog" | "files" = "catalog"): string[] {
+  const [, at, rest = ""] = /\/w\/[^/]+\/(catalog|files)\/(.*)$/.exec(pathname) ?? [];
+  if (at !== under) return [""];
   try {
     return rest.split("/").map(decodeURIComponent);
   } catch {
