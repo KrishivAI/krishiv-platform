@@ -52,6 +52,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-jobs/src/trigger.rs",
         "AssertSqlSafe",
     ),
+    // The jobs event triggers: the search for triggers with an event to read, over every organization. The
+    // dynamic texts join constants only.
+    (
+        "crates/krishiv-platform-jobs/src/feed.rs",
+        ".cross_organization()",
+    ),
+    ("crates/krishiv-platform-jobs/src/feed.rs", "AssertSqlSafe"),
     // The jobs Dispatch loop finds the ready attempts of every organization with no
     // holder set and claims them under their holder's settings. Its unchecked texts share one fixed fragment.
     (

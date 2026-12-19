@@ -255,7 +255,7 @@ struct PageQuery {
 const RUN_SELECT: &str = "\
     SELECT r.id, r.job_id, r.job_name, v.number, r.state, r.wait_reason, r.trigger_kind, \
            (extract(epoch FROM r.fire_time) * 1000000)::bigint AS fire_us, r.parameters::text AS parameters, \
-           r.actor_principal, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
+           r.actor_principal, r.trigger_ref::text AS trigger_ref, p.kind AS actor_kind, p.name AS actor_name, r.repair_pass, \
            (extract(epoch FROM r.queued_at) * 1000000)::bigint AS queued_us, \
            (extract(epoch FROM r.started_at) * 1000000)::bigint AS started_us, \
            (extract(epoch FROM r.ended_at) * 1000000)::bigint AS ended_us \
@@ -283,6 +283,7 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
     let actor_name: Option<String> = r.try_get("actor_name").map_err(get)?;
     let repair: i32 = r.try_get("repair_pass").map_err(get)?;
     let queued: i64 = r.try_get("queued_us").map_err(get)?;
+    let trigger_ref: Option<String> = r.try_get("trigger_ref").map_err(get)?;
     let run = Run {
         id: RunId::from_uuid(id).to_string(),
         job_id: JobId::from_uuid(r.try_get("job_id").map_err(get)?).to_string(),
@@ -297,6 +298,8 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
             TriggerKind::parse(t).map(TriggerKind::as_str)
         }),
         fire_time: optional_time(r.try_get("fire_us").map_err(get)?)?,
+        // What a newer release wrote does not fail the list.
+        trigger_ref: trigger_ref.and_then(|t| serde_json::from_str(&t).ok()),
         parameters: serde_json::from_str(&parameters)
             .map_err(|_| internal("a stored run's parameters do not parse"))?,
         actor: actor.map(|a| principal(a, actor_kind.as_deref(), actor_name)),

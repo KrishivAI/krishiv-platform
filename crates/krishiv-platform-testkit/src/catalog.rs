@@ -653,6 +653,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (next_fire_at)",
         why: "the Trigger loop: the move to the next fire",
     },
+    XorgGrant {
+        table: "job_triggers",
+        privilege: "UPDATE (feed_position)",
+        why: "the Trigger loop: an event trigger's consumption",
+    },
 ];
 
 /// Column grants of the cross-organization role on a tenant table beyond the helper's defaults, one entry per
@@ -689,6 +694,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         columns: &[
             "cancel_requested_at",
             "overlap_outcome",
+            "trigger_ref",
             "state",
             "wait_reason",
             "wait_holder",
@@ -697,7 +703,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "compute_rule",
             "started_at",
         ],
-        why: "the Trigger loop: overlap replace; Dispatch: the run starts or waits",
+        why: "the Trigger loop: overlap replace, an event joining a queued run; Dispatch: the run starts or waits",
     },
     XorgColumnGrant {
         table: "task_attempts",
