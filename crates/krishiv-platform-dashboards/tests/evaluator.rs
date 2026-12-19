@@ -57,6 +57,8 @@ struct Statements {
     progress: Mutex<Option<Progress>>,
     /// Runs once, before the next look answers.
     during_look: Mutex<Option<Hook>>,
+    /// The statements that no look answers about.
+    stuck: Mutex<Vec<Uuid>>,
     no_compute: bool,
 }
 
@@ -94,8 +96,12 @@ impl AlertStatements for Statements {
         self.submitted.lock().unwrap().push(statement);
     }
 
-    fn look(&self, _: Uuid, _: Uuid, _: StatementId) -> AlertStatementFuture<'_, Progress> {
+    fn look(&self, _: Uuid, _: Uuid, id: StatementId) -> AlertStatementFuture<'_, Progress> {
+        let stuck = self.stuck.lock().unwrap().contains(&id.as_uuid());
         Box::pin(async move {
+            if stuck {
+                std::future::pending::<()>().await;
+            }
             let hook = self.during_look.lock().unwrap().take();
             if let Some(hook) = hook {
                 hook.await;
@@ -749,6 +755,42 @@ async fn a_statement_that_cannot_be_looked_at_keeps_its_claim() -> TestResult {
     ws.pass().await;
     assert!(ws.standing(id).await.claimed);
     assert!(ws.evaluations(id).await.is_empty());
+    Ok(())
+}
+
+/// Two that do not answer, so one after the other they would take the whole pass.
+#[tokio::test]
+async fn statements_that_do_not_answer_hold_up_no_other_alert() -> TestResult {
+    let ws = Ws::new().await?;
+    let slow = [
+        ws.due("slow_1", &alert()).await,
+        ws.due("slow_2", &alert()).await,
+    ];
+    ws.pass().await;
+    let stuck = ws.submitted().iter().map(|s| s.id.as_uuid()).collect();
+    let quick = ws.due("quick", &alert()).await;
+    ws.pass().await;
+    assert_eq!(ws.submitted().len(), 3);
+
+    *ws.statements.stuck.lock().unwrap() = stuck;
+    ws.progress(rows(Some(3)));
+    let next = [
+        ws.due("next_1", &alert()).await,
+        ws.due("next_2", &alert()).await,
+        ws.due("next_3", &alert()).await,
+    ];
+    ws.pass().await;
+    // The quick one's result is kept and what is due starts, in the same pass.
+    assert!(ws.standing(quick).await.is("triggered", true));
+    let mut started = 0;
+    for id in next {
+        started += u32::from(ws.standing(id).await.claimed);
+    }
+    assert_eq!(started, 2, "the two without an answer count as running");
+    for id in slow {
+        assert!(ws.standing(id).await.claimed);
+        assert!(ws.evaluations(id).await.is_empty());
+    }
     Ok(())
 }
 
