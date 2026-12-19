@@ -105,6 +105,7 @@ const PAGES: Screen[] = [
   { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
   { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
   { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },
+  { name: "org-audit", path: "/org/audit", ready: "Audit", at: NOW },
   { name: "sql", path: "/w/acme/sql", ready: "SQL editor" },
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },

@@ -14,3 +14,4 @@ export const servicePrincipals = (): string => msg("admin", "servicePrincipals",
 export const signIn = (): string => msg("admin", "signIn", "Sign-in");
 export const workspaces = (): string => msg("admin", "workspaces", "Workspaces");
 export const settings = (): string => msg("admin", "settings", "Settings");
+export const audit = (): string => msg("admin", "audit", "Audit");

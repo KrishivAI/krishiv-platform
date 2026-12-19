@@ -36,7 +36,7 @@
     me,
     onnavigate,
   }: {
-    /** The workspace, or "org": what the cached pages belong to. */
+    /** The workspace, or "/org": what the cached pages belong to. */
     scope: string;
     read: ReadPage;
     /** The address's query: the search. */

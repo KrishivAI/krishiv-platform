@@ -10,16 +10,16 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
-  import * as ob from "#lib/i18n/gen/onboarding.ts";
-  import { consolePath } from "#lib/nav.ts";
   import { onboardingQuery, wantsSetupPage } from "#lib/onboarding.ts";
   import { takeSetupRedirect } from "#lib/prefs.ts";
-  import SampleData from "#lib/SampleData.svelte";
   import Empty from "#lib/states/Empty.svelte";
+  import ErrorState from "#lib/states/ErrorState.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const onboarding = createQuery(() => ({ ...onboardingQuery(ws), retry: false }));
   const absent = $derived(onboarding.error instanceof ApiError && [404, 405].includes(onboarding.error.status));
+
+  const sampleCard = () => import("#lib/SampleCard.svelte");
 
   $effect(() => {
     if (wantsSetupPage(onboarding.data) && takeSetupRedirect(ws))
@@ -31,10 +31,10 @@
 <div class="k-page">
   <div class="k-page-head"><h1>{m.menuHome()}</h1></div>
   {#if absent}
-    <section class="k-card stack" aria-label={ob.sampleLoad()}>
-      <p>{ob.notAvailable()}</p>
-      <SampleData {ws} editor={consolePath(`/w/${encodeURIComponent(ws)}/sql`)} />
-    </section>
+    {#await sampleCard() then { default: SampleCard }}<SampleCard {ws} />{:catch error}<ErrorState
+        read
+        {error}
+      />{/await}
   {:else}
     <Empty title={m.homeEmptyTitle()} body={m.homeEmptyBody()} icon="home" />
   {/if}

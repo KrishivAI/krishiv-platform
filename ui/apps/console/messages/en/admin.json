@@ -6,5 +6,6 @@
   "servicePrincipals": "Service principals",
   "signIn": "Sign-in",
   "workspaces": "Workspaces",
-  "settings": "Settings"
+  "settings": "Settings",
+  "audit": "Audit"
 }

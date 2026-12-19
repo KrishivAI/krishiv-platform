@@ -8,6 +8,7 @@ register("audit", { "en-XA": () => import("./audit.en-XA.json") });
 
 export const title = (): string => msg("audit", "title", "Audit");
 export const intro = (values: { ws: string | number }): string => msg("audit", "intro", "Who did what in {ws}. You see your own records; a workspace admin sees everyone's. Reading another person's records is itself recorded.", values);
+export const orgIntro = (): string => msg("audit", "orgIntro", "Who changed what in the organization: people, teams, sign-in, workspaces and settings. What happens inside a workspace is in that workspace's own Audit. Reading another person's records is itself recorded.");
 export const filtersLabel = (): string => msg("audit", "filtersLabel", "Search the audit trail");
 export const person = (): string => msg("audit", "person", "Person");
 export const personAll = (): string => msg("audit", "personAll", "Everyone I can see");

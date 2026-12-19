@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The audit trail's answers for Playwright (`AuditEntry`): two pages of records, one of each kind the page draws
-// differently, and the actions the server can record.
+// differently, the organization's own records, and the actions the server can record.
 import type { components } from "../src/lib/api/schema.gen";
 
 type Entry = components["schemas"]["AuditEntry"];
@@ -113,6 +113,60 @@ const AUDIT_SECOND: Entry[] = [
   },
 ];
 
+/** The organization's own records: people, teams, sign-in, workspaces, and a read of another person's records. */
+export const ORG_AUDIT: Entry[] = [
+  {
+    id: "aud_01jf0b0000000000000000000a",
+    at: "2026-11-28T17:30:00.000Z",
+    source: "platform",
+    action: "audit.search",
+    outcome: "allowed",
+    principal: ASHA,
+    object: null,
+    client: "console",
+    client_ip: "192.0.2.14",
+    changes: [],
+    details: { principal: PRIYA.id },
+  },
+  {
+    id: "aud_01jf0b0000000000000000000b",
+    at: "2026-11-28T16:12:09.000Z",
+    source: "platform",
+    action: "team.member_add",
+    outcome: "allowed",
+    principal: ASHA,
+    object: { kind: "team", id: "team_01jde6x3rgf8xsrbaebxn7q36b", name: "data-eng" },
+    client: "console",
+    changes: [{ field: "member", from: null, to: "Priya Shah" }],
+    details: {},
+  },
+  {
+    id: "aud_01jf0b0000000000000000000c",
+    at: "2026-11-28T15:40:31.000Z",
+    source: "platform",
+    action: "session.sign_in",
+    outcome: "denied",
+    principal: null,
+    object: null,
+    client_ip: "192.0.2.77",
+    repeat_count: 5,
+    changes: [],
+    details: {},
+  },
+  {
+    id: "aud_01jf0b0000000000000000000d",
+    at: "2026-11-28T11:05:00.000Z",
+    source: "platform",
+    action: "workspace.rename",
+    outcome: "allowed",
+    principal: PRIYA,
+    object: { kind: "workspace", id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" },
+    client: "console",
+    changes: [{ field: "name", from: "acme-dev", to: "acme" }],
+    details: {},
+  },
+];
+
 const action = (name: string, audited_read = false) => ({
   action: name,
   resource: name.split(".")[0] ?? "",
@@ -130,7 +184,10 @@ const ACTIONS = {
     action("grant.create"),
     action("secret.update"),
     action("session.create"),
+    action("session.sign_in"),
     action("table.read"),
+    action("team.member_add"),
+    action("workspace.rename"),
     action("workspace.update"),
   ],
 };
@@ -138,6 +195,7 @@ const ACTIONS = {
 /** The answer for an audit path, else undefined. Only an object id narrows the records, as the specs need no more. */
 export function auditAnswer(path: string, params: URLSearchParams): unknown {
   if (path === "/api/v1/audit/actions") return ACTIONS;
+  if (path === "/api/v1/org/audit") return { items: ORG_AUDIT, next_page_token: null };
   if (path !== "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/audit") return undefined;
   if (params.get("page_token") === "more") return { items: AUDIT_SECOND, next_page_token: null };
   const object = params.get("object_id");
