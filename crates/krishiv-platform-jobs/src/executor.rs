@@ -62,7 +62,8 @@ impl Executor<'_> {
         let mut tx = self.begin(claim).await?;
         let cancel: Option<bool> = sqlx::query_scalar(
             "UPDATE task_attempts a SET lease_expires_at = clock_timestamp() + make_interval(secs => $7) FROM runs r \
-             WHERE a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 AND a.attempt = $4 \
+             WHERE a.org_id = $8 AND a.workspace_id = $9 AND a.run_id = $1 AND a.task_key = $2 AND a.repair_pass = $3 \
+               AND a.attempt = $4 \
                AND a.state = 'running' AND a.lease_owner = $5 AND a.lease_epoch = $6 \
                AND r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
              RETURNING r.cancel_requested_at IS NOT NULL",
@@ -74,6 +75,8 @@ impl Executor<'_> {
         .bind(self.copy)
         .bind(claim.lease_epoch)
         .bind(LEASE.as_secs_f64())
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -91,15 +94,16 @@ impl Executor<'_> {
     /// The database, or a stored value this release cannot read. Nothing is written then, and the caller may repeat it.
     pub async fn end(&self, claim: &Claim, end: &End) -> Result<Ended, StoreError> {
         let mut tx = self.begin(claim).await?;
-        let Some(run) = outcome::lock_run(&mut tx, claim.attempt.run_id).await? else {
+        let Some(run) = outcome::lock_run(&mut tx, &claim.holder, claim.attempt.run_id).await?
+        else {
             tx.rollback().await?;
             return Ok(Ended::TakenOver);
         };
         let key = &claim.attempt;
         let held = sqlx::query(
             "SELECT 1 FROM task_attempts \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 \
-               AND state = 'running' AND lease_owner = $5 AND lease_epoch = $6 FOR UPDATE",
+             WHERE org_id = $7 AND workspace_id = $8 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 AND state = 'running' AND lease_owner = $5 AND lease_epoch = $6 FOR UPDATE",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
@@ -107,6 +111,8 @@ impl Executor<'_> {
         .bind(stored(key.attempt))
         .bind(self.copy)
         .bind(claim.lease_epoch)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
         .fetch_optional(&mut *tx)
         .await?;
         if held.is_none() {
@@ -137,14 +143,16 @@ impl Executor<'_> {
         let mut tx = self.begin(claim).await?;
         let closed = sqlx::query(
             "UPDATE task_attempts SET session_closed_at = now() \
-             WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4 AND engine_session_id = $5 \
-               AND session_closed_at IS NULL AND state NOT IN ('pending', 'waiting', 'running')",
+             WHERE org_id = $6 AND workspace_id = $7 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = $4 AND engine_session_id = $5 AND session_closed_at IS NULL AND state NOT IN ('pending', 'waiting', 'running')",
         )
         .bind(key.run_id)
         .bind(&key.task_key)
         .bind(stored(key.repair_pass))
         .bind(stored(key.attempt))
         .bind(claim.engine_session_id)
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
         .execute(&mut *tx)
         .await?;
         if closed.rows_affected() > 0 {
