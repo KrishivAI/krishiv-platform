@@ -6,7 +6,7 @@
 //! **Every call asks for a session that only reads** ([`READ_ONLY`]): the engine then refuses reads by path, writes
 //! and session changes, and shows a person their own rows of the system tables. An engine that does not know the
 //! header ignores it and runs the statement with the caller's full role, so every answer must confirm it
-//! ([`CallError::NotReadOnly`]), and a plan is sent only after an answer to a call that carries none has.
+//! ([`CallError::NotConfirmed`]), and a plan is sent only after an answer to a call that carries none has.
 
 use crate::codec::ProstCodec;
 use crate::params::{Parameters, SqlProto};
