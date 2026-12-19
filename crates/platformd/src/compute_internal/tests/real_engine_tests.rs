@@ -160,9 +160,9 @@ async fn world(
     .await?;
     sqlx::query(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
-         member_id, session_id, operation_id, idempotency_key, request_hash, state, submitted_at, expires_at) \
+         member_id, session_id, operation_id, idempotency_key, request_hash, state, writes, submitted_at, expires_at) \
          VALUES ($1, $2, gen_random_uuid(), $3, 'console', $4, $5, gen_random_uuid(), gen_random_uuid(), \
-         'k0', sha256('r'::bytea), 'running', now(), now() + interval '1 hour')",
+         'k0', sha256('r'::bytea), 'running', true, now(), now() + interval '1 hour')",
     )
     .bind(org)
     .bind(ws)
@@ -649,9 +649,10 @@ impl Lab {
         for statement in [
             "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
             "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
-             member_id, session_id, operation_id, idempotency_key, request_hash, state, submitted_at, expires_at) \
+             member_id, session_id, operation_id, idempotency_key, request_hash, state, writes, submitted_at, \
+             expires_at) \
              SELECT org_id, workspace_id, gen_random_uuid(), $3, origin, compute_id, member_id, gen_random_uuid(), \
-             gen_random_uuid(), 'k-' || $3::text, request_hash, state, now(), now() + interval '1 hour' \
+             gen_random_uuid(), 'k-' || $3::text, request_hash, state, writes, now(), now() + interval '1 hour' \
              FROM console_statements WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $4",
         ] {
             sqlx::query(statement)
