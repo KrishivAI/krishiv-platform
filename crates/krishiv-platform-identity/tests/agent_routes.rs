@@ -1341,7 +1341,15 @@ async fn a_deactivated_owners_agents_stop_until_they_are_transferred() -> TestRe
     let on = w.switch(&his, &hers, "resume", None).await?;
     assert_eq!(on.status, StatusCode::OK, "{}", on.body);
 
-    // Her return resumes nothing, but somebody can.
+    // Her return resumes nothing, but somebody can. She has signed in before: without a credential she would be
+    // pending, and nobody would answer for the team's agent.
+    w.exec(
+        None,
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         VALUES ($1, gen_random_uuid(), $2, 'password', 'x')",
+        &[w.org, zoe],
+    )
+    .await?;
     w.turn(zoe, "reactivate").await?;
     assert_eq!(w.state(&of_alone).await?, suspended("owner"));
     let on = w.switch(&admin, &of_alone, "resume", None).await?;
@@ -1570,7 +1578,15 @@ async fn an_agents_limits_go_once_its_last_token_ended_unless_it_is_admitted_aga
         assert_eq!(left.status, StatusCode::NO_CONTENT, "{}", left.body);
         assert_eq!(w.count(Some(ws), LIMITS, agent.id).await?, 1);
     }
+    // Admitted again it starts without limits; these are set after that.
     w.admit(ops, &agent).await?;
+    assert_eq!(w.count(Some(ops), LIMITS, agent.id).await?, 0);
+    w.exec(
+        Some(ops),
+        "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, set_by) VALUES ($1, $2, $3, $4)",
+        &[w.org, ops, agent.id, w.asha],
+    )
+    .await?;
 
     w.remove(after(63)?).await?;
     assert_eq!(w.count(Some(sales), LIMITS, agent.id).await?, 1);

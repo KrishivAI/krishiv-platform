@@ -322,10 +322,10 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 
 /// The tables of the access decision that have one writer ("One writer"; the permission version), each with the
 /// files that may write it. A new writer fails [`access_tables_have_their_listed_writers_only`] until it is added
-/// here, so it is seen in review. The purge, the spec's other writer of `grants`, adds its line when it is built.
-/// A principal's removal is a team's delete (`identity/src/team.rs`): a grant whose grantee is removed goes with the
-/// principal's rows, and nothing is read before a removal deletes the principal's rows, so it deletes the team's
-/// `grants`, `role_bindings` and `org_grants` rows in its own transaction, no `grant_write`, raises the
+/// here, so it is seen in review. The purge (`access/src/purge.rs`) deletes a purged securable's grants and their
+/// version. A principal's removal is a team's delete (`identity/src/team.rs`): a grant whose grantee is removed
+/// goes with the principal's rows, and nothing is read before a removal deletes the principal's rows, so it deletes
+/// the team's `grants`, `role_bindings` and `org_grants` rows in its own transaction, no `grant_write`, raises the
 /// `grant_versions` row of each object a deleted grant was on (a share dialog's `If-Match` read before goes stale)
 /// and every workspace's version through `principal_state::announce`. Both run `principal_state::GRANTS_DELETE`,
 /// the one statement that deletes the `grants` a principal holds and raises those versions. A service principal's
@@ -337,10 +337,12 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
 /// leaving deletes it, both under that workspace's version row, which they raise. An agent's delete leaves every
 /// workspace and deletes the `org_grants` it holds.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
-    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version.
+    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version;
+    // `purge_grants` deletes both with a purged securable's row.
     (
         "grants",
         &[
+            "crates/krishiv-platform-access/src/purge.rs",
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
         ],
@@ -348,6 +350,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
     (
         "grant_versions",
         &[
+            "crates/krishiv-platform-access/src/purge.rs",
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
         ],

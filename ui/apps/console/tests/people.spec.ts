@@ -142,8 +142,10 @@ test("Add people sends one POST per line and shows each invitation link once", a
   );
   await expect(page.getByText("The links work once, until Dec 5, 2026.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy all links" })).toBeVisible();
-  // The list is read again; Done takes the links off the page for good.
-  expect(stubs.sent.filter((s) => s.method === "GET" && s.path === "/api/v1/org/people").length).toBeGreaterThan(1);
+  // The list is read again (the page sends that read after it shows the links); Done takes the links off the page for good.
+  await expect
+    .poll(() => stubs.sent.filter((s) => s.method === "GET" && s.path === "/api/v1/org/people").length)
+    .toBeGreaterThan(1);
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByLabel("Invitation link for Ana Silva")).toHaveCount(0);
 });

@@ -28,7 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use krishiv_platform_computes::backend::{
-    BackendError, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken, TrustMaterial,
+    BackendError, BackendRef, EngineArtifact, MemberId, MemberSize, MemberSpec, MemberToken,
+    TrustMaterial,
 };
 use krishiv_platform_computes::catalog_settings::{CatalogInputs, catalog_settings};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
@@ -329,7 +330,7 @@ pub fn program_tls(
 /// A member's admin address: its host (from `address`) and `local`'s `admin_port` (in its backend reference).
 pub(crate) fn admin_address(
     address: Option<&str>,
-    backend_ref: Option<&Value>,
+    backend_ref: Option<&BackendRef>,
 ) -> Result<SocketAddr, BackendError> {
     let host = address
         .and_then(|a| a.parse::<SocketAddr>().ok())

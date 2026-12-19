@@ -7,11 +7,12 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use krishiv_platform_computes::backend::MemberId;
+use krishiv_platform_computes::backend::{BackendRef, MemberId};
 use krishiv_platform_engine_client::AdminClient;
 use krishiv_platform_identity::agent_sweep::{EndSessions, EngineMember};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::compute_specs::{admin_address, program_tls};
@@ -47,7 +48,12 @@ impl MemberSessions {
             .await
             .map_err(|e| e.to_string())?
             .ok_or("no program certificate")?;
-        let address = admin_address(member.address.as_deref(), member.backend_ref.as_ref())
+        let backend_ref = member
+            .backend_ref
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(|fields| BackendRef::from_object(fields.clone()));
+        let address = admin_address(member.address.as_deref(), backend_ref.as_ref())
             .map_err(|e| e.to_string())?;
         let tls = program_tls(&certificate, MemberId(member.id)).map_err(|e| e.to_string())?;
         let client = AdminClient::connect_lazy(&address.to_string(), Some(&tls))

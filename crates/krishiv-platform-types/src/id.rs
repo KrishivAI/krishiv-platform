@@ -313,6 +313,8 @@ ids! {
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
     ProjectDeploymentId => "dep", "project deployment";
+    /// A plan of a project for a target, which a deployment applies. The prefix is ours.
+    ProjectPlanId => "pln", "project plan";
 }
 
 #[cfg(test)]
