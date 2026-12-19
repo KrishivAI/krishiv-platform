@@ -21,6 +21,7 @@
 
 use std::collections::HashMap;
 
+use krishiv_platform_api::task_session::EngineSession;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use serde_json::json;
@@ -29,6 +30,7 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::dispatch::Claim;
+use crate::executor::engine_session;
 use crate::model::{AttemptState, TaskKind, WaitReason};
 use crate::outcome::{self, End, Failure};
 use crate::scheduler::{
@@ -62,6 +64,8 @@ pub struct Work {
     pub compute_id: Option<Uuid>,
     /// Its engine session, unless the close is recorded already.
     pub open_session: Option<Uuid>,
+    /// The engine's side of that session; `None` when no statement of the attempt was sent.
+    pub engine: Option<EngineSession>,
     /// The engine queries it started.
     pub query_ids: Vec<String>,
     /// The SQL statement it started last, from 0.
@@ -546,7 +550,8 @@ async fn statement_ended(tx: &mut CrossOrgTx, key: &AttemptKey) -> Result<bool, 
 async fn work(tx: &mut CrossOrgTx, key: &AttemptKey) -> Result<Work, StoreError> {
     let row: PgRow = sqlx::query(
         "SELECT compute_id, CASE WHEN session_closed_at IS NULL THEN engine_session_id END AS open_session, \
-                query_ids, statement_index, executor_ref FROM task_attempts \
+                engine_server_session_id, engine_member_id, query_ids, statement_index, executor_ref \
+         FROM task_attempts \
          WHERE run_id = $1 AND task_key = $2 AND repair_pass = $3 AND attempt = $4",
     )
     .bind(key.run_id)
@@ -564,6 +569,7 @@ pub(crate) fn work_of(attempt: AttemptKey, row: &PgRow) -> Result<Work, StoreErr
         attempt,
         compute_id: row.try_get("compute_id")?,
         open_session: row.try_get("open_session")?,
+        engine: engine_session(row)?,
         query_ids: row.try_get("query_ids")?,
         statement_index: row.try_get("statement_index")?,
         executor_ref: row.try_get("executor_ref")?,

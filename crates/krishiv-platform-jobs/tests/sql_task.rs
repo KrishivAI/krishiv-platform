@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use krishiv_platform_api::task_session::{
-    EngineAnswer, SessionFuture, TaskSession, TaskSessions, TaskStatement,
+    EngineAnswer, EngineSession, OpenAnswer, SessionFuture, TaskSession, TaskSessions,
+    TaskStatement,
 };
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::executor::Executor;
@@ -32,6 +33,7 @@ use common::{TestResult, Workspace, assert_counted, exec, texts, uncounted};
 use run::{ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
 
 const OTHER: Uuid = Uuid::from_u128(2);
+const MEMBER: Uuid = Uuid::from_u128(3);
 const STATEMENTS: &str = "SELECT concat_ws(' ', detail->>'statement_index', detail->>'state', detail->>'error_class') \
                           FROM job_run_events WHERE kind = 'task_attempt.statement' ORDER BY seq";
 const CLOSED: &str =
@@ -50,6 +52,8 @@ struct Engine {
     /// The next calls that get no answer.
     silent: u32,
     sessions: Vec<TaskSession>,
+    /// The engine's side each close named.
+    closes: Vec<Option<EngineSession>>,
     never_closes: bool,
 }
 
@@ -66,21 +70,29 @@ impl Fake {
     }
 }
 
+/// What the engine calls the session.
+fn side(session: &TaskSession) -> EngineSession {
+    EngineSession {
+        server_id: format!("own-{}", session.session_id),
+        member_id: MEMBER,
+    }
+}
+
 impl TaskSessions for Fake {
-    fn open<'a>(&'a self, session: &'a TaskSession) -> SessionFuture<'a, EngineAnswer> {
+    fn open<'a>(&'a self, session: &'a TaskSession) -> SessionFuture<'a, OpenAnswer> {
         Box::pin(async {
             let mut engine = self.lock();
             engine.calls.push("open".to_owned());
             if engine.silent > 0 {
                 engine.silent -= 1;
-                return EngineAnswer::NoAnswer;
+                return OpenAnswer::NoAnswer;
             }
             if engine.closed.contains(&session.session_id) {
-                return EngineAnswer::SessionNotOpen;
+                return OpenAnswer::Gone;
             }
             engine.sessions.push(session.clone());
             engine.open.insert(session.session_id);
-            EngineAnswer::Done
+            OpenAnswer::Open(side(session))
         })
     }
 
@@ -92,7 +104,9 @@ impl TaskSessions for Fake {
         Box::pin(async move {
             let known = {
                 let mut engine = self.lock();
-                if !engine.open.contains(&session.session_id) {
+                if !engine.open.contains(&session.session_id)
+                    || session.engine != Some(side(session))
+                {
                     engine.calls.push(format!("refused {}", statement.sql));
                     return EngineAnswer::SessionNotOpen;
                 }
@@ -143,6 +157,7 @@ impl TaskSessions for Fake {
         Box::pin(async {
             let mut engine = self.lock();
             engine.calls.push("close".to_owned());
+            engine.closes.push(session.engine.clone());
             if engine.never_closes {
                 return false;
             }
@@ -291,6 +306,12 @@ async fn the_statements_run_in_order_in_one_session_that_is_then_closed() -> Tes
 
     let run_as = texts(&db, w, "SELECT run_as_principal::text FROM runs").await?;
     let session = engine.lock().sessions.pop().ok_or("no session")?;
+    // The engine's side was stored, and the close named it.
+    assert_eq!(engine.lock().closes, [Some(side(&session))]);
+    let stored = "SELECT concat_ws(' ', engine_server_session_id, engine_member_id) FROM task_attempts \
+                  WHERE task_key = 'a'";
+    let own = format!("own-{} {MEMBER}", session.session_id);
+    assert_eq!(texts(&db, w, stored).await?, [own]);
     assert_eq!(vec![session.run_as.to_string()], run_as);
     assert_eq!(Some(session.session_id), a.engine_session_id);
     assert_eq!((session.org_id, session.workspace_id), (w.org, w.ws));
@@ -419,6 +440,16 @@ async fn a_definite_failure_is_retried_once_the_session_is_closed() -> TestResul
     Ok(())
 }
 
+/// The row of an attempt whose first statement was marked, as `q`, in the open `session`.
+async fn marked(db: &TestDb, w: Workspace, session: Uuid) -> TestResult {
+    let stored = format!(
+        "UPDATE task_attempts SET query_ids = '{{q}}', statement_index = 0, \
+         engine_server_session_id = 'own-{session}', engine_member_id = '{MEMBER}'"
+    );
+    exec(db, w, &stored).await?;
+    Ok(())
+}
+
 /// A copy stored the statement's id and died: whether it was sent is not known, so the next copy never sends it.
 #[tokio::test]
 async fn a_stored_statement_the_engine_does_not_know_is_not_sent() -> TestResult {
@@ -427,12 +458,7 @@ async fn a_stored_statement_the_engine_does_not_know_is_not_sent() -> TestResult
     let a = claim_one(&db).await?;
     let session = a.engine_session_id.ok_or("no session")?;
     engine.lock().open.insert(session);
-    exec(
-        &db,
-        w,
-        "UPDATE task_attempts SET query_ids = '{q}', statement_index = 0",
-    )
-    .await?;
+    marked(&db, w, session).await?;
     assert_eq!(task(&db, &engine).run(&a).await, Left::Ended);
     assert_eq!(engine.calls(), ["follow A", "close"]);
     assert_eq!(
@@ -480,15 +506,9 @@ async fn a_take_over_goes_on_at_the_first_statement_with_no_outcome() -> TestRes
     let engine = Fake::default();
     let a = claim_one(&db).await?;
     // The first holder died after the first statement's outcome.
-    if let Some(id) = a.engine_session_id {
-        engine.lock().open.insert(id);
-    }
-    exec(
-        &db,
-        w,
-        "UPDATE task_attempts SET query_ids = '{q}', statement_index = 0",
-    )
-    .await?;
+    let session = a.engine_session_id.ok_or("no session")?;
+    engine.lock().open.insert(session);
+    marked(&db, w, session).await?;
     exec(
         &db,
         w,
@@ -625,6 +645,10 @@ async fn the_runner_stops_an_earlier_attempts_query_and_session() -> TestResult 
         engine.calls()[2..],
         ["cancel true", "close", "cancel true", "close"]
     );
+    // Both named the session the statement was sent in.
+    let own = owed.work.engine.clone().ok_or("not stored")?;
+    assert_eq!(owed.work.open_session, a.engine_session_id);
+    assert_eq!(engine.lock().closes, [Some(own.clone()), Some(own)]);
     Ok(())
 }
 

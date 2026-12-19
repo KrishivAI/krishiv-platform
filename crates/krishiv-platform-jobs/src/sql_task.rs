@@ -8,7 +8,8 @@
 //! - **Ids before calls.** The session's id is in the claim, and each statement's query id is stored, under the fence,
 //!   before the statement is sent. A copy that takes the attempt over follows the same query under the same id.
 //! - **Where it starts.** At the first statement with no recorded outcome. The session is opened only while no statement
-//!   was sent: later, a session that is not open has lost its state (`USE`, views, settings).
+//!   was sent: later, a session that is not open has lost its state (`USE`, views, settings). The engine's own id of it
+//!   and the member are stored before the first statement, and every later call reaches that session or none.
 //! - **The lease.** It is renewed every [`Timing::renew_every`] while a call runs. Every call is made only while the last
 //!   successful renewal, counted from when it was **sent**, is younger than [`Timing::lease`] on a clock that also
 //!   counts suspended time. Past that, or when the fence no longer matches, the copy stops at once and cancels nothing:
@@ -31,7 +32,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use krishiv_platform_api::task_session::{EngineAnswer, TaskSession, TaskSessions, TaskStatement};
+use krishiv_platform_api::task_session::{
+    EngineAnswer, OpenAnswer, TaskSession, TaskSessions, TaskStatement,
+};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::{JobId, PlatformId, RunId};
@@ -213,6 +216,7 @@ impl TaskRunner for SqlRunner {
                 workspace_id: holder.workspace_id,
                 compute_id,
                 session_id,
+                engine: work.engine.clone(),
                 run_as,
                 // Tags are for statements, and none is sent.
                 tags: BTreeMap::new(),
@@ -266,19 +270,31 @@ impl Attempt<'_> {
             .unwrap_or(DEFAULT_TIMEOUT)
             .saturating_sub(started.running_for);
         self.deadline = Some(now() + left);
-        let Some(session) = self.session.clone() else {
-            return Err(lost(started.ended).into());
+        let sent = started.query_ids.len();
+        let Some(mut session) = self.session.clone() else {
+            return Err(lost(sent, started.ended).into());
         };
         let sessions = self.task.sessions;
         // Once a statement was sent the session is never opened again: a new one under the same id would be empty.
         if started.query_ids.is_empty() {
-            match self.engine(|| sessions.open(&session)).await? {
-                EngineAnswer::Done => {}
-                EngineAnswer::Failed { class, message } => {
+            let opened = self
+                .engine(
+                    || sessions.open(&session),
+                    |a| matches!(a, OpenAnswer::NoAnswer),
+                )
+                .await?;
+            let engine = match opened {
+                OpenAnswer::Open(engine) => engine,
+                OpenAnswer::Failed { class, message } => {
                     return Err(End::Failed(Failure { class, message }).into());
                 }
-                _ => return Err(lost(0).into()),
+                OpenAnswer::Gone | OpenAnswer::NoAnswer => return Err(lost(0, 0).into()),
+            };
+            if self.stored(|| executor.opened(claim, &engine)).await? == Ended::TakenOver {
+                return Err(Stop::Left(Left::TakenOver));
             }
+            session.engine = Some(engine);
+            self.session = Some(session.clone());
         }
         for (index, sql) in started.statements.iter().enumerate().skip(started.ended) {
             // A statement this copy finds stored may have been sent: it is followed, never sent again.
@@ -296,15 +312,18 @@ impl Attempt<'_> {
             self.hold(Some(&statement)).await?;
             self.in_flight = Some(statement.query_id.clone());
             let answer = self
-                .engine(|| {
-                    let text = TaskStatement {
-                        query_id: &statement.query_id,
-                        sql,
-                        parameters: &started.parameters,
-                        follow: sent.swap(true, Ordering::Relaxed),
-                    };
-                    sessions.run(&session, text)
-                })
+                .engine(
+                    || {
+                        let text = TaskStatement {
+                            query_id: &statement.query_id,
+                            sql,
+                            parameters: &started.parameters,
+                            follow: sent.swap(true, Ordering::Relaxed),
+                        };
+                        sessions.run(&session, text)
+                    },
+                    |a| matches!(a, EngineAnswer::NoAnswer),
+                )
                 .await?;
             self.in_flight = None;
             match answer {
@@ -327,7 +346,7 @@ impl Attempt<'_> {
                     return Err(end.into());
                 }
                 EngineAnswer::SessionNotOpen | EngineAnswer::NoAnswer => {
-                    return Err(lost(index).into());
+                    return Err(lost(index + 1, index).into());
                 }
             }
             if index + 1 == started.statements.len() {
@@ -388,16 +407,21 @@ impl Attempt<'_> {
         }
     }
 
-    /// An engine call, made again while it gets no answer.
-    async fn engine<F>(&mut self, call: impl Fn() -> F) -> Result<EngineAnswer, Stop>
+    /// An engine call, made again while `silent` says that it got no answer.
+    async fn engine<T, F>(
+        &mut self,
+        call: impl Fn() -> F,
+        silent: impl Fn(&T) -> bool,
+    ) -> Result<T, Stop>
     where
-        F: Future<Output = EngineAnswer>,
+        F: Future<Output = T>,
     {
         loop {
-            match self.renewing(call()).await? {
-                EngineAnswer::NoAnswer => self.renewing(sleep(self.task.timing.retry)).await?,
-                answer => return Ok(answer),
+            let answer = self.renewing(call()).await?;
+            if !silent(&answer) {
+                return Ok(answer);
             }
+            self.renewing(sleep(self.task.timing.retry)).await?;
         }
     }
 
@@ -463,6 +487,7 @@ fn session(claim: &Claim, session_id: Uuid, started: &Started) -> TaskSession {
         workspace_id: claim.holder.workspace_id,
         compute_id: claim.compute_id,
         session_id,
+        engine: started.engine.clone(),
         run_as: started.run_as,
         tags: BTreeMap::from([
             ("job_id", JobId::from_uuid(started.job_id).to_string()),
@@ -474,10 +499,11 @@ fn session(claim: &Claim, session_id: Uuid, started: &Started) -> TaskSession {
     }
 }
 
-/// The end of an attempt whose session is not open, after `ended` statements with a recorded outcome.
-fn lost(ended: usize) -> End {
+/// The end of an attempt whose session is not open, after `sent` statements, `ended` of them with a recorded outcome. Only
+/// with none sent is it [`End::Lost`], which is repeated for free.
+fn lost(sent: usize, ended: usize) -> End {
     let class = SESSION_LOST.to_owned();
-    if ended == 0 {
+    if sent == 0 {
         End::Lost(Failure {
             class,
             message: "the engine no longer has the task's session".to_owned(),
@@ -485,9 +511,13 @@ fn lost(ended: usize) -> End {
     } else {
         End::Failed(Failure {
             class,
-            message: format!(
-                "the engine no longer has the task's session; statements 1 to {ended} had finished"
-            ),
+            message: if ended == 0 {
+                "the engine no longer has the task's session".to_owned()
+            } else {
+                format!(
+                    "the engine no longer has the task's session; statements 1 to {ended} had finished"
+                )
+            },
         })
     }
 }

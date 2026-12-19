@@ -11,6 +11,16 @@ use std::pin::Pin;
 
 use uuid::Uuid;
 
+/// What the engine that opened a session calls it. A session opened again under the same [`TaskSession::session_id`],
+/// after a restart or on another member, has another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineSession {
+    /// The engine's own id of the session.
+    pub server_id: String,
+    /// The compute's member that holds it.
+    pub member_id: Uuid,
+}
+
 /// The session of one attempt: its id was chosen and stored before the first call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSession {
@@ -22,6 +32,8 @@ pub struct TaskSession {
     pub compute_id: Uuid,
     /// The session's id.
     pub session_id: Uuid,
+    /// What [`TaskSessions::open`] answered, stored before the first statement was sent. `None`: none was.
+    pub engine: Option<EngineSession>,
     /// The principal its statements act as.
     pub run_as: Uuid,
     /// The tags every statement of the session carries, by name.
@@ -50,13 +62,31 @@ impl fmt::Debug for TaskStatement<'_> {
     }
 }
 
-/// What the engine answered to an open or a statement.
+/// What the engine answered to an open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenAnswer {
+    /// The session is open.
+    Open(EngineSession),
+    /// The engine refused it.
+    Failed {
+        /// The engine's error class.
+        class: String,
+        /// The engine's message, with secrets masked. It is stored on the attempt.
+        message: String,
+    },
+    /// The compute is gone.
+    Gone,
+    /// The engine did not answer. The call may be made again.
+    NoAnswer,
+}
+
+/// What the engine answered to a statement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EngineAnswer {
-    /// The session is open, or the statement succeeded.
+    /// The statement succeeded.
     Done,
-    /// The engine refused the session, or the statement failed **and certainly wrote nothing**: a retry may follow. An
-    /// error that leaves a doubt is [`EngineAnswer::OutcomeUnknown`].
+    /// The statement failed **and certainly wrote nothing**: a retry may follow. An error that leaves a doubt is
+    /// [`EngineAnswer::OutcomeUnknown`].
     Failed {
         /// The engine's error class.
         class: String,
@@ -64,14 +94,14 @@ pub enum EngineAnswer {
         message: String,
     },
     /// The session is not open in the engine and is never opened again: it was closed, the engine restarted, or the
-    /// compute is gone.
+    /// compute is gone. Whether the statement ran before that is not known.
     SessionNotOpen,
     /// The statement was sent, and whether it took effect is not known.
     OutcomeUnknown {
         /// The engine's error class and message when it gave one, with secrets masked.
         reason: Option<String>,
     },
-    /// The engine did not answer. The call may be made again; for a statement, only to follow it.
+    /// The engine did not answer. The call may be made again, only to follow the statement.
     NoAnswer,
 }
 
@@ -81,12 +111,13 @@ pub type SessionFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// The engine sessions of task attempts. **Every call may be repeated, also by another copy**, except the one that sends
 /// a statement. A dropped future may stop the statement in the engine or leave it running: its end is then not known.
 pub trait TaskSessions: Send + Sync + 'static {
-    /// Opens the session under its id. Opening one that is open answers [`EngineAnswer::Done`].
-    fn open<'a>(&'a self, session: &'a TaskSession) -> SessionFuture<'a, EngineAnswer>;
+    /// Opens the session under its id and runs nothing in it. Opening one that is open answers the same
+    /// [`EngineSession`]. It is called only while no statement was sent.
+    fn open<'a>(&'a self, session: &'a TaskSession) -> SessionFuture<'a, OpenAnswer>;
 
     /// Sends the statement, or follows it ([`TaskStatement::follow`]), to its end. **A statement is sent at most once**:
     /// an implementation never sends it again by itself, and a query to follow that the engine does not know is
-    /// [`EngineAnswer::OutcomeUnknown`]. It opens no session.
+    /// [`EngineAnswer::OutcomeUnknown`]. It reaches [`TaskSession::engine`] or no session, and opens none.
     fn run<'a>(
         &'a self,
         session: &'a TaskSession,
@@ -96,8 +127,8 @@ pub trait TaskSessions: Send + Sync + 'static {
     /// Asks the engine to stop the query. Nothing is confirmed: [`TaskSessions::close`] is what keeps it from going on.
     fn cancel<'a>(&'a self, session: &'a TaskSession, query_id: &'a str) -> SessionFuture<'a, ()>;
 
-    /// Closes the session for good, also one that was never opened. `true` once no statement of it can run any more: the
-    /// engine confirmed it, or the compute is gone.
+    /// Closes the session for good, also one that was never opened. `true` once no statement of it can start any more: the
+    /// engine confirmed it for [`TaskSession::engine`], or the compute is gone. With no such session none was sent.
     fn close<'a>(&'a self, session: &'a TaskSession) -> SessionFuture<'a, bool>;
 }
 

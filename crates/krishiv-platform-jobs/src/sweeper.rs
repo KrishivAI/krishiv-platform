@@ -150,7 +150,8 @@ impl Sweeper<'_> {
         let mut tx = self.store.cross_organization().await?;
         let rows = sqlx::query(
             "SELECT org_id, workspace_id, run_id, task_key, repair_pass, attempt, task_kind, compute_id, \
-                    engine_session_id AS open_session, query_ids, statement_index, executor_ref \
+                    engine_session_id AS open_session, engine_server_session_id, engine_member_id, query_ids, \
+                    statement_index, executor_ref \
              FROM task_attempts a \
              WHERE engine_session_id IS NOT NULL AND session_closed_at IS NULL \
                AND state NOT IN ('pending', 'waiting', 'running') AND task_kind = ANY($1) \
