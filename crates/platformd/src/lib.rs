@@ -32,6 +32,7 @@ mod statement_access;
 pub mod status;
 pub mod trash;
 mod trash_gate;
+pub mod webhook_routes;
 pub mod webhook_sender;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
@@ -48,6 +49,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_mcp::internal::entries());
+    entries.extend(webhook_routes::entries());
     entries
 }
 

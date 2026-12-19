@@ -55,6 +55,7 @@ use uuid::Uuid;
 
 use crate::grant_gate::GrantGate;
 use crate::statement_access::DecisionStatements;
+use crate::webhook_routes::Webhooks;
 
 /// What the public router's handlers share: the store (tenancy, operations), the statement routes' state and
 /// the compute routes' ([`crate::computes_mount`]).
@@ -64,6 +65,7 @@ pub(crate) struct PublicState {
     statements: StatementApi,
     computes: ComputeApi,
     auth: AuthApi,
+    webhooks: Webhooks,
 }
 
 impl PublicState {
@@ -73,6 +75,7 @@ impl PublicState {
         auth: AuthApi,
         computes: ComputeApi,
         engine: Arc<dyn StatementEngine>,
+        webhooks: Webhooks,
     ) -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let statements = StatementApi::new(
@@ -86,6 +89,7 @@ impl PublicState {
             statements,
             computes,
             auth,
+            webhooks,
         }
     }
 }
@@ -105,6 +109,12 @@ impl FromRef<PublicState> for Store {
 impl FromRef<PublicState> for StatementApi {
     fn from_ref(state: &PublicState) -> Self {
         state.statements.clone()
+    }
+}
+
+impl FromRef<PublicState> for Webhooks {
+    fn from_ref(state: &PublicState) -> Self {
+        state.webhooks.clone()
     }
 }
 
