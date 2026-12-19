@@ -59,6 +59,8 @@ type Setup = {
   own: Json[];
   /** Answers the next calls of this method with this status. */
   refuse: { method?: string; status: number };
+  /** Holds the next read's answer, taken when it was asked, until this settles. */
+  hold?: Promise<void>;
   calls: { method: string; auth: string | undefined }[];
 };
 
@@ -92,8 +94,12 @@ async function open(page: Page, init: Partial<Setup> & { right?: "read" | "edit"
       if (method === "PUT") s.snapshot = { ...SNAPSHOT, saved_by: { id: "usr_1", name: "Asha K" }, saved_at: NOW };
       if (method === "DELETE") s.snapshot = undefined;
       if (method !== "GET") return route.fulfill({ status: 204 });
-      return s.snapshot
-        ? route.fulfill({ json: s.snapshot })
+      const now = s.snapshot;
+      const held = s.hold;
+      s.hold = undefined;
+      await held;
+      return now
+        ? route.fulfill({ json: now })
         : route.fulfill({ status: 404, json: { error: { code: "not_found", message: "no snapshot" } } });
     },
   );
@@ -181,6 +187,34 @@ test("an editor shares their results, updates them and stops sharing", async ({ 
   await expect(result(page, 3)).toContainText("mine 7");
   expect(writes(s).map((c) => c.method)).toEqual(["PUT", "PUT", "DELETE"]);
   for (const c of writes(s)) expect(c.auth).toMatch(/^Bearer edit-/);
+});
+
+test("a slow read that began before the sharing stopped does not bring the results back", async ({ page }) => {
+  const s = await open(page, { own: [OWN], snapshot: SNAPSHOT });
+  await expect(banner(page)).toContainText("saved by Anil R");
+  // The update is stored, but the read after it fails: the page offers another one.
+  s.refuse = { method: "GET", status: 503 };
+  await menu(page, "Update shared results");
+  await confirm(page, "Update shared results");
+  const note = page.getByRole("status").filter({ hasText: "The shared results could not be read." });
+  await expect(note).toBeVisible();
+
+  s.refuse = { status: 503 };
+  let release = (): void => undefined;
+  s.hold = new Promise((resolve) => (release = resolve));
+  const reads = s.calls.length;
+  const answer = page.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith(":snapshot"));
+  await note.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => s.calls.length).toBe(reads + 1);
+  await menu(page, "Stop sharing results");
+  await confirm(page, "Stop sharing results");
+  await expect(page.getByText("The results are no longer shared.")).toBeVisible();
+
+  release();
+  await (await answer).finished();
+  await page.waitForTimeout(300);
+  await expect(banner(page)).toHaveCount(0);
+  await expect(note).toHaveCount(0);
 });
 
 test("with no results of one's own there is nothing to share", async ({ page }) => {

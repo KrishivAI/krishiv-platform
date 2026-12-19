@@ -9,6 +9,7 @@ import { expect, test, type Page, type Route, type WebSocketRoute } from "@playw
 import { createHash } from "node:crypto";
 import { NB_FILE, NOTEBOOK, NOTEBOOK_SESSION, NOW, relayNotebook, stubApi } from "./stubs";
 import { decodeMessage, encodeMessage, type JupyterMessage } from "../src/lib/notebooks/wire";
+import { fitsEverywhere } from "./widths";
 
 type Json = Record<string, unknown>;
 const KERNEL = { id: "krn_1", language: "python", kernel_no: 1, since: NOW };
@@ -698,6 +699,39 @@ test("the lifetime's end shows with its time and no Keep running", async ({ page
   await executed(s);
   await expect(page.getByText("Kernel reaches its 24 h limit in 1 h")).toBeVisible();
   await expect(page.getByRole("button", { name: "Keep running" })).toHaveCount(0);
+});
+
+test("the stop warnings and the refused socket fit every screen size, light and dark", async ({ page }) => {
+  test.slow();
+  const s = await open(page);
+  const bar = page.locator(".nb-kernel");
+  const stops = (min: number, stop_reason: string) => {
+    s.kernel = {
+      ...KERNEL,
+      state: "ready",
+      stops_at: new Date(Date.now() + (min - 0.1) * 60_000).toISOString(),
+      stop_reason,
+    };
+  };
+  stops(10, "idle");
+  await runPython(page);
+  const req = await executed(s);
+  s.bridge.send(s.bridge.last, reply("shell", "execute_reply", { status: "ok", execution_count: 1 }, req));
+  s.bridge.send(s.bridge.last, reply("iopub", "status", { execution_state: "idle" }, req));
+  await expect(bar.getByRole("button", { name: "Keep running" })).toBeEnabled();
+  await fitsEverywhere(page, bar);
+
+  stops(60, "lifetime");
+  await s.bridge.last?.close({ code: 1012, reason: "" });
+  await page.getByRole("button", { name: "Reconnect now" }).click();
+  await expect(bar.getByText("Kernel reaches its 24 h limit in 1 h")).toBeVisible();
+  await fitsEverywhere(page, bar);
+
+  await s.bridge.last?.close({ code: 4400, reason: "" });
+  const refused = page.getByRole("alert").filter({ hasText: "The connection to the kernel was refused." });
+  await expect(refused.getByRole("button", { name: "Try again" })).toBeVisible();
+  await fitsEverywhere(page, refused);
+  await fitsEverywhere(page, bar);
 });
 
 test("a refused socket is an error with a retry, never a reconnect on its own", async ({ page }) => {

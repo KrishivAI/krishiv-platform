@@ -308,19 +308,22 @@
   const snapShown = $derived(snapPicked ?? (right === "read" || nb?.readOnly !== undefined));
   const snapWho = $derived.by(() => snap && { name: snap.by ?? m.unknownWriter(), time: versionTime(snap.at) });
 
+  // Raised by each read and each stop: an answer asked for before either is dropped.
+  let snapNo = 0;
+
   async function loadSnapshot(): Promise<void> {
-    const no = loadNo;
+    const no = ++snapNo;
     snapError = false;
     try {
       const doc = await readSnapshot(file, ticket);
-      if (gone || no !== loadNo) return;
+      if (gone || no !== snapNo) return;
       const s = readSnapshotDoc(doc);
       // An answer that cannot be read is an error, not "nobody shared results".
       if (doc !== undefined && !s) snapError = true;
       else snap = s;
     } catch {
       // An earlier read's snapshot stands.
-      if (!gone && no === loadNo) snapError = true;
+      if (!gone && no === snapNo) snapError = true;
     }
   }
 
@@ -368,6 +371,8 @@
     snapBusy = true;
     try {
       await deleteSnapshot(file, ticket);
+      snapNo++;
+      snapError = false;
       snap = undefined;
       snapPicked = undefined;
       outputNote = m.snapStopped();
