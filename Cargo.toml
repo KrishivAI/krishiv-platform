@@ -75,6 +75,7 @@ krishiv-platform-http = { path = "crates/krishiv-platform-http" }
 krishiv-platform-outbound = { path = "crates/krishiv-platform-outbound" }
 krishiv-platform-ext = { path = "crates/krishiv-platform-ext" }
 krishiv-platform-ext-tests = { path = "crates/krishiv-platform-ext-tests" }
+krishiv-platform-backend-common = { path = "crates/krishiv-platform-backend-common" }
 krishiv-platform-catalog = { path = "crates/krishiv-platform-catalog" }
 krishiv-platform-collector = { path = "crates/krishiv-platform-collector" }
 krishiv-platform-compute-backend = { path = "crates/krishiv-platform-compute-backend" }

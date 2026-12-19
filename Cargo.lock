@@ -2017,6 +2017,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-backend-common"
+version = "0.1.0"
+dependencies = [
+ "jiff 0.2.46",
+ "krishiv-platform-logring",
+ "rustix",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "krishiv-platform-catalog"
 version = "0.1.0"
 dependencies = [
@@ -2107,6 +2120,7 @@ dependencies = [
  "http-body-util",
  "jiff 0.2.46",
  "krishiv-platform-api",
+ "krishiv-platform-backend-common",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-conformance",
  "krishiv-platform-engine-client",
