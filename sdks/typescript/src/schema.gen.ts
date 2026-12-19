@@ -943,6 +943,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/catalogs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The catalogs the caller may `USE`, foreign included (`kind`), by name then id. */
+        get: operations["list_catalogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/catalogs/{cat}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One catalog by id. */
+        get: operations["get_catalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The schemas of a catalog the caller may see, by name then id. */
+        get: operations["list_schemas"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/catalogs/{cat}:purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purges a dropped catalog and everything in the trash under it for good, also what was dropped before it. Not undoable. */
+        post: operations["purge_catalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/catalogs/{cat}:undrop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** UNDROP of a catalog with the tree dropped with it; grants come back unchanged. */
+        post: operations["undrop_catalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/compute-sizes": {
         parameters: {
             query?: never;
@@ -1048,6 +1133,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/dropped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recently deleted: the soft-deleted securables the caller owns or dropped, all of them for a workspace admin, newest drop first, before their `purge_after`. */
+        get: operations["list_dropped"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/home": {
         parameters: {
             query?: never;
@@ -1059,6 +1161,75 @@ export interface paths {
         get: operations["get_home"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A dotted name to the ids and kinds of the securables that have it, with the alias rules. */
+        get: operations["lookup_name"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/objects/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One object by id, with its kind's fields. */
+        get: operations["get_object"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Changes an object's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership. */
+        patch: operations["patch_object"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/objects/{id}:purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purges a dropped object for good, before its period ends: its rows, grants and (for a managed one) files. Not undoable. */
+        post: operations["purge_object"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/objects/{id}:undrop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** UNDROP of an object of any kind that has a trash; grants come back unchanged. */
+        post: operations["undrop_object"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1144,6 +1315,74 @@ export interface paths {
         put?: never;
         /** Installs the bundled sample data (TPC-H at scale 0.1) as catalog `samples`, schema `tpch`. */
         post: operations["install_samples"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/schemas/{sch}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One schema by id. */
+        get: operations["get_schema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/schemas/{sch}/objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The objects of a schema the caller may see, by name then id. */
+        get: operations["list_objects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/schemas/{sch}:purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purges a dropped schema and everything in the trash under it for good, also what was dropped before it. Not undoable. */
+        post: operations["purge_schema"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/schemas/{sch}:undrop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** UNDROP of a schema with the tree dropped with it; grants come back unchanged. */
+        post: operations["undrop_schema"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1236,6 +1475,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/tables/{id}/commits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The table's commit log, newest first. Needs `READ` on the table. */
+        get: operations["list_table_commits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/usage": {
         parameters: {
             query?: never;
@@ -1247,126 +1503,6 @@ export interface paths {
         get: operations["get_usage"];
         put?: never;
         post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/volumes/{vol}/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The files of a volume by path, flat or one level at a time. */
-        get: operations["list_files"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/volumes/{vol}/files/{path}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** A file of a volume, with a URL to download it from for a few minutes. */
-        get: operations["read_file"];
-        put?: never;
-        post?: never;
-        /** Deletes a file; its versions are kept as the volume's rules say. */
-        delete: operations["delete_file"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** The versions of a file whose bytes are still held, or the files deleted at its path. */
-        get: operations["list_file_versions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/volumes/{vol}/files/{path}:restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Makes an earlier version of a file its current one, or brings back a deleted file. */
-        post: operations["restore_file"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/volumes/{vol}/files:abort": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Ends an upload and removes its parts. */
-        post: operations["abort_file_upload"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/volumes/{vol}/files:complete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Makes the uploaded parts the file's current version. */
-        post: operations["complete_file_upload"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/w/{ws}/volumes/{vol}/files:upload": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Starts an upload of one file in declared parts, each with a URL to send it to. */
-        post: operations["start_file_upload"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1411,25 +1547,69 @@ export interface components {
             /** @description Whether it is a secret: the record says it changed, never from what to what. */
             secret: boolean;
         };
-        /** @description `POST /volumes/{vol}/files:complete`. `Idempotency-Key` required. */
-        CompleteRequest: {
-            /** @description The upload's handle. */
-            handle: components["schemas"]["FileWriteHandleId"];
-            /** @description Every declared part, in order. Their checksums are the ones `files:upload` declared. */
-            parts: components["schemas"]["CompletedPart"][];
+        /** @description One column of [`ObjectItem::columns`]. */
+        CatalogColumn: {
+            /** @description The comment, if any. */
+            comment?: string | null;
+            /** @description A column mask applies for the caller. */
+            masked: boolean;
+            /** @description Its name as created. */
+            name: string;
+            /** @description Whether it may hold `NULL`. */
+            nullable: boolean;
+            /** @description Its type as Spark SQL writes it (`decimal(10,2)`, `array<string>`). */
+            type: string;
         };
-        /** @description One stored part, as the store answered its `PUT`. */
-        CompletedPart: {
+        /** @description `GET /catalogs` item: a catalog the caller may `USE`. */
+        CatalogItem: {
+            /** @description The comment, if any. */
+            comment?: string | null;
+            /** @description When it was created. */
+            created_at: string;
+            /** @description The catalog's id. */
+            id: string;
             /**
-             * @description The `ETag` header of the part's `PUT`, with its quotes. A browser reads it only when the store's CORS rules
-             *     expose `ETag`.
+             * @description `managed`, `external` (its files at the customer's location), `foreign` (a connection's), `system`, or
+             *     `shared_in`.
              */
-            etag: string;
+            kind: string;
+            /** @description Its name as created (the case kept). */
+            name: string;
+            /** @description Its owner's principal id. */
+            owner: string;
             /**
-             * Format: int32
-             * @description The part's number.
+             * Format: int64
+             * @description The row's version (`ETag`, TA4.5).
              */
-            number: number;
+            version: number;
+        };
+        /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
+        CommitItem: {
+            /** @description When. */
+            committed_at: string;
+            /** @description Who (principal id; the platform's service principal for maintenance). */
+            committed_by: string;
+            /**
+             * Format: int64
+             * @description The commit's sequence number on the table (`commit_log.seq`): the list's order.
+             */
+            id: number;
+            /**
+             * @description The snapshot's Iceberg operation (`append`, `overwrite`, `delete`, `replace`), from its summary; `null`
+             *     without a snapshot, and for one the table no longer keeps or whose metadata file cannot be read.
+             */
+            operation?: string | null;
+            /**
+             * @description The SQL that restores the table to this snapshot (`RESTORE TABLE ... TO VERSION AS OF <snapshot_id>`), for
+             *     the console's copy button; `null` without a snapshot, and always `null` until the engine parses
+             *     `RESTORE TABLE`.
+             */
+            restore_statement?: string | null;
+            /**
+             * @description The snapshot it made (its decimal id as a string), `null` for a commit that made none (a schema or property
+             *     change).
+             */
+            snapshot_id?: string | null;
         };
         /** @description A compute (`GET /computes/{compute}`, each item of `GET /computes`). */
         Compute: {
@@ -1698,32 +1878,6 @@ export interface components {
              */
             reassign_to?: string;
         };
-        /**
-         * @description The answer to `DELETE /volumes/{vol}/files/{path}?if_version=`: the file id and the new token, which
-         *     an undelete (`:restore` with `file_id`) names.
-         */
-        DeleteAnswer: {
-            /** @description The file's id. */
-            file_id: components["schemas"]["FileId"];
-            /** @description The deleted row's token. */
-            version: string;
-        };
-        /** @description A deleted file of the path: what an undelete (`:restore` with `file_id`) names. */
-        DeletedFile: {
-            /**
-             * Format: date-time
-             * @description RFC 3339.
-             */
-            deleted_at: string;
-            /** @description The file's id. */
-            file_id: components["schemas"]["FileId"];
-            /** @description Whether it has more versions than these. */
-            more_versions: boolean;
-            /** @description The deleted row's token, the undelete's `if_version`. */
-            version: string;
-            /** @description Its newest versions whose bytes are still held, newest first, at most 100; none when it cannot come back. */
-            versions: components["schemas"]["FileVersionEntry"][];
-        };
         /** @description A deprecated operation. */
         Deprecated: {
             /** @description The release that deprecated it. */
@@ -1782,6 +1936,77 @@ export interface components {
         DeviceStart: {
             /** @description The client's name, shown on the device page: 1 to 200 characters, no control character. */
             client_name: string;
+        };
+        /** @description `GET /dropped` answer: a TA4.3 page, newest drop first, and the workspace's period. */
+        DroppedList: {
+            /** @description The page's rows. */
+            items: components["schemas"]["DroppedObject"][];
+            /**
+             * @description The next page's token, or `null` on the last page. A page may hold fewer rows than asked for, or none, and
+             *     still have a token: go on until it is `null`.
+             */
+            next_page_token?: string | null;
+            /**
+             * Format: int64
+             * @description The trash period in days a drop gets now (7 in the open edition), for the page's text only: count down
+             *     from each row's `purge_after`, which was fixed at its drop and differs by kind.
+             */
+            retention_days: number;
+        };
+        /**
+         * @description `GET /dropped` item: one soft-deleted securable, as the console's "Recently deleted" and the engine's
+         *     `SHOW ... DROPPED` show it. Shown to its owner, a workspace admin, and whoever dropped it while they still hold
+         *     the right they dropped it with; to anyone else it is absent here and `404` on `:undrop` and `:purge`.
+         */
+        DroppedObject: {
+            /**
+             * Format: int64
+             * @description Objects (not schemas) dropped with it, a schema's or catalog's tree, restored by its `UNDROP` unless past
+             *     their own `purge_after`.
+             */
+            children: number;
+            /** @description When it was dropped (`deleted_at`). */
+            dropped_at: string;
+            /** @description Who dropped it (principal id), `null` when unknown (a drop before the column existed). */
+            dropped_by?: string | null;
+            /** @description Their display name, when still a principal of the organization. */
+            dropped_by_name?: string | null;
+            /**
+             * Format: int64
+             * @description Direct grants on it that `UNDROP` brings back.
+             */
+            grants: number;
+            /** @description The row's id: what `UNDROP ... WITH ID` and the `:undrop` path take. */
+            id: string;
+            /** @description The kind. */
+            kind: components["schemas"]["SecurableKind"];
+            /** @description The dotted name at the drop, quoted as the module doc says. */
+            name: string;
+            /** @description A live securable holds the name now: `UNDROP` needs `as_name`. */
+            name_taken: boolean;
+            /** @description That parent is in the trash itself: `:undrop` answers `409 not_ready` until the parent is undropped. */
+            parent_dropped: boolean;
+            /** @description The schema of an object, the catalog of a schema, `null` for a catalog. */
+            parent_id?: string | null;
+            /** @description Fixed at the drop; `UNDROP` answers `404` from then on. */
+            purge_after: string;
+            /**
+             * Format: int64
+             * @description The stored bytes of the tables among them.
+             */
+            purge_bytes: number;
+            /**
+             * Format: int64
+             * @description What `:purge` would delete: every row in the trash under it, also those dropped before it on their own, and
+             *     itself. The console's confirmation shows it.
+             */
+            purge_rows: number;
+            /**
+             * @description The id of the root of the `CASCADE` this went with (the schema or catalog the drop named, so the catalog for
+             *     an object two levels down); `null` for a root and for a row dropped alone, also when its parent was dropped
+             *     later (`parent_dropped` says that).
+             */
+            within?: string | null;
         };
         /** @description `endpoints`: where a client connects. */
         Endpoints: {
@@ -1884,99 +2109,6 @@ export interface components {
              */
             wall_ns: number;
         };
-        /** @description A file as a list or a completed upload shows it. */
-        FileEntry: {
-            /** @description The file's id. */
-            file_id: components["schemas"]["FileId"];
-            /**
-             * Format: date-time
-             * @description RFC 3339.
-             */
-            modified_at: string;
-            /** @description The principal that wrote the current version, with its name; absent for bytes written outside the platform. */
-            modified_by?: components["schemas"]["PrincipalRef"];
-            /** @description The path in the volume. */
-            path: string;
-            /**
-             * Format: int64
-             * @description Bytes.
-             */
-            size: number;
-            /** @description The current version's token (`If-Match` / `if_version` of the next write). */
-            version: string;
-        };
-        /**
-         * @description A file id.
-         * @example fil_01jde6x3rgf8xsrbaebxn7q34x
-         */
-        FileId: string;
-        /**
-         * @description `GET /volumes/{vol}/files?prefix=&delimiter=&page_token=&page_size=`: cursor-paged by path (TA4.3); `.staging/`
-         *     and `.versions/` never shown. Without `delimiter` every file under the prefix, flat. With `delimiter=/` (the only
-         *     one) one level: the files directly under the prefix and its `folders`, which page together in one byte order, so
-         *     `page_size` counts both.
-         */
-        FileList: {
-            /** @description The page. */
-            files: components["schemas"]["FileEntry"][];
-            /** @description With `delimiter=/`: the page's folders, each the path from the volume's root with its final `/`. */
-            folders?: string[];
-            /** @description The next page's token; absent on the last page. */
-            next_page_token?: components["schemas"]["PageToken"];
-        };
-        /**
-         * @description The answer to `GET /volumes/{vol}/files/{path}` (`{path}` is one percent-encoded segment): the file, and
-         *     where its bytes are. No content passes through this API.
-         */
-        FileRead: {
-            /** @description The file as it was when the URL was made. */
-            file: components["schemas"]["FileEntry"];
-            /**
-             * @description `GET` it with no credentials: the store sends the bytes as a download. It reads this one object for at most 15
-             *     minutes, maybe less; anyone who has it can use it. A write to the file may end it sooner (`404`) or make it
-             *     read the new bytes: ask again for another.
-             */
-            url: string;
-        };
-        /** @description A version of a file whose bytes are still held. */
-        FileVersionEntry: {
-            /**
-             * Format: date-time
-             * @description RFC 3339.
-             */
-            committed_at: string;
-            /** @description What made it. */
-            kind: components["schemas"]["VersionKind"];
-            /**
-             * Format: int64
-             * @description Bytes; absent when they were not recorded.
-             */
-            size?: number;
-            /**
-             * @description The version's name, which `:restore` takes: `s<number>`, or `x<store version id>` for an outside write found
-             *     only in the store's history.
-             */
-            version: string;
-            /** @description The principal that wrote it, with its name; absent for bytes written outside the platform. */
-            written_by?: components["schemas"]["PrincipalRef"];
-        };
-        /**
-         * @description The answer to `GET /volumes/{vol}/files/{path}/versions`: the versions of the file at the path or, with
-         *     `deleted=true`, the files deleted there. `page_size` counts the one it lists.
-         */
-        FileVersionList: {
-            /** @description With `deleted=true`: the files deleted at the path, the newest delete first. */
-            deleted?: components["schemas"]["DeletedFile"][];
-            /** @description The next page's token; absent on the last page. */
-            next_page_token?: components["schemas"]["PageToken"];
-            /** @description The live file's versions, newest first; empty with `deleted=true`. */
-            versions: components["schemas"]["FileVersionEntry"][];
-        };
-        /**
-         * @description A file write handle id.
-         * @example fwh_01jde6x3rgf8xsrbaebxn7q34x
-         */
-        FileWriteHandleId: string;
         /** @description One first step. */
         FirstStep: {
             /**
@@ -2034,11 +2166,6 @@ export interface components {
             person_kind?: string | null;
             /** @description The principal's name. */
             person_name?: string | null;
-        };
-        /** @description `POST /volumes/{vol}/files:abort`. `Idempotency-Key` required. */
-        HandleRequest: {
-            /** @description The upload's handle. */
-            handle: components["schemas"]["FileWriteHandleId"];
         };
         /** @description The answer of `GET /api/v1/w/{ws}/home`. */
         HomeBody: {
@@ -2118,6 +2245,24 @@ export interface components {
             message?: string | null;
             /** @description The member's stable word: `start_failed`, `start_timeout`, `crashed`, ... */
             reason: string;
+        };
+        /**
+         * @description `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
+         *     space) may share one name, so there can be more than one; `kind=` leaves at most one. No visible one is
+         *     `404`, never an empty list.
+         */
+        LookupAnswer: {
+            /** @description The securables, relations (tables and views) first, then by kind. */
+            items: components["schemas"]["LookupItem"][];
+        };
+        /** @description One securable of a [`LookupAnswer`]. */
+        LookupItem: {
+            /** @description The dotted name the lookup resolved to (an alias resolved to its target), quoted as the module doc says. */
+            full_name: string;
+            /** @description The securable's id. */
+            id: string;
+            /** @description Its kind. */
+            kind: components["schemas"]["SecurableKind"];
         };
         /** @description The caller, as `GET /api/v1/me` answers. */
         Me: {
@@ -2255,6 +2400,53 @@ export interface components {
              *     empty array).
              */
             workspaces?: components["schemas"]["WorkspaceId"][];
+        };
+        /**
+         * @description `GET /schemas/{sch}/objects` item and `GET /objects/{id}` answer: any object, its kind-specific fields in
+         *     `details`: a table's `format`, `location`, `managed` and `stored_bytes`; a volume's `kind` and `versions`; a view's
+         *     `security`; a function's `language` and `security`. `GET /objects/{id}` adds what takes `READ` on the object: a view's
+         *     `dialects`; and of a function the `signature` for who may `RUN` it and the `body` for who has `MANAGE`. A snapshot id in `details` is a string.
+         */
+        ObjectItem: {
+            /**
+             * @description The columns of a table, view, metric view, materialized view or streaming table, in `GET /objects/{id}` only:
+             *     absent (not `null`) from lists, for the other kinds, for a caller without `READ` on the object, for a table
+             *     that is not Iceberg's, and while the table's metadata file cannot be read.
+             */
+            columns?: components["schemas"]["CatalogColumn"][];
+            /** @description The comment, if any. */
+            comment?: string | null;
+            /** @description When it was created. */
+            created_at: string;
+            /** @description The kind's own fields. */
+            details: Record<string, never>;
+            /** @description The dotted name, `catalog.schema.name`, quoted as the module doc says. */
+            full_name: string;
+            /** @description The object's id. */
+            id: string;
+            /** @description The kind. */
+            kind: components["schemas"]["SecurableKind"];
+            /** @description Its name as created. */
+            name: string;
+            /** @description Its owner's principal id. */
+            owner: string;
+            /** @description The schema's id. */
+            schema_id: string;
+            /** @description When it last changed. */
+            updated_at: string;
+            /**
+             * Format: int64
+             * @description The row's version.
+             */
+            version: number;
+        };
+        /**
+         * @description `PATCH /objects/{id}` body: a JSON merge patch; a field left out is unchanged, so `{}` changes nothing.
+         *     Takes `If-Match`.
+         */
+        ObjectPatch: {
+            /** @description The new comment; `null` removes it; left out, it stays. */
+            comment?: string | null;
         };
         /**
          * @description `POST /api/v1/auth/oidc/{provider}:begin`: an optional body (a `POST` with no `Content-Type` and no content
@@ -2524,6 +2716,26 @@ export interface components {
             /** @description The checks, in the order run. */
             checks: components["schemas"]["ProviderCheck"][];
         };
+        /**
+         * @description `POST /{catalogs|schemas|objects}/{id}:purge` answer: what is gone for good. The rows are out of the trash for every
+         *     reader once this is answered; the sweeper deletes their files and rows after it.
+         */
+        PurgeAnswer: {
+            /** @description The securable's id. */
+            id: string;
+            /** @description Its kind. */
+            kind: components["schemas"]["SecurableKind"];
+            /**
+             * Format: int64
+             * @description The stored bytes of the tables among them.
+             */
+            purged_bytes: number;
+            /**
+             * Format: int64
+             * @description Rows purged: itself and every row in the trash under it.
+             */
+            purged_rows: number;
+        };
         /** @description Which table a record came from. */
         QueryPhase: ("live" | "history") | string;
         /** @description One query, live or ended: one shape for both phases. Fields only an ended query has are absent on a live one. */
@@ -2663,19 +2875,7 @@ export interface components {
         /** @description A resource: its kind and its id. */
         ResourceRef: {
             id: string;
-            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "run" | "catalog" | "table" | "volume" | "file" | "file write handle" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
-        };
-        /**
-         * @description `POST /volumes/{vol}/files/{path}:restore`: makes a version's bytes the file's current version again or, with
-         *     `file_id`, brings back a file deleted at the path.
-         */
-        RestoreRequest: {
-            /** @description The deleted file to bring back. */
-            file_id?: components["schemas"]["FileId"];
-            /** @description The file's `version` as the caller read it; with `file_id`, the deleted file's. */
-            if_version: string;
-            /** @description The version's name, as `list_file_versions` gives it. */
-            version: string;
+            type: ("organization" | "workspace" | "operation" | "person" | "service principal" | "team" | "session" | "token" | "credential" | "agent credential" | "proposal" | "context item" | "oidc provider" | "grant" | "job" | "run" | "catalog" | "table" | "volume" | "statement" | "compute" | "sandbox" | "project deployment" | "project plan") | string;
         };
         /** @description One result column. */
         ResultColumn: {
@@ -2738,10 +2938,37 @@ export interface components {
              */
             wait_timeout?: number | null;
         };
+        /** @description `GET /catalogs/{cat}/schemas` item. */
+        SchemaItem: {
+            /** @description The catalog's id. */
+            catalog_id: string;
+            /** @description The comment, if any. */
+            comment?: string | null;
+            /** @description When it was created. */
+            created_at: string;
+            /** @description The schema's id. */
+            id: string;
+            /** @description Its name as created. */
+            name: string;
+            /** @description Its owner's principal id. */
+            owner: string;
+            /** @description The principal whose personal schema this is, else `null`. */
+            personal_of?: string | null;
+            /**
+             * Format: int64
+             * @description The row's version.
+             */
+            version: number;
+        };
         /** @description A second step a person can take at sign-in; an open value. */
         SecondStepKind: ("totp" | "passkey") | string;
         /** Format: password */
         Secret: string;
+        /**
+         * @description What a securable of the catalog is: the two containers and every kind of the `objects` table (its `CHECK`; a test
+         *     compares the two). The list is closed: a new kind is a new value here and in `openapi.json`.
+         */
+        SecurableKind: ("catalog" | "schema" | "table" | "view" | "metric_view" | "materialized_view" | "streaming_table" | "function" | "volume" | "registered_model" | "index" | "model" | "mcp_service" | "space" | "secret") | string;
         /** @description A service principal. */
         ServicePrincipal: {
             /**
@@ -3052,67 +3279,39 @@ export interface components {
         };
         /** @description What a token may do: a cap on its holder's grants, never wider. */
         TokenScope: ("read" | "run" | "write") | string;
-        /** @description The answer to `files:upload`: `201`. */
-        UploadAnswer: {
-            /**
-             * Format: date-time
-             * @description When the handle ends, RFC 3339 (24 h after the start; housekeeping aborts it then). The parts' URLs end
-             *     sooner.
-             */
-            expires_at: string;
-            /** @description The file's id (kept across moves). */
-            file_id: components["schemas"]["FileId"];
-            /** @description The upload's handle: `:complete`, `:abort` and the resume read name it. */
-            handle: components["schemas"]["FileWriteHandleId"];
-            /** @description One URL per declared part. */
-            parts: components["schemas"]["UploadPartUrl"][];
-        };
-        /** @description One declared part of an upload. */
-        UploadPart: {
-            /**
-             * Format: int32
-             * @description 1..n, no gap.
-             */
-            number: number;
-            /** @description SHA-256, base64. */
-            sha256: string;
+        /** @description `POST /{catalogs|schemas|objects}/{id}:undrop` answer: what came back. */
+        UndropAnswer: {
             /**
              * Format: int64
-             * @description Bytes.
+             * @description Children left in the trash because their own `purge_after` had passed.
              */
-            size: number;
-        };
-        /** @description A part's URL: `PUT` the part's bytes there with exactly `headers`. */
-        UploadPartUrl: {
-            /** @description The headers to send, signed with the URL (`content-length`, `x-amz-checksum-sha256`). */
-            headers: [
-                string,
-                string
-            ][];
-            /**
-             * Format: int32
-             * @description The part's number.
-             */
-            number: number;
-            /**
-             * @description The URL: pre-signed for the store's public address, or the file proxy's. Never on the console's own origin,
-             *     so the console's `connect-src` names that host.
-             */
-            url: string;
-        };
-        /** @description `POST /volumes/{vol}/files:upload`. `Idempotency-Key` required. */
-        UploadRequest: {
-            /** @description The version token the upload replaces; absent for a new file. */
-            if_version?: string;
-            /** @description The parts, in order. */
-            parts: components["schemas"]["UploadPart"][];
-            /** @description The file's path in the volume. */
-            path: string;
+            expired_children: number;
+            /** @description Its dotted name now. */
+            full_name: string;
             /**
              * Format: int64
-             * @description The file's size: at most 5 GB.
+             * @description Direct grants restored.
              */
-            size: number;
+            grants: number;
+            /** @description The securable's id (unchanged by `UNDROP`). */
+            id: string;
+            /** @description Its kind. */
+            kind: components["schemas"]["SecurableKind"];
+            /**
+             * Format: int64
+             * @description Objects restored with it.
+             */
+            restored_children: number;
+            /**
+             * Format: int64
+             * @description The row's version after the undrop.
+             */
+            version: number;
+        };
+        /** @description `POST /{catalogs|schemas|objects}/{id}:undrop` body. */
+        UndropRequest: {
+            /** @description The new last name part, after a `409` for a reused name (`UNDROP ... AS new_name`); `null` keeps the name. */
+            as_name?: string | null;
         };
         /** @description What the figures are counted from. */
         UsageBasis: "queries" | string;
@@ -3159,8 +3358,6 @@ export interface components {
             /** @description The platform release. */
             platform: string;
         };
-        /** @description How a version came to be. */
-        VersionKind: ("save" | "outside") | string;
         /** @description A statement's state on the wire. */
         WireState: ("pending" | "running" | "succeeded" | "failed" | "cancelled") | string;
         /** @description A workspace. */
@@ -6144,6 +6341,309 @@ export interface operations {
             };
         };
     };
+    list_catalogs: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of catalogs. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["CatalogItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_catalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogItem"];
+                };
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_schemas: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of schemas. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["SchemaItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    purge_catalog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gone from the trash for every reader; the sweeper deletes the files and rows. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeAnswer"];
+                };
+            };
+            /** @description The caller sees it in the trash but it, or a row under it, has files (a workspace admin's to purge) or another owner. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not in the trash, past its `purge_after`, or not in the caller's `GET /dropped`. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `KRISHIV_PURGE_TOO_LARGE`: with the workspace's purges still running it would pass the purge safety stop; the details hold the counts and the limits. Nothing was purged. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    undrop_catalog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndropRequest"];
+            };
+        };
+        responses: {
+            /** @description What came back. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndropAnswer"];
+                };
+            };
+            /** @description `as_name` is not a name a rename would take (empty, too long, reserved, or the form of an id). */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied`: the caller sees it in the trash but may not create this kind in its parent. `quota_exceeded`: it and what comes back with it would pass a limit (catalogs per workspace, schemas per catalog, objects per schema). */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not in the trash, past its `purge_after` (also after a `:purge`), or not in the caller's `GET /dropped`. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `conflict`: a live securable has the name (send `as_name`). `not_ready`: its schema or catalog is still in the trash (undrop that first). */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_compute_sizes: {
         parameters: {
             query?: never;
@@ -6531,6 +7031,55 @@ export interface operations {
             };
         };
     };
+    list_dropped: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order dropped_at descending, id. */
+                page_token?: string;
+                /** @description Only rows of this kind. */
+                kind?: "catalog" | "schema" | "table" | "view" | "metric_view" | "materialized_view" | "streaming_table" | "function" | "volume" | "registered_model" | "index";
+                /** @description Only the rows that went with the drop of this dropped schema or catalog id, at every level under it. */
+                within?: string;
+                /** @description Only the rows directly in this schema or catalog id, live or dropped, however they were dropped. */
+                parent?: string;
+                /** @description Only rows whose own (last) name part is this, compared as names are, not quoted. Several drops of one name come newest first; `UNDROP` by name takes the first. */
+                name?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of dropped securables. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DroppedList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_home: {
         parameters: {
             query?: never;
@@ -6553,6 +7102,350 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HomeBody"];
                 };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    lookup_name: {
+        parameters: {
+            query: {
+                /** @description The dotted name as SQL writes it, one to three parts: `catalog.schema.object` or a prefix of it, a part that is not a plain identifier in backquotes (a backquote in it doubled). The alias rules of names apply. */
+                name: string;
+                /** @description Only a securable of this kind; without it, every one of that name. */
+                kind?: "catalog" | "schema" | "table" | "view" | "metric_view" | "materialized_view" | "streaming_table" | "function" | "volume" | "registered_model" | "index" | "model" | "mcp_service" | "space" | "secret";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The securables. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LookupAnswer"];
+                };
+            };
+            /** @description `name` is not one to three dotted parts. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_object: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The object. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectItem"];
+                };
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_object: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ObjectPatch"];
+            };
+        };
+        responses: {
+            /** @description The object after the change. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObjectItem"];
+                };
+            };
+            /** @description The comment is longer than 4,000 characters or holds U+0000. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller sees the object but has neither `MANAGE` on it nor owns it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The object changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    purge_object: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gone from the trash for every reader; the sweeper deletes the files and rows. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeAnswer"];
+                };
+            };
+            /** @description The caller sees it in the trash but it, or a row under it, has files (a workspace admin's to purge) or another owner. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not in the trash, past its `purge_after`, or not in the caller's `GET /dropped`. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `KRISHIV_PURGE_TOO_LARGE`: with the workspace's purges still running it would pass the purge safety stop; the details hold the counts and the limits. Nothing was purged. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    undrop_object: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndropRequest"];
+            };
+        };
+        responses: {
+            /** @description What came back. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndropAnswer"];
+                };
+            };
+            /** @description `as_name` is not a name a rename would take (empty, too long, reserved, or the form of an id). */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied`: the caller sees it in the trash but may not create this kind in its parent. `quota_exceeded`: it and what comes back with it would pass a limit (catalogs per workspace, schemas per catalog, objects per schema). */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not in the trash, past its `purge_after` (also after a `:purge`), or not in the caller's `GET /dropped`. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `conflict`: a live securable has the name (send `as_name`). `not_ready`: its schema or catalog is still in the trash (undrop that first). */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
@@ -6781,6 +7674,265 @@ export interface operations {
                 };
             };
             /** @description The sample data is already installed, or the workspace has another catalog named `samples`. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_schema: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The schema. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchemaItem"];
+                };
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_objects: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+                /** @description Only objects of this kind. */
+                kind?: "table" | "view" | "metric_view" | "materialized_view" | "streaming_table" | "function" | "volume" | "registered_model" | "index" | "model" | "mcp_service" | "space" | "secret";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of objects. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["ObjectItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    purge_schema: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gone from the trash for every reader; the sweeper deletes the files and rows. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeAnswer"];
+                };
+            };
+            /** @description The caller sees it in the trash but it, or a row under it, has files (a workspace admin's to purge) or another owner. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not in the trash, past its `purge_after`, or not in the caller's `GET /dropped`. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `KRISHIV_PURGE_TOO_LARGE`: with the workspace's purges still running it would pass the purge safety stop; the details hold the counts and the limits. Nothing was purged. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    undrop_schema: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sch: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndropRequest"];
+            };
+        };
+        responses: {
+            /** @description What came back. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndropAnswer"];
+                };
+            };
+            /** @description `as_name` is not a name a rename would take (empty, too long, reserved, or the form of an id). */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied`: the caller sees it in the trash but may not create this kind in its parent. `quota_exceeded`: it and what comes back with it would pass a limit (catalogs per workspace, schemas per catalog, objects per schema). */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not in the trash, past its `purge_after` (also after a `:purge`), or not in the caller's `GET /dropped`. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `conflict`: a live securable has the name (send `as_name`). `not_ready`: its schema or catalog is still in the trash (undrop that first). */
             409: {
                 headers: {
                     /** @description The request's support id. */
@@ -7055,6 +8207,72 @@ export interface operations {
             };
         };
     };
+    list_table_commits: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of commits. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["CommitItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description The caller sees the table but has no `READ` on it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_usage: {
         parameters: {
             query?: {
@@ -7084,428 +8302,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UsageBody"];
                 };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    list_files: {
-        parameters: {
-            query?: {
-                /** @description Only the paths that start with this text. */
-                prefix?: string;
-                /** @description With `/`, one level: the files directly under `prefix`, and its folders. */
-                delimiter?: "/";
-                /** @description The most files and folders of one page. */
-                page_size?: number;
-                /** @description The `next_page_token` of the page before. */
-                page_token?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                vol: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description A page of files, and of folders with `delimiter=/`. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileList"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    read_file: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                vol: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The file and its URL. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileRead"];
-                };
-            };
-            /** @description This install's storage gives no URLs. */
-            409: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    delete_file: {
-        parameters: {
-            query: {
-                /** @description The `version` of the file as the caller read it. */
-                if_version: string;
-            };
-            header?: {
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                vol: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The file's id and its new token, which an undelete names. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeleteAnswer"];
-                };
-            };
-            /** @description The file was changed since `if_version`. */
-            409: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    list_file_versions: {
-        parameters: {
-            query?: {
-                /** @description With `true`, the files deleted at the path, in place of the live file's versions. */
-                deleted?: "true" | "false";
-                /** @description The most versions, or deleted files, of one page. */
-                page_size?: number;
-                /** @description The `next_page_token` of the page before. */
-                page_token?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                vol: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description A page of versions, or of deleted files with `deleted=true`, newest first. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileVersionList"];
-                };
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    restore_file: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                vol: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                path: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RestoreRequest"];
-            };
-        };
-        responses: {
-            /** @description The file. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileEntry"];
-                };
-            };
-            /** @description The file was changed since `if_version`, the version's bytes are no longer held, the volume keeps no versions, or the delete has not finished. */
-            409: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    abort_file_upload: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                vol: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["HandleRequest"];
-            };
-        };
-        responses: {
-            /** @description The upload has ended. */
-            204: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The upload had ended already, or became the file. */
-            409: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    complete_file_upload: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                vol: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CompleteRequest"];
-            };
-        };
-        responses: {
-            /** @description The file. */
-            200: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["FileEntry"];
-                };
-            };
-            /** @description The file was changed since the upload began, or the upload has ended. */
-            409: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An error: `code` is what a program branches on. */
-            default: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorEnvelope"];
-                };
-            };
-        };
-    };
-    start_file_upload: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
-                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
-                "X-Krishiv-Csrf"?: string;
-            };
-            path: {
-                /** @description The workspace's id or its name. */
-                ws: string;
-                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
-                vol: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UploadRequest"];
-            };
-        };
-        responses: {
-            /** @description The upload's handle and its parts' URLs. */
-            201: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UploadAnswer"];
-                };
-            };
-            /** @description The file was changed since `if_version`, or this install's storage takes no uploads. */
-            409: {
-                headers: {
-                    /** @description The request's support id. */
-                    "X-Request-Id"?: string;
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description An error: `code` is what a program branches on. */
             default: {
