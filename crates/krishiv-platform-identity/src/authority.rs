@@ -16,8 +16,8 @@
 //!
 //! | Group | Engine role | For |
 //! |---|---|---|
-//! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | every statement today; the role cannot write |
-//! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | statements that may write; no caller sends it yet |
+//! | [`STATEMENTS_GROUP`] | [`STATEMENTS_ROLE`] | a statement that only reads; the role cannot write |
+//! | [`WRITES_GROUP`] | [`ENGINE_ROLE`] | a statement that may write |
 //!
 //! The program's own role is the higher one because the engine caps an end user's role at the caller's; the engine
 //! lets only `admin` write. `admin` also may run client code and write outside the workspace's catalogs, so

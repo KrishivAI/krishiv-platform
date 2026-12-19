@@ -59,6 +59,6 @@ pub const READ_ONLY_POSITION_MESSAGE: &str = "The compute's engine version takes
 pub const ENGINE_NOT_READ_ONLY: &str = "KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY";
 
 /// What an [`ENGINE_NOT_READ_ONLY`] refusal says.
-pub const ENGINE_NOT_READ_ONLY_MESSAGE: &str = "The compute's engine version does not support read-only sessions, \
-     which every statement needs, so the statement was refused. Whoever runs this Krishiv installation must upgrade \
-     its engine.";
+pub const ENGINE_NOT_READ_ONLY_MESSAGE: &str = "The compute's engine did not confirm the limits this \
+     statement's session needs (it only reads, or it names every table), so the statement was refused. Whoever runs \
+     this Krishiv installation must upgrade its engine.";
