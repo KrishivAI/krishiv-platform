@@ -281,6 +281,9 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // compute member (RT-T1).
     ("crates/krishiv-router/src/stream.rs", "::connect("),
     ("crates/krishiv-router/src/conn.rs", "::connect("),
+    // The sandbox agent's `dial` sees which TCP ports answer, no database: the check that the machine's firewall
+    // closes them to sandboxes (NB1-4).
+    ("crates/krishiv-sandboxd/src/dial.rs", "::connect("),
     // The S3 test transport opens a TCP socket to the object store (`TcpStream::connect`), not a database
     // connection; it is test infrastructure (krishiv-platform-ext-tests, `publish = false`).
     (
