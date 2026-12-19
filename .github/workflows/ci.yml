@@ -169,7 +169,7 @@ jobs:
           -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
       - name: docker backend's test image
         # Only the `docker` test binary uses it, and a pull request does not run that one (the `tests` step).
-        if: needs.changes.outputs.heavy == 'true'
+        if: github.event_name != 'pull_request' && needs.changes.outputs.heavy == 'true'
         # Built before the timed run: the first build on a runner pulls the base image, and the engine tests build
         # under one lock with their 60 seconds running. Afterwards their own build is all cache hits. A stuck build
         # ends here with its output, not as six silent timeouts.
@@ -199,7 +199,7 @@ jobs:
           SPLIT: ${{ needs.changes.outputs.split }}
         run: |
           filter='all()'
-          if [ "$GITHUB_EVENT_NAME" = trial-none ]; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             filter="$PR_FILTER"
             if [ "$SPLIT" = true ] && [ -n "$PACKAGES" ]; then
               read -ra pkgs <<<"$PACKAGES"
