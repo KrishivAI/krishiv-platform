@@ -166,10 +166,10 @@ export const SYSTEM_HEALTH = {
   ],
 };
 
-/** The Monitoring entry is in the menu of a person whose capability report names it. */
+/** The Monitoring entry is in the menu of a person whose capability report names it; this one may see everyone's queries. */
 export const MONITORING_OVERRIDES = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
-    json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "monitoring"] },
+    json: { ...CAPABILITIES, menu: [...CAPABILITIES.menu, "monitoring"], monitor: ["etl-m"] },
   },
 };
 

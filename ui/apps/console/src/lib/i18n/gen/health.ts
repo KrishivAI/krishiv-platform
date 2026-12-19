@@ -47,4 +47,5 @@ export const topFailures = (): string => msg("health", "topFailures", "Most freq
 export const failureTimes = (values: { count: number }): string => plural("health", "failureTimes", {"one":"{count} time","other":"{count} times"} as { other: string }, values);
 export const openComputes = (): string => msg("health", "openComputes", "Open Computes");
 export const openFailed = (): string => msg("health", "openFailed", "Open failed queries");
+export const openMyFailed = (): string => msg("health", "openMyFailed", "Open my failed queries");
 export const stage = (): string => msg("health", "stage", "Reading the workspace's health");
