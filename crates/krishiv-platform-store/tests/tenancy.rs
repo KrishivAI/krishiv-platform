@@ -250,7 +250,9 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(COMPUTE_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(AGENT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(DASHBOARD_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(SANDBOX_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
     let workspace_tables = workspace_tables(&db).await?;
@@ -309,7 +311,7 @@ const IDENTITY_WORKSPACE_ROWS: &str = "\
 /// The secrets' store's organization table: the organization's active key, version 1 (opaque wrapped bytes).
 const SECRETS_ORG_ROWS: &str = "\
     INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped) \
-    VALUES ({org}, 1, 'active', 'file:rk_test', decode('00', 'hex'))";
+    VALUES ({org}, 1, 'active', 'file:rk_test', decode(repeat('00', 28), 'hex'))";
 
 /// One row of every workspace table of the secrets' store: a `secret` object in the catalog's schema, its kind row
 /// and one version under the organization key of [`SECRETS_ORG_ROWS`]. Runs after [`CATALOG_WORKSPACE_ROWS`].
@@ -324,6 +326,15 @@ const SECRETS_WORKSPACE_ROWS: &str = "\
            decode(repeat('00', 48), 'hex'), decode(repeat('00', 12), 'hex'), decode(repeat('00', 17), 'hex'), {p} \
     FROM secrets";
 
+/// One row of every workspace table of the sandbox manager.
+const SANDBOX_WORKSPACE_ROWS: &str = "\
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, \
+        memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', {p}, '{}', 1, 1, 1, '{}', now(), now()); \
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, \
+        disk_bytes, started_at) \
+    VALUES ({org}, {ws}, gen_random_uuid(), 'session', 1, 1, 1, now())";
+
 /// One row of every workspace table of the dashboards module, owned by the principal `{p}`.
 const DASHBOARD_WORKSPACE_ROWS: &str = "\
     INSERT INTO saved_queries (org_id, workspace_id, id, name, document, created_by) \
@@ -332,6 +343,14 @@ const DASHBOARD_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, gen_random_uuid(), 'w', '{}', {p}); \
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) \
     VALUES ({org}, {ws}, 'dashboard', gen_random_uuid(), 1, '{}', {p})";
+
+/// One row of each webhook table, the endpoint owned by the principal `{p}`.
+const WEBHOOK_WORKSPACE_ROWS: &str = "\
+    INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, \
+    position, owner_id) \
+    VALUES ({org}, {ws}, {ws}, 'w', 'w', 'https://w', '{run.finished}', 'env:W', 0, {p}); \
+    INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) \
+    VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)";
 
 /// The catalog's organization table (CT-T1): an old name of the workspace `{ws}`, held 90 days.
 const CATALOG_ORG_ROWS: &str = "\
@@ -469,6 +488,9 @@ async fn workspace_tables(db: &TestDb) -> Result<BTreeSet<String>, Box<dyn Error
     Ok(found.into_iter().collect())
 }
 
+/// Tenant tables the application role may not delete from: an organization key goes only with its organization.
+const NO_DELETE: &[&str] = &["org_keys"];
+
 /// The tenant tables, kept by hand so a table that loses its row security is still tested (and fails): name,
 /// tenancy column, and an assignment of a constant to a writable column, which reads no column, so an `UPDATE`
 /// with it is under the table's `UPDATE` policy alone (a read of a column would add the `SELECT` policy). In the
@@ -542,6 +564,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("saved_queries", "org_id", "version = 2"),
     ("dashboards", "org_id", "version = 2"),
     ("object_versions", "org_id", "note = 'renamed'"),
+    ("sandboxes", "org_id", "version = 2"),
+    ("sandbox_intervals", "org_id", "profile = 'renamed'"),
     ("project_storage", "org_id", "created_at = now()"),
     ("project_blobs", "org_id", "stored_at = now()"),
     ("projects", "org_id", "created_at = now()"),
@@ -553,6 +577,8 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("project_plans", "org_id", "made_at = now()"),
     ("project_deployment_resources", "org_id", "attempts = 1"),
     ("managed_objects", "org_id", "applied = '{}'"),
+    ("webhook_endpoints", "org_id", "version = 2"),
+    ("webhook_deliveries", "org_id", "attempt = 2"),
     ("outbox", "org_id", "data = '{}'"),
     ("query_history", "org_id", "cancel_reason = 'renamed'"),
     ("query_live", "org_id", "task_key = 'renamed'"),
@@ -635,7 +661,7 @@ async fn sees_and_writes_nothing(
         .execute(&mut *conn)
         .await;
     for (what, done) in [("updated", updated), ("deleted from", deleted)] {
-        if POSITIONED.contains(&table) {
+        if POSITIONED.contains(&table) || (what == "deleted from" && NO_DELETE.contains(&table)) {
             // The application role may not change a positioned table at all (`position_apply`).
             assert_eq!(sqlstate(done).as_deref(), DENIED, "{table} {what}");
         } else {
@@ -857,8 +883,9 @@ async fn a_deletes_its_own_rows_only_in_every_tenant_table() -> TestResult {
         // The count deleted is the count of own rows: a policy that admitted the other's rows would delete more.
         // Children first, so no key refuses a parent's delete; rolled back at the end.
         for (table, org_col, _) in tables.iter().rev() {
-            if POSITIONED.contains(&table.as_str()) {
-                // The application role may not delete from it at all (`position_apply`).
+            if POSITIONED.contains(&table.as_str()) || NO_DELETE.contains(&table.as_str()) {
+                // The application role may not delete from it at all (`position_apply`; `org_keys`, which the
+                // organization's delete takes with it).
                 sqlx::query("SAVEPOINT positioned")
                     .execute(&mut *tx)
                     .await?;

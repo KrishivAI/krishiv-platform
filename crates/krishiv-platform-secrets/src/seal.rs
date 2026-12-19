@@ -74,8 +74,8 @@ fn layout_ok(bytes: &[u8]) -> bool {
 }
 
 /// What a sealed value is for: a closed list, each with its label in the associated data and its fixed number of
-/// fields after the organization, so two callers cannot share a label and a caller's field list cannot change length
-///. A new caller adds a variant here and its line in `crates/platformd/tests/seal_callers.rs`.
+/// fields after the organization, so two callers cannot share a label and a caller's field list cannot change
+/// length. A new caller adds a variant here, and a line in the list of seal callers once `platformd` keeps one (CR1-T).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Purpose {

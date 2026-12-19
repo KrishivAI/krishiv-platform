@@ -714,6 +714,8 @@ async fn polls_of_an_unknown_code_or_too_soon_spend_the_peer_limit() -> TestResu
     let (status, body) = w.poll(&device_code).await?;
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
 
+    // One database at a time: a test that alters the roles may be waiting for this one to end.
+    drop(w);
     let w = World::new().await?;
     let (device_code, _) = w.start().await?;
     let mut unknown = device_code.clone();
@@ -1008,6 +1010,8 @@ async fn the_device_links_start_with_the_configured_console_origin() -> TestResu
     assert_eq!(status, StatusCode::OK, "{body}");
 
     // Without a configured origin, the host's https page.
+    // One database at a time: a test that alters the roles may be waiting for this one to end.
+    drop(w);
     let w = World::new().await?;
     let (user_code, uri, complete) = links(&w).await?;
     assert_eq!(uri, "https://krishiv.example.com/device");
@@ -1078,6 +1082,8 @@ async fn a_console_session_has_no_current_token_and_a_read_token_keeps_its_own()
         (StatusCode::BAD_REQUEST, Some(NOT_A_TOKEN)),
         "{body}"
     );
+    // Allowed and then failed: one record.
+    assert_eq!(w.records("token.delete").await?, 1);
     // The session is untouched.
     let (status, body) = w
         .call("GET", "/api/v1/me/tokens", As::Cookie(&w.cookie), None)
@@ -1099,6 +1105,6 @@ async fn a_console_session_has_no_current_token_and_a_read_token_keeps_its_own()
         (StatusCode::FORBIDDEN, Some(TOKEN_SCOPE)),
         "{body}"
     );
-    assert_eq!(w.records("token.delete").await?, 0);
+    assert_eq!(w.records("token.delete").await?, 1, "no other");
     Ok(())
 }

@@ -1,0 +1,177 @@
+{{/*
+SPDX-License-Identifier: AGPL-3.0-only
+Copyright 2026 Krishiv AI
+
+platformd on Kubernetes. It writes each member's KrishivCompute object by server-side apply
+(field manager `platformd`) and the Secrets and ConfigMap the object names (crate krishiv-platform-compute-kubernetes,
+names.rs); it reads no Pod (the member-id report is its own verified probe over `status.address`). Its Role is
+in the compute namespace, where those objects live, bound to its service account in the release namespace.
+*/}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-platformd
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-platformd
+  namespace: {{ include "krishiv.computeNamespace" . }}
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["compute.krishiv.ai"]
+    resources: ["krishivcomputes"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-platformd
+  namespace: {{ include "krishiv.computeNamespace" . }}
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-platformd
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-platformd
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-platformd
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+    app.kubernetes.io/component: platformd
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: platformd
+  template:
+    metadata:
+      labels:
+        {{- include "krishiv.labels" . | nindent 8 }}
+        app.kubernetes.io/component: platformd
+    spec:
+      serviceAccountName: {{ .Release.Name }}-platformd
+      # The image's user (deploy/images/platformd-image.sh), pinned: the install authority's directory must be owned
+      # by the user that reads it (`owner_only`), on every start.
+      # fsGroup makes the volume's root writable to that group; OnRootMismatch changes modes only while the root does
+      # not match (the first mount). The default policy (Always) would add group bits to every file at every mount,
+      # and platformd refuses an authority directory with group bits: it would stop on its second start.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: platformd
+          image: {{ .Values.platformd.image | quote }}
+          args: ["serve"]
+          env:
+            # platformd has no listen form for a pod yet: these listeners are plain HTTP on the pod's address,
+            # through the compose form's flag, and only when the installer says so.
+            {{- if not .Values.platformd.allowPlainHttpInCluster }}
+            {{- fail "platformd.allowPlainHttpInCluster=true is required: platformd serves plain HTTP on its pod address, so restrict who can reach ports 8470 and 8471 (member Pods run user code)" }}
+            {{- end }}
+            - name: KRISHIV_PLATFORMD_CONTAINER_PUBLISHED_ON_LOOPBACK
+              value: "1"
+            - name: KRISHIV_LISTEN_PUBLIC
+              value: "0.0.0.0:8470"
+            - name: KRISHIV_LISTEN_OPS
+              value: "0.0.0.0:8471"
+            - name: KRISHIV_CONSOLE_URL
+              value: {{ required "platformd.consoleUrl is required" .Values.platformd.consoleUrl | quote }}
+            - name: KRISHIV_DATABASE_APP_URL_FILE
+              value: /run/secrets/krishiv/database_app_url
+            - name: KRISHIV_DATABASE_XORG_URL_FILE
+              value: /run/secrets/krishiv/database_xorg_url
+            - name: KRISHIV_DATABASE_POSITION_URL_FILE
+              value: /run/secrets/krishiv/database_position_url
+            - name: KRISHIV_DATABASE_HOUSEKEEPING_URL_FILE
+              value: /run/secrets/krishiv/database_housekeeping_url
+            # The install authority, on the data volume: a start that finds it missing, or not the one
+            # the database recorded, stops (never a new one), so it lives as long as the database does.
+            - name: KRISHIV_AUTHORITY_DIR
+              value: /var/lib/krishiv/authority
+          ports:
+            - name: public
+              containerPort: 8470
+            - name: ops
+              containerPort: 8471
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: ops
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.platformd.resources | nindent 12 }}
+          volumeMounts:
+            - name: database
+              mountPath: /run/secrets/krishiv
+              readOnly: true
+            # The root filesystem is read-only: platformd writes only here (its state directory, as in compose).
+            - name: data
+              mountPath: /var/lib/krishiv
+      volumes:
+        - name: database
+          secret:
+            secretName: {{ .Values.platformd.databaseSecret | quote }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-platformd-data
+---
+# platformd's state: the install authority. Kept on `helm uninstall` (`resource-policy: keep`): the database keeps
+# the authority's record, and a reinstall over the same database refuses to start without the same directory.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-platformd-data
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+    app.kubernetes.io/component: platformd
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.platformd.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.platformd.persistence.size | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-platformd
+  labels:
+    {{- include "krishiv.labels" . | nindent 4 }}
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: platformd
+  ports:
+    - name: public
+      port: 8470
+      targetPort: public

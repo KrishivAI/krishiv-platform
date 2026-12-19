@@ -115,7 +115,7 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'rotated_at = now()', false, NULL, false, NULL),
         ('org_keys', 'org_id', 'organization',
          'INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped, retiring_at) '
-         'VALUES ({org}, 2 + floor(random() * 1000000)::int, ''retiring'', ''file:rk_t'', decode(''00'', ''hex''), now())',
+         'VALUES ({org}, 2 + floor(random() * 1000000)::int, ''retiring'', ''file:rk_t'', decode(repeat(''00'', 28), ''hex''), now())',
          'wraps = 1', false, 'version <> 1', false, NULL),
         ('secret_versions', 'org_id', 'workspace',
          'INSERT INTO secret_versions (org_id, workspace_id, secret_id, version, kind, org_key_version, dk_nonce, dk, '
@@ -315,6 +315,23 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) '
          'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
          'note = ''renamed''', false, NULL, false, NULL),
+        ('sandboxes', 'org_id', 'workspace',
+         'INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, '
+         'memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''session'', gen_random_uuid(), ''{}'', 1, 1, 1, ''{}'', now(), now())',
+         'version = 2', false, NULL, false, NULL),
+        ('sandbox_intervals', 'org_id', 'workspace',
+         'INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, '
+         'disk_bytes, started_at) VALUES ({org}, {ws}, gen_random_uuid(), ''session'', 1, 1, 1, now())',
+         'profile = ''renamed''', false, NULL, false, NULL),
+        ('webhook_endpoints', 'org_id', 'workspace',
+         'INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', gen_random_uuid()::text, ''https://x'', ''{run.finished}'', ''env:X'', 0, gen_random_uuid())',
+         'version = 2', false, NULL, false, NULL),
+        ('webhook_deliveries', 'org_id', 'workspace',
+         'INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) '
+         'VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)',
+         'attempt = 2', false, NULL, false, NULL),
         ('grants', 'org_id', 'workspace',
          'INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) VALUES ({org}, {ws}, gen_random_uuid(), ''compute'', ''y'', ''RUN'', '''', ''00000000-0000-4000-8000-0000000000c1'', ''00000000-0000-4000-8000-0000000000c1'')',
          'granted_at = now()', false, NULL, false, NULL),
@@ -524,7 +541,7 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     -- The secrets' store: each organization's key version 1, and a secret with version 1 per workspace.
     INSERT INTO org_keys (org_id, version, state, root_key_ref, wrapped)
-    SELECT tap_tests.id(o), 1, 'active', 'file:rk_t', decode('00', 'hex') FROM (VALUES ('a'), ('b')) AS f (o);
+    SELECT tap_tests.id(o), 1, 'active', 'file:rk_t', decode(repeat('00', 28), 'hex') FROM (VALUES ('a'), ('b')) AS f (o);
     INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('se_' || w), 'generic', 1, gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -721,6 +738,24 @@ BEGIN
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author)
     SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The sandbox manager's tables: a sandbox and an open interval per workspace.
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis,
+                           memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'session', gen_random_uuid(), '{}', 1, 1, 1, '{}',
+           now(), now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, disk_bytes,
+                                   started_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'session', 1, 1, 1, now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position,
+                                   owner_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), 'x', 'x', 'https://x', '{run.finished}', 'env:X', 0,
+           tap_tests.id('p' || o)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), gen_random_uuid(), 1, 1
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO workspace_settings (org_id, workspace_id, key, value)
     SELECT tap_tests.id(o), tap_tests.id(w), 'run_code', 'off'
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -881,6 +916,9 @@ DECLARE
     owner_read constant boolean := tbl = ANY (ARRAY['legal_holds', 'org_audit_exports', 'org_retention_settings',
                                                     'organizations', 'retention_settings', 'system_exports']);
     no_write text := CASE WHEN positioned THEN 'error 42501' ELSE 'rows 0' END;
+    -- What its delete answers: a table the application role may not delete from (`org_keys`) refuses every delete.
+    no_delete text := CASE WHEN positioned OR NOT has_table_privilege('krishiv_platform_app', tbl, 'DELETE')
+                           THEN 'error 42501' ELSE 'rows 0' END;
     -- The table `query_history_rewrite()` writes (AU-T2; the testkit's `OWNER_POLICIES`): the owner's three.
     owner_write constant boolean := tbl = 'query_history';
     p text;
@@ -987,9 +1025,9 @@ BEGIN
                                    tap_tests.stmt('UPDATE {t} SET ' || set_clause || ' WHERE {c} = {b}', tbl, col)),
                    no_write, tbl || ': organization a updates none of b''s rows');
     RETURN NEXT is(tap_tests.probe(app, a, own_ws, tap_tests.stmt('DELETE FROM {t} WHERE {c} = {b}', tbl, col)),
-                   no_write, tbl || ': organization a deletes none of b''s rows');
+                   no_delete, tbl || ': organization a deletes none of b''s rows');
     RETURN NEXT is(tap_tests.probe(app, NULL, NULL, tap_tests.stmt('DELETE FROM {t}', tbl, col)),
-                   no_write, tbl || ': a cleared setting deletes nothing');
+                   no_delete, tbl || ': a cleared setting deletes nothing');
     IF positioned THEN
         RETURN NEXT is(tap_tests.probe(app, a, own_ws, tap_tests.stmt('DELETE FROM {t} WHERE ' || mine, tbl, col)),
                        'error 42501', tbl || ': the scope deletes none of its own rows');

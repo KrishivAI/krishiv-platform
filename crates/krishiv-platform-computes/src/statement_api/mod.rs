@@ -31,9 +31,8 @@
 //! ids itself, so it cannot repeat or reattach under the row's ids; `krishiv-platform-engine-client`).
 //! [`EngineReattach`] is the housekeeping's [`Reattach`](crate::statements::Reattach) over the same engine.
 //!
-//! **Not here yet** (later slices of HQ1-1): Arrow IPC pages (and [`ConnectEngine`]'s `page`), `download`, `:estimate`, `:complete`, the `statement.state` event, the
-//! `query.cancel` audit record (AU-T4b's writer). `platformd`
-//! mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
+//! **Not here yet** (later slices of HQ1-1): Arrow IPC pages (and [`ConnectEngine`]'s `page`), `download`, `:estimate`, `:complete`, the `statement.state` event.
+//! `platformd` mounts these routes once its [`StatementAccess`] exists over the decision function (ID1-6).
 
 mod connect;
 mod engine;
@@ -50,8 +49,10 @@ use std::time::Duration;
 use axum::extract::FromRef;
 use axum::extract::rejection::PathRejection;
 use axum::{Extension, extract::Path};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, RouteEntry,
+    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, QueryKind, QueryParam,
+    RouteEntry,
     openapi::{Answer, Doc, schema},
     store_cause,
 };
@@ -130,12 +131,13 @@ pub trait StatementAccess: Send + Sync {
     fn name_key(&self, name: &str) -> String;
 
     /// The caller's `RUN` on the compute. A [`RunDecision::Denied`] answer has been recorded (the `compute.run`
-    /// `denied` audit record, carrying `support`, the request's support id); when it cannot be, the answer is
-    /// an `unavailable` error.
+    /// `denied` audit record, with what `recorder` holds of the request); when it cannot
+    /// be, the answer is an `unavailable` error. A [`RunDecision::Hidden`] one has not: the route's access check
+    /// records it.
     fn run<'a>(
         &'a self,
         caller: &'a Caller,
-        support: Option<&'a str>,
+        recorder: &'a Recorder,
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
@@ -211,8 +213,8 @@ pub const RUN_ACTION: &str = "compute.run";
 
 /// `POST /api/v1/w/{ws}/statements`. Its record is `compute.run`, written for a refusal only (`403`, by the
 /// [`StatementAccess`] in the decision's transaction): an allowed run is a data access, recorded as its
-/// `query_history` row, not in the audit log. When the action registry.6's enforcing test land (AU-T4b),
-/// this route goes on their "denied only" list (queue row J6-C-AU-REG).
+/// `query_history` row, not in the audit log.
+/// The registry of actions says so too (`AuditRecords::DeniedOnly`).
 pub static RUN: RouteEntry = RouteEntry::new(
     Method::Post,
     "/api/v1/w/{ws}/statements",
@@ -220,6 +222,7 @@ pub static RUN: RouteEntry = RouteEntry::new(
     Audit::Action(RUN_ACTION),
 )
 .phase(1)
+.records_own_denials()
 .preview()
 .cost(1, 8)
 .doc(Doc {
@@ -243,6 +246,16 @@ pub static STATE: RouteEntry = RouteEntry::new(
 .phase(1)
 .preview()
 .cost(1, 4)
+.query(&[QueryParam {
+    name: "wait_timeout",
+    description: "How long to wait for a running statement to end, in seconds.",
+    required: false,
+    kind: QueryKind::Integer {
+        minimum: 0,
+        maximum: MAX_WAIT_SECONDS,
+        default: 0,
+    },
+}])
 .doc(Doc {
     operation_id: "get_statement",
     summary: "The statement's state; waits up to `wait_timeout` seconds for a running one to end (temporary: the statements API replaces it).",
@@ -260,6 +273,10 @@ pub static RESULT: RouteEntry = RouteEntry::new(
 .phase(1)
 .preview()
 .cost(1, 3)
+.query(&[QueryParam::optional(
+    "page_token",
+    "The previous page's `next_page_token`; none for the first page.",
+)])
 .doc(Doc {
     operation_id: "get_statement_result",
     summary: "One page of a succeeded statement's result, read from its compute and never kept (temporary: the statements API replaces it).",
