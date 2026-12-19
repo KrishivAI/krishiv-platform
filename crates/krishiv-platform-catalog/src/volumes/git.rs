@@ -23,11 +23,11 @@ use crate::volumes::files;
 use crate::volumes::handles::{self, Cut, HandleError};
 use crate::volumes::versions::{self, Lookup, VersionName};
 
-fn store_failed(e: impl std::error::Error + Send + Sync + 'static) -> GitFilesError {
+pub(super) fn store_failed(e: impl std::error::Error + Send + Sync + 'static) -> GitFilesError {
     GitFilesError::Store(Box::new(e))
 }
 
-fn refused(e: HandleError) -> GitFilesError {
+pub(super) fn refused(e: HandleError) -> GitFilesError {
     match e {
         HandleError::Absent => GitFilesError::Absent,
         HandleError::PathReserved => GitFilesError::Path,
@@ -38,7 +38,7 @@ fn refused(e: HandleError) -> GitFilesError {
     }
 }
 
-fn commit_refused(e: CommitError) -> GitFilesError {
+pub(super) fn commit_refused(e: CommitError) -> GitFilesError {
     match e {
         CommitError::Handle(e) => refused(e),
         CommitError::Git(e) => e,
@@ -61,8 +61,8 @@ async fn require_live(
 /// The catalog's [`GitFiles`].
 #[derive(Debug, Clone)]
 pub struct CatalogGitFiles<B> {
-    store: Store,
-    backend: Arc<B>,
+    pub(super) store: Store,
+    pub(super) backend: Arc<B>,
 }
 
 impl<B: StorageBackend> CatalogGitFiles<B> {

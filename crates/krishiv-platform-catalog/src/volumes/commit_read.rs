@@ -390,6 +390,42 @@ pub async fn commit_open<B: StorageBackend>(
     commit_with(store, backend, at, max_size, None).await
 }
 
+/// The reads of a commit before its transaction: read (i) of the staging key, refused over `max_size` bytes, then
+/// read (ii) of the path, whose outside write or delete is adopted in a transaction of its own and refuses the
+/// commit ([`HandleError::Changed`]). What read (i) found.
+///
+/// # Errors
+/// As [`commit_checked`].
+pub(super) async fn reads<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    at: &Target,
+    max_size: Option<u64>,
+) -> Result<StagedObject, CommitError> {
+    let mut tx = store.workspace(at.org_id, at.workspace_id).await?;
+    let head = head_row(&mut tx, at.file_id, at.handle_id)
+        .await?
+        .ok_or(HandleError::Absent)?;
+    tx.commit().await?;
+    let staged = read_staged(backend, &head.staging_key).await?;
+    let size = u64::try_from(staged.size).unwrap_or(0);
+    if let Some(limit) = max_size
+        && size > limit
+    {
+        return Err(CommitError::TooLarge { size, limit });
+    }
+    let find = read_path(backend, &head).await?;
+    if find != PathFind::Unchanged {
+        let mut tx = store.workspace(at.org_id, at.workspace_id).await?;
+        let adopted = adopt(&mut tx, at.file_id, &head, &find).await?;
+        tx.commit().await?;
+        if adopted {
+            return Err(HandleError::Changed.into());
+        }
+    }
+    Ok(staged)
+}
+
 /// [`commit_open`] that may commit a handle tied to a Git operation, when `git` says the operation lives. With no
 /// `git`, a tied handle has ended.
 pub(super) async fn commit_with<B: StorageBackend>(
@@ -405,27 +441,7 @@ pub(super) async fn commit_with<B: StorageBackend>(
         file_id,
         handle_id,
     } = *at;
-    let mut tx = store.workspace(org_id, workspace_id).await?;
-    let head = head_row(&mut tx, file_id, handle_id)
-        .await?
-        .ok_or(HandleError::Absent)?;
-    tx.commit().await?;
-    let staged = read_staged(backend, &head.staging_key).await?;
-    let size = u64::try_from(staged.size).unwrap_or(0);
-    if let Some(limit) = max_size
-        && size > limit
-    {
-        return Err(CommitError::TooLarge { size, limit });
-    }
-    let find = read_path(backend, &head).await?;
-    if find != PathFind::Unchanged {
-        let mut tx = store.workspace(org_id, workspace_id).await?;
-        let adopted = adopt(&mut tx, file_id, &head, &find).await?;
-        tx.commit().await?;
-        if adopted {
-            return Err(HandleError::Changed.into());
-        }
-    }
+    let staged = reads(store, backend, at, max_size).await?;
     let mut tx = store.workspace(org_id, workspace_id).await?;
     // The Git row is read first: no transaction takes one after a handle or a file row.
     let tied: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(

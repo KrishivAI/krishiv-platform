@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use krishiv_platform_api::git::{
-    CopyFolder, GitFiles, GitFilesError, GitFuture, GitOperations, HeldVersion, Tenant, TieKind,
-    TiedCut, TiedDelete, TiedHandle,
+    CopyFolder, GitFiles, GitFilesError, GitFuture, GitOperations, GitPutBack, HeldVersion,
+    PutBack, Source, Tenant, TieKind, TiedCut, TiedDelete, TiedHandle,
 };
 use krishiv_platform_catalog::volumes::git::CatalogGitFiles;
 use krishiv_platform_ext::storage::folder::FolderBackend;
@@ -149,6 +149,69 @@ impl Fixture {
             .commit_tied(self.tenant(), &self.ops, file, handle.handle_id)
             .await?;
         Ok((done.version_token, done.version_seq))
+    }
+
+    /// Both steps of a put-back write, committed.
+    async fn put_back(&self, write: &PutBack<'_>) -> Result<(), Box<dyn Error>> {
+        let prepared = self
+            .files
+            .prepare_put_back(self.tenant(), self.v.volume, self.v.person, write)
+            .await?;
+        let mut tx = self.tx().await?;
+        self.files.commit_prepared(&mut tx, prepared).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The file's token and version number.
+    async fn head(&self, file: Uuid) -> Result<(Uuid, i64), Box<dyn Error>> {
+        let mut tx = self.tx().await?;
+        Ok(
+            sqlx::query_as("SELECT version_token, version_seq FROM volume_files WHERE id = $1")
+                .bind(file)
+                .fetch_one(&mut *tx)
+                .await?,
+        )
+    }
+
+    /// A file of `op` at `path` with two versions: its id and its token.
+    async fn written_twice(&self, op: Uuid, path: &str) -> Result<(Uuid, Uuid), Box<dyn Error>> {
+        let first = self.cut(op, path, None).await?;
+        let file = self.file_of(&first).await?;
+        let (token, _) = self.commit(file, &first).await?;
+        let second = self.cut(op, path, Some(token)).await?;
+        let (token, seq) = self.commit(file, &second).await?;
+        assert_eq!(seq, 2);
+        Ok((file, token))
+    }
+
+    /// A file of `op` at `path`, deleted under its tie, the delete's store step done: its id.
+    async fn deleted(&self, op: Uuid, path: &str) -> Result<Uuid, Box<dyn Error>> {
+        let written = self.cut(op, path, None).await?;
+        let file = self.file_of(&written).await?;
+        let (token, _) = self.commit(file, &written).await?;
+        let mut tx = self.tx().await?;
+        let delete = TiedDelete {
+            operation_id: op,
+            volume_id: self.v.volume,
+            path,
+            if_version: token,
+            principal_id: self.v.person,
+        };
+        self.files.tied_delete(&mut tx, &self.ops, &delete).await?;
+        tx.commit().await?;
+        Ok(file)
+    }
+
+    /// The copy worker's store step of a delete, by hand.
+    async fn delete_done(&self, file: Uuid) -> Result<(), Box<dyn Error>> {
+        let mut tx = self.tx().await?;
+        sqlx::query("UPDATE volume_files SET delete_done = true WHERE id = $1")
+            .bind(file)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn file_of(&self, handle: &TiedHandle) -> Result<Uuid, Box<dyn Error>> {
@@ -296,5 +359,149 @@ async fn an_outside_delete_refuses_a_tied_commit() -> TestResult {
     let next = f.cut(op, "a.txt", Some(token)).await?;
     f.folder.remove("w/v/1/a.txt")?;
     assert_eq!(refusal(f.commit(file, &next).await), "KRISHIV_FILE_CHANGED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_put_back_restore_writes_the_recorded_version_as_the_person_untied() -> TestResult {
+    let f = fixture().await?;
+    let op = f.ops.start();
+    let (file, token) = f.written_twice(op, "git/repo/a.txt").await?;
+    f.ops.lose(op);
+    let restore = PutBack::Restore {
+        from: Source {
+            file_id: file,
+            version_seq: 1,
+        },
+        if_version: token,
+    };
+    // Rolled back, the commit changes nothing.
+    let prepared = f
+        .files
+        .prepare_put_back(f.tenant(), f.v.volume, f.v.person, &restore)
+        .await?;
+    let mut tx = f.tx().await?;
+    f.files.commit_prepared(&mut tx, prepared).await?;
+    tx.rollback().await?;
+    assert_eq!(f.head(file).await?, (token, 2));
+
+    f.put_back(&restore).await?;
+    let mut tx = f.tx().await?;
+    let last: (i64, Option<Uuid>, bool, Uuid) = sqlx::query_as(
+        "SELECT v.version_seq, v.git_operation_id, h.put_back, v.created_by FROM file_versions v \
+         JOIN file_write_handles h ON h.id = v.handle_id WHERE v.file_id = $1 \
+         ORDER BY v.version_seq DESC LIMIT 1",
+    )
+    .bind(file)
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(last, (3, None, true, f.v.person));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_save_between_the_judgement_and_the_commit_makes_a_put_back_lose() -> TestResult {
+    let f = fixture().await?;
+    let op = f.ops.start();
+    let (file, token) = f.written_twice(op, "git/repo/a.txt").await?;
+    f.ops.lose(op);
+    let restore = PutBack::Restore {
+        from: Source {
+            file_id: file,
+            version_seq: 1,
+        },
+        if_version: token,
+    };
+    let prepared = f
+        .files
+        .prepare_put_back(f.tenant(), f.v.volume, f.v.person, &restore)
+        .await?;
+    let other = f.ops.start();
+    let save = f.cut(other, "git/repo/a.txt", Some(token)).await?;
+    let (saved, _) = f.commit(file, &save).await?;
+    let mut tx = f.tx().await?;
+    assert!(matches!(
+        f.files.commit_prepared(&mut tx, prepared).await,
+        Err(GitFilesError::Changed)
+    ));
+    drop(tx);
+    assert_eq!(f.head(file).await?, (saved, 3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_put_back_undelete_brings_the_file_back_once_its_delete_is_done() -> TestResult {
+    let f = fixture().await?;
+    let op = f.ops.start();
+    let file = f.deleted(op, "git/repo/a.txt").await?;
+    f.ops.lose(op);
+    let undelete = PutBack::Undelete {
+        file_id: file,
+        if_version: None,
+        replaces: None,
+    };
+    assert_eq!(refusal(f.put_back(&undelete).await), "KRISHIV_FILE_BUSY");
+    f.delete_done(file).await?;
+    f.put_back(&undelete).await?;
+    let mut tx = f.tx().await?;
+    let rows = f
+        .files
+        .rows_at(&mut tx, f.v.volume, "git/repo/a.txt")
+        .await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!((rows[0].file_id, rows[0].deleted), (file, false));
+    let ties = f.files.file_ties(&mut tx, file, op).await?;
+    assert_eq!((ties.deleted_at, ties.deleted_by_operation), (None, None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_recovery_create_makes_a_new_file_at_a_free_path_only() -> TestResult {
+    let f = fixture().await?;
+    let op = f.ops.start();
+    let file = f.deleted(op, "git/repo/a.txt").await?;
+    f.delete_done(file).await?;
+    f.ops.lose(op);
+    let create = PutBack::Create {
+        path: "git/repo/a (recovered).txt",
+        from: Source {
+            file_id: file,
+            version_seq: 1,
+        },
+    };
+    f.put_back(&create).await?;
+    let mut tx = f.tx().await?;
+    let rows = f
+        .files
+        .rows_at(&mut tx, f.v.volume, "git/repo/a (recovered).txt")
+        .await?;
+    assert_eq!(rows.len(), 1);
+    assert_ne!(rows[0].file_id, file, "a new file");
+    assert_eq!(f.head(rows[0].file_id).await?.1, 1);
+    drop(tx);
+    assert_eq!(refusal(f.put_back(&create).await), "KRISHIV_FILE_CHANGED");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_put_back_delete_holds_to_the_judged_token() -> TestResult {
+    let f = fixture().await?;
+    let op = f.ops.start();
+    let (file, token) = f.written_twice(op, "git/repo/a.txt").await?;
+    f.ops.lose(op);
+    let stale = PutBack::Delete {
+        path: "git/repo/a.txt",
+        if_version: Uuid::new_v4(),
+    };
+    assert_eq!(refusal(f.put_back(&stale).await), "KRISHIV_FILE_CHANGED");
+    f.put_back(&PutBack::Delete {
+        path: "git/repo/a.txt",
+        if_version: token,
+    })
+    .await?;
+    let mut tx = f.tx().await?;
+    let ties = f.files.file_ties(&mut tx, file, op).await?;
+    assert!(ties.deleted_at.is_some());
+    assert_eq!(ties.deleted_by_operation, None, "the person's delete");
     Ok(())
 }

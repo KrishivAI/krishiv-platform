@@ -14,6 +14,7 @@ pub mod hidden;
 pub mod move_route;
 pub mod moves;
 pub mod path;
+pub mod put_back;
 pub mod restore;
 pub mod restore_route;
 pub mod route;
