@@ -41,6 +41,7 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::api::{Attempt, Job, Run, RunEvent, RunJob, attempt_state_text, run_state_text};
+use crate::definition::key_ok;
 use crate::jobs::{
     Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, WORKSPACE_USE, after_of, bad_field, internal, job_of,
     object_body, parameters_fit, principal, signed_in, sql_error, stored_definition, with_etag,
@@ -74,7 +75,7 @@ pub static RUN_JOB: RouteEntry = RouteEntry::new(
     summary: "Queues a run of the job's current version now (RUN); `parameters` override the definition's \
               defaults by name. Answers `202` with the run. A repeat with the same `Idempotency-Key` answers the run \
               it made: it is refused if it names a parameter value that run does not have, and values it leaves \
-              out are not compared.",
+              out are not compared. While the first answer is still cached, a repeat must be the same request.",
     request: Some(schema::<RunJob>),
     answers: &[Answer::json(202, "The queued run.", schema::<Run>)],
 });
@@ -777,6 +778,7 @@ impl Jobs {
                 _ => None,
             }
             .and_then(|(p, t, a)| Some((p?, t, a?)))
+            .filter(|(_, task, _)| key_ok(task))
             .map(Some)
             .ok_or_else(|| bad_field("page_token", "is not valid"))?,
         };

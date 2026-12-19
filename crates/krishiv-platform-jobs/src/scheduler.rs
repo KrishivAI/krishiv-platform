@@ -133,7 +133,8 @@ pub(crate) async fn event<T: HeldTx>(
 ) -> Result<(), StoreError> {
     let seq: i64 = sqlx::query_scalar(
         "INSERT INTO job_run_events (org_id, workspace_id, run_id, seq, kind, detail) \
-         SELECT $1, $2, $3, coalesce(max(seq), 0) + 1, $4, $5 FROM job_run_events WHERE run_id = $3 \
+         SELECT $1, $2, $3, coalesce(max(seq), 0) + 1, $4, $5 FROM job_run_events \
+         WHERE org_id = $1 AND workspace_id = $2 AND run_id = $3 \
          RETURNING seq",
     )
     .bind(holder.org_id)
