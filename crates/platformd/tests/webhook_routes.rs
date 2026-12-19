@@ -17,7 +17,9 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteTable}
 use krishiv_platform_outbound::resolve::{Resolve, ResolveFuture};
 use krishiv_platform_outbound::{Egress, Rules};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId, Secret, WebhookId, WorkspaceId};
+use krishiv_platform_types::{
+    PersonId, PlatformId, Secret, ServicePrincipalId, WebhookId, WorkspaceId,
+};
 use platformd::webhook_routes::{
     MintFuture, MintSecrets, Minted, NoSecrets, Webhooks, entries, mount,
 };
@@ -57,7 +59,7 @@ impl MintSecrets for Made {
 
 /// A workspace with an admin, a plain member and a person who is not in it.
 struct World {
-    db: TestDb,
+    db: Arc<TestDb>,
     org: Uuid,
     ws: Uuid,
     admin: Uuid,
@@ -120,7 +122,7 @@ async fn world() -> Result<World, Box<dyn Error>> {
     .await?;
     tx.commit().await?;
     Ok(World {
-        db,
+        db: Arc::new(db),
         org,
         ws,
         admin,
@@ -204,6 +206,80 @@ impl World {
             serde_json::from_slice(&bytes)?
         };
         Ok(Answered { status, etag, body })
+    }
+
+    /// A service principal or agent that is an admin of the workspace.
+    async fn machine(&self, kind: &str, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, $3, $4, $4)",
+        )
+        .bind(self.org)
+        .bind(id)
+        .bind(kind)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        for statement in [
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'admin', $4)",
+        ] {
+            sqlx::query(statement)
+                .bind(self.org)
+                .bind(self.ws)
+                .bind(id)
+                .bind(self.admin)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// A second workspace of the organization, with the same admin.
+    async fn other_workspace(&self) -> Result<World, Box<dyn Error>> {
+        let ws = Uuid::new_v4();
+        let mut tx = self.db.store.organization(self.org).await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+            .bind(ws.to_string())
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, 'b', 'b', $2::text, 'local')",
+        )
+        .bind(self.org)
+        .bind(ws)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = self.db.store.workspace(self.org, ws).await?;
+        for statement in [
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'admin', $3)",
+        ] {
+            sqlx::query(statement)
+                .bind(self.org)
+                .bind(ws)
+                .bind(self.admin)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(World {
+            db: Arc::clone(&self.db),
+            org: self.org,
+            ws,
+            admin: self.admin,
+            member: self.member,
+            outsider: self.outsider,
+            secrets: Arc::clone(&self.secrets),
+        })
     }
 
     async fn create(&self, name: &str, url: &str) -> Result<Answered, Box<dyn Error>> {
@@ -310,6 +386,11 @@ async fn a_create_is_refused_for_a_bad_name_address_or_event_type_and_leaves_a_r
         "https://127.0.0.1/in",
         "https://nowhere.example.com/in",
         "not a url",
+        "HTTPS://hooks.example.com/in",
+        " https://hooks.example.com/in",
+        "https://@hooks.example.com/in",
+        "https:hooks.example.com/in",
+        "https://hooks.example.com/i\u{0}n",
     ] {
         let answered = w.create("orders", url).await?;
         assert_eq!(
@@ -339,11 +420,20 @@ async fn a_create_is_refused_for_a_bad_name_address_or_event_type_and_leaves_a_r
             answered.body
         );
     }
+    let nul =
+        json!({"name": "a\u{0}b", "url": "https://hooks.example.com/in", "events": ["a\u{0}.b"]});
+    let answered = w.call(w.admin, "POST", "webhooks", None, Some(nul)).await?;
+    assert_eq!(
+        answered.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        answered.body
+    );
     let taken = w.create("NAMED", "https://hooks.example.com/in").await?;
     assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
     let records = w.records().await?;
     let failed = records.iter().filter(|r| r.1 == "failed").count();
-    assert_eq!(failed, 11, "{records:?}");
+    assert_eq!(failed, 17, "{records:?}");
     Ok(())
 }
 
@@ -498,6 +588,78 @@ async fn the_owner_is_changed_to_a_member_only() -> TestResult {
         last.2.contains(&of(w.admin)) && last.2.contains(&of(w.member)),
         "{last:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_address_is_stored_in_one_spelling() -> TestResult {
+    let w = world().await?;
+    let made = w.create("orders", "https://HOOKS.example.com:443").await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.body["url"], "https://hooks.example.com/");
+    let id = made.body["id"].as_str().ok_or("no id")?;
+    let same = w
+        .patch(id, json!({"url": "https://Hooks.Example.com/"}))
+        .await?;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.body);
+    assert_eq!(same.etag.as_deref(), Some("\"1\""));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_service_principal_owns_a_webhook_it_made_or_was_given() -> TestResult {
+    let w = world().await?;
+    let robot = w.machine("service", "robot").await?;
+    let agent = w.machine("agent", "helper").await?;
+    let sp = |id: Uuid| ServicePrincipalId::from_uuid(id).to_string();
+    let body = json!({"name": "by-robot", "url": "https://hooks.example.com/in", "events": ["compute.state"]});
+    let made = w
+        .call(robot, "POST", "webhooks", None, Some(body.clone()))
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert_eq!(made.body["owner"], sp(robot));
+    let id = made.body["id"].as_str().ok_or("no id")?;
+    // Its own answer is taken back.
+    let kept = w
+        .patch(id, json!({"owner": sp(robot), "state": "paused"}))
+        .await?;
+    assert_eq!(kept.status, StatusCode::OK, "{}", kept.body);
+    assert_eq!(kept.body["owner"], sp(robot));
+    // An agent holds `viewer` at most, so it neither makes a webhook nor is given one.
+    let refused = w.call(agent, "POST", "webhooks", None, Some(body)).await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    let id = w.made("orders").await?;
+    let person = PersonId::from_uuid(robot).to_string();
+    let refused = w.patch(&id, json!({"owner": person})).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let refused = w.patch(&id, json!({"owner": sp(agent)})).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    let given = w.patch(&id, json!({"owner": sp(robot)})).await?;
+    assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+    assert_eq!(given.body["owner"], sp(robot));
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_workspace_does_not_reach_a_webhook() -> TestResult {
+    let w = world().await?;
+    let id = w.made("orders").await?;
+    let other = w.other_workspace().await?;
+    let listed = other.call(w.admin, "GET", "webhooks", None, None).await?;
+    assert_eq!(listed.body["items"], json!([]), "{}", listed.body);
+    for (method, path, body) in [
+        ("GET", format!("webhooks/{id}"), None),
+        ("GET", format!("webhooks/{id}/deliveries"), None),
+        (
+            "PATCH",
+            format!("webhooks/{id}"),
+            Some(json!({"state": "paused"})),
+        ),
+        ("DELETE", format!("webhooks/{id}"), None),
+    ] {
+        let answered = other.call(w.admin, method, &path, None, body).await?;
+        assert_eq!(answered.status, StatusCode::NOT_FOUND, "{method} {path}");
+    }
     Ok(())
 }
 

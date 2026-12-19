@@ -171,16 +171,6 @@ pub(super) async fn member_kind(
     .await?)
 }
 
-/// The kind of the principal `id`.
-pub(super) async fn principal_kind(tx: &mut TenantTx, id: Uuid) -> Result<String, StoreError> {
-    Ok(
-        sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
-            .bind(id)
-            .fetch_one(&mut **tx)
-            .await?,
-    )
-}
-
 /// One attempt to send an event.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(super) struct DeliveryRow {

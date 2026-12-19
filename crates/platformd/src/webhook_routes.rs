@@ -17,6 +17,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Extension;
 use axum::extract::rejection::PathRejection;
@@ -53,6 +54,8 @@ pub const MAX_EVENT_TYPES: usize = 100;
 pub const MAX_EVENT_TYPE: usize = 100;
 /// The longest address.
 pub const MAX_URL: usize = 2048;
+/// The longest a host name is looked up for.
+const LOOKUP_LIMIT: Duration = Duration::from_secs(5);
 
 /// A new signing secret: where the sender will find it, and the value to show once.
 #[derive(Debug)]
@@ -385,21 +388,26 @@ fn failure(error: StoreError) -> HttpError {
     HttpError(store_error(error))
 }
 
+/// Whether a principal of `kind` is written `sp_...`: a service principal or an agent.
+fn is_machine(kind: &str) -> bool {
+    matches!(kind, "service" | "agent")
+}
+
 fn owner_text(kind: &str, id: Uuid) -> String {
-    if kind == "service_principal" {
+    if is_machine(kind) {
         ServicePrincipalId::from_uuid(id).to_string()
     } else {
         PersonId::from_uuid(id).to_string()
     }
 }
 
-/// The principal that `text` names as an owner, with the kind its prefix says.
-fn owner_of(text: &str) -> Option<(Uuid, &'static str)> {
+/// The principal that `text` names as an owner, and whether its prefix is `sp_`.
+fn owner_of(text: &str) -> Option<(Uuid, bool)> {
     text.parse::<PersonId>()
-        .map(|id| (id.as_uuid(), "person"))
+        .map(|id| (id.as_uuid(), false))
         .or_else(|_| {
             text.parse::<ServicePrincipalId>()
-                .map(|id| (id.as_uuid(), "service_principal"))
+                .map(|id| (id.as_uuid(), true))
         })
         .ok()
 }
@@ -478,19 +486,37 @@ impl Webhooks {
         }
     }
 
-    /// Refuses an address the sender's client would not request.
-    async fn check_url(&self, url: &str) -> Result<(), ApiError> {
-        if url.len() > MAX_URL {
-            return Err(bad_field("url", "has at most 2048 characters"));
+    /// The address to store, in the parser's one spelling; refuses one the sender's client would not request.
+    /// It looks the host up, so it is called outside a transaction. The sender checks again at each send.
+    async fn check_url(&self, url: &str) -> Result<String, ApiError> {
+        let not_an_address = || {
+            bad_field(
+                "url",
+                "is not an `https` address without a user or password",
+            )
+        };
+        // The parser would mend these: what it mends is not what the caller wrote.
+        let written = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .ok_or_else(not_an_address)?;
+        let authority = written.split(['/', '?', '#']).next().unwrap_or_default();
+        if authority.contains('@')
+            || authority.contains('\\')
+            || url.trim() != url
+            || url.chars().any(char::is_control)
+        {
+            return Err(not_an_address());
         }
         // `http` passes the parse here and is then held to the hosts the policy names.
         let rules = Rules {
             allow_http: true,
             ..self.rules.clone()
         };
-        let checked = rules
-            .check(url, self.resolver.as_ref())
+        let lookup = rules.check(url, self.resolver.as_ref());
+        let checked = tokio::time::timeout(LOOKUP_LIMIT, lookup)
             .await
+            .map_err(|_| bad_field("url", "has a host name that did not resolve in time"))?
             .map_err(|e| match e {
                 OutboundError::Unresolved { .. } => {
                     bad_field("url", "has a host name that does not resolve")
@@ -498,10 +524,7 @@ impl Webhooks {
                 OutboundError::Refused { .. } => {
                     bad_field("url", "names an address that webhooks may not reach")
                 }
-                _ => bad_field(
-                    "url",
-                    "is not an `https` address without a user or password",
-                ),
+                _ => not_an_address(),
             })?;
         let named = self
             .rules
@@ -512,7 +535,11 @@ impl Webhooks {
         if checked.url.scheme() == "http" && !named {
             return Err(bad_field("url", "is not an `https` address"));
         }
-        Ok(())
+        let url = String::from(checked.url);
+        if url.len() > MAX_URL {
+            return Err(bad_field("url", "has at most 2048 characters"));
+        }
+        Ok(url)
     }
 
     async fn workspace(&self, caller: &Caller, ws: Uuid) -> Result<TenantTx, HttpError> {
@@ -572,13 +599,13 @@ async fn get(
 }
 
 /// What the record of a change says of the endpoint.
-fn changed<'a>(id: &'a str, name: &'a str, changes: &'a [Change<'a>]) -> Changed<'a> {
+fn changed<'a>(id: &'a str, name: Option<&'a str>, changes: &'a [Change<'a>]) -> Changed<'a> {
     Changed {
         table: RecordTable::Workspace,
         object: Object {
             kind: "webhook",
             id: Some(id),
-            name: Some(name),
+            name,
         },
         changes,
         details: &[],
@@ -607,15 +634,18 @@ async fn create(
     let ws = workspace_path(path)?;
     let id = Uuid::now_v7();
     let wire = WebhookId::from_uuid(id).to_string();
-    let events = body.events.join(",");
+    // A refused name or event list stays out of the record: it may be long, or hold what the database refuses.
+    let name = name_of(&body.name).is_ok().then_some(body.name.as_str());
+    let events = events_of(&body.events).ok().map(|events| events.join(","));
     let changes = [
-        change("name", None, Some(&body.name)),
+        change("name", None, name),
         change("url", None, Some(&body.url)),
-        change("events", None, Some(&events)),
+        change("events", None, events.as_deref()),
     ];
-    let on = changed(&wire, &body.name, &changes);
+    let on = changed(&wire, name, &changes);
+    let url = api.check_url(&body.url).await;
     let mut attempt = Attempt::begin(api.workspace(&caller, ws).await?).await?;
-    let made = add(&api, attempt.tx(), &caller, ws, id, &body).await;
+    let made = add(&api, attempt.tx(), &caller, ws, id, &body, url).await;
     let made = match made {
         Ok(created) => recorder
             .record(attempt.tx(), &CREATE, &on)
@@ -646,10 +676,11 @@ async fn add(
     ws: Uuid,
     id: Uuid,
     body: &NewWebhook,
+    url: Result<String, ApiError>,
 ) -> Result<(Row, Secret), HttpError> {
     let name_key = name_of(&body.name).map_err(HttpError)?;
     let events = events_of(&body.events).map_err(HttpError)?;
-    api.check_url(&body.url).await.map_err(HttpError)?;
+    let url = url.map_err(HttpError)?;
     if rows::name_taken(tx, &name_key, id).await.map_err(failure)? {
         return Err(HttpError(taken(&body.name)));
     }
@@ -670,7 +701,7 @@ async fn add(
         id,
         name: &body.name,
         name_key: &name_key,
-        url: &body.url,
+        url: &url,
         event_types: &events,
         secret_ref: &minted.secret_ref,
         position,
@@ -697,13 +728,18 @@ async fn update(
 ) -> Result<Response, HttpError> {
     let caller = caller_of(caught)?;
     let (ws, id) = one_path(path)?;
+    // Looked up before the row is locked. It counts only when the address differs from the stored one.
+    let url = match &body.url {
+        Some(url) => Some(api.check_url(url).await),
+        None => None,
+    };
     let mut attempt = Attempt::begin(api.workspace(&caller, ws).await?).await?;
     let old = rows::lock(attempt.tx(), id)
         .await
         .map_err(failure)?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
     let wire = WebhookId::from_uuid(id).to_string();
-    let made = edit(&api, attempt.tx(), ws, &old, &if_match, body).await;
+    let made = edit(attempt.tx(), ws, &old, &if_match, body, url).await;
     let new = made.as_ref().ok().cloned().flatten();
     let owners = new.as_ref().map(|new| {
         (
@@ -729,7 +765,7 @@ async fn update(
             .map(|(field, before, after)| change(field, Some(before), Some(after)))
             .collect();
     }
-    let on = changed(&wire, &old.name, &changes);
+    let on = changed(&wire, Some(&old.name), &changes);
     let made = match made {
         Ok(Some(new)) => recorder
             .record(attempt.tx(), &UPDATE, &on)
@@ -745,12 +781,12 @@ async fn update(
 
 /// The change of `old`: the row as it is after, or `None` when nothing differs.
 async fn edit(
-    api: &Webhooks,
     tx: &mut TenantTx,
     ws: Uuid,
     old: &Row,
     if_match: &IfMatch,
     body: WebhookChange,
+    checked: Option<Result<String, ApiError>>,
 ) -> Result<Option<Row>, HttpError> {
     if_match.check(old.version.unsigned_abs())?;
     let mut new = old.clone();
@@ -761,11 +797,10 @@ async fn edit(
     if let Some(events) = body.events {
         new.event_types = events_of(&events).map_err(HttpError)?;
     }
-    if let Some(url) = body.url {
-        if url != old.url {
-            api.check_url(&url).await.map_err(HttpError)?;
-        }
-        new.url = url;
+    if let (Some(sent), Some(checked)) = (body.url, checked)
+        && sent != old.url
+    {
+        new.url = checked.map_err(HttpError)?;
     }
     if let Some(state) = body.state {
         if state != "active" && state != "paused" {
@@ -780,17 +815,21 @@ async fn edit(
                     .with_hint("Add them to the workspace first, or name a member."),
             )
         };
-        let (id, kind) = owner_of(&owner).ok_or_else(not_member)?;
-        if id != old.owner_id {
-            let found = rows::member_kind(tx, ws, id).await.map_err(failure)?;
-            if found.as_deref() != Some(kind) {
-                return Err(not_member());
-            }
-        } else if rows::principal_kind(tx, id).await.map_err(failure)? != kind {
+        let (id, machine) = owner_of(&owner).ok_or_else(not_member)?;
+        // A new owner is an active member; the owner it has is kept, whatever became of it.
+        let kind = if id == old.owner_id {
+            old.owner_kind.clone()
+        } else {
+            rows::member_kind(tx, ws, id)
+                .await
+                .map_err(failure)?
+                .ok_or_else(not_member)?
+        };
+        if is_machine(&kind) != machine {
             return Err(not_member());
         }
         new.owner_id = id;
-        new.owner_kind = kind.to_owned();
+        new.owner_kind = kind;
     }
     let restate = new.state != old.state;
     if !restate
@@ -828,7 +867,7 @@ async fn delete(
         .map_err(failure)?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
     let wire = WebhookId::from_uuid(id).to_string();
-    let on = changed(&wire, &old.name, &[]);
+    let on = changed(&wire, Some(&old.name), &[]);
     let made = async {
         if_match.check(old.version.unsigned_abs())?;
         rows::delete(attempt.tx(), id).await.map_err(failure)?;
