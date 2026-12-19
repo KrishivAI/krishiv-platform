@@ -24,6 +24,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_catalog::names;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege,
 };
@@ -77,12 +78,15 @@ impl SetupCompute for SetupComputes {
 
 /// The install's rules for a create and an edit: the shipped size list, idle up to [`IDLE_MAX_SECONDS`]
 /// with the shipped per-profile defaults, any engine setting of the right grammar, the one `backend` this install
-/// runs, and [`SPARK_VERSION`].
+/// runs, the bounds of `admission` (the settings file's compute limits), and [`SPARK_VERSION`].
 ///
 /// # Errors
 /// [`IdleMaxTooShort`] were [`IDLE_MAX_SECONDS`] below the one-minute floor (it is not; the config reader that
 /// replaces the constant refuses such a maximum the same way).
-pub(crate) fn install_rules(backend: &str) -> Result<ComputeRules, IdleMaxTooShort> {
+pub(crate) fn install_rules(
+    backend: &str,
+    admission: Admission,
+) -> Result<ComputeRules, IdleMaxTooShort> {
     Ok(ComputeRules {
         sizes: SizeList::open_default(),
         idle: IdleRange::up_to(IDLE_MAX_SECONDS)?,
@@ -91,6 +95,7 @@ pub(crate) fn install_rules(backend: &str) -> Result<ComputeRules, IdleMaxTooSho
         backends: vec![backend.to_owned()],
         spark_version: SPARK_VERSION.to_owned(),
         label: krishiv_platform_tenancy::label::new_label,
+        admission,
     })
 }
 

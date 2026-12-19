@@ -82,8 +82,8 @@ impl ComputeApi {
         sqlx::query!(
             "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
                                    backend, engine_setting, spark_version, idle_timeout, owner_principal, \
-                                   created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, 'shared', $7, $8, $9, $10, $11, $12, $13, $13)",
+                                   created_by, mode) \
+             VALUES ($1, $2, $3, $4, $5, $6, 'shared', $7, $8, $9, $10, $11, $12, $13, $13, 'auto')",
             org_id,
             workspace_id,
             id,
@@ -137,7 +137,7 @@ impl ComputeApi {
             workspace_id,
             compute_id: id,
         };
-        start::start_in(tx, &key, AskedStart::Start, &outside)
+        start::start_in(tx, &key, AskedStart::Start, &outside, &self.rules.admission)
             .await
             .map_err(|e| failed(super::during("the setup compute's start: ", &e)))?;
         let compute = ComputeId::from_uuid(id).to_string();

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT compute_start_sample($1, $2, to_timestamp($3::bigint / 1000000.0), to_timestamp($4::bigint / 1000000.0))",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "compute_start_sample",
+        "type_info": "Void",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Bool",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "117034ab127fca86e4a26fe1b80f52c25eda905d3242f889e8f589e604083a85"
+}

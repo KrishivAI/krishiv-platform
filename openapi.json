@@ -97,6 +97,49 @@
         ],
         "type": "object"
       },
+      "AutoBounds": {
+        "additionalProperties": false,
+        "description": "`auto`: the bounds of Auto's values. Also the schema of a create's and a patch's `auto`.",
+        "properties": {
+          "concurrency_max": {
+            "description": "The most concurrent queries; null is no bound.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "concurrency_min": {
+            "description": "The least concurrent queries; null is 1.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_timeout_max_s": {
+            "description": "The longest idle timeout in seconds; null is the compute's own `idle_timeout`, which Auto then only shortens.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_timeout_min_s": {
+            "description": "The shortest idle timeout in seconds; null is one minute.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "CatalogColumn": {
         "description": "One column of [`ObjectItem::columns`].",
         "properties": {
@@ -419,6 +462,10 @@
       "Compute": {
         "description": "A compute (`GET /computes/{compute}`, each item of `GET /computes`).",
         "properties": {
+          "auto": {
+            "$ref": "#/components/schemas/AutoBounds",
+            "description": "The bounds of Auto's values."
+          },
           "backend": {
             "description": "`local`, `docker`, `kubernetes`, `setu`, `registered`, `serverless`.",
             "type": "string"
@@ -426,6 +473,10 @@
           "created_at": {
             "description": "RFC 3339.",
             "type": "string"
+          },
+          "effective": {
+            "$ref": "#/components/schemas/Effective",
+            "description": "The values in effect of the fields that Auto can move."
           },
           "endpoints": {
             "oneOf": [
@@ -448,6 +499,10 @@
                 "type": "null"
               }
             ]
+          },
+          "enforcement": {
+            "$ref": "#/components/schemas/LimitEnforcement",
+            "description": "How each limit in effect is enforced."
           },
           "engine_setting": {
             "description": "`stable`, `lts`, `preview`, a minor line or an exact version.",
@@ -522,6 +577,10 @@
             "$ref": "#/components/schemas/ComputeLimits",
             "description": "The compute's own limits."
           },
+          "mode": {
+            "$ref": "#/components/schemas/ComputeMode",
+            "description": "`auto`: Auto may move `idle_timeout` and `limits.concurrency` within `auto`, except a field in `pinned`."
+          },
           "name": {
             "description": "The name, as written.",
             "type": "string"
@@ -529,6 +588,13 @@
           "owner_principal": {
             "$ref": "#/components/schemas/ComputePrincipal",
             "description": "The owner."
+          },
+          "pinned": {
+            "description": "The fields that a create or a change named, which Auto does not move.",
+            "items": {
+              "$ref": "#/components/schemas/PinnedField"
+            },
+            "type": "array"
           },
           "privileges": {
             "description": "The caller's rights on the compute: `USE`, `RUN`, `MANAGE`.",
@@ -631,6 +697,11 @@
           "engine_setting",
           "spark_version",
           "limits",
+          "mode",
+          "auto",
+          "pinned",
+          "effective",
+          "enforcement",
           "generation",
           "created_at",
           "owner_principal"
@@ -641,6 +712,17 @@
         "additionalProperties": false,
         "description": "The body of `POST /computes` (the console's `ComputeChange`, plus the registered fields).",
         "properties": {
+          "auto": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoBounds",
+                "description": "The bounds of Auto's values."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "backend": {
             "description": "A backend the install offers; by default the install's first.",
             "type": [
@@ -683,6 +765,22 @@
               {
                 "$ref": "#/components/schemas/ComputeLimits",
                 "description": "The compute's own limits."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "description": "`auto` (the default) or `fixed`; a `registered` compute is `fixed`. With `auto`, Auto moves the idle timeout and\n`limits.concurrency` except where this body names them: send only the fields that a person set.",
+                "enum": [
+                  "auto",
+                  "fixed"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
               },
               {
                 "type": "null"
@@ -738,6 +836,24 @@
               "null"
             ]
           },
+          "max_queued": {
+            "description": "Queries that may wait for a slot; 0 lets none wait.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "max_queued_time_s": {
+            "description": "Null (and refused when set) until engine K2-E2.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "memory_per_query_bytes": {
             "description": "Memory per query in bytes.",
             "format": "int64",
@@ -766,7 +882,7 @@
             ]
           },
           "time_limit_seconds": {
-            "description": "Statement time limit in seconds.",
+            "description": "Statement time limit in seconds; `enforcement` says whether a session can change it.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -800,10 +916,37 @@
         ],
         "type": "object"
       },
+      "ComputeMode": {
+        "anyOf": [
+          {
+            "enum": [
+              "auto",
+              "fixed"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "`mode`.",
+        "x-krishiv-open": true
+      },
       "ComputePatch": {
         "additionalProperties": false,
         "description": "A `PATCH` body as the document writes it: a JSON merge patch (RFC 7396) of the editable fields. A field left\nout keeps its value; `null` removes `idle_timeout` (always on) and `flight_sql_url`, and `limits: null` removes\nevery limit; `null` is refused for the others. `limits` entries are merged; `{}` changes nothing. Any other\nfield is refused.",
         "properties": {
+          "auto": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutoBounds",
+                "description": "The bounds of Auto's values, merged into the stored ones; `null` removes every bound."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "engine_setting": {
             "description": "`stable`, `lts`, `preview`, a minor line or an exact version.",
             "type": "string"
@@ -834,6 +977,28 @@
                 "type": "null"
               }
             ]
+          },
+          "mode": {
+            "description": "`auto` or `fixed`, which drops the values that Auto chose.",
+            "enum": [
+              "auto",
+              "fixed"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "pinned": {
+            "description": "The fields that stay pinned: leave one out to give it free. A field that this change names is pinned too,\nso send only the fields that a person changed.",
+            "items": {
+              "description": "A field that Auto can move.",
+              "enum": [
+                "idle_timeout",
+                "concurrency"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            },
+            "type": "array"
           },
           "profile": {
             "description": "The compute's profile.",
@@ -1311,6 +1476,30 @@
         ],
         "type": "object"
       },
+      "Effective": {
+        "description": "`effective`: the value that a person set, or else Auto's within its bounds, or else the default.",
+        "properties": {
+          "concurrency": {
+            "description": "Concurrent queries; null is no limit of the compute's own. `enforcement` says whether it is in force.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "idle_timeout": {
+            "description": "Seconds; null is no idle stop by a timeout.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Endpoints": {
         "description": "`endpoints`: where a client connects.",
         "properties": {
@@ -1374,6 +1563,24 @@
           }
         ],
         "description": "`endpoints_note`.",
+        "x-krishiv-open": true
+      },
+      "Enforcement": {
+        "anyOf": [
+          {
+            "enum": [
+              "locked",
+              "session_default",
+              "pending",
+              "not_applicable"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a limit is enforced.",
         "x-krishiv-open": true
       },
       "Enrolled": {
@@ -2113,6 +2320,56 @@
           "reason",
           "at"
         ],
+        "type": "object"
+      },
+      "LimitEnforcement": {
+        "description": "`enforcement`: one entry per limit, null where the limit is not set.",
+        "properties": {
+          "concurrency": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Enforcement",
+                "description": "Of `limits.concurrency`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_queued": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Enforcement",
+                "description": "Of `limits.max_queued`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "memory_per_query_bytes": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Enforcement",
+                "description": "Of `limits.memory_per_query_bytes`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "time_limit_seconds": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Enforcement",
+                "description": "Of `limits.time_limit_seconds`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
         "type": "object"
       },
       "LookupAnswer": {
@@ -3542,6 +3799,22 @@
         "description": "A person's state (`principals.state`). There is no suspended state: a suspended person is `deactivated`.",
         "x-krishiv-open": true
       },
+      "PinnedField": {
+        "anyOf": [
+          {
+            "enum": [
+              "idle_timeout",
+              "concurrency"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "A field that Auto can move.",
+        "x-krishiv-open": true
+      },
       "PrincipalKind": {
         "anyOf": [
           {
@@ -4107,6 +4380,7 @@
                   "oidc provider",
                   "grant",
                   "job",
+                  "job trigger",
                   "run",
                   "catalog",
                   "table",
