@@ -105,7 +105,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_computes", [200, 200, 404, 200]),
     ("list_dropped", [200, 200, 404, 200]),
     ("list_grants", [200, 200, 404, 200]),
-    ("list_members", [200, 200, 404, 200]),
+    ("list_members", [403, 403, 404, 200]),
     ("list_my_sessions", [200, 200, 200, 200]),
     ("list_my_tokens", [200, 200, 200, 200]),
     ("list_objects", [404, 404, 404, 200]),
