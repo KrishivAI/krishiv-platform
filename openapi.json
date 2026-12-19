@@ -2272,7 +2272,7 @@
             "type": "object"
           },
           "id": {
-            "description": "The version's number as text: a version is named by its number within its job (`/versions/{n}`), so the\nnumber is its id.",
+            "description": "The version's number as text: a version is named by its number within its job, so the number is its id.",
             "type": "string"
           },
           "number": {
@@ -15311,7 +15311,7 @@
             }
           }
         },
-        "summary": "Queues a run of the job's current version now (RUN); `parameters` override the definition's defaults by name. Answers `202` with the run. A repeat with the same `Idempotency-Key` answers the run it made: it is refused if it names a parameter value that run does not have, and values it leaves out are not compared.",
+        "summary": "Queues a run of the job's current version now (RUN); `parameters` override the definition's defaults by name. Answers `202` with the run. A repeat with the same `Idempotency-Key` answers the run it made: it is refused if it names a parameter value that run does not have, and values it leaves out are not compared. While the first answer is still cached, a repeat must be the same request.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

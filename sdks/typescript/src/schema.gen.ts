@@ -1391,7 +1391,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Queues a run of the job's current version now (RUN); `parameters` override the definition's defaults by name. Answers `202` with the run. A repeat with the same `Idempotency-Key` answers the run it made: it is refused if it names a parameter value that run does not have, and values it leaves out are not compared. */
+        /** Queues a run of the job's current version now (RUN); `parameters` override the definition's defaults by name. Answers `202` with the run. A repeat with the same `Idempotency-Key` answers the run it made: it is refused if it names a parameter value that run does not have, and values it leaves out are not compared. While the first answer is still cached, a repeat must be the same request. */
         post: operations["run_job"];
         delete?: never;
         options?: never;
@@ -2882,10 +2882,7 @@ export interface components {
             created_by: components["schemas"]["JobPrincipal"];
             /** @description Its definition. */
             definition: Record<string, never>;
-            /**
-             * @description The version's number as text: a version is named by its number within its job (`/versions/{n}`), so the
-             *     number is its id.
-             */
+            /** @description The version's number as text: a version is named by its number within its job, so the number is its id. */
             id: string;
             /**
              * Format: int32
