@@ -17,14 +17,19 @@
 //!
 //! Every copy sweeps. Two that sweep at once end a run once, and a close can be repeated.
 //!
-//! The removal of job computes (and the reason `compute_gone`) is not here: no compute belongs to a run yet.
+//! - **The job computes** (C3). [`Sweeper::release_computes`] removes the compute made for a run once the run has
+//!   ended or is gone, after the pass's closes; a close the engine did not confirm does not hold the removal. A run
+//!   repaired between the check and the removal gets a new compute at its next placement.
+//!
+//! The reason `compute_gone` on an owed close is not written yet.
 
 use std::time::Duration;
 
+use krishiv_platform_api::placement::{ComputePlacement, HeldCompute};
 use krishiv_platform_store::outbox::NewEvent;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
-use krishiv_platform_types::{JobId, PlatformId as _};
+use krishiv_platform_types::{ApiError, JobId, PlatformId as _};
 use serde_json::json;
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -104,6 +109,28 @@ pub struct Pauses {
     pub search_failed: Option<StoreError>,
 }
 
+/// What one pass over the job computes did.
+#[derive(Debug, Default)]
+pub struct Releases {
+    /// The runs whose compute it removed.
+    pub released: Vec<Uuid>,
+    /// What failed, by run; the next pass tries those again.
+    pub failed: Vec<(Uuid, ReleaseError)>,
+    /// The computes were not listed and the pass ended.
+    pub search_failed: Option<ApiError>,
+}
+
+/// Why one compute was not removed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReleaseError {
+    /// The run's state was not read.
+    #[error(transparent)]
+    Run(#[from] StoreError),
+    /// The compute manager did not remove it.
+    #[error("the compute was not removed: {0:?}")]
+    Compute(ApiError),
+}
+
 /// An ended attempt whose engine session is not recorded closed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Owed {
@@ -180,6 +207,56 @@ impl Sweeper<'_> {
             end.count(self.metrics);
         }
         Ok(end.is_some())
+    }
+
+    /// Removes the job computes whose run has ended or is gone. It returns no `Result`, as [`Sweeper::time_out`].
+    pub async fn release_computes(&self, placement: &dyn ComputePlacement) -> Releases {
+        let mut done = Releases::default();
+        let held = match placement.held().await {
+            Ok(held) => held,
+            Err(error) => {
+                done.search_failed = Some(error);
+                return done;
+            }
+        };
+        for compute in held {
+            match self.release(placement, &compute).await {
+                Ok(true) => done.released.push(compute.run_id),
+                Ok(false) => {}
+                Err(error) => done.failed.push((compute.run_id, error)),
+            }
+        }
+        done
+    }
+
+    async fn release(
+        &self,
+        placement: &dyn ComputePlacement,
+        compute: &HeldCompute,
+    ) -> Result<bool, ReleaseError> {
+        let mut tx = self
+            .store
+            .workspace(compute.org_id, compute.workspace_id)
+            .await?;
+        let live: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
+                              AND state IN ('queued', 'waiting', 'running', 'cancelling'))",
+        )
+        .bind(compute.org_id)
+        .bind(compute.workspace_id)
+        .bind(compute.run_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(StoreError::from)?;
+        tx.rollback().await?;
+        if live {
+            return Ok(false);
+        }
+        placement
+            .release(compute)
+            .await
+            .map_err(ReleaseError::Compute)?;
+        Ok(true)
     }
 
     /// Pauses the jobs of every organization whose schedule keeps failing. Like [`Sweeper::time_out`] it returns no

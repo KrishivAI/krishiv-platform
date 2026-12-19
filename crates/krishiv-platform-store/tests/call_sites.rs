@@ -145,6 +145,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-computes/src/router_stream.rs",
         ".cross_organization()",
     ),
+    // The job computes not removed yet, of every organization: ids only, no content; each is then removed in its
+    // own workspace's transaction (computes.md section 6.4).
+    (
+        "crates/krishiv-platform-computes/src/compute_api/job.rs",
+        ".cross_organization()",
+    ),
 ];
 
 // The three entry points take no argument, so the empty parentheses of the method form tell `store.position()` from

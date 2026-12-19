@@ -5,6 +5,10 @@
 
 use std::error::Error;
 
+use krishiv_platform_api::placement::{
+    ComputePlacement, HeldCompute, HeldFuture, PlaceFuture, Placement, PlacementRequest,
+    ReleaseFuture,
+};
 use krishiv_platform_jobs::executor::{Ended, Lease};
 use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::outcome::End;
@@ -13,6 +17,7 @@ use krishiv_platform_jobs::sweeper::{Pass, Sweeper};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use serde_json::json;
+use uuid::Uuid;
 
 mod common;
 #[path = "common/run.rs"]
@@ -328,5 +333,75 @@ async fn a_success_a_resume_a_new_version_and_the_job_s_own_number_are_counted_f
     )
     .await?;
     assert_eq!(paused_count(&db).await?, 1);
+    Ok(())
+}
+
+/// Holds the computes of the runs given; records the released ones.
+#[derive(Default)]
+struct Computes {
+    held: Vec<HeldCompute>,
+    released: std::sync::Mutex<Vec<Uuid>>,
+}
+
+impl ComputePlacement for Computes {
+    fn place<'a>(&'a self, _: &'a PlacementRequest) -> PlaceFuture<'a> {
+        Box::pin(async {
+            Ok(Placement::On {
+                compute_id: Uuid::nil(),
+                rule: 5,
+            })
+        })
+    }
+
+    fn held(&self) -> HeldFuture<'_> {
+        Box::pin(async { Ok(self.held.clone()) })
+    }
+
+    fn release<'a>(&'a self, held: &'a HeldCompute) -> ReleaseFuture<'a> {
+        Box::pin(async {
+            if let Ok(mut released) = self.released.lock() {
+                released.push(held.run_id);
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_job_compute_is_released_once_its_run_has_ended_or_is_gone() -> TestResult {
+    let (db, w) = run::run(json!([{"key": "a", "kind": "sql"}])).await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let queued: Uuid = sqlx::query_scalar("SELECT id FROM runs")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    let gone = Uuid::now_v7();
+    let of = |run_id| HeldCompute {
+        org_id: w.org,
+        workspace_id: w.ws,
+        run_id,
+    };
+    let computes = Computes {
+        held: vec![of(queued), of(gone)],
+        ..Computes::default()
+    };
+    let done = sweeper(&db).release_computes(&computes).await;
+    assert!(
+        done.failed.is_empty() && done.search_failed.is_none(),
+        "{done:?}"
+    );
+    assert_eq!(
+        done.released,
+        vec![gone],
+        "the queued run keeps its compute"
+    );
+
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE runs SET state = 'succeeded', ended_at = now()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let done = sweeper(&db).release_computes(&computes).await;
+    assert_eq!(done.released, vec![queued, gone], "{done:?}");
     Ok(())
 }

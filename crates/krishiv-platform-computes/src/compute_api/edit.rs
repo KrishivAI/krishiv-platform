@@ -475,6 +475,14 @@ async fn write_delete_in(
 ) -> Result<(), HttpError> {
     let current = lock(tx, key).await?;
     if_match.check(generation(&current)?)?;
+    remove_in(tx, key).await?;
+    record(recorder, tx, &super::DELETE, key, &[], &[]).await?;
+    Ok(())
+}
+
+/// The removal of a live compute whose row the caller's transaction holds: the compute is absent from this
+/// commit on and its members drain. The caller writes the audit record.
+pub(super) async fn remove_in(tx: &mut TenantTx, key: &ComputeKey) -> Result<(), HttpError> {
     let held = sqlx::query_scalar!(
         "SELECT operation_id FROM compute_claims \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
@@ -535,7 +543,6 @@ async fn write_delete_in(
     .execute(&mut **tx)
     .await
     .map_err(internal)?;
-    record(recorder, tx, &super::DELETE, key, &[], &[]).await?;
     // Due at once, past a pass in flight, with the loops woken; the router's rows say `deleted` at this commit
     // (absent from that moment).
     start::wake(tx, key)

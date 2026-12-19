@@ -8,7 +8,8 @@ use std::error::Error;
 
 use jiff::Timestamp;
 use krishiv_platform_api::placement::{
-    ComputePlacement, PlaceFuture, Placement, PlacementRequest, PlacementWait,
+    ComputePlacement, HeldCompute, HeldFuture, PlaceFuture, Placement, PlacementRequest,
+    PlacementWait, ReleaseFuture,
 };
 use krishiv_platform_jobs::dispatch::{Dispatch, Failure, MAX_PER_ORG, Pass, WORKSPACE_RUNNING};
 use krishiv_platform_jobs::model::TaskKind;
@@ -45,6 +46,14 @@ impl ComputePlacement for Places {
                 }),
             }
         })
+    }
+
+    fn held(&self) -> HeldFuture<'_> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn release<'a>(&'a self, _: &'a HeldCompute) -> ReleaseFuture<'a> {
+        Box::pin(async { Ok(()) })
     }
 }
 

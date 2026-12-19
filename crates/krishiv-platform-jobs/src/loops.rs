@@ -102,6 +102,8 @@ pub enum Report<'a> {
     Sweeper(&'a sweeper::Pass),
     /// The Sweeper's pass over the failing schedules.
     Paused(&'a sweeper::Pauses),
+    /// The Sweeper's pass over the job computes.
+    Released(&'a sweeper::Releases),
     /// The closes still owed were not read; the next pass reads them again.
     Owed(&'a StoreError),
     /// A confirmed close was not recorded; the next pass closes the session again.
@@ -404,6 +406,14 @@ impl Loops {
                 biased;
                 () = &mut stop => return,
                 () = self.close_owed(&sweeper) => {}
+            }
+            // After the closes: a compute takes its sessions with it.
+            tokio::select! {
+                biased;
+                () = &mut stop => return,
+                releases = sweeper.release_computes(&*self.placement) => {
+                    (self.observe)(Report::Released(&releases));
+                }
             }
         }
     }

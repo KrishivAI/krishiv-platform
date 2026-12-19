@@ -5,7 +5,10 @@
 use std::error::Error;
 
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::placement::{ComputePlacement, PlaceFuture, Placement, PlacementRequest};
+use krishiv_platform_api::placement::{
+    ComputePlacement, HeldCompute, HeldFuture, PlaceFuture, Placement, PlacementRequest,
+    ReleaseFuture,
+};
 use krishiv_platform_jobs::dispatch::{Claim, Dispatch, WORKSPACE_RUNNING};
 use krishiv_platform_jobs::executor::Executor;
 use krishiv_platform_jobs::model::TaskKind;
@@ -33,6 +36,14 @@ impl ComputePlacement for OneCompute {
                 rule: 1,
             })
         })
+    }
+
+    fn held(&self) -> HeldFuture<'_> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn release<'a>(&'a self, _: &'a HeldCompute) -> ReleaseFuture<'a> {
+        Box::pin(async { Ok(()) })
     }
 }
 
