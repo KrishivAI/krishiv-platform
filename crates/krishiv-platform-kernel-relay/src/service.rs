@@ -10,8 +10,10 @@
 //! out of a same-origin `GET`, so such a read shows `Sec-Fetch-Site: same-origin` instead, which a page cannot set. A
 //! ticket that a personal token asked for needs no origin, and the console's is the only one it may have.
 //!
-//! The service holds a fixed amount of notebook content at a time, and further requests wait for their turn. How many
-//! connections there are, and how slowly one may read its answer, is for the program to limit.
+//! The service holds a fixed amount of notebook content at a time, with a part of it for each person, and further
+//! requests wait for their turn. A body has its share before it arrives, so a slow one holds the share until the frame's
+//! deadline. That deadline covers the whole upload: the program sets it for a save of [`MAX_OPENED_BYTES`]. How many
+//! connections there are, and how slowly one may read its answer, is for the program to limit too.
 
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -30,9 +32,9 @@ use krishiv_platform_types::{ApiError, ErrorCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
+use crate::budget::{Budget, Share};
 use crate::condition::version as version_tag;
 use crate::{
     CellOutputs, EmbeddedOutputs, KernelOrder, MAX_BODY_BYTES, MAX_CELL_BYTES, MAX_NOTEBOOK_BYTES,
@@ -46,12 +48,6 @@ const FILE: &str = "/k/notebooks/{file}";
 
 /// The media type of a notebook file.
 const NOTEBOOK_TYPE: &str = "application/x-ipynb+json";
-
-const MIB: usize = 1024 * 1024;
-
-/// The MiB of notebooks and outputs that are worked on at once: eight of the largest notebooks, or hundreds of usual
-/// ones. Parsed, they take a few times as much.
-const BUDGET_MIB: usize = 512;
 
 const FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
@@ -68,7 +64,7 @@ struct Relay {
     files: Arc<dyn NotebookFiles>,
     keys: Arc<TicketKeys>,
     console: HeaderValue,
-    budget: Arc<Semaphore>,
+    budget: Budget,
 }
 
 type Shared = State<Arc<Relay>>;
@@ -88,7 +84,7 @@ pub fn service(
         files,
         keys,
         console: console_origin,
-        budget: Arc::new(Semaphore::new(BUDGET_MIB)),
+        budget: Budget::new(),
     });
     Router::new()
         .route(FILE, get(read).put(save))
@@ -209,12 +205,13 @@ impl Relay {
         } else {
             EmbeddedOutputs::LeftOut
         };
-        let held = self.reserve(MAX_OPENED_BYTES).await?;
+        let mut held = self.reserve(&ticket, MAX_OPENED_BYTES).await?;
         let opened = self
             .files
             .open(&ticket, &version, MAX_OPENED_BYTES)
             .await
             .map_err(refusal::files)?;
+        held.shrink(opened.bytes.len());
         let bytes = blocking(held, move || {
             NotebookView::new(opened.place, opened.version, &opened.bytes, embedded)
                 .map_err(|e| refusal::notebook(&e))
@@ -233,14 +230,14 @@ impl Relay {
             Some("mine") => true,
             Some(_) => return Err(invalid("`outputs` is `mine` or left out.")),
         };
-        // Both at once: two waits could each hold what the other one needs.
         let kept = if mine { kept_bytes() } else { 0 };
-        let held = self.reserve(MAX_OPENED_BYTES + kept).await?;
+        let mut held = self.reserve(&ticket, MAX_OPENED_BYTES + kept).await?;
         let opened = self
             .files
             .open(&ticket, &version, MAX_OPENED_BYTES)
             .await
             .map_err(refusal::files)?;
+        held.shrink(opened.bytes.len() + kept);
         let runs = if mine {
             let store = self.files.outputs(&ticket).await.map_err(refusal::files)?;
             read_outputs(&*store, None)
@@ -275,7 +272,7 @@ impl Relay {
                 )
             })?;
         let size = announced(&parts.headers, MAX_OPENED_BYTES, refusal::save_too_large)?;
-        let held = self.reserve(size).await?;
+        let held = self.reserve(&ticket, size).await?;
         let body = received(body, size, refusal::save_too_large).await?;
         let (held, bytes) = blocking_held(held, move || {
             saved_bytes(&body).map_err(|e| refusal::notebook(&e))
@@ -298,7 +295,7 @@ impl Relay {
         } else {
             kept_bytes()
         };
-        let held = self.reserve(size).await?;
+        let held = self.reserve(&ticket, size).await?;
         let store = self.files.outputs(&ticket).await.map_err(refusal::files)?;
         let found = read_outputs(&*store, cell.as_ref())
             .await
@@ -328,7 +325,7 @@ impl Relay {
         .map_err(|e| invalid(&format!("Not a condition: {e}.")))?;
         let too_large = || refusal::outputs(crate::OutputError::BodyTooLarge.into());
         let size = announced(&parts.headers, MAX_BODY_BYTES, too_large)?;
-        let _held = self.reserve(size).await?;
+        let _held = self.reserve(&ticket, size).await?;
         let body = received(body, size, too_large).await?;
         let store = self.files.outputs(&ticket).await.map_err(refusal::files)?;
         let version = write_sql_output(&*store, &cell, &body, &condition)
@@ -341,7 +338,7 @@ impl Relay {
         let ticket = self.admit(parts, file)?;
         let cell = cell(query::<CellQuery>(parts)?)?;
         // One object is read at a time.
-        let _held = self.reserve(MAX_BODY_BYTES).await?;
+        let _held = self.reserve(&ticket, MAX_BODY_BYTES).await?;
         let store = self.files.outputs(&ticket).await.map_err(refusal::files)?;
         let ended = |cell: &CellId, order: &KernelOrder| self.files.ended(&ticket, cell, order);
         let refused = match cell {
@@ -385,11 +382,10 @@ impl Relay {
         }
     }
 
-    /// Waits until `bytes` more may be held. The share is given back when the permit is dropped.
-    async fn reserve(&self, bytes: usize) -> Result<OwnedSemaphorePermit, ApiError> {
-        let share = bytes.div_ceil(MIB).clamp(1, BUDGET_MIB);
-        Arc::clone(&self.budget)
-            .acquire_many_owned(u32::try_from(share).unwrap_or(u32::MAX))
+    /// Waits until the ticket's person may hold `bytes` more.
+    async fn reserve(&self, ticket: &Ticket, bytes: usize) -> Result<Share, ApiError> {
+        self.budget
+            .reserve(ticket.person, bytes)
             .await
             .map_err(|_| internal())
     }
@@ -497,7 +493,7 @@ fn downloaded(file: &[u8], runs: CellOutputs) -> Result<Vec<u8>, NotebookError> 
 /// Runs the work on a notebook off the request threads, and gives its share of the budget back after it. The share
 /// goes along, since the work goes on when the request ends early.
 async fn blocking<T: Send + 'static>(
-    held: OwnedSemaphorePermit,
+    held: Share,
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
 ) -> Result<T, ApiError> {
     blocking_held(held, work).await.map(|(_, done)| done)
@@ -505,9 +501,9 @@ async fn blocking<T: Send + 'static>(
 
 /// [`blocking`], for work whose result still takes the share.
 async fn blocking_held<T: Send + 'static>(
-    held: OwnedSemaphorePermit,
+    held: Share,
     work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
-) -> Result<(OwnedSemaphorePermit, T), ApiError> {
+) -> Result<(Share, T), ApiError> {
     tokio::task::spawn_blocking(move || work().map(|done| (held, done)))
         .await
         .map_err(|_| internal())?

@@ -12,8 +12,9 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::io::Error;
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -519,6 +520,37 @@ async fn a_save_names_the_version_it_changes() {
         .await;
     assert_eq!(broken.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert!(!String::from_utf8_lossy(&broken.body).contains(MARKER));
+}
+
+/// Slow uploads of one person hold their own part of the budget, not the one of others.
+#[tokio::test]
+async fn slow_uploads_of_one_person_do_not_stop_another() {
+    let relay = Arc::new(Relay::new());
+    let slow: Vec<_> = (0..12)
+        .map(|_| {
+            let relay = Arc::clone(&relay);
+            let stuck = Body::from_stream(tokio_stream::pending::<Result<Vec<u8>, Error>>());
+            let call = Call::new("PUT", "", &edits())
+                .header("if-match", "\"t1\"")
+                .body(stuck);
+            tokio::spawn(async move { relay.send(call).await.status })
+        })
+        .collect();
+    let within = Duration::from_secs(10);
+    let other = json!({"sub": "0190a000-0000-7000-8000-0000000000b2"});
+    // Lets every upload get as far as it can.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let read = tokio::time::timeout(within, relay.send(Call::new("GET", "", &other)));
+    assert_eq!(read.await.expect("no wait").status, StatusCode::OK);
+    // Their own next request waits, and goes on when the uploads end.
+    let own = Call::new("GET", "", &reads());
+    let mut own = Box::pin(relay.send(own));
+    let soon = tokio::time::timeout(Duration::from_millis(50), &mut own);
+    assert!(soon.await.is_err());
+    assert!(slow.iter().all(|upload| !upload.is_finished()));
+    slow.iter().for_each(tokio::task::JoinHandle::abort);
+    let read = tokio::time::timeout(within, own);
+    assert_eq!(read.await.expect("a turn").status, StatusCode::OK);
 }
 
 #[tokio::test]

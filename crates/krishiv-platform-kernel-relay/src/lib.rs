@@ -13,6 +13,7 @@
 //! [`clear_output`] are the rules of those objects on any [`OutputStore`]. No error of it quotes a cell's code, a value or a
 //! name of a column, since errors reach logs.
 
+mod budget;
 mod cells;
 mod condition;
 mod error;
