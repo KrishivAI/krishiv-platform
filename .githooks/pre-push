@@ -6,20 +6,26 @@
 set -euo pipefail
 allow="${KRISHIV_ALLOW_MAIN_PUSH:-0}"
 zero=0000000000000000000000000000000000000000
-# The commits each pushed ref adds, whichever branch is checked out: `remote..local` for a ref the remote has, and
-# for a new ref every commit no remote-tracking ref has yet.
+# What the remote of this push has: its remote-tracking refs. git gives the hook the remote's name, or the URL of a push to
+# a URL, which is looked up among the configured remotes. For a URL that none of them has, nothing is known to be there.
+known=
+for remote in $(git remote); do
+  if [ "$remote" = "${1:-}" ] || [ "$(git remote get-url --push "$remote")" = "${1:-}" ]; then
+    known="--remotes=$remote"
+    break
+  fi
+done
+# The commits each pushed ref adds, whichever branch is checked out: `remote..local` for a ref the remote has, and for a
+# new ref every commit the remote does not have. A commit that only another remote has (a private copy of this
+# repository, say) is new to this one, so it counts.
 ranges=()
-# The identity check's ranges (Fable 1190ab095, finding 1): only what no remote-tracking ref has yet, also for a ref
-# the remote has. After `git merge origin/main`, `remote..local` holds main's own commits, which CI's pr-policy never
-# reads (they are reachable from the base) and some of which carry copied sign-offs that are no pair.
-id_ranges=()
-# The private-terms search's ranges: what the remote of this push does not have yet. A commit that only another remote
-# has (a private copy of this repository, say) is new to this one, so it is searched; main's own commits after a merge
-# of it are not searched again. git gives the hook the remote's name, or its URL for a push to a URL: then, as without a
-# name, the commits of every remote are left out.
-known=--remotes
-if [ -n "${1:-}" ] && git config --get "remote.$1.url" >/dev/null; then known="--remotes=$1"; fi
+# The ranges of the private-terms search: for a ref the remote has, also without what its other refs have. After
+# `git merge origin/main`, `remote..local` holds main's own commits, which were searched on their own way there.
 term_ranges=()
+# The identity check's ranges (Fable 1190ab095, finding 1): as the search's, as CI's pr-policy never reads main's own
+# commits (they are reachable from the base) and some of them carry copied sign-offs that are no pair. For a remote that
+# is not known, what any remote has is left out: the check is of form, and CI repeats it.
+id_ranges=()
 while read -r _local_ref local_sha remote_ref remote_sha; do
   if [ "$allow" != 1 ] && [ "$remote_ref" = refs/heads/main ]; then
     echo "pre-push: pushes to main are refused (PRs only)" >&2; exit 1
@@ -29,15 +35,10 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
     echo "pre-push: force push to $remote_ref refused" >&2; exit 1
   fi
   [ "$local_sha" = "$zero" ] && continue # a deleted ref adds nothing
-  if [ "$remote_sha" = "$zero" ]; then
-    ranges+=("$local_sha --not --remotes")
-    id_ranges+=("$local_sha --not --remotes")
-    term_ranges+=("$local_sha --not $known")
-  else
-    ranges+=("$remote_sha..$local_sha")
-    id_ranges+=("$remote_sha..$local_sha --not --remotes")
-    term_ranges+=("$remote_sha..$local_sha --not $known")
-  fi
+  if [ "$remote_sha" = "$zero" ]; then adds=$local_sha; else adds="$remote_sha..$local_sha"; fi
+  if [ "$remote_sha" = "$zero" ]; then ranges+=("$adds --not $known"); else ranges+=("$adds"); fi
+  term_ranges+=("$adds --not $known")
+  id_ranges+=("$adds --not ${known:---remotes}")
 done
 # The private-terms search: the list is a file outside this tree, never a copy in it. Its path comes from
 # KRISHIV_PRIVATE_TERMS_FILE or from this clone's `git config krishiv.privateTermsFile`, which every worktree shares. A

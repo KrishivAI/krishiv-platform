@@ -328,6 +328,17 @@ terms fail "a term in a commit that only another remote has"
 result fail "pre-push terms: the same commit on a new branch" env -u KRISHIV_PRIVATE_TERMS \
   -u KRISHIV_PRIVATE_TERMS_FILE PATH="$dir/nogitleaks:$PATH" bash -c "printf 'refs/heads/n %s refs/heads/n %s\\n' \
     \"\$(git rev-parse HEAD)\" 0000000000000000000000000000000000000000 | bash '$hook_file' origin url"
+# The same pushes to a URL: of a configured remote, and of none, where nothing is known to be there. by_url WANT LABEL URL SHA.
+by_url() {
+  result "$1" "pre-push terms: $2" env -u KRISHIV_PRIVATE_TERMS -u KRISHIV_PRIVATE_TERMS_FILE \
+    PATH="$dir/nogitleaks:$PATH" \
+    bash -c "printf 'refs/heads/b %s refs/heads/b %s\\n' \"\$(git rev-parse HEAD)\" $4 | bash '$hook_file' '$3' '$3'"
+}
+by_url fail "that commit, to the URL of a remote that lacks it" "$dir/remote.git" "$pushed"
+by_url pass "that commit, to the URL of the remote that has it" "$dir/other.git" "$pushed"
+by_url fail "that commit, to a URL that is no remote" "$dir/nowhere.git" "$pushed"
+by_url fail "that commit on a new branch, to a URL that is no remote" "$dir/nowhere.git" \
+  0000000000000000000000000000000000000000
 # A term in a commit of main, which origin has: a branch that merges main may still be pushed.
 git checkout -q main
 commit "$g" "$g" "names zebrafish on main"
