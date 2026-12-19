@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The route entries of the catalog's platform API (0.2 bundle C1, draft): their paths, verbs,
+//! audit actions and documents. [`super::trash_routes`] mounts the trash's, [`super::browse`] the others.
+//!
+//! **Access.** The frame checks only workspace membership (`use` on the workspace); the handlers decide on the
+//! securable, as the Iceberg routes do through the gate: a list answers what `visible()` lets the caller see (hidden
+//! means absent, X8) and a `GET` of an invisible id is the same `404` as a missing one.
+//!
+//! **The trash.** `visible()` gives nothing on a row in the trash, so the trash has one rule of its own for all
+//! three surfaces: a caller to whom `GET /dropped` does not show a row (who is not its owner, a workspace admin, or
+//! the one who dropped it and still holds that right) gets `404` on its `:undrop` and `:purge`, so a `403` never tells
+//! that an id exists. `403` is for a caller who sees the row and lacks the further right:
+//! - `:undrop` makes a name live in the parent, so for a non-admin it also needs what creating that kind there needs:
+//!   the parent's create right and `USE` on the parents (for a catalog, `CREATE CATALOG` on the workspace).
+//! - `:purge` ends the period that protects from a wrong `DROP`, so a row with files (every kind but a view, function
+//!   or metric view), and a schema or catalog with such a row in the trash under it, is a workspace admin's; a
+//!   non-admin purges only rows without files, and owns every row it deletes.
+
+use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
+
+use super::wire::{
+    CatalogItem, CommitItem, DroppedList, LookupAnswer, ObjectItem, ObjectPatch, PurgeAnswer,
+    SchemaItem, UndropAnswer, UndropRequest,
+};
+
+/// Any member of the workspace; the handler decides on the securable.
+const WS_USE: Credential = Credential::Needs {
+    verb: "use",
+    resource_kind: "workspace",
+};
+
+/// The values of `?kind=` for a list of live objects: every kind of the `objects` table.
+pub const KINDS: &[&str] = &[
+    "table",
+    "view",
+    "metric_view",
+    "materialized_view",
+    "streaming_table",
+    "function",
+    "volume",
+    "registered_model",
+    "index",
+    "model",
+    "mcp_service",
+    "space",
+    "secret",
+];
+/// The values of `?kind=` for the trash: the containers and every object kind that is not deleted hard
+/// ([`HARD_KINDS`](crate::trash::HARD_KINDS)).
+pub const DROPPED_KINDS: &[&str] = &[
+    "catalog",
+    "schema",
+    "table",
+    "view",
+    "metric_view",
+    "materialized_view",
+    "streaming_table",
+    "function",
+    "volume",
+    "registered_model",
+    "index",
+];
+/// The values of `?kind=` for a lookup: the containers and every object kind.
+pub const LOOKUP_KINDS: &[&str] = &[
+    "catalog",
+    "schema",
+    "table",
+    "view",
+    "metric_view",
+    "materialized_view",
+    "streaming_table",
+    "function",
+    "volume",
+    "registered_model",
+    "index",
+    "model",
+    "mcp_service",
+    "space",
+    "secret",
+];
+
+const OBJECTS_QUERY: &[QueryParam] = &[QueryParam::one_of(
+    "kind",
+    "Only objects of this kind.",
+    KINDS,
+)];
+const LOOKUP_QUERY: &[QueryParam] = &[
+    QueryParam::required(
+        "name",
+        "The dotted name as SQL writes it, one to three parts: `catalog.schema.object` or a prefix of it, a part that \
+         is not a plain identifier in backquotes (a backquote in it doubled). The alias rules of names apply.",
+    ),
+    QueryParam::one_of(
+        "kind",
+        "Only a securable of this kind; without it, every one of that name.",
+        LOOKUP_KINDS,
+    ),
+];
+/// The filters of `GET /dropped` combine with AND. Without `within`, `parent` and `name` the list is the roots: the
+/// securable each drop named, never the rows a `CASCADE` took with it. Each of the three lifts that, so
+/// `SHOW TABLES DROPPED IN s` is `kind=table&parent=<s>` and finds the tables that went with `s`.
+const DROPPED_QUERY: &[QueryParam] = &[
+    QueryParam::one_of("kind", "Only rows of this kind.", DROPPED_KINDS),
+    QueryParam::optional(
+        "within",
+        "Only the rows that went with the drop of this dropped schema or catalog id, at every level under it.",
+    ),
+    QueryParam::optional(
+        "parent",
+        "Only the rows directly in this schema or catalog id, live or dropped, however they were dropped.",
+    ),
+    QueryParam::optional(
+        "name",
+        "Only rows whose own (last) name part is this, compared as names are, not quoted. Several drops \
+         of one name come newest first; `UNDROP` by name takes the first.",
+    ),
+];
+
+const NO_READ: Answer = Answer::empty(403, "The caller sees the table but has no `READ` on it.");
+const NOT_VISIBLE: Answer = Answer::empty(404, "No such securable, or the caller cannot see it.");
+const UNDROP_404: Answer = Answer::empty(
+    404,
+    "Not in the trash, past its `purge_after` (also after a `:purge`), or not in the caller's `GET /dropped`.",
+);
+const UNDROP_400: Answer = Answer::empty(
+    400,
+    "`as_name` is not a name a rename would take (empty, too long, reserved, or the form of an id).",
+);
+const UNDROP_403: Answer = Answer::empty(
+    403,
+    "`permission_denied`: the caller sees it in the trash but may not create this kind in its parent. \
+     `quota_exceeded`: it and what comes back with it would pass a limit (catalogs per workspace, schemas \
+     per catalog, objects per schema).",
+);
+const UNDROP_409: Answer = Answer::empty(
+    409,
+    "`conflict`: a live securable has the name (send `as_name`). `not_ready`: its \
+     schema or catalog is still in the trash (undrop that first).",
+);
+const PURGE_403: Answer = Answer::empty(
+    403,
+    "The caller sees it in the trash but it, or a row under it, has files (a workspace admin's to purge) or another \
+     owner.",
+);
+const PURGE_404: Answer = Answer::empty(
+    404,
+    "Not in the trash, past its `purge_after`, or not in the caller's `GET /dropped`.",
+);
+const PURGE_409: Answer = Answer::empty(
+    409,
+    "`KRISHIV_PURGE_TOO_LARGE`: with the workspace's purges still running it would pass the purge safety stop; the \
+     details hold the counts and the limits. Nothing was purged.",
+);
+const PURGED: Answer = Answer::json(
+    202,
+    "Gone from the trash for every reader; the sweeper deletes the files and rows.",
+    schema::<PurgeAnswer>,
+);
+
+/// `GET /api/v1/w/{ws}/catalogs`.
+pub static CATALOGS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/catalogs",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["name", "id"])
+.doc(Doc {
+    operation_id: "list_catalogs",
+    summary: "The catalogs the caller may `USE`, foreign included (`kind`), by name then id.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of catalogs.",
+        page_of::<CatalogItem>,
+    )],
+});
+
+/// `GET /api/v1/w/{ws}/catalogs/{cat}`.
+pub static CATALOG: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/catalogs/{cat}",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_catalog",
+    summary: "One catalog by id.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The catalog.", schema::<CatalogItem>),
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/catalogs/{cat}/schemas`.
+pub static SCHEMAS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["name", "id"])
+.doc(Doc {
+    operation_id: "list_schemas",
+    summary: "The schemas of a catalog the caller may see, by name then id.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of schemas.", page_of::<SchemaItem>),
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/schemas/{sch}`.
+pub static SCHEMA: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/schemas/{sch}",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_schema",
+    summary: "One schema by id.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The schema.", schema::<SchemaItem>),
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/schemas/{sch}/objects?kind=`.
+pub static OBJECTS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/schemas/{sch}/objects",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["name", "id"])
+.query(OBJECTS_QUERY)
+.doc(Doc {
+    operation_id: "list_objects",
+    summary: "The objects of a schema the caller may see, by name then id.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of objects.", page_of::<ObjectItem>),
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/objects/{id}`.
+pub static OBJECT: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/objects/{id}",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "get_object",
+    summary: "One object by id, with its kind's fields.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The object.", schema::<ObjectItem>),
+        NOT_VISIBLE,
+    ],
+});
+
+/// `PATCH /api/v1/w/{ws}/objects/{id}`.
+pub static OBJECT_PATCH: RouteEntry = RouteEntry::new(
+    Method::Patch,
+    "/api/v1/w/{ws}/objects/{id}",
+    WS_USE,
+    Audit::Action("object.update"),
+)
+.phase(2)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "patch_object",
+    summary: "Changes an object's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership.",
+    request: Some(schema::<ObjectPatch>),
+    answers: &[
+        Answer::json(200, "The object after the change.", schema::<ObjectItem>),
+        Answer::empty(
+            400,
+            "The comment is longer than 4,000 characters or holds U+0000.",
+        ),
+        Answer::empty(
+            403,
+            "The caller sees the object but has neither `MANAGE` on it nor owns it.",
+        ),
+        NOT_VISIBLE,
+        Answer::empty(412, "The object changed since the version in `If-Match`."),
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/lookup?name=&kind=`.
+pub static LOOKUP: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/lookup",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.query(LOOKUP_QUERY)
+.doc(Doc {
+    operation_id: "lookup_name",
+    summary: "A dotted name to the ids and kinds of the securables that have it, with the alias rules.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The securables.", schema::<LookupAnswer>),
+        Answer::empty(400, "`name` is not one to three dotted parts."),
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/tables/{id}/commits`.
+pub static TABLE_COMMITS: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/tables/{id}/commits",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["id"])
+.doc(Doc {
+    operation_id: "list_table_commits",
+    summary: "The table's commit log, newest first. Needs `READ` on the table.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of commits.", page_of::<CommitItem>),
+        NO_READ,
+        NOT_VISIBLE,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/dropped?kind=&within=&parent=&name=`.
+pub static DROPPED: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/dropped",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["dropped_at descending", "id"])
+.query(DROPPED_QUERY)
+.doc(Doc {
+    operation_id: "list_dropped",
+    summary: "Recently deleted: the soft-deleted securables the caller owns or dropped, all of them for a workspace \
+              admin, newest drop first, before their `purge_after`.",
+    request: None,
+    answers: &[Answer::json(200, "A page of dropped securables.", schema::<DroppedList>)],
+});
+
+/// `POST /api/v1/w/{ws}/catalogs/{cat}:undrop`.
+pub static CATALOG_UNDROP: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/catalogs/{cat}:undrop",
+    WS_USE,
+    Audit::Action("catalog.undrop"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "undrop_catalog",
+    summary: "UNDROP of a catalog with the tree dropped with it; grants come back unchanged.",
+    request: Some(schema::<UndropRequest>),
+    answers: &[
+        Answer::json(200, "What came back.", schema::<UndropAnswer>),
+        UNDROP_400,
+        UNDROP_403,
+        UNDROP_404,
+        UNDROP_409,
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/schemas/{sch}:undrop`.
+pub static SCHEMA_UNDROP: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/schemas/{sch}:undrop",
+    WS_USE,
+    Audit::Action("schema.undrop"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "undrop_schema",
+    summary: "UNDROP of a schema with the tree dropped with it; grants come back unchanged.",
+    request: Some(schema::<UndropRequest>),
+    answers: &[
+        Answer::json(200, "What came back.", schema::<UndropAnswer>),
+        UNDROP_400,
+        UNDROP_403,
+        UNDROP_404,
+        UNDROP_409,
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/objects/{id}:undrop`.
+pub static OBJECT_UNDROP: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/objects/{id}:undrop",
+    WS_USE,
+    Audit::Action("object.undrop"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "undrop_object",
+    summary: "UNDROP of an object of any kind that has a trash; grants come back unchanged.",
+    request: Some(schema::<UndropRequest>),
+    answers: &[
+        Answer::json(200, "What came back.", schema::<UndropAnswer>),
+        UNDROP_400,
+        UNDROP_403,
+        UNDROP_404,
+        UNDROP_409,
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/objects/{id}:purge`: the journey's "PURGE one" (J17), before the sweeper would.
+pub static OBJECT_PURGE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/objects/{id}:purge",
+    WS_USE,
+    Audit::Action("object.purge"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "purge_object",
+    summary: "Purges a dropped object for good, before its period ends: its rows, grants and (for a managed one) \
+              files. Not undoable.",
+    request: None,
+    answers: &[
+        PURGED,
+        PURGE_403,
+        PURGE_404,
+        PURGE_409,
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/schemas/{sch}:purge`.
+pub static SCHEMA_PURGE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/schemas/{sch}:purge",
+    WS_USE,
+    Audit::Action("schema.purge"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "purge_schema",
+    summary: "Purges a dropped schema and everything in the trash under it for good, also what was dropped before it. \
+              Not undoable.",
+    request: None,
+    answers: &[
+        PURGED,
+        PURGE_403,
+        PURGE_404,
+        PURGE_409,
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/catalogs/{cat}:purge`.
+pub static CATALOG_PURGE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/catalogs/{cat}:purge",
+    WS_USE,
+    Audit::Action("catalog.purge"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "purge_catalog",
+    summary: "Purges a dropped catalog and everything in the trash under it for good, also what was dropped before it. \
+              Not undoable.",
+    request: None,
+    answers: &[
+        PURGED,
+        PURGE_403,
+        PURGE_404,
+        PURGE_409,
+    ],
+});
