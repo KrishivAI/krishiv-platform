@@ -11,6 +11,7 @@
 
 use axum::Extension;
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{
     ApiJson, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method, MountError,
@@ -21,10 +22,10 @@ use krishiv_platform_store::cost_tags::{
 };
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
-use krishiv_platform_types::{ApiError, FieldProblem, OrgId, PlatformId, SupportId};
+use krishiv_platform_types::{ApiError, FieldProblem, OrgId, PlatformId};
 use serde::{Deserialize, Serialize};
 
-use crate::record::{Changed, failed, signed_in, write};
+use crate::record::{failed, signed_in};
 
 /// The registry action of a `PUT`.
 const DECLARE: &str = "cost_tag.declare";
@@ -123,10 +124,10 @@ where
         .mount(
             &COST_TAGS_PUT,
             move |who: Option<Extension<Caller>>,
-                  support: Option<Extension<SupportId>>,
+                  recorder: Recorder,
                   if_match: IfMatch,
                   ApiJson(body): ApiJson<CostTagKeys>| async move {
-                put(&write, who, support, if_match, body).await
+                put(&write, who, &recorder, if_match, body).await
             },
         )
 }
@@ -198,7 +199,7 @@ async fn get(store: &Store, who: Option<Extension<Caller>>) -> Result<Response, 
 async fn put(
     store: &Store,
     who: Option<Extension<Caller>>,
-    support: Option<Extension<SupportId>>,
+    recorder: &Recorder,
     if_match: IfMatch,
     body: CostTagKeys,
 ) -> Result<Response, HttpError> {
@@ -212,57 +213,74 @@ async fn put(
         })
         .collect();
     cost_tags::check_keys(&keys).map_err(|p| refused(&p))?;
-    let mut tx = store.organization(caller.org_id).await.map_err(failed)?;
-    let before = cost_tags::declared_for_change(&mut tx, caller.org_id)
+    let tx = store.organization(caller.org_id).await.map_err(failed)?;
+    let org = OrgId::from_uuid(caller.org_id).to_string();
+    let mut attempt = Attempt::begin(tx).await?;
+    let made = put_in(attempt.tx(), recorder, caller, &if_match, keys).await;
+    attempt
+        .end(recorder, &COST_TAGS_PUT, &on(&org, &[]), made)
+        .await
+}
+
+/// The new list, in its transaction. The list as it is already writes nothing.
+async fn put_in(
+    tx: &mut TenantTx,
+    recorder: &Recorder,
+    caller: Caller,
+    if_match: &IfMatch,
+    keys: Vec<DeclaredKey>,
+) -> Result<Response, HttpError> {
+    let before = cost_tags::declared_for_change(tx, caller.org_id)
         .await
         .map_err(failed)?;
     if_match.check(before.version.unsigned_abs())?;
     if before.keys == keys {
-        tx.rollback().await.map_err(failed)?;
         return Ok(answer(before));
     }
-    let version = cost_tags::declare(&mut tx, caller.org_id, &keys, caller.principal_id)
+    let version = cost_tags::declare(tx, caller.org_id, &keys, caller.principal_id)
         .await
         .map_err(failed)?;
     let after = Declared { keys, version };
-    let support = support.map(|Extension(s)| s.to_string());
-    record(&mut tx, caller, &before, &after, support.as_deref())
-        .await
-        .map_err(failed)?;
-    tx.commit().await.map_err(failed)?;
+    record(tx, recorder, caller, &before, &after).await?;
     Ok(answer(after))
+}
+
+/// What a record says it is about: the organization, with what changed.
+const fn on<'a>(org: &'a str, changes: &'a [Change<'a>]) -> Changed<'a> {
+    Changed {
+        table: RecordTable::Organization,
+        object: Object {
+            kind: "organization",
+            id: Some(org),
+            name: None,
+        },
+        changes,
+        details: &[],
+        compute_id: None,
+    }
 }
 
 /// Writes the change's record, in its transaction.
 async fn record(
     tx: &mut TenantTx,
+    recorder: &Recorder,
     caller: Caller,
     before: &Declared,
     after: &Declared,
-    support: Option<&str>,
-) -> Result<(), StoreError> {
+) -> Result<(), HttpError> {
     let org = OrgId::from_uuid(caller.org_id).to_string();
     let text = |declared: &Declared| {
         serde_json::to_string(&declared.keys)
             .map_err(|e| StoreError::from(sqlx::Error::Encode(Box::new(e))))
     };
-    let (old, new) = (text(before)?, text(after)?);
+    let (old, new) = (text(before).map_err(failed)?, text(after).map_err(failed)?);
     let changes = [Change {
         field: "keys",
         before: Some(&old),
         after: Some(&new),
         secret: false,
     }];
-    let changed = Changed {
-        table: RecordTable::Organization,
-        action: DECLARE,
-        object: Object {
-            kind: "organization",
-            id: Some(&org),
-            name: None,
-        },
-        changes: &changes,
-        support,
-    };
-    write(tx, caller, changed).await
+    recorder
+        .record(tx, &COST_TAGS_PUT, &on(&org, &changes))
+        .await
 }

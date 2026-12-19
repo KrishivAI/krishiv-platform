@@ -287,7 +287,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 65;
+const OPERATIONS: usize = 69;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -605,6 +605,23 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         stale("run_code", json!({"value": false})),
     )
     .await?;
+
+    // What time costs: the declared tag keys and a budget.
+    let keys = |key: &str| json!({"keys": [{"key": key}]});
+    run.made("declare_cost_tags", with("", keys("team")))
+        .await?;
+    run.fails("declare_cost_tags", stale("", keys("project")))
+        .await?;
+    let budget = || json!({"name": "all", "scope": {"kind": "workspace"}, "unit": "core_hours", "amount": 100});
+    let made = run.made("create_budget", with("", budget())).await?;
+    let id = text(&made, "id")?;
+    run.fails("create_budget", with("", budget())).await?;
+    run.made("update_budget", with(&id, json!({"amount": 200})))
+        .await?;
+    run.fails("update_budget", stale(&id, json!({"amount": 300})))
+        .await?;
+    run.fails("delete_budget", stale(&id, Value::Null)).await?;
+    run.made("delete_budget", to(&id)).await?;
 
     // Computes, what runs on them and the operations they start.
     let etl = json!({"name": "etl", "size": "XS"});

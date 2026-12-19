@@ -23,6 +23,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 use krishiv_platform_api::access::HoldsCheck;
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
@@ -35,14 +36,14 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::names::nfc;
 use krishiv_platform_types::{
     ApiError, BudgetId, ComputeId, ErrorCode, FieldProblem, JobId, PageSize, PageToken, PlatformId,
-    SupportId, TeamId, WorkspaceId,
+    TeamId, WorkspaceId,
 };
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
 
-use crate::record::{Changed, failed, signed_in, write};
+use crate::record::{failed, signed_in};
 use crate::watch::{self, HOUR, Key, Sizes};
 
 /// The largest amount; the table has the same limit.
@@ -514,7 +515,6 @@ impl std::fmt::Debug for Budgets {
 }
 
 type Who = Option<Extension<Caller>>;
-type Support = Option<Extension<SupportId>>;
 type OnePath = Result<Path<(String, String)>, PathRejection>;
 
 /// Mounts [`entries`] on `router`, answered by `budgets`.
@@ -540,10 +540,10 @@ where
         .mount(
             &CREATE,
             move |who: Who,
-                  support: Support,
+                  recorder: Recorder,
                   Path(ws): Path<String>,
                   ApiJson(body): ApiJson<BudgetCreate>| async move {
-                create.create(who, support, &ws, body).await
+                create.create(who, &recorder, &ws, body).await
             },
         )?
         .mount(&GET, move |who: Who, path: OnePath| async move {
@@ -552,17 +552,17 @@ where
         .mount(
             &PATCH,
             move |who: Who,
-                  support: Support,
+                  recorder: Recorder,
                   path: OnePath,
                   if_match: IfMatch,
                   ApiJson(body): ApiJson<BudgetPatch>| async move {
-                patch.patch(who, support, path, if_match, body).await
+                patch.patch(who, &recorder, path, if_match, body).await
             },
         )?
         .mount(
             &DELETE,
-            move |who: Who, support: Support, path: OnePath, if_match: IfMatch| async move {
-                delete.delete(who, support, path, if_match).await
+            move |who: Who, recorder: Recorder, path: OnePath, if_match: IfMatch| async move {
+                delete.delete(who, &recorder, path, if_match).await
             },
         )?
         .mount(&STATUS, move |who: Who, path: OnePath| async move {
@@ -857,18 +857,20 @@ fn name_taken(error: sqlx::Error) -> HttpError {
 /// Writes the record of a change: every field of a create and a delete, and the changed ones of an update.
 async fn record(
     tx: &mut TenantTx,
-    caller: Caller,
-    support: Support,
-    action: &'static str,
+    recorder: &Recorder,
+    entry: &'static RouteEntry,
     before: Option<&Budget>,
     after: Option<&Budget>,
-) -> Result<(), StoreError> {
+) -> Result<(), HttpError> {
     let Some(budget) = after.or(before) else {
         return Ok(());
     };
     let fields = |budget: Option<&Budget>| budget.map(Budget::recorded).transpose();
-    let (old, new) = (fields(before)?, fields(after)?);
-    let names = budget.recorded()?;
+    let (old, new) = (
+        fields(before).map_err(failed)?,
+        fields(after).map_err(failed)?,
+    );
+    let names = budget.recorded().map_err(failed)?;
     let side = |side: &Option<Vec<(&'static str, String)>>, at: usize| {
         side.as_ref()
             .and_then(|fields| fields.get(at))
@@ -890,19 +892,27 @@ async fn record(
         })
         .collect();
     let id = BudgetId::from_uuid(budget.id).to_string();
-    let support = support.map(|Extension(s)| s.to_string());
-    let changed = Changed {
+    let on = on(Some(&id), Some(&budget.settings.name), &changes);
+    recorder.record(tx, entry, &on).await
+}
+
+/// What a record says it is about: a budget of the workspace, with what changed.
+const fn on<'a>(
+    id: Option<&'a str>,
+    name: Option<&'a str>,
+    changes: &'a [Change<'a>],
+) -> Changed<'a> {
+    Changed {
         table: RecordTable::Workspace,
-        action,
         object: Object {
             kind: "budget",
-            id: Some(&id),
-            name: Some(&budget.settings.name),
+            id,
+            name,
         },
-        changes: &changes,
-        support: support.as_deref(),
-    };
-    write(tx, caller, changed).await
+        changes,
+        details: &[],
+        compute_id: None,
+    }
 }
 
 impl Budgets {
@@ -1105,7 +1115,7 @@ impl Budgets {
     async fn create(
         &self,
         who: Who,
-        support: Support,
+        recorder: &Recorder,
         ws: &str,
         body: BudgetCreate,
     ) -> Result<Response, HttpError> {
@@ -1147,8 +1157,28 @@ impl Budgets {
                 return Err(invalid(vec![("unit", problem)]));
             }
         }
-        let mut tx = self.begin(asked).await?;
-        let (dimension, value) = self.scope(&mut tx, asked, &scope).await?;
+        let mut attempt = Attempt::begin(self.begin(asked).await?).await?;
+        let made = self
+            .create_in(
+                attempt.tx(),
+                recorder,
+                asked,
+                (&settings, &scope, body.unit),
+            )
+            .await;
+        let on = on(None, Some(&settings.name), &[]);
+        attempt.end(recorder, &CREATE, &on, made).await
+    }
+
+    /// The create, in its transaction.
+    async fn create_in(
+        &self,
+        tx: &mut TenantTx,
+        recorder: &Recorder,
+        asked: Asked,
+        (settings, scope, unit): (&Settings, &BudgetScope, BudgetUnit),
+    ) -> Result<Response, HttpError> {
+        let (dimension, value) = self.scope(tx, asked, scope).await?;
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO budgets (org_id, workspace_id, id, name, dimension, value, unit, amount, thresholds, \
@@ -1160,29 +1190,18 @@ impl Budgets {
         .bind(&settings.name)
         .bind(dimension)
         .bind(value)
-        .bind(body.unit.word())
+        .bind(unit.word())
         .bind(settings.amount)
         .bind(settings.stored_thresholds())
         .bind(settings.forecast)
         .bind(settings.anomaly)
         .bind(asked.caller.principal_id)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await
         .map_err(name_taken)?;
-        let budget = one(&mut tx, asked, id).await?;
-        record(
-            &mut tx,
-            asked.caller,
-            support,
-            "budget.create",
-            None,
-            Some(&budget),
-        )
-        .await
-        .map_err(failed)?;
-        let response = answer(&mut tx, asked, StatusCode::CREATED, budget).await?;
-        tx.commit().await.map_err(failed)?;
-        Ok(response)
+        let budget = one(tx, asked, id).await?;
+        record(tx, recorder, &CREATE, None, Some(&budget)).await?;
+        answer(tx, asked, StatusCode::CREATED, budget).await
     }
 
     async fn get(&self, who: Who, path: OnePath) -> Result<Response, HttpError> {
@@ -1197,91 +1216,34 @@ impl Budgets {
     async fn patch(
         &self,
         who: Who,
-        support: Support,
+        recorder: &Recorder,
         path: OnePath,
         if_match: IfMatch,
         body: BudgetPatch,
     ) -> Result<Response, HttpError> {
         let (asked, id) = self.asked_of_one(who, path).await?;
-        let mut tx = self.begin(asked).await?;
-        let before = one_for_change(&mut tx, asked, id).await?;
-        if_match.check(before.version.unsigned_abs())?;
-        let old = before.settings.clone();
-        let settings = Settings {
-            name: body.name.unwrap_or(old.name),
-            amount: body.amount.unwrap_or(old.amount),
-            thresholds: body.thresholds.unwrap_or(old.thresholds),
-            forecast: body.forecast.unwrap_or(old.forecast),
-            anomaly: body.anomaly.unwrap_or(old.anomaly),
-        }
-        .checked(body.destination_ids.as_deref().unwrap_or_default())
-        .map_err(invalid)?;
-        if settings == before.settings {
-            let response = answer(&mut tx, asked, StatusCode::OK, before).await?;
-            tx.rollback().await.map_err(failed)?;
-            return Ok(response);
-        }
-        sqlx::query(
-            "UPDATE budgets SET name = $4, amount = $5, thresholds = $6, forecast = $7, anomaly = $8, \
-             updated_at = now(), version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
-        )
-        .bind(asked.caller.org_id)
-        .bind(asked.workspace)
-        .bind(id)
-        .bind(&settings.name)
-        .bind(settings.amount)
-        .bind(settings.stored_thresholds())
-        .bind(settings.forecast)
-        .bind(settings.anomaly)
-        .execute(&mut *tx)
-        .await
-        .map_err(name_taken)?;
-        let after = one(&mut tx, asked, id).await?;
-        record(
-            &mut tx,
-            asked.caller,
-            support,
-            "budget.update",
-            Some(&before),
-            Some(&after),
-        )
-        .await
-        .map_err(failed)?;
-        let response = answer(&mut tx, asked, StatusCode::OK, after).await?;
-        tx.commit().await.map_err(failed)?;
-        Ok(response)
+        let mut attempt = Attempt::begin(self.begin(asked).await?).await?;
+        let made = patch_in(attempt.tx(), recorder, (asked, id), &if_match, body).await;
+        let id = BudgetId::from_uuid(id).to_string();
+        attempt
+            .end(recorder, &PATCH, &on(Some(&id), None, &[]), made)
+            .await
     }
 
     async fn delete(
         &self,
         who: Who,
-        support: Support,
+        recorder: &Recorder,
         path: OnePath,
         if_match: IfMatch,
     ) -> Result<Response, HttpError> {
         let (asked, id) = self.asked_of_one(who, path).await?;
-        let mut tx = self.begin(asked).await?;
-        let before = one_for_change(&mut tx, asked, id).await?;
-        if_match.check(before.version.unsigned_abs())?;
-        sqlx::query("DELETE FROM budgets WHERE org_id = $1 AND workspace_id = $2 AND id = $3")
-            .bind(asked.caller.org_id)
-            .bind(asked.workspace)
-            .bind(id)
-            .execute(&mut *tx)
+        let mut attempt = Attempt::begin(self.begin(asked).await?).await?;
+        let made = delete_in(attempt.tx(), recorder, (asked, id), &if_match).await;
+        let id = BudgetId::from_uuid(id).to_string();
+        attempt
+            .end(recorder, &DELETE, &on(Some(&id), None, &[]), made)
             .await
-            .map_err(failed)?;
-        record(
-            &mut tx,
-            asked.caller,
-            support,
-            "budget.delete",
-            Some(&before),
-            None,
-        )
-        .await
-        .map_err(failed)?;
-        tx.commit().await.map_err(failed)?;
-        Ok(StatusCode::NO_CONTENT.into_response())
     }
 
     async fn status(&self, who: Who, path: OnePath) -> Result<Response, HttpError> {
@@ -1329,6 +1291,69 @@ impl Budgets {
         })
         .into_response())
     }
+}
+
+/// The change of a budget, in its transaction. One that changes nothing leaves no record.
+async fn patch_in(
+    tx: &mut TenantTx,
+    recorder: &Recorder,
+    (asked, id): (Asked, Uuid),
+    if_match: &IfMatch,
+    body: BudgetPatch,
+) -> Result<Response, HttpError> {
+    let before = one_for_change(tx, asked, id).await?;
+    if_match.check(before.version.unsigned_abs())?;
+    let old = before.settings.clone();
+    let settings = Settings {
+        name: body.name.unwrap_or(old.name),
+        amount: body.amount.unwrap_or(old.amount),
+        thresholds: body.thresholds.unwrap_or(old.thresholds),
+        forecast: body.forecast.unwrap_or(old.forecast),
+        anomaly: body.anomaly.unwrap_or(old.anomaly),
+    }
+    .checked(body.destination_ids.as_deref().unwrap_or_default())
+    .map_err(invalid)?;
+    if settings == before.settings {
+        return answer(tx, asked, StatusCode::OK, before).await;
+    }
+    sqlx::query(
+        "UPDATE budgets SET name = $4, amount = $5, thresholds = $6, forecast = $7, anomaly = $8, \
+         updated_at = now(), version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    )
+    .bind(asked.caller.org_id)
+    .bind(asked.workspace)
+    .bind(id)
+    .bind(&settings.name)
+    .bind(settings.amount)
+    .bind(settings.stored_thresholds())
+    .bind(settings.forecast)
+    .bind(settings.anomaly)
+    .execute(&mut **tx)
+    .await
+    .map_err(name_taken)?;
+    let after = one(tx, asked, id).await?;
+    record(tx, recorder, &PATCH, Some(&before), Some(&after)).await?;
+    answer(tx, asked, StatusCode::OK, after).await
+}
+
+/// The delete, in its transaction.
+async fn delete_in(
+    tx: &mut TenantTx,
+    recorder: &Recorder,
+    (asked, id): (Asked, Uuid),
+    if_match: &IfMatch,
+) -> Result<Response, HttpError> {
+    let before = one_for_change(tx, asked, id).await?;
+    if_match.check(before.version.unsigned_abs())?;
+    sqlx::query("DELETE FROM budgets WHERE org_id = $1 AND workspace_id = $2 AND id = $3")
+        .bind(asked.caller.org_id)
+        .bind(asked.workspace)
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(failed)?;
+    record(tx, recorder, &DELETE, Some(&before), None).await?;
+    Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// The alerts that `month` and the one before it have used up, the newest first.

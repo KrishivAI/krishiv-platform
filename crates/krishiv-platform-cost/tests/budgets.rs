@@ -266,11 +266,11 @@ impl Fixture {
             .collect())
     }
 
-    /// The workspace's audit records: the action and its changes.
+    /// The workspace's audit records of changes that were made: the action and its changes.
     async fn records(&self) -> Result<Vec<(String, Value)>, Box<dyn Error>> {
         let mut tx = self.db.store.workspace(self.org, self.workspace).await?;
         let rows: Vec<(String, String)> =
-            sqlx::query_as("SELECT action, changes::text FROM audit_records ORDER BY insert_order")
+            sqlx::query_as("SELECT action, changes::text FROM audit_records WHERE outcome = 'allowed' ORDER BY insert_order")
                 .fetch_all(&mut *tx)
                 .await?;
         rows.into_iter()
