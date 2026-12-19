@@ -10,7 +10,7 @@
 //!   counts a slot the other is about to use.
 //! - **The Sweeper**, every [`Periods::sweeper`]: the runs past their timeout, then the session closes still owed. A
 //!   compute that does not answer holds up its own closes only, and a pass starts no close once it took a whole period:
-//!   what is left waits for the next pass, so the timeouts are late by one close ([`CLOSE`]) at most.
+//!   what is left waits for the next pass, so the timeouts are late by one close ([`CLOSE`] and its record) at most.
 //!
 //! Every attempt this copy holds runs in its own task, with the [`TaskRunner`] of its kind. An attempt of a kind with no
 //! runner is never claimed here.
@@ -59,9 +59,14 @@ pub trait TaskRunner: Send + Sync + 'static {
     fn run<'a>(&'a self, claim: &'a Claim) -> RunnerFuture<'a, ()>;
 
     /// Stops the `work` an ended attempt of `holder` left; `true` once all of it is confirmed gone. It is called again
-    /// until then, also by several copies at once. An answer that takes longer than [`RENEW_EVERY`] (before a retry) or
-    /// [`CLOSE`] (the Sweeper's) counts as `false`.
-    fn stop<'a>(&'a self, holder: &'a Holder, work: &'a Work) -> RunnerFuture<'a, bool>;
+    /// until then, also by several copies at once. `budget` is how long the caller waits: an answer that takes longer
+    /// counts as `false`, so a step that may hang gets only a part of it.
+    fn stop<'a>(
+        &'a self,
+        holder: &'a Holder,
+        work: &'a Work,
+        budget: Duration,
+    ) -> RunnerFuture<'a, bool>;
 }
 
 /// How often the loops run.
@@ -369,7 +374,7 @@ impl Loops {
                 gone = gone
                     || timeout(
                         RENEW_EVERY.unsigned_abs(),
-                        runner.stop(&confirm.holder, &confirm.work),
+                        runner.stop(&confirm.holder, &confirm.work, RENEW_EVERY.unsigned_abs()),
                     )
                     .await
                     .unwrap_or(false);
@@ -459,7 +464,7 @@ impl Loops {
             let Some(runner) = self.runner(owed.kind) else {
                 continue;
             };
-            match timeout(CLOSE, runner.stop(&owed.holder, &owed.work)).await {
+            match timeout(CLOSE, runner.stop(&owed.holder, &owed.work, CLOSE)).await {
                 Ok(true) => {
                     // Bounded too: the next pass's timeouts wait for this one.
                     let recorded =

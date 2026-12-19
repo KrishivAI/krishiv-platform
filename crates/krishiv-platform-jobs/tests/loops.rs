@@ -95,7 +95,7 @@ impl TaskRunner for Fake {
         })
     }
 
-    fn stop<'a>(&'a self, _: &'a Holder, _: &'a Work) -> RunnerFuture<'a, bool> {
+    fn stop<'a>(&'a self, _: &'a Holder, _: &'a Work, _: Duration) -> RunnerFuture<'a, bool> {
         Box::pin(async {
             self.stops.fetch_add(1, Ordering::SeqCst);
             tokio::time::sleep(self.stop_takes).await;

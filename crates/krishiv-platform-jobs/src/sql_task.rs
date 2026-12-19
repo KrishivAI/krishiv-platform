@@ -191,7 +191,12 @@ impl TaskRunner for SqlRunner {
         })
     }
 
-    fn stop<'a>(&'a self, holder: &'a Holder, work: &'a Work) -> RunnerFuture<'a, bool> {
+    fn stop<'a>(
+        &'a self,
+        holder: &'a Holder,
+        work: &'a Work,
+        budget: Duration,
+    ) -> RunnerFuture<'a, bool> {
         Box::pin(async move {
             let Some(session_id) = work.open_session else {
                 return true;
@@ -214,7 +219,8 @@ impl TaskRunner for SqlRunner {
             };
             // Only the query started last can still run: the statements go one after the other.
             if let Some(query) = work.query_ids.last() {
-                let _ = timeout(self.timing.close / 2, self.sessions.cancel(&session, query)).await;
+                // Half, so that a cancel with no answer still leaves `close` its turn.
+                let _ = timeout(budget / 2, self.sessions.cancel(&session, query)).await;
             }
             self.sessions.close(&session).await
         })
@@ -246,9 +252,14 @@ impl Attempt<'_> {
     async fn try_statements(&mut self) -> Result<std::convert::Infallible, Stop> {
         let executor = self.task.executor;
         let claim = self.claim;
-        // Read before `running_for` is, so the time the next calls take counts against the timeout.
-        let asked = now();
-        let started = self.stored(|| executor.started(claim)).await?;
+        // Read before `running_for` is, so the time the next calls take counts against the timeout; in the call, so a
+        // retried one does not count its wait twice.
+        let (started, asked) = self
+            .stored(|| async {
+                let asked = now();
+                Ok((executor.started(claim).await?, asked))
+            })
+            .await?;
         // Known before the fence is asked: an earlier holder may have left both in the engine, and a cancel stops them.
         self.session = claim
             .engine_session_id

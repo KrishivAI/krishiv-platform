@@ -51,6 +51,7 @@ struct Engine {
     silent_runs: u32,
     sessions: Vec<TaskSession>,
     never_closes: bool,
+    cancel_hangs: bool,
 }
 
 #[derive(Default)]
@@ -135,9 +136,15 @@ impl TaskSessions for Fake {
 
     fn cancel<'a>(&'a self, _: &'a TaskSession, query_id: &'a str) -> SessionFuture<'a, ()> {
         Box::pin(async move {
-            let mut engine = self.lock();
-            let known = engine.ran.contains_key(query_id);
-            engine.calls.push(format!("cancel {known}"));
+            let hangs = {
+                let mut engine = self.lock();
+                let known = engine.ran.contains_key(query_id);
+                engine.calls.push(format!("cancel {known}"));
+                engine.cancel_hangs
+            };
+            if hangs {
+                std::future::pending::<()>().await;
+            }
         })
     }
 
@@ -574,12 +581,25 @@ async fn the_runner_stops_an_earlier_attempts_query_and_session() -> TestResult 
     };
     let runner = runner(&db, &engine);
     engine.lock().never_closes = true;
-    assert!(!runner.stop(&confirm.holder, &confirm.work).await);
+    let budget = Duration::from_secs(4);
+    assert!(!runner.stop(&confirm.holder, &confirm.work, budget).await);
     engine.lock().never_closes = false;
-    assert!(runner.stop(&confirm.holder, &confirm.work).await);
+    assert!(runner.stop(&confirm.holder, &confirm.work, budget).await);
+    // A cancel with no answer, under the limit the Reaper's confirm gives the whole stop: the close is still made.
+    engine.lock().cancel_hangs = true;
+    let stopped =
+        tokio::time::timeout(budget, runner.stop(&confirm.holder, &confirm.work, budget)).await;
+    assert!(matches!(stopped, Ok(true)), "{stopped:?}");
     assert_eq!(
         engine.calls()[2..],
-        ["cancel true", "close", "cancel true", "close"]
+        [
+            "cancel true",
+            "close",
+            "cancel true",
+            "close",
+            "cancel true",
+            "close"
+        ]
     );
     Ok(())
 }
