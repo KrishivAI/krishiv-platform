@@ -24,7 +24,7 @@ use crate::state::Event;
 use crate::store::{self, Admitted, Claim, Fenced};
 
 /// How long a backend may take to say what it can do.
-const CAPS_LIMIT: Duration = Duration::from_secs(5);
+pub(super) const CAPS_LIMIT: Duration = Duration::from_secs(5);
 /// The pause between two tries of a start's step.
 const RETRY: Duration = Duration::from_millis(200);
 /// When the loop looks at a sandbox again that is well.

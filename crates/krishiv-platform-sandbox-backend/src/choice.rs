@@ -289,6 +289,7 @@ mod tests {
             egress: EgressEnforcement::Allowlist,
             ingress: true,
             separates_customer_code: true,
+            separation_limit: None,
             limits_enforced: true,
             max_lifetime: None,
         }

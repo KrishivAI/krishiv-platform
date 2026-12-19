@@ -8,3 +8,6 @@
 - Internal: the Docker backend of an install of one person checks that sandboxes reach this machine's listeners. When a
   firewall closes them it makes no sandbox, and says which port is closed and what to allow
   (`KRISHIV_SANDBOX_HOST_UNREACHABLE`).
+- Audit: `sandbox.backend.capability_changed`, an event of the install. It is written when a sandbox backend is first
+  seen and when what it can do changes, such as a firewall that no longer keeps sandboxes off this machine, and it
+  names the cause.

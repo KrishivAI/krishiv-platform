@@ -6,6 +6,7 @@
 //! agent with a transaction open. What only this process knows is the start's secrets: a start that its manager does
 //! not finish has failed, and the loop of any manager says so.
 
+mod backends;
 mod counts;
 mod look;
 mod revocations;
@@ -42,6 +43,7 @@ use crate::network;
 use crate::row::STOPPED;
 use crate::seams::{Agents, Identities, Settings, WorkspaceSettings};
 use crate::store::{self, Changed, Inserted, NewRow};
+use backends::Seen;
 use revocations::{Position, Renewals};
 
 /// The longest a session lives, and a task without a deadline.
@@ -109,6 +111,7 @@ struct Inner {
     since: Timestamp,
     renewals: Renewals,
     position: Position,
+    seen: Seen,
 }
 
 /// What only the request has and the start needs.
@@ -131,6 +134,7 @@ impl Manager {
             since,
             renewals: Renewals::default(),
             position: Position::default(),
+            seen: Seen::default(),
         }))
     }
 

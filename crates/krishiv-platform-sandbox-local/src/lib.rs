@@ -194,6 +194,9 @@ impl SandboxBackend for LocalSandboxes {
             egress: EgressEnforcement::None,
             ingress: false,
             separates_customer_code: false,
+            separation_limit: Some(
+                "user code runs as platformd's own user, and so reaches its files and listeners".to_owned(),
+            ),
             limits_enforced: self.inner.cgroups.is_some(),
             max_lifetime: None,
         }

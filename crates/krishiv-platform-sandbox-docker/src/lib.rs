@@ -317,6 +317,7 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
     }
 
     async fn capabilities(&self) -> SandboxCaps {
+        let separation_limit = self.separation_limit();
         SandboxCaps {
             image: Some(ImageKind::Pinned),
             isolation: self.inner.runtime.isolation,
@@ -329,7 +330,8 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
                 EgressEnforcement::None
             },
             ingress: false,
-            separates_customer_code: self.separation_limit().is_none(),
+            separates_customer_code: separation_limit.is_none(),
+            separation_limit,
             limits_enforced: self.disk_limit().is_none(),
             max_lifetime: None,
         }

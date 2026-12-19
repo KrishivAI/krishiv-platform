@@ -37,6 +37,7 @@ use crate::seams::{IdentityError, SettingsUnavailable};
 use crate::store::{self, SessionLimits};
 
 mod api;
+mod backends;
 mod revocations;
 
 type TestResult = Result<(), Box<dyn Error>>;

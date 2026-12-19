@@ -196,7 +196,10 @@ fn read(ports: &[u16], said: &str) -> Found {
                 .number(usize::from(port))
                 .words(" of this machine (")
                 .words(word.as_str())
-                .words("): its firewall has to drop what comes from Docker's networks"),
+                .words(
+                    "): its firewall has to drop new connections from Docker's networks to this machine, after a \
+                     rule that accepts established ones",
+                ),
         )),
     }
 }
