@@ -47,6 +47,26 @@ class AutoBounds(TypedDict):
     idle_timeout_min_s: NotRequired[Union[int, None]]
 
 
+AutoDecision = TypedDict(
+    "AutoDecision",
+    {
+        "at": "Required[str]",
+        "from": "Required[int]",
+        "knob": "Required[str]",
+        "reason": "Required[str]",
+        "signals": "Required[dict[str, Any]]",
+        "to": "Required[int]",
+    },
+)
+
+
+class AutoDecisionList(TypedDict):
+    """A page of decisions."""
+
+    items: Required[list["AutoDecision"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
 class CatalogColumn(TypedDict):
     """One column of [`ObjectItem::columns`]."""
 
@@ -1169,6 +1189,8 @@ __all__ = [
     "AuditActions",
     "AuditFieldInfo",
     "AutoBounds",
+    "AutoDecision",
+    "AutoDecisionList",
     "CatalogColumn",
     "CatalogItem",
     "CommitItem",
@@ -1371,6 +1393,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
+    "list_compute_auto_decisions": ("GET", "/api/v1/w/{ws}/computes/{compute}/decisions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
