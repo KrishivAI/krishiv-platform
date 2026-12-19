@@ -38,6 +38,50 @@ class AuditFieldInfo(TypedDict):
     secret: Required[bool]
 
 
+class ClientConsent(TypedDict):
+    """What the consent page shows before the person answers."""
+
+    client_name: Required[str]
+    redirect_uri: Required[str]
+    workspace_id: Required["WorkspaceId"]
+    workspace_name: Required[str]
+
+
+class ClientDecided(TypedDict):
+    """Where the browser goes after the answer."""
+
+    redirect_to: Required["Secret"]
+
+
+class ClientDecision(TypedDict):
+    """The person's answer on the consent page."""
+
+    allow: Required[bool]
+    request: Required["ClientRequest"]
+
+
+class ClientRegistration(TypedDict):
+    """`POST /api/v1/auth/clients`: an MCP client registers itself (RFC 7591 section 2). Client libraries send more than
+    this reads (`scope`, `grant_types`, `logo_uri`); the RFC has a server ignore what it does not use."""
+
+    client_name: Required[str]
+    redirect_uris: Required[list[str]]
+
+
+class ClientRequest(TypedDict):
+    """An MCP client's request to sign a person in (RFC 6749 section 4.1.1, RFC 7636, RFC 8707): the query of
+    `GET /api/v1/auth/authorize`, which the consent page passes on unchanged. A missing field is answered as the
+    RFCs say, and a field not named here is ignored."""
+
+    client_id: NotRequired[Union[str, None]]
+    code_challenge: NotRequired[Union[str, None]]
+    code_challenge_method: NotRequired[Union[str, None]]
+    redirect_uri: NotRequired[Union[str, None]]
+    resource: NotRequired[Union[str, None]]
+    response_type: NotRequired[Union[str, None]]
+    state: NotRequired[Union[str, None]]
+
+
 class Compute(TypedDict):
     """A compute (`GET /computes/{compute}`, each item of `GET /computes`)."""
 
@@ -67,6 +111,7 @@ class Compute(TypedDict):
     spark_version: Required[str]
     start_refusal: NotRequired[Union[str, None]]
     state: Required[str]
+    statements: Required["StatementsCapability"]
     trust_stale: NotRequired[Union[bool, None]]
     trusts_install_root: NotRequired[Union[bool, None]]
     wake: NotRequired[Union[str, None]]
@@ -215,6 +260,7 @@ class Endpoints(TypedDict):
     flight_sql: NotRequired[Union[str, None]]
     port: NotRequired[Union[int, None]]
     spark_connect: NotRequired[Union[str, None]]
+    statements: NotRequired[Union[str, None]]
     tls_root: NotRequired[Union["TlsRoot", None]]
 
 
@@ -352,6 +398,35 @@ class LastFailure(TypedDict):
     at: Required[str]
     message: NotRequired[Union[str, None]]
     reason: Required[str]
+
+
+class McpToken(TypedDict):
+    """An MCP client's tokens (RFC 6749 section 5.1)."""
+
+    access_token: Required["Secret"]
+    expires_in: Required[int]
+    refresh_token: Required["Secret"]
+    token_type: Required[str]
+
+
+class McpTokenError(TypedDict):
+    """Why no token was issued (RFC 6749 section 5.2)."""
+
+    error: Required[str]
+    error_description: Required[str]
+
+
+class McpTokenRequest(TypedDict):
+    """`POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
+    a missing one is answered as the RFC says; a field not named here is ignored."""
+
+    client_id: NotRequired[str]
+    code: NotRequired["Secret"]
+    code_verifier: NotRequired["Secret"]
+    grant_type: NotRequired[str]
+    redirect_uri: NotRequired[str]
+    refresh_token: NotRequired["Secret"]
+    resource: NotRequired[str]
 
 
 class Me(TypedDict):
@@ -642,11 +717,22 @@ class Redirect(TypedDict):
     authorization_url: Required[str]
 
 
+class RegisteredClient(TypedDict):
+    """A registered client (RFC 7591 section 3.2.1). It has no secret: PKCE proves it at each sign-in."""
+
+    client_id: Required["McpClientId"]
+    client_name: Required[str]
+    grant_types: Required[list[str]]
+    redirect_uris: Required[list[str]]
+    response_types: Required[list[str]]
+    token_endpoint_auth_method: Required[str]
+
+
 class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "MCP client", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
 
 
 class ResultColumn(TypedDict):
@@ -791,6 +877,13 @@ class StatementPosition(TypedDict):
     stop: Required[int]
 
 
+class StatementsCapability(TypedDict):
+    """`statements`: the compute's statement surface, as a page reads it before it mints a statement token."""
+
+    available: Required[bool]
+    reason: NotRequired[Union["StatementsUnavailable", None]]
+
+
 class Team(TypedDict):
     """A team."""
 
@@ -900,6 +993,8 @@ GrantType: TypeAlias = Literal["device_code", "authorization_code"]
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
+McpClientId: TypeAlias = str
+
 OidcProviderId: TypeAlias = str
 
 OperationId: TypeAlias = str
@@ -934,6 +1029,8 @@ SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
 
+StatementsUnavailable: TypeAlias = Union[Literal["no_member", "engine_has_no_statements", "engine_lacks_compute_audience", "job_compute", "registered"], str]
+
 SupportId: TypeAlias = str
 
 TeamId: TypeAlias = str
@@ -965,6 +1062,11 @@ __all__ = [
     "AuditActionInfo",
     "AuditActions",
     "AuditFieldInfo",
+    "ClientConsent",
+    "ClientDecided",
+    "ClientDecision",
+    "ClientRegistration",
+    "ClientRequest",
     "Compute",
     "ComputeCreate",
     "ComputeLimits",
@@ -1003,6 +1105,10 @@ __all__ = [
     "InvitedWorkspace",
     "IssuedToken",
     "LastFailure",
+    "McpClientId",
+    "McpToken",
+    "McpTokenError",
+    "McpTokenRequest",
     "Me",
     "MePatch",
     "Member",
@@ -1044,6 +1150,7 @@ __all__ = [
     "RecentKind",
     "RecoveryCodes",
     "Redirect",
+    "RegisteredClient",
     "ResourceRef",
     "ResultColumn",
     "ResultLimits",
@@ -1066,6 +1173,8 @@ __all__ = [
     "StatementBody",
     "StatementFailure",
     "StatementPosition",
+    "StatementsCapability",
+    "StatementsUnavailable",
     "SupportId",
     "Team",
     "TeamId",
@@ -1096,6 +1205,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "add_person": ("POST", "/api/v1/org/people"),
     "add_team_member": ("POST", "/api/v1/org/teams/{team}/members"),
     "approve_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:approve"),
+    "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
@@ -1108,6 +1218,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_workspace": ("POST", "/api/v1/org/workspaces"),
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
+    "decide_client_consent": ("POST", "/api/v1/me/client-consent"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
@@ -1118,6 +1229,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "get_client_consent": ("GET", "/api/v1/me/client-consent"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
@@ -1141,6 +1253,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
@@ -1158,6 +1271,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "reactivate_person": ("POST", "/api/v1/org/people/{person}:reactivate"),
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
+    "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),

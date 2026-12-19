@@ -24,7 +24,8 @@ pub use extract::{ApiForm, ApiJson, ApiQuery, ETag, IfMatch};
 pub use krishiv_platform_telemetry::metrics::Metrics;
 pub use respond::{
     AnswerCause, BODY_LIMIT, CSRF_HEADER, ClientIds, ErrorLine, ErrorLog, FrameConfig, HttpError,
-    ProtocolErrors, REQUEST_DEADLINE, REQUEST_ID, RouteSlot, answered_error, frame, new_support_id,
+    KnownSegments, MAX_UNMATCHED_ROUTE, ProtocolErrors, REQUEST_DEADLINE, REQUEST_ID, RouteSlot,
+    answered_error, frame, new_support_id, unmatched_route,
 };
 pub use route::{
     Audit, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, OwnErrors, PathShape, QueryKind,
