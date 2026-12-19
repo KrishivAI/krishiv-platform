@@ -35,7 +35,9 @@ use uuid::Uuid;
 
 use super::connect::{ConnectEngine, session_unknown};
 use super::definite::wrote_nothing;
-use super::session_mode::{ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, groups};
+use super::session_mode::{
+    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, NOT_BY_NAME, groups,
+};
 use crate::claims::ComputeKey;
 use crate::member::{MemberState, StateReason};
 use crate::statements::serving_member;
@@ -45,6 +47,10 @@ pub const TASK_COMPUTE_GONE: &str = "KRISHIV_JOB_COMPUTE_GONE";
 
 /// Before the engine's message when a query's result could not be read. The query itself may have succeeded.
 const RESULT_UNREAD: &str = "The query was started, but its result could not be read.";
+
+/// What [`NOT_BY_NAME`] says in a job.
+const TASK_NOT_BY_NAME: &str = "A job's statement reads and writes tables by name. A file path, a LOCATION, client code, \
+     SET and temporary views are refused.";
 
 /// One call that runs no statement.
 const CALL: Duration = Duration::from_secs(10);
@@ -323,6 +329,8 @@ impl ConnectSessions {
     async fn failure(client: &EngineClient, ids: Ids<'_>, e: EngineError) -> (String, String) {
         let bare = e.clone();
         match timeout(CALL, ConnectEngine::failure(client, ids, e)).await {
+            // Its message speaks of the console, where each statement has a session of its own.
+            Ok(f) if f.class == NOT_BY_NAME => (f.class, TASK_NOT_BY_NAME.to_owned()),
             Ok(f) => (f.class, text(&f.message)),
             Err(_) => (
                 bare.class.unwrap_or_else(|| "INTERNAL_ERROR".to_owned()),

@@ -17,7 +17,7 @@ use super::session_mode::NOT_BY_NAME;
 /// What a statement is, by its first words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
-    /// A query: it writes nothing.
+    /// A query, or a setting or temporary view of the session: it writes nothing.
     Query,
     /// One `INSERT`: in a Delta or Iceberg table one commit, its last step.
     Insert,
@@ -118,19 +118,21 @@ pub(super) fn kind(sql: &str) -> Kind {
         Some(word.to_ascii_uppercase())
     };
     match next().as_deref() {
-        Some("SELECT" | "VALUES") => Kind::Query,
+        Some("SELECT" | "VALUES" | "SET" | "RESET") => Kind::Query,
         Some("INSERT") => Kind::Insert,
         Some("MERGE" | "UPDATE" | "DELETE") => Kind::Change,
         Some("REPLACE") if next().as_deref() == Some("TABLE") => Kind::Create,
-        Some("CREATE") => match next().as_deref() {
-            Some("TABLE") => Kind::Create,
-            Some("OR")
-                if next().as_deref() == Some("REPLACE") && next().as_deref() == Some("TABLE") =>
-            {
-                Kind::Create
+        Some("CREATE") => {
+            let mut what = next();
+            if what.as_deref() == Some("OR") && next().as_deref() == Some("REPLACE") {
+                what = next();
             }
-            _ => Kind::Other,
-        },
+            match what.as_deref() {
+                Some("TABLE") => Kind::Create,
+                Some("TEMP" | "TEMPORARY") if next().as_deref() == Some("VIEW") => Kind::Query,
+                _ => Kind::Other,
+            }
+        }
         _ => Kind::Other,
     }
 }
@@ -206,6 +208,12 @@ mod tests {
                 Kind::Create,
             ),
             ("REPLACE TABLE t AS SELECT 1", Kind::Create),
+            ("SET a = 1", Kind::Query),
+            ("RESET", Kind::Query),
+            ("CREATE TEMPORARY VIEW v AS SELECT 1", Kind::Query),
+            ("CREATE OR REPLACE TEMP VIEW v AS SELECT 1", Kind::Query),
+            ("CREATE TEMPORARY TABLE t AS SELECT 1", Kind::Other),
+            ("CREATE OR TABLE t", Kind::Other),
             ("CREATE VIEW v AS SELECT 1", Kind::Other),
             ("CREATE OR REPLACE VIEW v AS SELECT 1", Kind::Other),
             ("REPLACE VIEW v", Kind::Other),
