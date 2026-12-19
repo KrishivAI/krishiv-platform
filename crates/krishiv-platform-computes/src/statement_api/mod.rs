@@ -37,6 +37,7 @@
 mod connect;
 mod engine;
 mod housekeeping;
+mod params;
 mod read;
 mod refusals;
 mod rows;
