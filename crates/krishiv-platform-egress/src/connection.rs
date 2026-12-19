@@ -3,7 +3,8 @@
 //! One connection of a sandbox: HTTP requests and `CONNECT`, or a forward to an endpoint of the cell.
 //!
 //! Everything a connection starts ends with it: nothing here is spawned outside a set the connection's task owns, so
-//! dropping that task closes both sides.
+//! dropping that task closes both sides. The exception is the lookup of a name, which holds nothing but its place among
+//! the sandbox's [`LOOKUPS`].
 
 use std::convert::Infallible;
 use std::io;
@@ -22,6 +23,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use krishiv_platform_outbound::{Dial, Resolve};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, copy_bidirectional};
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -32,6 +34,9 @@ use crate::wanted::Forward;
 const HEAD: Duration = Duration::from_secs(30);
 /// How long a name may take to resolve, and one address to take a connection.
 const REACH: Duration = Duration::from_secs(10);
+/// The most lookups that run at once for one sandbox. The system's resolver takes a thread for each, out of a number
+/// that all sandboxes share, and keeps it until the name servers answered or were given up.
+pub(crate) const LOOKUPS: usize = 8;
 /// The most addresses of a name that are tried.
 const ADDRESSES: usize = 4;
 /// The most bytes of a request's head.
@@ -56,6 +61,8 @@ pub(crate) struct Caller {
     pub(crate) sandbox: String,
     pub(crate) rules: Rules,
     pub(crate) resolver: Arc<dyn Resolve>,
+    /// [`LOOKUPS`] places.
+    pub(crate) lookups: Arc<Semaphore>,
     pub(crate) dial: Arc<dyn Dial>,
 }
 
@@ -133,8 +140,7 @@ impl Caller {
     /// Carries one connection to an endpoint of the cell.
     pub(crate) async fn forward(&self, forward: &Forward, mut stream: TcpStream) {
         let reached = async {
-            let found =
-                timeout(REACH, self.resolver.resolve(&forward.host, forward.port)).await??;
+            let found = self.look_up(&forward.host, forward.port).await?;
             self.connect(&found).await
         };
         match reached.await {
@@ -182,9 +188,9 @@ impl Caller {
     /// changes its answer between the check and the connection gains nothing.
     async fn reach(&self, target: &Target) -> Result<TcpStream, Refusal> {
         let name = self.rules.host(&target.host, target.port, target.way)?;
-        let found = timeout(REACH, self.resolver.resolve(&name, target.port))
+        let found = self
+            .look_up(&name, target.port)
             .await
-            .map_err(|_| Refusal::Unresolved)?
             .map_err(|_| Refusal::Unresolved)?;
         self.rules.addresses(&name, &found)?;
         let (stream, address) = self.connect(&found).await.map_err(|_| Refusal::Connect)?;
@@ -192,6 +198,25 @@ impl Caller {
             sandbox = %self.sandbox, host = %name, port = target.port, %address, way = ?target.way, "egress opened"
         );
         Ok(stream)
+    }
+
+    /// The addresses of `host`, within [`REACH`]. A lookup nobody waits for any more keeps its place until it ends: its
+    /// thread is not free before that.
+    async fn look_up(&self, host: &str, port: u16) -> io::Result<Vec<SocketAddr>> {
+        let lookup = async {
+            let place = Arc::clone(&self.lookups)
+                .acquire_owned()
+                .await
+                .map_err(io::Error::other)?;
+            let (resolver, host) = (Arc::clone(&self.resolver), host.to_owned());
+            let running = tokio::spawn(async move {
+                let found = resolver.resolve(&host, port).await;
+                drop(place);
+                found
+            });
+            running.await.map_err(io::Error::other)?
+        };
+        timeout(REACH, lookup).await?
     }
 
     async fn connect(&self, found: &[SocketAddr]) -> io::Result<(TcpStream, SocketAddr)> {

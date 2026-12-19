@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wanted {
-    /// The writer's number for this state; [`Applied::version`] gives it back.
+    /// The [`Applied::run`] of the program this is written for. Another run takes nothing from it: what an earlier run
+    /// was told may be about addresses that belong to other sandboxes by now.
+    pub run: String,
+    /// The writer's number for this state, higher than the one before; [`Applied::version`] gives it back.
     pub version: u64,
     /// Ranges (CIDR) no sandbox reaches by a name: the cell's own addresses, the public ones of its hosts included.
     pub closed: Vec<String>,
@@ -25,8 +28,9 @@ pub struct Wanted {
 pub struct Attachment {
     /// The proxy's own address on the sandbox's network.
     pub listen: IpAddr,
-    /// The range (CIDR) of the sandbox's network: callers from elsewhere are dropped.
-    pub network: String,
+    /// The address of the sandbox's own container on that network. Every other caller is dropped, the network's gateway
+    /// (which is the host) and containers that join later included.
+    pub sandbox: IpAddr,
     /// What the sandbox may reach by HTTP and `CONNECT`.
     pub policy: Policy,
     /// The cell's endpoints the sandbox may use, by the port the proxy takes each on.
@@ -65,10 +69,12 @@ pub struct Forward {
     pub port: u16,
 }
 
-/// What the proxy made of the last [`Wanted`] it read.
+/// What is open, and which [`Wanted`] it comes from. With no sandbox in either list, nothing is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Applied {
-    /// The [`Wanted::version`] this answers.
+    /// This run of the program: a random word, new at every start.
+    pub run: String,
+    /// The last [`Wanted::version`] this run took; 0 before the first.
     pub version: u64,
     /// The sandboxes whose ports are all open.
     pub open: BTreeSet<String>,

@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error;
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -18,11 +18,14 @@ use krishiv_platform_egress::state_dir::{APPLIED, StateDir, WANTED};
 use krishiv_platform_egress::wanted::{Applied, Attachment, Forward, Host, Policy, Wanted};
 use krishiv_platform_outbound::{Dial, DialFuture, Resolve, ResolveFuture};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::timeout;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
+const RUN: &str = "this-run";
+/// A name whose lookup never ends.
+const STUCK: &str = "stuck.example";
 const PUBLIC: &str = "93.184.216.34";
 const HELLO: &[u8] = &[22, 3, 1, 0, 5, b'h', b'e', b'l', b'l', b'o'];
 const SOON: Duration = Duration::from_secs(5);
@@ -64,6 +67,9 @@ struct Net(Arc<World>);
 impl Resolve for Net {
     fn resolve<'a>(&'a self, host: &'a str, port: u16) -> ResolveFuture<'a> {
         self.0.asked.lock().unwrap().push(host.to_owned());
+        if host == STUCK {
+            return Box::pin(std::future::pending());
+        }
         let mut names = self.0.names.lock().unwrap();
         let answer = names.get_mut(host).and_then(|answers| {
             if answers.len() > 1 {
@@ -112,6 +118,7 @@ impl Fixture {
             world,
             proxy: Proxy::new(Arc::new(net.clone()), Arc::new(net)),
             wanted: Wanted {
+                run: RUN.to_owned(),
                 version: 1,
                 closed: vec!["198.51.100.0/24".to_owned()],
                 sandboxes: BTreeMap::from([("one".to_owned(), attachment(listen))]),
@@ -162,7 +169,8 @@ fn attachment(listen: IpAddr) -> Attachment {
     };
     Attachment {
         listen,
-        network: "127.0.0.0/8".to_owned(),
+        // Where the tests connect from.
+        sandbox: IpAddr::V4(Ipv4Addr::LOCALHOST),
         policy: Policy::Hosts(BTreeSet::from([
             host("files.example", None),
             host("db.example", Some(8443)),
@@ -401,13 +409,56 @@ async fn a_forward_leads_to_its_endpoint_and_nowhere_else() -> Outcome {
     Ok(())
 }
 
+/// The network's gateway is the host, and other containers may join the network: only the sandbox itself is served.
 #[tokio::test]
-async fn a_caller_from_another_network_is_dropped() -> Outcome {
+async fn only_the_sandboxs_own_address_is_served() -> Outcome {
     let mut fixture = Fixture::new("127.31.0.9").await?;
-    fixture.sandbox()?.network = "172.30.0.0/24".to_owned();
+    let forward = Forward {
+        name: "connect".to_owned(),
+        host: "router".to_owned(),
+        port: 15002,
+    };
+    fixture.sandbox()?.forwards.insert(15002, forward);
     assert_eq!(fixture.apply().await.open.len(), 1);
-    let mut stream = fixture.connect().await?;
-    assert!(is_closed(&mut stream).await?);
+    for port in [PROXY_PORT, 15002] {
+        for neighbour in ["127.0.0.2:0", "127.31.0.9:0"] {
+            let socket = TcpSocket::new_v4()?;
+            socket.bind(neighbour.parse()?)?;
+            let mut stream = socket.connect((fixture.listen, port).into()).await?;
+            assert!(is_closed(&mut stream).await?, "{neighbour} at {port}");
+        }
+    }
+    assert_eq!(fixture.world.dialed(), [""; 0]);
+    fixture.echoing().await?;
+
+    // The proxy's own address is no sandbox's.
+    fixture.sandbox()?.sandbox = "127.31.0.9".parse()?;
+    let applied = fixture.apply().await;
+    assert!(applied.failed.contains_key("one"), "{applied:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sandbox_on_the_address_of_an_ended_one_gets_nothing_of_it() -> Outcome {
+    let mut fixture = Fixture::new("127.31.0.18").await?;
+    let mut old = fixture.echoing().await?;
+    let dialed = fixture.world.dialed().len();
+
+    // In one step the first goes and the second has both its addresses, with a list of its own.
+    let mut second = fixture.wanted.sandboxes.remove("one").ok_or("none")?;
+    second.policy = Policy::Hosts(BTreeSet::from([Host {
+        name: "other.example".to_owned(),
+        port: None,
+    }]));
+    fixture.wanted.sandboxes.insert("two".to_owned(), second);
+    let applied = fixture.apply().await;
+    assert_eq!(applied.open, BTreeSet::from(["two".to_owned()]));
+
+    assert!(is_closed(&mut old).await?);
+    for to in ["files.example:443", "db.example:8443"] {
+        assert_eq!(fixture.tunnel(to).await?.0, "403", "{to}");
+    }
+    assert_eq!(fixture.world.dialed().len(), dialed);
     Ok(())
 }
 
@@ -463,10 +514,45 @@ async fn one_sandbox_cannot_take_every_connection() -> Outcome {
     Ok(())
 }
 
+#[tokio::test]
+async fn one_sandbox_cannot_take_every_lookup() -> Outcome {
+    let mut fixture = Fixture::new("127.31.0.19").await?;
+    fixture.sandbox()?.policy = Policy::Hosts(BTreeSet::from([Host {
+        name: STUCK.to_owned(),
+        port: None,
+    }]));
+    let other: IpAddr = "127.31.0.20".parse()?;
+    fixture
+        .wanted
+        .sandboxes
+        .insert("two".to_owned(), attachment(other));
+    assert_eq!(fixture.apply().await.open.len(), 2);
+
+    // The second round comes after the connections of the first are gone: their lookups still run.
+    for _ in 0..2 {
+        let mut held = Vec::new();
+        for _ in 0..20 {
+            let mut stream = fixture.connect().await?;
+            let head = format!("CONNECT {STUCK}:443 HTTP/1.1\r\nHost: {STUCK}\r\n\r\n");
+            stream.write_all(head.as_bytes()).await?;
+            held.push(stream);
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let stuck = fixture.world.asked.lock().unwrap().clone();
+        assert_eq!(stuck.iter().filter(|name| *name == STUCK).count(), 8);
+    }
+
+    // Another sandbox's lookups have places of their own.
+    fixture.world.lead("93.184.216.34:443", echo().await?)?;
+    fixture.listen = other;
+    assert_eq!(fixture.tunnel("files.example:443").await?.0, "200");
+    Ok(())
+}
+
 async fn applied(dir: &std::path::Path, version: u64) -> Outcome<Applied> {
     timeout(SOON, async {
         loop {
-            if let Ok(text) = tokio::fs::read(dir.join(APPLIED)).await {
+            if let Ok(text) = std::fs::read(dir.join(APPLIED)) {
                 let applied: Applied = serde_json::from_slice(&text)?;
                 if applied.version == version {
                     return Ok(applied);
@@ -478,46 +564,182 @@ async fn applied(dir: &std::path::Path, version: u64) -> Outcome<Applied> {
     .await?
 }
 
-#[tokio::test]
-async fn the_program_follows_the_file() -> Outcome {
-    let dir = tempfile::tempdir()?;
-    let net = Net(Arc::new(World::default()));
-    let mut proxy = Proxy::new(Arc::new(net.clone()), Arc::new(net));
-    let state = StateDir::new(dir.path().to_owned());
-    let following = tokio::spawn(async move { state.follow(&mut proxy).await });
+/// A directory and a proxy that follows it.
+struct Following {
+    dir: tempfile::TempDir,
+    task: tokio::task::JoinHandle<()>,
+    wanted: Wanted,
+    listen: IpAddr,
+}
 
-    let listen = "127.31.0.14".parse()?;
-    let mut wanted = Wanted {
-        version: 7,
+impl Following {
+    /// `before` is the file that is there at the start.
+    async fn new(listen: &str, before: Option<&Wanted>) -> Outcome<Self> {
+        let dir = tempfile::tempdir()?;
+        if let Some(before) = before {
+            std::fs::write(dir.path().join(WANTED), serde_json::to_vec(before)?)?;
+        }
+        let net = Net(Arc::new(World::default()));
+        let mut proxy = Proxy::new(Arc::new(net.clone()), Arc::new(net));
+        let state = StateDir::new(dir.path().to_owned());
+        let task = tokio::spawn(async move { state.follow(&mut proxy, RUN).await });
+        let listen = listen.parse()?;
+        let this = Self {
+            dir,
+            task,
+            wanted: wanted(7, listen),
+            listen,
+        };
+        let first = applied(this.dir.path(), 0).await?;
+        assert_eq!((first.run.as_str(), first.open.len()), (RUN, 0));
+        Ok(this)
+    }
+
+    fn write(&self, text: &[u8]) -> io::Result<()> {
+        std::fs::write(self.dir.path().join(WANTED), text)
+    }
+
+    /// Puts `self.wanted` in place and waits until it is open.
+    async fn open(&self) -> Outcome {
+        self.write(&serde_json::to_vec(&self.wanted)?)?;
+        timeout(SOON, async {
+            while applied(self.dir.path(), self.wanted.version)
+                .await?
+                .open
+                .is_empty()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Outcome::Ok(())
+        })
+        .await??;
+        drop(TcpStream::connect((self.listen, PROXY_PORT)).await?);
+        Ok(())
+    }
+
+    /// Waits until nothing listens and the answer says so.
+    async fn shut(&self) -> Outcome {
+        timeout(SOON, async {
+            while !applied(self.dir.path(), self.wanted.version)
+                .await?
+                .open
+                .is_empty()
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Outcome::Ok(())
+        })
+        .await??;
+        assert!(TcpStream::connect((self.listen, PROXY_PORT)).await.is_err());
+        Ok(())
+    }
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+fn wanted(version: u64, listen: IpAddr) -> Wanted {
+    Wanted {
+        run: RUN.to_owned(),
+        version,
         closed: Vec::new(),
         sandboxes: BTreeMap::from([("one".to_owned(), attachment(listen))]),
-    };
-    let write = |text: Vec<u8>| tokio::fs::write(dir.path().join(WANTED), text);
-    write(serde_json::to_vec(&wanted)?).await?;
-    assert_eq!(applied(dir.path(), 7).await?.open.len(), 1);
+    }
+}
 
-    // Half a file changes nothing.
-    write(b"{\"version\":8,\"closed\":[".to_vec()).await?;
+#[tokio::test]
+async fn the_program_follows_the_file() -> Outcome {
+    let mut following = Following::new("127.31.0.14", None).await?;
+    following.open().await?;
+
+    // Half a file is one that is being replaced: for a moment it changes nothing.
+    following.write(b"{\"run\":\"this-run\",\"version\":8,")?;
     tokio::time::sleep(Duration::from_millis(500)).await;
-    drop(TcpStream::connect((listen, PROXY_PORT)).await?);
-    assert_eq!(applied(dir.path(), 7).await?.open.len(), 1);
+    drop(TcpStream::connect((following.listen, PROXY_PORT)).await?);
 
     // A port that is taken is tried again, until it is free.
+    let dir = following.dir.path().to_owned();
     let taken = TcpListener::bind("127.31.0.15:3128").await?;
     let other = attachment("127.31.0.15".parse()?);
-    wanted.sandboxes.insert("two".to_owned(), other);
-    wanted.version = 9;
-    write(serde_json::to_vec(&wanted)?).await?;
-    let answer = applied(dir.path(), 9).await?;
+    following.wanted.sandboxes.insert("two".to_owned(), other);
+    following.wanted.version = 9;
+    following.open().await?;
+    let answer = applied(&dir, 9).await?;
     assert!(answer.failed.contains_key("two"), "{answer:?}");
     drop(taken);
     timeout(SOON, async {
-        while !applied(dir.path(), 9).await?.failed.is_empty() {
+        while !applied(&dir, 9).await?.failed.is_empty() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         Outcome::Ok(())
     })
     .await??;
-    following.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_a_current_file_everything_is_closed() -> Outcome {
+    let mut following = Following::new("127.31.0.16", None).await?;
+    let path = following.dir.path().join(WANTED);
+    let mut other_run = following.wanted.clone();
+    other_run.run = "an-earlier-run".to_owned();
+    other_run.version = 100;
+    let older = wanted(3, following.listen);
+    let wrong: [(&str, Option<Vec<u8>>); 5] = [
+        ("missing", None),
+        ("half", Some(b"{\"run\":".to_vec())),
+        ("not understood", Some(b"{\"run\":1}".to_vec())),
+        ("another run's", Some(serde_json::to_vec(&other_run)?)),
+        ("older", Some(serde_json::to_vec(&older)?)),
+    ];
+    for (what, text) in wrong {
+        following
+            .open()
+            .await
+            .map_err(|e| format!("before {what}: {e}"))?;
+        let mut held = TcpStream::connect((following.listen, PROXY_PORT)).await?;
+        match text {
+            Some(text) => following.write(&text)?,
+            None => std::fs::remove_file(&path)?,
+        }
+        following.shut().await.map_err(|e| format!("{what}: {e}"))?;
+        assert!(is_closed(&mut held).await?, "{what}");
+        // The same file again is current again, and so is a newer one.
+        following
+            .open()
+            .await
+            .map_err(|e| format!("after {what}: {e}"))?;
+        following.wanted.version += 1;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_takes_nothing_from_the_file_of_an_earlier_run() -> Outcome {
+    let listen = "127.31.0.17".parse()?;
+    let mut before = wanted(41, listen);
+    before.run = "an-earlier-run".to_owned();
+    let following = Following::new("127.31.0.17", Some(&before)).await?;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(TcpStream::connect((listen, PROXY_PORT)).await.is_err());
+    // Written for this run, it opens.
+    following.open().await
+}
+
+#[test]
+fn the_program_does_not_start_on_kubernetes() -> Outcome {
+    let dir = tempfile::tempdir()?;
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_krishiv-egress-proxy"))
+        .arg("--state")
+        .arg(dir.path())
+        .env("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+        .output()?;
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8(output.stderr)?;
+    assert!(text.contains("does not run on Kubernetes"), "{text}");
+    assert!(!dir.path().join(APPLIED).exists());
     Ok(())
 }

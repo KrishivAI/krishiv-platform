@@ -3,11 +3,10 @@
 //! The program's way to the wanted state: platformd puts the file [`WANTED`] in a directory, and the program answers
 //! with [`APPLIED`] beside it. So the program has no port for orders that a sandbox could find.
 
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read as _};
 use std::path::PathBuf;
-use std::time::Duration;
-
-use tokio::io::AsyncReadExt as _;
+use std::time::{Duration, Instant};
 
 use crate::proxy::Proxy;
 use crate::wanted::{Applied, Wanted};
@@ -22,6 +21,59 @@ const EVERY: Duration = Duration::from_millis(200);
 /// The most bytes of [`WANTED`].
 const LARGEST: u64 = 16 * 1024 * 1024;
 
+/// How long the ports stay open without a whole [`WANTED`].
+const GRACE: Duration = Duration::from_secs(2);
+
+/// Why a [`WANTED`] does not count.
+#[derive(Debug, thiserror::Error)]
+enum StateError {
+    #[error("not read: {0}")]
+    Read(#[source] io::Error),
+    #[error("not understood: {0}")]
+    Parse(#[source] serde_json::Error),
+    #[error("written for another run of the program")]
+    OtherRun,
+    #[error("version {0} after version {1}")]
+    Old(u64, u64),
+}
+
+impl StateError {
+    /// How long the state before stays.
+    fn grace(&self) -> Duration {
+        match self {
+            Self::Read(_) => GRACE,
+            Self::Parse(error) if error.is_eof() => GRACE,
+            Self::Parse(_) | Self::OtherRun | Self::Old(..) => Duration::ZERO,
+        }
+    }
+}
+
+/// The state in `text`, when it is for the run of `answer` and newer than the version there, or the `last` one again.
+fn understand(
+    text: Vec<u8>,
+    last: &[u8],
+    answer: &Applied,
+) -> Result<(Vec<u8>, Wanted), StateError> {
+    let wanted: Wanted = serde_json::from_slice(&text).map_err(StateError::Parse)?;
+    if wanted.run != answer.run {
+        return Err(StateError::OtherRun);
+    }
+    if text != last && wanted.version <= answer.version {
+        return Err(StateError::Old(wanted.version, answer.version));
+    }
+    Ok((text, wanted))
+}
+
+/// A word for one run of the program, that no earlier run had.
+///
+/// # Errors
+/// The system has no randomness.
+pub fn new_run() -> Result<String, getrandom::Error> {
+    let mut word = [0; 16];
+    getrandom::fill(&mut word)?;
+    Ok(format!("{:032x}", u128::from_ne_bytes(word)))
+}
+
 /// The directory of the two files.
 #[derive(Debug, Clone)]
 pub struct StateDir(PathBuf);
@@ -33,53 +85,79 @@ impl StateDir {
         Self(path)
     }
 
-    /// Keeps `proxy` as the file says, for ever. A file that is missing, half written or not understood changes
-    /// nothing: the state before it stays, and [`APPLIED`] goes on naming that state's version.
-    pub async fn follow(&self, proxy: &mut Proxy) {
+    /// Keeps `proxy` as the file says, for ever. `run` is this run's word, from [`new_run`]: a state written for
+    /// another run opens nothing.
+    ///
+    /// Without a current state everything is closed. A file that is missing, cannot be read or ends too early may be
+    /// one that is being replaced, so it has two seconds to become whole; one that is whole and wrong has none.
+    ///
+    /// The two files are read and written on the thread that polls this future, not on the runtime's blocking threads:
+    /// the lookups of sandboxes run there, and a change of the rules must not wait for them. Give it a thread that
+    /// serves nothing else, as `block_on` does in the program.
+    pub async fn follow(&self, proxy: &mut Proxy, run: &str) {
+        let mut answer = Applied {
+            run: run.to_owned(),
+            ..Applied::default()
+        };
+        let mut answered = false;
+        // The text the open ports come from, and whether they are open.
         let mut last = Vec::new();
-        let mut retry = false;
-        let mut complained = false;
+        let mut current = false;
+        let mut bad_since = None;
         loop {
-            match self.read().await {
-                Ok(text) if text == last && !retry => {}
-                Ok(text) => match serde_json::from_slice::<Wanted>(&text) {
-                    Ok(wanted) => {
+            match self.read() {
+                Ok(text) if text == last && current && answer.failed.is_empty() => bad_since = None,
+                read => match read
+                    .map_err(StateError::Read)
+                    .and_then(|text| understand(text, &last, &answer))
+                {
+                    Ok((text, wanted)) => {
+                        // Again and again while one failed: a network may be attached a moment after the file names it.
                         let applied = proxy.apply(&wanted).await;
-                        let written = self.write(&applied).await;
-                        if let Err(error) = &written {
-                            tracing::warn!(%error, "{APPLIED} not written");
-                        }
-                        // A network may be attached a moment after the file names it.
-                        retry = written.is_err() || !applied.failed.is_empty();
-                        complained = false;
+                        answered &= applied == answer;
+                        answer = applied;
                         last = text;
+                        current = true;
+                        bad_since = None;
                     }
-                    Err(error) if !complained => {
-                        tracing::warn!(%error, "{WANTED} not understood");
-                        complained = true;
+                    Err(error) => {
+                        let since = *bad_since.get_or_insert_with(|| {
+                            tracing::warn!(%error, "no current {WANTED}");
+                            Instant::now()
+                        });
+                        if current && since.elapsed() >= error.grace() {
+                            proxy.close().await;
+                            tracing::warn!(%error, "everything closed");
+                            answer.open.clear();
+                            answer.failed.clear();
+                            current = false;
+                            answered = false;
+                        }
                     }
-                    Err(_) => {}
                 },
-                Err(error) if error.kind() != io::ErrorKind::NotFound && !complained => {
-                    tracing::warn!(%error, "{WANTED} not read");
-                    complained = true;
+            }
+            if !answered {
+                let written = self.write(&answer);
+                if let Err(error) = &written {
+                    tracing::warn!(%error, "{APPLIED} not written");
                 }
-                Err(_) => {}
+                answered = written.is_ok();
             }
             tokio::time::sleep(EVERY).await;
         }
     }
 
-    async fn read(&self) -> io::Result<Vec<u8>> {
-        let file = tokio::fs::File::open(self.0.join(WANTED)).await?;
+    fn read(&self) -> io::Result<Vec<u8>> {
         let mut text = Vec::new();
-        file.take(LARGEST).read_to_end(&mut text).await?;
+        File::open(self.0.join(WANTED))?
+            .take(LARGEST)
+            .read_to_end(&mut text)?;
         Ok(text)
     }
 
-    async fn write(&self, applied: &Applied) -> io::Result<()> {
+    fn write(&self, applied: &Applied) -> io::Result<()> {
         let new = self.0.join("applied.json.new");
-        tokio::fs::write(&new, serde_json::to_vec(applied)?).await?;
-        tokio::fs::rename(&new, self.0.join(APPLIED)).await
+        fs::write(&new, serde_json::to_vec(applied)?)?;
+        fs::rename(&new, self.0.join(APPLIED))
     }
 }

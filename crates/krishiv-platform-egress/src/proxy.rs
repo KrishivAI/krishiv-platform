@@ -4,17 +4,17 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use krishiv_platform_outbound::{Cidr, CidrError, Dial, Resolve};
+use krishiv_platform_outbound::{CidrError, Dial, Resolve};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 
 use crate::PROXY_PORT;
-use crate::connection::Caller;
+use crate::connection::{Caller, LOOKUPS};
 use crate::rules::Rules;
 use crate::wanted::{Applied, Attachment, Forward, Wanted};
 
@@ -28,6 +28,8 @@ enum AttachError {
     Range(#[from] CidrError),
     #[error("a forward on the proxy's own port {PROXY_PORT}")]
     ProxyPort,
+    #[error("the sandbox's address {0} is the proxy's own")]
+    OwnAddress(IpAddr),
     #[error("listen on {0}: {1}")]
     Listen(SocketAddr, #[source] io::Error),
 }
@@ -36,7 +38,23 @@ enum AttachError {
 struct Open {
     attachment: Attachment,
     closed: Vec<String>,
+    /// Dropped, it tells every port to stop.
+    stop: watch::Sender<()>,
     listeners: JoinSet<()>,
+}
+
+impl Open {
+    /// Closes the ports and the connections. They are closed when this returns, so the address can be another
+    /// sandbox's.
+    async fn close(self) {
+        let Self {
+            stop,
+            mut listeners,
+            ..
+        } = self;
+        drop(stop);
+        while listeners.join_next().await.is_some() {}
+    }
 }
 
 /// The proxy: the open ports of every attached sandbox.
@@ -71,12 +89,12 @@ impl Proxy {
         let stays = |id: &String, open: &Open| {
             wanted.sandboxes.get(id) == Some(&open.attachment) && wanted.closed == open.closed
         };
-        for (id, mut gone) in self.open.extract_if(.., |id, open| !stays(id, open)) {
-            // Waits for the tasks to end, so the ports can be bound again.
-            gone.listeners.shutdown().await;
+        for (id, gone) in self.open.extract_if(.., |id, open| !stays(id, open)) {
+            gone.close().await;
             tracing::info!(sandbox = %id, "detached");
         }
         let mut applied = Applied {
+            run: wanted.run.clone(),
             version: wanted.version,
             ..Applied::default()
         };
@@ -98,17 +116,29 @@ impl Proxy {
         applied
     }
 
+    /// Closes the ports and the connections of every sandbox.
+    pub async fn close(&mut self) {
+        while let Some((id, gone)) = self.open.pop_first() {
+            gone.close().await;
+            tracing::info!(sandbox = %id, "detached");
+        }
+    }
+
     async fn attach(
         &self,
         id: &str,
         attachment: &Attachment,
         closed: &[String],
     ) -> Result<Open, AttachError> {
-        let network: Cidr = attachment.network.parse()?;
+        let sandbox = attachment.sandbox.to_canonical();
+        if sandbox == attachment.listen.to_canonical() {
+            return Err(AttachError::OwnAddress(sandbox));
+        }
         let caller = Arc::new(Caller {
             sandbox: id.to_owned(),
             rules: Rules::new(&attachment.policy, closed)?,
             resolver: Arc::clone(&self.resolver),
+            lookups: Arc::new(Semaphore::new(LOOKUPS)),
             dial: Arc::clone(&self.dial),
         });
         if attachment.forwards.contains_key(&PROXY_PORT) {
@@ -128,20 +158,22 @@ impl Proxy {
                 .map_err(|e| AttachError::Listen(address, e))?;
             bound.push((listener, forward.cloned()));
         }
+        let (stop, stopped) = watch::channel(());
         let mut listeners = JoinSet::new();
         for (listener, forward) in bound {
             let port = Port {
                 listener,
-                network,
+                sandbox,
                 caller: Arc::clone(&caller),
                 forward: forward.map(Arc::new),
                 free: Arc::clone(&free),
             };
-            listeners.spawn(port.serve());
+            listeners.spawn(port.serve(stopped.clone()));
         }
         Ok(Open {
             attachment: attachment.clone(),
             closed: closed.to_vec(),
+            stop,
             listeners,
         })
     }
@@ -150,7 +182,8 @@ impl Proxy {
 /// One port of one sandbox.
 struct Port {
     listener: TcpListener,
-    network: Cidr,
+    /// The one address that may call.
+    sandbox: IpAddr,
     caller: Arc<Caller>,
     /// Where it leads; `None` is the proxy's own port.
     forward: Option<Arc<Forward>>,
@@ -158,10 +191,13 @@ struct Port {
 }
 
 impl Port {
-    async fn serve(self) {
+    /// Takes connections until `stopped`'s sender is gone, then ends them all and waits for them.
+    async fn serve(self, mut stopped: watch::Receiver<()>) {
         let mut connections = JoinSet::new();
         loop {
             tokio::select! {
+                biased;
+                _ = stopped.changed() => break,
                 accepted = self.listener.accept() => match accepted {
                     Ok((stream, peer)) => self.take(&mut connections, stream, peer),
                     // Out of descriptors, most likely: wait for some to be closed.
@@ -170,12 +206,14 @@ impl Port {
                 Some(_) = connections.join_next() => {}
             }
         }
+        drop(self.listener);
+        connections.shutdown().await;
     }
 
     fn take(&self, connections: &mut JoinSet<()>, stream: TcpStream, peer: SocketAddr) {
         let sandbox = &self.caller.sandbox;
-        if !self.network.contains(peer.ip()) {
-            tracing::warn!(%sandbox, %peer, "a caller from outside the sandbox's network");
+        if peer.ip().to_canonical() != self.sandbox {
+            tracing::warn!(%sandbox, %peer, "a caller that is not the sandbox");
             return;
         }
         let Ok(permit) = Arc::clone(&self.free).try_acquire_owned() else {

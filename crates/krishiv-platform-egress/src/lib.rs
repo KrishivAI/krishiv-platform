@@ -11,8 +11,20 @@
 //! - [`state_dir`]: the program's way to the wanted state, two files in a directory.
 //!
 //! **Who is calling** is told by the network, not by a secret: a listener is bound to the proxy's address on one
-//! sandbox's own network, and takes a connection only from an address of that network. This holds where every sandbox
-//! has a network of its own. Where sandboxes share one, they need a credential each, which this crate does not have.
+//! sandbox's own network, and takes a connection only from the address of that sandbox's container. This holds where
+//! every sandbox has a network of its own, as with Docker. Where sandboxes share one, as on Kubernetes, they need a
+//! credential each, which this crate does not have: there the program refuses to start.
+//!
+//! **Without current rules nothing is open**: not before the first wanted state, not from one written for an earlier
+//! run of the program, and not when the state is missing, older than the last one or cannot be read.
+//!
+//! # For the backend that starts it
+//!
+//! - **The end of a sandbox.** An address can be given to another sandbox once its network is gone. So: write
+//!   `wanted.json` without the sandbox, wait until `applied.json` names that version and this run, and only then remove
+//!   the network. After a restart of the proxy the run is another one: write the state again for it first.
+//! - **Kubernetes.** A backend for it must refuse this proxy until sandboxes have a credential there. The program's own
+//!   refusal is the second line, not the first.
 
 pub mod proxy;
 pub mod rules;
