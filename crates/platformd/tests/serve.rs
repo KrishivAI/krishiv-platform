@@ -1598,6 +1598,26 @@ async fn a_schema_this_release_may_not_run_on_stops_the_start() -> TestResult {
     Ok(())
 }
 
+/// Keys of names written under another fold cannot be compared with this release's: it does not start.
+#[tokio::test]
+async fn another_fold_version_stops_the_start() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    for change in [
+        "UPDATE install_settings SET value = '999' WHERE key = 'catalog.fold_version'",
+        "DELETE FROM install_settings WHERE key = 'catalog.fold_version'",
+    ] {
+        let done = sqlx::query(change).execute(&mut admin).await?;
+        assert_eq!(done.rows_affected(), 1, "{change}");
+        match start(&config(&db)?).await {
+            Err(ServeError::Names(_)) => {}
+            Err(other) => return Err(format!("{change}: not a fold refusal: {other}").into()),
+            Ok(_) => return Err(format!("{change}: started").into()),
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn readyz_follows_the_compatibility_row() -> TestResult {
     let db = TestDb::new().await?;
@@ -2355,19 +2375,20 @@ async fn wait_published(
 #[tokio::test]
 async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_removed_one()
 -> TestResult {
+    use krishiv_platform_computes::backend::EngineArtifact;
     use krishiv_platform_computes::local::LocalConfig;
     use krishiv_platform_identity::signer::{SIGNER_FILE, Signer};
     use platformd::compute_loop::LocalComputes;
-    use platformd::compute_specs::LocalEngine;
+    use platformd::compute_specs::MemberEngine;
 
     let db = TestDb::new().await?;
     let base = authority_base()?;
     let dir = base.join("authority");
     let mut config = config(&db)?;
     config.authority_dir = Some(dir.clone());
-    config.computes = Some(LocalComputes {
-        engine: LocalEngine {
-            binary: base.join("no-engine-here"),
+    config.computes = Some(platformd::compute_loop::Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary(base.join("no-engine-here")),
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
@@ -2381,7 +2402,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             local_users: None,
             log_writer: None,
         },
-    });
+    }));
     let signer_kid = || {
         Signer::load_or_create(&dir, std::time::SystemTime::now())
             .ok()
@@ -2452,12 +2473,13 @@ type MemberSeen = (Uuid, String, Option<String>, Uuid, Option<String>);
 #[tokio::test]
 #[ignore = "needs a krishiv engine binary in KRISHIV_PLATFORM_TEST_ENGINE"]
 async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() -> TestResult {
+    use krishiv_platform_computes::backend::EngineArtifact;
     use krishiv_platform_computes::backend::MemberId;
     use krishiv_platform_computes::local::LocalConfig;
     use krishiv_platform_computes::statement_api::STATEMENT_GROUPS;
     use krishiv_platform_engine_client::{EngineClient, Ids};
     use platformd::compute_loop::LocalComputes;
-    use platformd::compute_specs::{LocalEngine, program_tls};
+    use platformd::compute_specs::{MemberEngine, program_tls};
 
     let engine = std::env::var_os("KRISHIV_PLATFORM_TEST_ENGINE")
         .ok_or("KRISHIV_PLATFORM_TEST_ENGINE names no engine binary")?;
@@ -2465,9 +2487,9 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
     let base = authority_base()?;
     let mut config = config(&db)?;
     config.authority_dir = Some(base.join("authority"));
-    config.computes = Some(LocalComputes {
-        engine: LocalEngine {
-            binary: engine.into(),
+    config.computes = Some(platformd::compute_loop::Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary(engine.into()),
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
@@ -2481,7 +2503,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             local_users: None,
             log_writer: None,
         },
-    });
+    }));
     let args = parse_args(["--print-link".to_owned()])?;
     let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
     init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;

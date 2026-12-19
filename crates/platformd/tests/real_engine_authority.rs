@@ -205,6 +205,8 @@ fn submission(server: &Server, text: &str) -> Submission {
         text: text.to_owned(),
         catalog: None,
         schema: None,
+        parameters: Default::default(),
+        only_reads: false,
     }
 }
 
@@ -335,6 +337,8 @@ async fn run(engine: &ConnectEngine, target: &Target, text: &str) -> TestResult 
         text: text.to_owned(),
         catalog: None,
         schema: None,
+        parameters: Default::default(),
+        only_reads: false,
     };
     let answer = engine.submit(&submission).await?;
     if !matches!(answer, Submitted::Accepted { .. }) {
