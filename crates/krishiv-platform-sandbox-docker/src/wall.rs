@@ -21,7 +21,7 @@ pub(crate) const EVERY: Duration = Duration::from_mins(15);
 /// How long after its end a check still answers for the next sandbox.
 const SHARED_FOR: Duration = Duration::from_secs(5);
 
-/// How long a check may take.
+/// How long a check may take, and then the removal of what it made.
 const LIMIT: Duration = Duration::from_secs(10);
 
 /// What one port takes in the output at most: `65535=unreachable` and a space.
@@ -124,9 +124,12 @@ async fn check<E: Engine>(engine: &E, config: &DockerConfig, runtime: Option<&st
             LIMIT.as_secs()
         ))),
     };
-    // What cannot be removed now is removed by a later sweep.
-    let _ = engine.remove_container(&name).await;
-    let _ = engine.remove_network(&name).await;
+    // A create waits for this, also with an engine that hangs. What is not removed now is removed by a later sweep.
+    let _ = tokio::time::timeout(LIMIT, async {
+        let _ = engine.remove_container(&name).await;
+        let _ = engine.remove_network(&name).await;
+    })
+    .await;
     found
 }
 

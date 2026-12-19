@@ -78,7 +78,10 @@ pub enum MountKind {
     /// A named Docker volume.
     Volume(String),
     /// A volume without a name, removed together with the container.
-    Anonymous,
+    Anonymous {
+        /// The most bytes it may hold. An engine that cannot hold it to that refuses the container.
+        size: Option<u64>,
+    },
 }
 
 /// One mount of a container.

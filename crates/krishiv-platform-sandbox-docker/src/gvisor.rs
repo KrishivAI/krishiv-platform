@@ -89,8 +89,8 @@ pub(crate) async fn choose<E: Engine>(
             PROBE_LIMIT.as_secs()
         ))),
     };
-    // What cannot be removed now is removed by the sweep of a later start.
-    let _ = engine.remove_container(&name).await;
+    // What cannot be removed now, or not in time, is removed by the sweep of a later start.
+    let _ = tokio::time::timeout(PROBE_LIMIT, engine.remove_container(&name)).await;
     match seen {
         Ok(seen) if seen.is_empty() || info.kernel.is_empty() => Runtime::process(
             "the check of gVisor (runsc) did not show which kernel a sandbox has".to_owned(),

@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# The `docker` sandbox backend on an engine that can hold every limit it promises: gVisor (`runsc`) as a runtime, and
+# volumes on XFS with project quotas, which is what Docker's `size` option for a volume needs. Both change the
+# machine's Docker engine, so this is GitHub-hosted only and never runs on vps2's shared runners. The same tests run
+# in `ci.yml` with the engine as it is.
+# Not a required check: GitHub's image brings its own engine version, and a pull request of another crate has no use
+# for it.
+name: sandbox-docker
+on:
+  pull_request:
+    paths:
+      - crates/krishiv-platform-sandbox-docker/**
+      - crates/krishiv-platform-sandbox-backend/**
+      - crates/krishiv-platform-sandbox-conformance/**
+      - crates/krishiv-platform-egress/**
+      - crates/krishiv-sandbox-protocol/**
+      - crates/krishiv-sandboxd/**
+      - .github/workflows/sandbox-docker.yml
+  push:
+    branches: [main]
+    paths:
+      - crates/krishiv-platform-sandbox-docker/**
+      - crates/krishiv-platform-sandbox-backend/**
+      - crates/krishiv-platform-sandbox-conformance/**
+      - crates/krishiv-platform-egress/**
+      - crates/krishiv-sandbox-protocol/**
+      - crates/krishiv-sandboxd/**
+      - .github/workflows/sandbox-docker.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docker-gvisor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # Pinned with its sha512; a bump changes both lines.
+      GVISOR_RELEASE: "20261214"
+      GVISOR_SHA512: 0017f87e94d855d103158a2d506933ba9ea047010d3edeaba5c8e93a6813a18c5fdb0e9e6c98b9605d8e8377244a121a9937eb0aec4154b4fa6d3c3bef6c51fb
+      CARGO_TERM_COLOR: never
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: nextest
+      - name: gVisor (checksummed)
+        # `runsc` needs the files of the archive beside it.
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/gvisor.tar.zstd" \
+            "https://storage.googleapis.com/gvisor/releases/release/$GVISOR_RELEASE/x86_64/gvisor.tar.zstd"
+          echo "$GVISOR_SHA512  $RUNNER_TEMP/gvisor.tar.zstd" | sha512sum -c -
+          sudo tar --zstd -xf "$RUNNER_TEMP/gvisor.tar.zstd" -C /usr/local/bin --no-same-owner
+          runsc --version
+      - name: Docker with gVisor and volume quotas
+        # The engine looks once, at its start, whether the volumes' file system has project quotas.
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          truncate -s 8G "$RUNNER_TEMP/volumes.xfs"
+          mkfs.xfs -q "$RUNNER_TEMP/volumes.xfs"
+          sudo mkdir -p /var/lib/docker/volumes
+          sudo mount -o loop,pquota "$RUNNER_TEMP/volumes.xfs" /var/lib/docker/volumes
+          sudo runsc install
+          sudo systemctl start docker.service
+          docker version --format 'engine {{.Server.Version}}, API {{.Server.APIVersion}}'
+          docker info --format '{{json .Runtimes}}'
+      - name: Build
+        # The tests put these programs into their image; the base image is pulled here, outside their time limit.
+        run: |
+          docker pull "$(sed -n 's/^FROM //p' crates/krishiv-platform-sandbox-docker/tests/docker/image/Dockerfile)"
+          cargo build --locked -p krishiv-platform-sandbox-docker --examples
+          cargo nextest run --locked -p krishiv-platform-sandbox-docker --test docker --no-run
+      - name: Tests with the engine's own runtime
+        run: >-
+          cargo nextest run --locked --profile ci -p krishiv-platform-sandbox-docker --test docker
+          --success-output immediate
+      - name: Tests with gVisor
+        if: ${{ !cancelled() }}
+        env:
+          KRISHIV_TEST_DOCKER_GVISOR: "1"
+        run: >-
+          cargo nextest run --locked --profile ci -p krishiv-platform-sandbox-docker --test docker
+          --success-output immediate
+      - name: Engine log on failure
+        if: failure()
+        run: sudo journalctl -u docker.service --no-pager | tail -100
