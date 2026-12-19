@@ -53,6 +53,15 @@ pub trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
+/// Who connects. An agent behind mutual TLS gives the control channel and the data channel to different callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caller {
+    /// The caller of the control channel.
+    Control,
+    /// The caller of the data channel.
+    Data,
+}
+
 /// What the suite needs from the tests of a backend.
 pub trait Harness: Sync {
     /// The backend under test.
@@ -61,10 +70,11 @@ pub trait Harness: Sync {
     /// The backend over the same state each time: what `platformd` does when it starts.
     fn open(&self) -> impl Future<Output = Result<Self::Backend, SandboxError>> + Send;
 
-    /// Connects to the agent behind `channel`, once. The suite tries again while the agent starts.
+    /// Connects to the agent behind `channel` as `caller`, once. The suite tries again while the agent starts.
     fn connect(
         &self,
         channel: &Endpoint,
+        caller: Caller,
     ) -> impl Future<Output = io::Result<Box<dyn Stream>>> + Send;
 
     /// A session with a new id that this backend can run, with a hard limit far enough away for a slow test.
@@ -216,6 +226,27 @@ pub async fn claim<H: Harness>(
 ) -> Result<(), ConformanceFailure> {
     Agent::new(h, channel, spec).claim("claim").await?;
     Ok(())
+}
+
+/// Waits until the command of the task behind `channel` has ended, then stops the agent: for a backend's own tests.
+///
+/// # Errors
+///
+/// [`ConformanceFailure`] when the agent cannot be reached or refuses, or when the command does not end in time.
+pub async fn finish<H: Harness>(
+    h: &H,
+    channel: &Endpoint,
+    spec: &SandboxSpec,
+) -> Result<(), ConformanceFailure> {
+    let agent = Agent::new(h, channel, spec);
+    ended("end of the task", &agent).await?;
+    let mut control = agent.control("stop").await?;
+    let reply = control
+        .control(ControlRequest::Stop(Stop { grace_ms: 1_000 }))
+        .await?;
+    check("stop", matches!(reply, ControlReply::Status(_)), || {
+        format!("the agent answered {reply:?}")
+    })
 }
 
 /// A sandbox from its create to its destroy: each call twice, a changed spec, the credentials of the agent, the
@@ -462,7 +493,7 @@ async fn files_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforman
 pub async fn task_end<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
     let spec = task(
         h,
-        "until [ -e go ]; do sleep 0.05; done; printf 41 > \"$KRISHIV_TASK_VALUES_FILE\"; exit 7",
+        "sleep 3; printf 41 > \"$KRISHIV_TASK_VALUES_FILE\"; exit 7",
     );
     let result = task_end_of(h, &spec).await;
     cleaned(h, &[spec.id], result).await
@@ -478,7 +509,6 @@ async fn task_end_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
     drop(control);
     drop(backend);
 
-    agent.output("let the task end", "touch go").await?;
     let status = ended("end of the task", &agent).await?;
     check(
         "end of the task",
@@ -585,20 +615,27 @@ async fn deadline_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
 ///
 /// [`ConformanceFailure`]: the first step that went wrong.
 pub async fn survival<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
-    let spec = task(h, "echo $$ > pid; exec sleep 600");
-    let result = survival_of(h, &spec).await;
+    // A second start of the command would end at once.
+    let mut spec = task(
+        h,
+        "[ -e started ] && exit 9; : > started; exec sleep \"$WORD\"",
+    );
+    let word = own_word(&spec);
+    spec.env.insert("WORD".to_owned(), word.clone());
+    let result = survival_of(h, &spec, &word).await;
     cleaned(h, &[spec.id], result).await
 }
 
-async fn survival_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), ConformanceFailure> {
+async fn survival_of<H: Harness>(
+    h: &H,
+    spec: &SandboxSpec,
+    word: &str,
+) -> Result<(), ConformanceFailure> {
     let backend = call("open", h.open().await)?;
     let r = call("create", backend.create(spec).await)?;
     let agent = Agent::new(h, &r.channel, spec);
     agent.claim("claim").await?;
-    let step = "start of the command";
-    let pid = agent
-        .output(step, "until [ -s pid ]; do sleep 0.05; done; cat pid")
-        .await?;
+    appears(h, word).await?;
     drop(backend);
 
     let backend = call("open again", h.open().await)?;
@@ -612,13 +649,9 @@ async fn survival_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
         format!("the sandbox is in the list {here} times")
     })?;
     agent.control("connect after a restart").await?;
-    agent
-        .output(
-            "the command after a restart",
-            &format!("[ \"$(cat pid)\" = {0} ] && [ -d /proc/{0} ]", pid.trim()),
-        )
-        .await?;
-    Ok(())
+    let step = "the command after a restart";
+    let runs = seen(h, step, word).await?;
+    check(step, runs, || "it does not run any more".to_owned())
 }
 
 /// A destroy ends all user code: the command, and a process in a session of its own, when both ignore `SIGTERM`.
@@ -631,8 +664,7 @@ pub async fn no_leftovers<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
         h,
         "trap '' TERM; setsid sleep \"${WORD}1\" & exec sleep \"${WORD}2\"",
     );
-    // A number of seconds that no other process has as an argument.
-    let word = format!("7{:09}", spec.id.as_uuid().as_u128() % 1_000_000_000);
+    let word = own_word(&spec);
     spec.env.insert("WORD".to_owned(), word.clone());
     let result = no_leftovers_of(h, &spec, &word).await;
     cleaned(h, &[spec.id], result).await
@@ -647,15 +679,8 @@ async fn no_leftovers_of<H: Harness>(
     let backend = call("open", h.open().await)?;
     let r = call("create", backend.create(spec).await)?;
     Agent::new(h, &r.channel, spec).claim("claim").await?;
-    let step = "start of the command";
-    let until = Instant::now() + LIMIT;
     for word in &words {
-        while !seen(h, step, word).await? {
-            check(step, Instant::now() < until, || {
-                format!("no process with the argument {word} runs in time")
-            })?;
-            sleep(PAUSE).await;
-        }
+        appears(h, word).await?;
     }
     call("destroy", backend.destroy(&r).await)?;
     for word in &words {
@@ -664,6 +689,24 @@ async fn no_leftovers_of<H: Harness>(
         check(step, !left, || {
             format!("the process with the argument {word} still runs")
         })?;
+    }
+    Ok(())
+}
+
+/// A number of seconds that no other process has as an argument.
+fn own_word(spec: &SandboxSpec) -> String {
+    format!("7{:09}", spec.id.as_uuid().as_u128() % 1_000_000_000)
+}
+
+/// Waits for a process with the argument `word`.
+async fn appears<H: Harness>(h: &H, word: &str) -> Result<(), ConformanceFailure> {
+    let step = "start of the command";
+    let until = Instant::now() + LIMIT;
+    while !seen(h, step, word).await? {
+        check(step, Instant::now() < until, || {
+            format!("no process with the argument {word} runs in time")
+        })?;
+        sleep(PAUSE).await;
     }
     Ok(())
 }

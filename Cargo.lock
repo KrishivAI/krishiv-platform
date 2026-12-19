@@ -2532,6 +2532,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-platform-egress"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "getrandom 0.4.3",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "krishiv-platform-outbound",
+ "krishiv-platform-telemetry",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "krishiv-platform-engine-client"
 version = "0.1.0"
 dependencies = [
@@ -2741,6 +2761,34 @@ dependencies = [
  "krishiv-sandbox-protocol",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "krishiv-platform-sandbox-docker"
+version = "0.1.0"
+dependencies = [
+ "bollard",
+ "jiff 0.2.46",
+ "krishiv-platform-backend-common",
+ "krishiv-platform-sandbox-backend",
+ "krishiv-platform-sandbox-conformance",
+ "krishiv-platform-sandboxes",
+ "krishiv-platform-types",
+ "krishiv-sandbox-protocol",
+ "krishiv-sandboxd",
+ "p256",
+ "rustls",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "uuid",
+ "x509-cert",
+ "zeroize",
 ]
 
 [[package]]

@@ -166,14 +166,17 @@ jobs:
         run: >-
           cargo nextest run --workspace --all-features --locked --no-tests=fail
           -E 'package(krishiv-platform-testkit) and test(=tests::the_template_of_this_migration_set_is_made)'
-      - name: docker backend's test image
-        # Only the `docker` test binary uses it, and a pull request does not run that one (the `tests` step).
+      - name: docker backends' test images
+        # Only the two `docker` test binaries use them, and a pull request does not run those (the `tests` step).
+        # The sandbox image holds the built agent, so its test builds it; only its base image is pulled here.
         if: github.event_name != 'pull_request' && needs.changes.outputs.heavy == 'true'
         # Built before the timed run: the first build on a runner pulls the base image, and the engine tests build
         # under one lock with their 60 seconds running. Afterwards their own build is all cache hits. A stuck build
         # ends here with its output, not as six silent timeouts.
         timeout-minutes: 10
-        run: docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+        run: |
+          docker build -t krishiv-test-engine:cm-t13 crates/krishiv-platform-compute-docker/tests/engine
+          docker pull "$(sed -n 's/^FROM //p' crates/krishiv-platform-sandbox-docker/tests/docker/image/Dockerfile)"
       - name: tests
         if: needs.changes.outputs.heavy == 'true'
         # nextest's ci profile fails a test over 60 seconds (.config/nextest.toml). The local backends' tests run in the next
@@ -190,7 +193,8 @@ jobs:
             | binary_id(krishiv-platform-store::records_denials)
             | binary_id(krishiv-platform-computes::pass)
             | binary_id(krishiv-platform-computes::statement_api)
-            | binary_id(krishiv-platform-compute-docker::docker))
+            | binary_id(krishiv-platform-compute-docker::docker)
+            | binary_id(krishiv-platform-sandbox-docker::docker))
           # The PR/queue split, while `split` is on: a pull request also tests only the crates `changes` scoped
           # (the changed crates and their dependents, or the whole workspace for a path outside every crate); the
           # merge queue, a push to main and nightly test everything.
