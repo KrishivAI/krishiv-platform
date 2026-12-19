@@ -81,18 +81,22 @@ pub fn of(old: &TableMetadata, new: &TableMetadata) -> Option<CommitStats> {
     let total_records = number(snapshot, "total-records");
     let summary_added = number(snapshot, "added-records");
     let deleted_records = number(snapshot, "deleted-records");
+    // A count that is there and does not read proves nothing either way.
+    let unread = |key| summary(snapshot, key).is_some() && parse(snapshot, key).is_none();
+    let decidable = !unread("added-records") && !unread("deleted-records");
     // Checked only against the parent: a move or a commit of several snapshots proves nothing. A writer leaves out a
     // count of zero.
-    let inconsistent = (moved.is_none() && before.is_some() && parent(snapshot) == before)
-        .then(|| {
-            let previous = number(snapshots.get(&before?)?, "total-records")?;
-            let expected = previous
-                .checked_add(summary_added.unwrap_or(0))?
-                .checked_sub(deleted_records.unwrap_or(0))?;
-            Some(total_records? != expected)
-        })
-        .flatten()
-        .unwrap_or(false);
+    let inconsistent =
+        (decidable && moved.is_none() && before.is_some() && parent(snapshot) == before)
+            .then(|| {
+                let previous = parse(snapshots.get(&before?)?, "total-records")?;
+                let expected = previous
+                    .checked_add(summary_added.unwrap_or(0))?
+                    .checked_sub(deleted_records.unwrap_or(0))?;
+                Some(total_records? != expected)
+            })
+            .flatten()
+            .unwrap_or(false);
     Some(CommitStats {
         snapshot_id: head,
         moved,
@@ -141,11 +145,18 @@ fn summary<'a>(snapshot: &'a Value, key: &str) -> Option<&'a str> {
     snapshot.get("summary")?.get(key)?.as_str()
 }
 
-/// A count of the summary; one that is there and does not read is logged.
-fn number(snapshot: &Value, key: &str) -> Option<i64> {
+/// A count of the summary, when there is one that reads.
+fn parse(snapshot: &Value, key: &str) -> Option<i64> {
     let text = summary(snapshot, key)?;
-    let parsed = text.parse::<i64>().ok().filter(|n| *n >= 0);
+    text.parse::<i64>().ok().filter(|n| *n >= 0)
+}
+
+/// A count of the new head's summary; one that is there and does not read is counted and logged.
+fn number(snapshot: &Value, key: &str) -> Option<i64> {
+    summary(snapshot, key)?;
+    let parsed = parse(snapshot, key);
     if parsed.is_none() {
+        krishiv_platform_telemetry::metrics::snapshot_count_unreadable();
         tracing::warn!(field = key, "a snapshot summary's count does not read");
     }
     parsed
@@ -264,6 +275,12 @@ mod tests {
         };
         assert_eq!(got(append(2, Some(1), 1, 6)), Some(false));
         assert_eq!(got(append(2, Some(1), 1, 60)), Some(true));
+        // An added or deleted count that does not read leaves it undecided.
+        for key in ["added-records", "deleted-records"] {
+            let mut second = append(2, Some(1), 1, 60);
+            second["summary"][key] = json!("many");
+            assert_eq!(got(second), Some(false), "{key}");
+        }
         // Another parent proves nothing.
         assert_eq!(got(append(2, None, 1, 60)), Some(false));
     }
