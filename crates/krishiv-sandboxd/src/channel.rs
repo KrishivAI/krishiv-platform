@@ -7,10 +7,11 @@ use std::io;
 use krishiv_sandbox_protocol::{
     ChannelFrame, FrameError, HEADER_LEN, Refusal, RefusalCode, decode, encode,
 };
-use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _, Interest};
-use tokio::net::unix::OwnedReadHalf;
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
+
+use crate::listen::Incoming;
 
 /// Why no more frames can be read or sent.
 #[derive(Debug, thiserror::Error)]
@@ -89,16 +90,15 @@ impl<R: AsyncRead + Unpin> Reader<R> {
     }
 }
 
-impl Reader<OwnedReadHalf> {
+impl Reader<Incoming> {
     /// Whether the other side closed, also when bytes it sent before are still to be read.
-    pub(crate) async fn is_closed(&self) -> bool {
-        let ready = self.inner.ready(Interest::READABLE);
-        // It only answers when something is there to read; an open and quiet connection says nothing.
-        match tokio::time::timeout(std::time::Duration::from_millis(1), ready).await {
-            Ok(Ok(ready)) => ready.is_read_closed(),
-            Ok(Err(_)) => true,
-            Err(_) => false,
-        }
+    pub(crate) fn is_closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+
+    /// Reads and drops what still comes, until the other side closes.
+    pub(crate) async fn drain(&mut self) {
+        let _ = tokio::io::copy(&mut self.inner, &mut tokio::io::sink()).await;
     }
 }
 
@@ -123,7 +123,8 @@ impl Writer {
             while let Some(out) = rx.recv().await {
                 match out {
                     Out::Frame(bytes) => {
-                        if inner.write_all(&bytes).await.is_err() {
+                        // Over TLS, what was written may still wait in this process; the flush sends it.
+                        if inner.write_all(&bytes).await.is_err() || inner.flush().await.is_err() {
                             return;
                         }
                     }

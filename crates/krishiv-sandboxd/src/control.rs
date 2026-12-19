@@ -11,16 +11,16 @@ use std::time::Duration;
 use krishiv_sandbox_protocol::{
     Bytes, ControlReply, ControlRequest, Opened, Refusal, RefusalCode, Stop,
 };
-use tokio::net::unix::OwnedReadHalf;
 use tokio::sync::OwnedSemaphorePermit;
 
 use crate::agent::{Agent, FIRST_FRAME, LAST_FRAMES};
 use crate::channel::{ChannelError, Reader, Writer, refusal};
+use crate::listen::Incoming;
 
 /// Answers one connection until it closes or breaks the protocol.
 pub(crate) async fn serve(
     agent: &Arc<Agent>,
-    reader: &mut Reader<OwnedReadHalf>,
+    reader: &mut Reader<Incoming>,
     writer: Writer,
     opening: OwnedSemaphorePermit,
 ) {

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::Path;
 
+use krishiv_platform_computes::backend::EngineArtifact;
 use platformd::compute_loop::{LOCAL_ENGINE_VERSION, LocalComputes};
 use platformd::config::DATABASE_URL_FILE;
 use platformd::managed::STORAGE_ROOT;
@@ -40,8 +41,8 @@ fn compose_sets_what_the_default_compute_needs() -> Result<(), Box<dyn Error>> {
     let computes = LocalComputes::from_vars(&|name: &str| vars.get(name).cloned())?
         .ok_or("compose.yml configures no local engine")?;
     assert_eq!(
-        computes.engine.binary,
-        Path::new("/usr/libexec/krishiv/krishiv")
+        computes.engine.artifact,
+        EngineArtifact::Binary(Path::new("/usr/libexec/krishiv/krishiv").into())
     );
     // No released engine takes `krishiv.server.memberId`: set, every member ends at start with
     // `KRISHIV_UNKNOWN_CONFIG`. It turns true with the first engine release that has it.

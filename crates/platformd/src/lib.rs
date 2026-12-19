@@ -33,6 +33,7 @@ mod statement_access;
 pub mod status;
 pub mod trash;
 mod trash_gate;
+pub mod webhook_sender;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 
