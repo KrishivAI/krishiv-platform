@@ -11,7 +11,8 @@
 //! **Who does it.** Several `platformd` processes may share the authority directory. The file there is the one record
 //! of where a rotation stands, and a [`KeyRotation`] holds the directory's lock. Its holder keeps it until the
 //! database has the set the file names: else a process that read the file earlier could retire there a key that
-//! another had just made.
+//! another had just made. While the database is slow, other work that needs the directory's lock, such as a renewal of
+//! the install's certificate, can give up after [`LOCK_WAIT`]; it tries again at its next pass.
 //!
 //! **The clock.** A step is taken by this host's clock. One that goes back loses no key: a time in the future is
 //! counted again from now. One that jumps ahead can end the wait of a next key early, and then a verifier that has not

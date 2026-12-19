@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use krishiv_platform_identity::authority::AuthorityError;
 use krishiv_platform_identity::compute_token::SignerSlot;
@@ -76,6 +76,7 @@ impl<'a> SignerKeys<'a> {
         now: SystemTime,
         missing: Missing,
     ) -> Result<(), ServeError> {
+        let started = Instant::now();
         let dir = self.dir.clone();
         let (rotation, made, signer, steps) = blocking(move || {
             let rotation = KeyRotation::take(&dir)?;
@@ -123,7 +124,11 @@ impl<'a> SignerKeys<'a> {
             }
         }
         let signer = match signer.unpublished().map(str::to_owned) {
-            Some(kid) => blocking(move || rotation.mark_published(&kid, now)).await?,
+            Some(kid) => {
+                // The wait counts from now, when the database is seen to hold the key, not from the start of the pass.
+                let seen = now + started.elapsed();
+                blocking(move || rotation.mark_published(&kid, seen)).await?
+            }
             None => signer,
         };
         self.slot.put(Arc::new(signer));
