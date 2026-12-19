@@ -504,7 +504,18 @@ impl<S: Clone + Send + Sync + 'static> ApiRouter<S> {
             .map_request(split_action)
             .service(routes);
         let mut inner = Router::new();
-        let mut roots = Vec::with_capacity(self.protocols.len());
+        // A route with its own error body is a root of one path.
+        let mut roots: Vec<ProtocolRoot> = self
+            .mounted
+            .iter()
+            .filter_map(|entry| {
+                Some(ProtocolRoot {
+                    root: entry.path,
+                    errors: entry.errors?.write,
+                    deadline: None,
+                })
+            })
+            .collect();
         for protocol in self.protocols {
             // A path under the root that the protocol router does not route falls through to the fallback's
             // `404`, which the frame writes in the protocol's body. A routed request tells the frame its template

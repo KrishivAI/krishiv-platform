@@ -5,6 +5,7 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use axum::Router;
 use axum::body::Body;
@@ -16,14 +17,16 @@ use krishiv_platform_identity::mcp_routes::{
 };
 use krishiv_platform_identity::mcp_sign_in::{Spent, redeem_code};
 use krishiv_platform_identity::own::{self, OwnPrincipal, SESSION_REQUIRED};
-use krishiv_platform_identity::routes::{self, AuthApi};
+use krishiv_platform_identity::routes::{self, AuthApi, McpSigner};
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
+use krishiv_platform_identity::signer::{McpClaims, Signer};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
+use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{McpClientId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{McpClientId, PersonId, PlatformId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use url::Url;
@@ -34,6 +37,7 @@ type TestResult = Result<(), Box<dyn Error>>;
 const CONSOLE: &str = "https://krishiv.example.com";
 const CLIENTS: &str = "/api/v1/auth/clients";
 const AUTHORIZE: &str = "/api/v1/auth/authorize";
+const TOKEN: &str = "/api/v1/auth/mcp-token";
 const CONSENT: &str = "/api/v1/me/client-consent";
 /// What the client registers, and what it asks for at a sign-in: the port differs.
 const REGISTERED: &str = "http://127.0.0.1/callback";
@@ -46,6 +50,7 @@ const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 struct World {
     db: TestDb,
     app: Router,
+    signer: McpSigner,
     org: Uuid,
     person: Uuid,
     ws: Uuid,
@@ -69,7 +74,9 @@ enum As<'a> {
 impl World {
     async fn new() -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
-        let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0");
+        let signer = McpSigner::default();
+        let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
+            .with_mcp_signer(Arc::clone(&signer));
         let mut entries = routes::entries();
         entries.extend(own::entries());
         let table = RouteTable::new(entries).map_err(|p| format!("the table is valid: {p:?}"))?;
@@ -135,6 +142,7 @@ impl World {
         Ok(Self {
             db,
             app,
+            signer,
             org,
             person,
             ws,
@@ -246,6 +254,90 @@ impl World {
             location,
             body,
         })
+    }
+
+    /// Loads a new signer, as the local compute loop does; a token of it verifies with the keys returned.
+    fn load_signer(&self) -> Result<PlatformKeys, Box<dyn Error>> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("krishiv-mcp-keys-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir)?;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        let made = Signer::load_or_create(&dir, SystemTime::now());
+        std::fs::remove_dir_all(&dir)?;
+        let (signer, _) = made?;
+        let keys = PlatformKeys::new();
+        keys.replace([(signer.kid().to_owned(), signer.public_key().to_vec())]);
+        self.signer
+            .set(Arc::new(signer))
+            .map_err(|_| "the signer is loaded once")?;
+        Ok(keys)
+    }
+
+    /// The code of a sign-in of `client` the person allowed.
+    async fn code(&self, client: &str) -> Result<String, Box<dyn Error>> {
+        let cookie = self.session(Stage::Full).await?;
+        let body = json!({"request": self.request(client), "allow": true});
+        let answer = self
+            .call("POST", CONSENT, As::Cookie(&cookie), Some(body))
+            .await?;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        Ok(parameter(text(&answer.body, "redirect_to")?, "code")?.ok_or("a code")?)
+    }
+
+    /// The form that redeems `code`.
+    fn redeem(&self, client: &str, code: &str) -> Value {
+        json!({
+            "grant_type": "authorization_code",
+            "client_id": client,
+            "resource": resource(self.ws),
+            "code": code,
+            "redirect_uri": REDIRECT,
+            "code_verifier": VERIFIER,
+        })
+    }
+
+    /// The form that trades `refresh` for the next pair.
+    fn refresh(&self, client: &str, refresh: &str) -> Value {
+        json!({
+            "grant_type": "refresh_token",
+            "client_id": client,
+            "resource": resource(self.ws),
+            "refresh_token": refresh,
+        })
+    }
+
+    /// The token route's status and body for `form`.
+    async fn exchange(&self, form: &Value) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let query = with_query(TOKEN, form)?;
+        let (_, form) = query.split_once('?').ok_or("a form")?;
+        self.post_form("application/x-www-form-urlencoded", form.to_owned())
+            .await
+    }
+
+    async fn post_form(
+        &self,
+        media_type: &str,
+        body: String,
+    ) -> Result<(StatusCode, Value), Box<dyn Error>> {
+        let request = Request::builder()
+            .method("POST")
+            .uri(TOKEN)
+            .header(header::CONTENT_TYPE, media_type)
+            .body(Body::from(body))?;
+        let response = self.app.clone().oneshot(request).await?;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        Ok((status, serde_json::from_slice(&bytes)?))
+    }
+
+    /// How many live tokens the workspace has.
+    async fn live_tokens(&self) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let n = sqlx::query_scalar("SELECT count(*) FROM mcp_token_ids")
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+        Ok(n)
     }
 
     /// `(action, object_id, details)` of the organization's audit records with `action`, oldest first.
@@ -547,5 +639,215 @@ async fn only_a_full_console_session_decides() -> TestResult {
         .fetch_one(&mut admin)
         .await?;
     assert_eq!(consents, 0);
+    Ok(())
+}
+
+/// The OAuth error of a refused exchange.
+fn refused(answer: &(StatusCode, Value)) -> (u16, Option<&str>) {
+    (
+        answer.0.as_u16(),
+        answer.1.get("error").and_then(Value::as_str),
+    )
+}
+
+#[tokio::test]
+async fn a_code_buys_a_token_and_each_refresh_token_the_next_one() -> TestResult {
+    let w = World::new().await?;
+    let keys = w.load_signer()?;
+    let client = w.client().await?;
+    let code = w.code(&client).await?;
+
+    let (status, first) = w.exchange(&w.redeem(&client, &code)).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(text(&first, "token_type")?, "Bearer");
+    assert_eq!(first.get("expires_in"), Some(&json!(900)));
+    let claims: McpClaims =
+        serde_json::from_value(keys.verify_at(text(&first, "access_token")?, SystemTime::now())?)?;
+    assert_eq!(
+        claims.aud,
+        format!("krishiv:ws:{}:mcp", WorkspaceId::from_uuid(w.ws))
+    );
+    assert_eq!(
+        (claims.sub, claims.org_id, claims.workspace_id),
+        (w.person, w.org, w.ws)
+    );
+    assert_eq!(claims.client_id.to_string(), client);
+    assert_eq!(claims.exp - claims.iat, 900);
+
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let row: (Uuid, String, f64) = sqlx::query_as(
+        "SELECT principal_id, client_id, extract(epoch FROM expires_at)::float8 FROM mcp_token_ids WHERE jti = $1",
+    )
+    .bind(&claims.jti)
+    .fetch_one(&mut *tx)
+    .await?;
+    let record: (Option<String>, Option<String>, Option<Value>) = sqlx::query_as(
+        "SELECT principal_id, token_id, details FROM audit_records WHERE action = 'mcp_token.issue'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!((row.0, row.1), (w.person, client.clone()));
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "unix seconds of this century are exact"
+    )]
+    let apart = (row.2 - claims.exp as f64).abs();
+    assert!(apart < 5.0, "the row and the token end together: {apart}");
+    assert_eq!(
+        (record.0, record.1.as_deref()),
+        (
+            Some(PersonId::from_uuid(w.person).to_string()),
+            Some(claims.jti.as_str())
+        )
+    );
+    let grant = record.2.as_ref().and_then(|d| d.get("grant_type"));
+    assert_eq!(grant, Some(&json!("authorization_code")));
+
+    let used = text(&first, "refresh_token")?;
+    let (status, second) = w.exchange(&w.refresh(&client, used)).await?;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    let next = text(&second, "refresh_token")?;
+    assert_ne!(next, used);
+    assert_eq!(w.live_tokens().await?, 2);
+
+    // A second use of a refresh token: one of the two users is a thief, so the sign-in and its tokens end.
+    let again = w.exchange(&w.refresh(&client, used)).await?;
+    assert_eq!(refused(&again), (400, Some("invalid_grant")), "{}", again.1);
+    assert_eq!(w.live_tokens().await?, 0);
+    let after = w.exchange(&w.refresh(&client, next)).await?;
+    assert_eq!(refused(&after), (400, Some("invalid_grant")), "{}", after.1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_use_of_a_code_ends_the_sign_in() -> TestResult {
+    let w = World::new().await?;
+    w.load_signer()?;
+    let client = w.client().await?;
+    let form = w.redeem(&client, &w.code(&client).await?);
+    let (status, body) = w.exchange(&form).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let again = w.exchange(&form).await?;
+    assert_eq!(refused(&again), (400, Some("invalid_grant")), "{}", again.1);
+    assert_eq!(w.live_tokens().await?, 0);
+
+    // It leaves one record, however often the code comes back.
+    let third = w.exchange(&form).await?;
+    assert_eq!(refused(&third), (400, Some("invalid_grant")), "{}", third.1);
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let records: Vec<(Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT principal_id, reason_class FROM audit_records \
+         WHERE action = 'mcp_token.issue' AND outcome = 'denied'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let person = PersonId::from_uuid(w.person).to_string();
+    assert_eq!(records, [(Some(person), Some("reused".to_owned()))]);
+    Ok(())
+}
+
+/// Whoever has the code and not the verifier stole the code: it buys nothing, then or later.
+#[tokio::test]
+async fn a_code_without_its_verifier_ends_the_sign_in() -> TestResult {
+    let w = World::new().await?;
+    w.load_signer()?;
+    let client = w.client().await?;
+    let form = w.redeem(&client, &w.code(&client).await?);
+    for form in [changed(&form, "code_verifier", Some(CHALLENGE)), form] {
+        let answer = w.exchange(&form).await?;
+        assert_eq!(
+            refused(&answer),
+            (400, Some("invalid_grant")),
+            "{}",
+            answer.1
+        );
+    }
+    assert_eq!(w.live_tokens().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_person_put_out_of_the_workspace_gets_no_token_and_keeps_the_refresh_token() -> TestResult
+{
+    let w = World::new().await?;
+    w.load_signer()?;
+    let client = w.client().await?;
+    let (_, first) = w
+        .exchange(&w.redeem(&client, &w.code(&client).await?))
+        .await?;
+    let form = w.refresh(&client, text(&first, "refresh_token")?);
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query("DELETE FROM workspace_members WHERE principal_id = $1")
+        .bind(w.person)
+        .execute(&mut admin)
+        .await?;
+    let out = w.exchange(&form).await?;
+    assert_eq!(refused(&out), (400, Some("invalid_grant")), "{}", out.1);
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(w.person)
+    .execute(&mut admin)
+    .await?;
+    let (status, body) = w.exchange(&form).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_token_route_refuses_in_the_words_of_oauth() -> TestResult {
+    let w = World::new().await?;
+    let client = w.client().await?;
+    let form = w.redeem(&client, &w.code(&client).await?);
+    // No signer yet: nothing is spent, as the exchange at the end shows.
+    let early = w.exchange(&form).await?;
+    assert_eq!(
+        refused(&early),
+        (503, Some("temporarily_unavailable")),
+        "{}",
+        early.1
+    );
+    w.load_signer()?;
+
+    let stranger = McpClientId::from_uuid(Uuid::new_v4()).to_string();
+    let elsewhere = resource(w.closed);
+    for (field, value, error) in [
+        ("grant_type", None, "invalid_request"),
+        ("grant_type", Some("password"), "unsupported_grant_type"),
+        ("client_id", None, "invalid_request"),
+        ("client_id", Some("editor"), "invalid_client"),
+        ("client_id", Some(stranger.as_str()), "invalid_client"),
+        ("resource", None, "invalid_request"),
+        (
+            "resource",
+            Some("https://other.example/mcp"),
+            "invalid_target",
+        ),
+        ("resource", Some(elsewhere.as_str()), "invalid_grant"),
+        ("code", Some(""), "invalid_request"),
+        ("code", Some("nonsense"), "invalid_grant"),
+        ("redirect_uri", None, "invalid_request"),
+        ("code_verifier", None, "invalid_request"),
+    ] {
+        let answer = w.exchange(&changed(&form, field, value)).await?;
+        assert_eq!(
+            refused(&answer),
+            (400, Some(error)),
+            "{field}={value:?}: {}",
+            answer.1
+        );
+        assert!(answer.1.get("error_description").is_some(), "{}", answer.1);
+    }
+    // The frame's own refusals speak the same language.
+    let json = w.post_form("application/json", form.to_string()).await?;
+    assert_eq!(refused(&json).1, Some("invalid_request"), "{}", json.1);
+
+    // RFC 6749 section 3.2: a parameter the server does not know is ignored.
+    let (status, body) = w.exchange(&changed(&form, "audience", Some("x"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
     Ok(())
 }

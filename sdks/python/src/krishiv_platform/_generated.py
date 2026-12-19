@@ -479,6 +479,35 @@ class LookupItem(TypedDict):
     kind: Required["SecurableKind"]
 
 
+class McpToken(TypedDict):
+    """An MCP client's tokens (RFC 6749 section 5.1)."""
+
+    access_token: Required["Secret"]
+    expires_in: Required[int]
+    refresh_token: Required["Secret"]
+    token_type: Required[str]
+
+
+class McpTokenError(TypedDict):
+    """Why no token was issued (RFC 6749 section 5.2)."""
+
+    error: Required[str]
+    error_description: Required[str]
+
+
+class McpTokenRequest(TypedDict):
+    """`POST /api/v1/auth/mcp-token` (RFC 6749 sections 4.1.3 and 6, RFC 8707). Every field may be missing here, so that
+    a missing one is answered as the RFC says; a field not named here is ignored."""
+
+    client_id: NotRequired[str]
+    code: NotRequired["Secret"]
+    code_verifier: NotRequired["Secret"]
+    grant_type: NotRequired[str]
+    redirect_uri: NotRequired[str]
+    refresh_token: NotRequired["Secret"]
+    resource: NotRequired[str]
+
+
 class Me(TypedDict):
     """The caller, as `GET /api/v1/me` answers."""
 
@@ -1233,6 +1262,9 @@ __all__ = [
     "LookupAnswer",
     "LookupItem",
     "McpClientId",
+    "McpToken",
+    "McpTokenError",
+    "McpTokenRequest",
     "Me",
     "MePatch",
     "Member",
@@ -1387,6 +1419,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_workspace_setting": ("GET", "/api/v1/w/{ws}/settings/{key}"),
     "install_samples": ("POST", "/api/v1/w/{ws}/samples:install"),
     "issue_cli_token": ("POST", "/api/v1/auth/token"),
+    "issue_mcp_token": ("POST", "/api/v1/auth/mcp-token"),
     "list_audit_actions": ("GET", "/api/v1/audit/actions"),
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),

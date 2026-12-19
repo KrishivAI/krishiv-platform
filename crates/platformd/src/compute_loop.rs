@@ -35,6 +35,7 @@ use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_identity::routes::McpSigner;
 use krishiv_platform_identity::signer::{PLATFORM_ISSUER, Signer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_store::{Store, StoreError};
@@ -222,19 +223,27 @@ pub(crate) async fn publish(store: &Store, signer: &Signer) -> Result<Vec<String
     Ok(retired)
 }
 
+/// Who in this process waits for the install's signer, which the compute loop loads.
+pub(crate) struct KeyUsers {
+    /// The compute-internal listener's key set: asked to reload once the signer's key is stored for others to read, so
+    /// a member's first token is known. `None` when `serve` has no such listener.
+    pub(crate) verifier: Option<PlatformKeys>,
+    /// Filled with the signer once it is loaded: the token route of MCP clients signs with it.
+    pub(crate) mcp_signer: McpSigner,
+}
+
 /// Runs the compute loop until `stop` (see the module doc). Every failure before the executor serves (no install
 /// yet, the signer, its publish, the install id, the backend's start) is logged and tried again after
 /// [`WAIT_INSTALL`]; it never ends the process, and a fixed cause (a cgroup delegated, a volume mounted) is picked up
 /// at the next try. `compute_internal` is the base URL members reach the compute-internal listener at
-/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `keys` is that listener's
-/// verifier's key set: asked to reload once the signer's key is published, so a member's first token is known.
-/// `storage_folder` is the managed storage root's folder; `None` when `serve` has none.
+/// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `keys` are those who wait for the
+/// signer. `storage_folder` is the managed storage root's folder; `None` when `serve` has none.
 pub(crate) async fn run(
     store: Store,
     authority: Arc<InstallAuthority>,
     computes: LocalComputes,
     compute_internal: Option<String>,
-    keys: Option<PlatformKeys>,
+    keys: KeyUsers,
     storage_folder: Option<PathBuf>,
     stop: impl Future<Output = ()> + Send,
 ) {
@@ -244,13 +253,14 @@ pub(crate) async fn run(
             &store,
             &authority,
             &computes.local,
+            &keys.mcp_signer,
             compute_internal.as_deref(),
         )
         .await
         {
             Ok(Some(ready)) => {
-                if let Some(keys) = &keys {
-                    keys.reload_soon();
+                if let Some(verifier) = &keys.verifier {
+                    verifier.reload_soon();
                 }
                 break ready;
             }
@@ -351,6 +361,7 @@ async fn start(
     store: &Store,
     authority: &InstallAuthority,
     local: &LocalConfig,
+    mcp_signer: &McpSigner,
     compute_internal: Option<&str>,
 ) -> Result<Option<Started>, String> {
     let Some((certificate, signer)) = prepare(store, authority)
@@ -359,6 +370,8 @@ async fn start(
     else {
         return Ok(None);
     };
+    // A later try finds it set, to the same key: the signer's file is written once.
+    let _ = mcp_signer.set(Arc::clone(&signer));
     let install = Uuid::parse_str(certificate.authority().install())
         .map(InstallId)
         .map_err(|_| "the install authority's install is not an id".to_owned())?;

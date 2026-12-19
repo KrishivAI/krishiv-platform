@@ -667,3 +667,112 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
+
+/// An MCP token is good while its signature, its time and its live row are, and only as an MCP token.
+#[tokio::test]
+async fn an_mcp_token_is_good_while_its_row_lives() -> TestResult {
+    use std::time::SystemTime;
+
+    use krishiv_platform_identity::signer::{McpSubject, Signer};
+    use krishiv_platform_identity::verifier::PlatformKeys;
+    use krishiv_platform_mcp::token::{TokenRefused, TokenVerifier as _, is_mcp_audience};
+    use krishiv_platform_types::McpClientId;
+    use platformd::mcp_tokens::McpTokens;
+
+    let f = fixture().await?;
+    let dir = std::env::temp_dir().join(format!("krishiv-mcp-keys-{}", Uuid::new_v4()));
+    std::fs::create_dir(&dir)?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    let made = Signer::load_or_create(&dir, SystemTime::now());
+    std::fs::remove_dir_all(&dir)?;
+    let (signer, _) = made?;
+    let keys = PlatformKeys::new();
+    keys.replace([(signer.kid().to_owned(), signer.public_key().to_vec())]);
+    let tokens = McpTokens::new(keys, f.db.store.clone(), Arc::new(SystemClock));
+
+    let (jti, client) = (Uuid::new_v4(), McpClientId::from_uuid(Uuid::new_v4()));
+    let subject = McpSubject {
+        org_id: f.org,
+        workspace_id: WorkspaceId::from_uuid(f.ws),
+        principal_id: f.person,
+        client_id: client,
+    };
+    let token = signer.mcp_token(&subject, jti, SystemTime::now())?;
+    assert_eq!(
+        tokens.verify(&token).await,
+        Err(TokenRefused::Invalid),
+        "no row"
+    );
+
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    sqlx::query(
+        "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
+         VALUES ($1, $2, $3, $4, $5, now() + interval '15 minutes')",
+    )
+    .bind(f.org)
+    .bind(f.ws)
+    .bind(jti.to_string())
+    .bind(f.person)
+    .bind(client.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let good = tokens.verify(&token).await?;
+    assert!(
+        is_mcp_audience(&good.audience, &good.workspace_id),
+        "{good:?}"
+    );
+    assert_eq!(good.workspace_name, "w");
+    assert_eq!(good.principal.id, PersonId::from_uuid(f.person).to_string());
+    assert_eq!(good.jti, jti.to_string());
+
+    // The same key's other tokens, another client's claim on the row, and a token past its time.
+    let member = signer.compute_internal_token(f.org, f.ws, Uuid::new_v4(), SystemTime::now())?;
+    let other = McpSubject {
+        client_id: McpClientId::from_uuid(Uuid::new_v4()),
+        ..subject
+    };
+    let other = signer.mcp_token(&other, jti, SystemTime::now())?;
+    let old = signer.mcp_token(&subject, jti, SystemTime::now() - Duration::from_secs(3600))?;
+    for (what, token) in [("member", &member), ("client", &other), ("old", &old)] {
+        assert_eq!(
+            tokens.verify(token).await,
+            Err(TokenRefused::Invalid),
+            "{what}"
+        );
+    }
+
+    let mut admin = f.db.connect_admin().await?;
+    // A store that cannot answer is no refusal of the token: the client tries it again.
+    sqlx::query("ALTER TABLE mcp_token_ids RENAME TO mcp_token_ids_away")
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(tokens.verify(&token).await, Err(TokenRefused::Unavailable));
+    sqlx::query("ALTER TABLE mcp_token_ids_away RENAME TO mcp_token_ids")
+        .execute(&mut admin)
+        .await?;
+    tokens.verify(&token).await?;
+    for (end, back) in [
+        (
+            "UPDATE principals SET state = 'deactivated' WHERE id = $1",
+            "UPDATE principals SET state = 'active' WHERE id = $1",
+        ),
+        (
+            "UPDATE workspaces SET deleted_at = now() WHERE id IN (SELECT workspace_id FROM mcp_token_ids WHERE principal_id = $1)",
+            "UPDATE workspaces SET deleted_at = NULL WHERE id IN (SELECT workspace_id FROM mcp_token_ids WHERE principal_id = $1)",
+        ),
+        ("DELETE FROM mcp_token_ids WHERE principal_id = $1", ""),
+    ] {
+        sqlx::query(end).bind(f.person).execute(&mut admin).await?;
+        assert_eq!(
+            tokens.verify(&token).await,
+            Err(TokenRefused::Invalid),
+            "{end}"
+        );
+        if !back.is_empty() {
+            sqlx::query(back).bind(f.person).execute(&mut admin).await?;
+            tokens.verify(&token).await?;
+        }
+    }
+    Ok(())
+}

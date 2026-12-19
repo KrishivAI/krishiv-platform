@@ -4,11 +4,13 @@
 //! `openapi.internal.json` are current is `platformd`'s `tests/openapi.rs`, over the table it assembles from the
 //! frame and every module.
 
+use axum::response::IntoResponse as _;
 use krishiv_platform_api::openapi::{
     Answer, Doc, OPEN_MARK, QueryParam, Surface, document, page_of, schema,
 };
 use krishiv_platform_api::{
-    Audit, Credential, Method, RouteEntry, RouteTable, VersionField, VersionInfo, frame_entries,
+    Audit, Credential, Method, OwnErrors, RouteEntry, RouteTable, VersionField, VersionInfo,
+    frame_entries,
 };
 use krishiv_platform_types::JobId;
 use serde_json::Value;
@@ -540,5 +542,56 @@ fn a_body_of_bytes_has_its_media_type() -> Result<(), String> {
         texts,
         ["PUT /api/v1/w/{ws}/files/{file}: a body is bytes or has a request schema, not both"]
     );
+    Ok(())
+}
+
+static FORM: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/auth/exchange",
+    Credential::Public,
+    Audit::Action("token.issue"),
+)
+.form_body()
+.errors(OwnErrors {
+    write: |_, _| axum::http::StatusCode::BAD_REQUEST.into_response(),
+    schema: schema::<Vec<String>>,
+})
+.doc(Doc {
+    operation_id: "exchange",
+    summary: "Takes a form.",
+    request: Some(schema::<VersionInfo>),
+    answers: &[Answer::empty(204, "Done.")],
+});
+
+static EMPTY_FORM: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/auth/exchange",
+    Credential::Public,
+    Audit::Action("token.issue"),
+)
+.form_body()
+.doc(Doc {
+    operation_id: "exchange",
+    summary: "Takes a form of nothing.",
+    request: None,
+    answers: &[Answer::empty(204, "Done.")],
+});
+
+#[test]
+fn a_form_route_has_its_media_type_and_its_own_error_body() -> Result<(), String> {
+    let table = RouteTable::new(vec![&FORM]).map_err(|p| format!("{p:?}"))?;
+    let doc = document(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
+    let operation = &doc["paths"]["/api/v1/auth/exchange"]["post"];
+    let body = operation["requestBody"]["content"].as_object();
+    let types: Vec<&String> = body.into_iter().flat_map(serde_json::Map::keys).collect();
+    assert_eq!(types, ["application/x-www-form-urlencoded"]);
+    let error = operation["responses"]["default"]["content"]["application/json"]["schema"]["$ref"]
+        .as_str()
+        .and_then(|r| r.strip_prefix('#'))
+        .and_then(|r| doc.pointer(r));
+    assert_eq!(error.map(|e| &e["type"]), Some(&"array".into()));
+    let table = RouteTable::new(vec![&EMPTY_FORM]).map_err(|p| format!("{p:?}"))?;
+    let problems = document(&table, Surface::Public).err().unwrap_or_default();
+    assert_eq!(problems.len(), 1, "{problems:?}");
     Ok(())
 }

@@ -55,7 +55,7 @@ pub const INVALID_CLIENT_REQUEST: &str = "KRISHIV_INVALID_CLIENT_REQUEST";
 /// The longest `state` sent back.
 const STATE_BYTES: usize = 2048;
 
-/// Mounts the public two ([`auth::CLIENTS`], [`auth::AUTHORIZE`]).
+/// Mounts the public three ([`auth::CLIENTS`], [`auth::AUTHORIZE`], [`auth::MCP_TOKEN`]).
 ///
 /// # Errors
 /// [`krishiv_platform_api::MountError`] as [`krishiv_platform_api::ApiRouter::mount`].
@@ -68,7 +68,8 @@ where
 {
     router
         .mount(&auth::CLIENTS, register)?
-        .mount(&auth::AUTHORIZE, authorize)
+        .mount(&auth::AUTHORIZE, authorize)?
+        .mount(&auth::MCP_TOKEN, crate::mcp_token::issue)
 }
 
 /// Mounts the consent page's two ([`me::CLIENT_CONSENT`], [`me::CLIENT_DECIDE`]).
@@ -415,7 +416,7 @@ fn mcp_address(origin: &str, workspace: WorkspaceId) -> String {
 }
 
 /// The workspace whose MCP address `resource` is, letter for letter.
-fn workspace_of(origin: &str, resource: &str) -> Option<WorkspaceId> {
+pub(crate) fn workspace_of(origin: &str, resource: &str) -> Option<WorkspaceId> {
     let (_, rest) = resource.rsplit_once("/w/")?;
     let workspace = rest.strip_suffix("/mcp")?.parse().ok()?;
     (mcp_address(origin, workspace) == resource).then_some(workspace)
@@ -436,6 +437,20 @@ async fn usable(
     principal_state::set_workspace(conn, &workspace.as_uuid().to_string())
         .await
         .map_err(database)?;
+    let name = member_of(conn, org_id, workspace, principal).await?;
+    principal_state::set_workspace(conn, &saved)
+        .await
+        .map_err(database)?;
+    name.ok_or_else(|| HttpError(ApiError::not_found()))
+}
+
+/// The name of `workspace` when [`usable`]'s question is answered yes, read in the caller's transaction of it.
+pub(crate) async fn member_of(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    workspace: WorkspaceId,
+    principal: Uuid,
+) -> Result<Option<String>, HttpError> {
     let name: Option<(String,)> = sqlx::query_as(
         "SELECT w.name FROM workspaces w JOIN principals p ON p.org_id = w.org_id \
          WHERE w.org_id = $1 AND w.id = $2 AND w.deleted_at IS NULL AND p.id = $3 AND p.state = 'active' \
@@ -448,14 +463,10 @@ async fn usable(
     .bind(org_id)
     .bind(workspace.as_uuid())
     .bind(principal)
-    .fetch_optional(&mut *conn)
+    .fetch_optional(conn)
     .await
     .map_err(database)?;
-    principal_state::set_workspace(conn, &saved)
-        .await
-        .map_err(database)?;
-    name.map(|(name,)| name)
-        .ok_or_else(|| HttpError(ApiError::not_found()))
+    Ok(name.map(|(name,)| name))
 }
 
 /// The console's consent page with the whole request.
@@ -498,7 +509,7 @@ fn see_other(to: &str) -> Result<Response, HttpError> {
     Ok((StatusCode::SEE_OTHER, [(LOCATION, location)]).into_response())
 }
 
-fn database(error: sqlx::Error) -> HttpError {
+pub(crate) fn database(error: sqlx::Error) -> HttpError {
     store_failure(&StoreError::Database(error))
 }
 
