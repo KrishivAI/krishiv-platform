@@ -607,6 +607,148 @@
         }
       }
     },
+    "/api/v1/me/client-consent": {
+      "get": {
+        "operationId": "meClientConsent",
+        "summary": "What an MCP client asks for: its request is the query, as `/auth/authorize` takes it. A workspace the caller is no member of is `404`.",
+        "parameters": [
+          {
+            "name": "response_type",
+            "in": "query",
+            "description": "`code`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "client_id",
+            "in": "query",
+            "description": "The client's id.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "redirect_uri",
+            "in": "query",
+            "description": "One of the client's registered addresses, with any port.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge",
+            "in": "query",
+            "description": "The PKCE challenge.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "code_challenge_method",
+            "in": "query",
+            "description": "`S256`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource",
+            "in": "query",
+            "description": "The MCP address of one workspace.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Sent back as it is, up to 2048 bytes.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientConsent"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "meClientConsentDecide",
+        "summary": "Allows or denies the MCP client. A console session only: a token is `403 session_required`.",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientDecided"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "The error object (TA4.6).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me/device-requests/{user_code}": {
       "get": {
         "operationId": "meDeviceRequest",
@@ -11590,6 +11732,90 @@
             "description": "The console path of its page."
           }
         }
+      },
+      "ClientConsent": {
+        "description": "What the consent page shows before the person answers.",
+        "properties": {
+          "client_name": {
+            "description": "The client's name, as it states it: nobody verified it.",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "description": "The address the answer goes to.",
+            "type": "string"
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/WorkspaceId",
+            "description": "The workspace the client would use as the person."
+          },
+          "workspace_name": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": ["client_name", "redirect_uri", "workspace_id", "workspace_name"],
+        "type": "object"
+      },
+      "ClientDecided": {
+        "description": "Where the browser goes after the answer.",
+        "properties": {
+          "redirect_to": {
+            "type": "string",
+            "description": "The client's address with the one-use code, or with `error=access_denied`."
+          }
+        },
+        "required": ["redirect_to"],
+        "type": "object"
+      },
+      "ClientDecision": {
+        "additionalProperties": false,
+        "description": "The person's answer on the consent page.",
+        "properties": {
+          "allow": {
+            "description": "Whether the client may use the workspace as the person.",
+            "type": "boolean"
+          },
+          "request": {
+            "$ref": "#/components/schemas/ClientRequest",
+            "description": "The request, as the page's address holds it."
+          }
+        },
+        "required": ["request", "allow"],
+        "type": "object"
+      },
+      "ClientRequest": {
+        "description": "An MCP client's request to sign a person in (RFC 6749 section 4.1.1, RFC 7636, RFC 8707): the query of\n`GET /api/v1/auth/authorize`, which the consent page passes on unchanged. A missing field is answered as the\nRFCs say, and a field not named here is ignored.",
+        "properties": {
+          "client_id": {
+            "description": "The client's id.",
+            "type": "string"
+          },
+          "code_challenge": {
+            "description": "The `S256` challenge.",
+            "type": "string"
+          },
+          "code_challenge_method": {
+            "description": "`S256`.",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "description": "One of the client's registered addresses, with any port.",
+            "type": "string"
+          },
+          "resource": {
+            "description": "The MCP address of one workspace.",
+            "type": "string"
+          },
+          "response_type": {
+            "description": "`code`.",
+            "type": "string"
+          },
+          "state": {
+            "description": "Sent back unchanged; at most 2,048 bytes.",
+            "type": "string"
+          }
+        },
+        "type": "object"
       },
       "DeviceRequest": {
         "type": "object",

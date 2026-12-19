@@ -58,6 +58,12 @@ const PAGES: Screen[] = [
     ready: "You were added to Acme",
     reads: ["/api/v1/auth/invitations/c0de"],
   },
+  {
+    name: "authorize",
+    path: "/authorize?response_type=code&client_id=c1",
+    ready: "Let a program use a workspace as you?",
+    reads: ["/api/v1/me/client-consent"],
+  },
   { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login" },
   { name: "workspace-home", path: "/w/acme", ready: "Home" },
   { name: "computes", path: "/w/acme/computes", ready: "Computes", at: NOW },

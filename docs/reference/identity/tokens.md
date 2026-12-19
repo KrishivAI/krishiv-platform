@@ -133,21 +133,25 @@ Connection strings for each driver are added to this page with the compute endpo
 
 ## Signing in from an MCP client
 
-**Not complete in this release.** A client can register, you can allow it, and it can trade its code for a token. The
-console has no page that asks you yet, and no MCP address accepts the token. What is served:
+An MCP client signs in through your browser and then works as you in one workspace
+([Connect an agent](../../agents/connect-an-agent.md)). The steps, which the client takes by itself except for your
+answer:
 
 1. The client registers itself at `POST /api/v1/auth/clients` (RFC 7591) with a name and 1 to 8 redirect addresses.
    Each must be an `http` address on your own machine (`127.0.0.1`, `[::1]` or `localhost`). The client gets an id and
    no secret. One that nobody allows within a day is removed.
 2. The client opens your browser at `GET /api/v1/auth/authorize` with `response_type=code`, its `client_id`, its
    `redirect_uri` (with any port), a PKCE challenge (`code_challenge_method=S256`), a `state`, and as `resource` the
-   address of one workspace, `<console origin>/w/{ws}/mcp`. The browser goes on to the console's `/authorize` page.
+   address of one workspace, `<console origin>/w/{ws}/mcp`, where `{ws}` is the workspace's name or id. The address
+   with a compute, `<console origin>/w/{ws}/mcp/c/{compute}`, stands for the same workspace. The browser goes on to the
+   console's `/authorize` page, which names the client, the workspace and the address you are sent back to, and asks
+   you to allow or deny. You sign in first if you have not. No other site can show that page in a frame.
 3. `GET /api/v1/me/client-consent`, with the same query, answers which client asks for which workspace. The name is
-   what the client calls itself; nobody checked it. A workspace you are no member of is `404`.
+   what the client calls itself; nobody checked it. A workspace you are no member of is `404`,
+   and so is one that does not exist.
 4. `POST /api/v1/me/client-consent` sends your answer, `{"request": {...}, "allow": true}` or `false`, and answers the
    address the browser goes to, with a code or with `error=access_denied`. It takes a full console session: a token is
    `403` with the class `KRISHIV_SESSION_REQUIRED`.
-
 5. `POST /api/v1/auth/mcp-token` trades the code for a token, in OAuth's own form (RFC 6749): an
    `application/x-www-form-urlencoded` body with `grant_type=authorization_code`, `client_id`, `resource`, `code`,
    `redirect_uri` and `code_verifier`. A parameter it does not know is ignored.
@@ -169,8 +173,8 @@ you leave the workspace, the client gets no further token.
 | --- | --- |
 | `invalid_request` | A parameter is missing or malformed, or the body is not a form. |
 | `invalid_client` | The client is not registered. |
-| `invalid_grant` | The code or refresh token is wrong, used or past its time, or you may no longer use the workspace. |
-| `invalid_target` | `resource` is not the MCP address of a workspace of this install. |
+| `invalid_grant` | The code or refresh token is wrong, used or past its time, or it is for another workspace, or you may no longer use the workspace. |
+| `invalid_target` | `resource` does not have the form of a workspace's MCP address at this install. |
 | `unsupported_grant_type` | Another `grant_type`. |
 | `temporarily_unavailable` | `503`: the install cannot sign tokens yet. Nothing was used up; try again. |
 

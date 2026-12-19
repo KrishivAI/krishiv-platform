@@ -351,7 +351,7 @@ pub fn no_compute() -> ApiError {
 /// the connection: `cancelled`; a backend panicked: `failed`).
 ///
 /// Each write runs in its own task, so a drop of the handler's future while the store is slow cannot stop it: the
-/// statement ran.1a and owe one record for every end. A write's error that no answer carries any more goes to the
+/// statement ran, and each end owes one record. A write's error that no answer carries any more goes to the
 /// [`LostWriteLog`].
 struct Pending {
     audit: Arc<dyn StatementAudit>,

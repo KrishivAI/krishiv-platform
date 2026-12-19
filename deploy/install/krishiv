@@ -46,7 +46,7 @@ status_json() {
   case $out in
     '{'*'}') ;;
     *)
-      printf '{"version":"%s","form":"compose","ready":false,"reasons":["platformd_unreachable"],"setup":"unknown","console":"http://localhost:8470","mcp":null,"telemetry":"off"}\n' \
+      printf '{"version":"%s","form":"compose","ready":false,"reasons":["platformd_unreachable"],"setup":"unknown","console":"http://localhost:8470","mcp":"http://localhost:8470/w/default/mcp","telemetry":"off"}\n' \
         "$(marker_version)"
       return 1
       ;;

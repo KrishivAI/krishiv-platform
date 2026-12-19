@@ -7,6 +7,9 @@
 //! deleted. So the end of a sign-in, which deletes the rows, ends the token at once. Whether the principal may still
 //! use the workspace is asked at each mint, at most fifteen minutes back, and again by what a tool call reads.
 //!
+//! A good token of a workspace that has MCP switched off (`workspace_agent_settings.mcp_enabled`) is
+//! [`TokenRefused::Off`], a `404`: signing in again would not help. A workspace without a settings row has it on.
+//!
 //! A store that cannot answer is [`TokenRefused::Unavailable`], a `503`: a `401` would send every connected person to
 //! the sign-in page for a short outage.
 
@@ -38,17 +41,19 @@ impl McpTokens {
         Self { keys, store, clock }
     }
 
-    /// The workspace's name when the token is live.
-    async fn live(&self, claims: &McpClaims) -> Result<Option<String>, StoreError> {
+    /// The workspace's name and whether it has MCP on, when the token is live.
+    async fn live(&self, claims: &McpClaims) -> Result<Option<(String, bool)>, StoreError> {
         let mut tx = self
             .store
             .workspace(claims.org_id, claims.workspace_id)
             .await?;
         // Only persons hold one so far; an agent's token is another kind of principal and comes with agents.
-        let name = sqlx::query_scalar(
-            "SELECT w.name FROM mcp_token_ids t \
+        let found = sqlx::query_as(
+            "SELECT w.name, coalesce(s.mcp_enabled, true) FROM mcp_token_ids t \
              JOIN principals p ON p.org_id = t.org_id AND p.id = t.principal_id \
              JOIN workspaces w ON w.org_id = t.org_id AND w.id = t.workspace_id \
+             LEFT JOIN workspace_agent_settings s \
+               ON s.org_id = t.org_id AND s.workspace_id = t.workspace_id \
              WHERE t.org_id = $1 AND t.workspace_id = $2 AND t.jti = $3 AND t.principal_id = $4 \
                AND t.client_id = $5 AND t.expires_at > now() AND p.kind = 'person' \
                AND p.state = 'active' AND w.deleted_at IS NULL",
@@ -61,7 +66,7 @@ impl McpTokens {
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(name)
+        Ok(found)
     }
 }
 
@@ -74,7 +79,7 @@ impl TokenVerifier for McpTokens {
         // Another token of the same key (a compute's member's) has other claims.
         let claims: McpClaims =
             serde_json::from_value(claims).map_err(|_| TokenRefused::Invalid)?;
-        let workspace_name = self
+        let (workspace_name, enabled) = self
             .live(&claims)
             .await
             .map_err(|e| {
@@ -82,6 +87,9 @@ impl TokenVerifier for McpTokens {
                 TokenRefused::Unavailable
             })?
             .ok_or(TokenRefused::Invalid)?;
+        if !enabled {
+            return Err(TokenRefused::Off);
+        }
         Ok(VerifiedToken {
             org_id: OrgId::from_uuid(claims.org_id).to_string(),
             workspace_id: WorkspaceId::from_uuid(claims.workspace_id).to_string(),

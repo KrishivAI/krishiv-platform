@@ -42,10 +42,14 @@
 //! is a protocol root inside the frame (its errors keep the specification's body; bearer credentials only); it and
 //! the statement routes run over fail-closed stand-ins until their real sides exist (`mounts`, core gap W2).
 //!
-//! **Program-internal socket** ([`LISTEN_PROGRAMS`], optional; unset: no such listener): the all-in-one form of
-//! the program-internal listener, a Unix socket whose peers are proven by their user id. Only `platformd`'s own
-//! user is a program there, as `Platformd` in the role `platform-mcp`: the MCP role of the same process or
-//! container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
+//! **MCP** (`mcp_mount`): `/w/{workspace}/mcp`, `/w/{workspace}/mcp/c/{compute}` and the protected-resource metadata
+//! are on the public listener, in a frame of their own beside the API's, so they are not in its route table. Off,
+//! with a log line, when [`CONSOLE_URL`] is plain `http` on another host.
+//!
+//! **Program-internal socket** ([`LISTEN_PROGRAMS`], optional; unset: no such listener, and the MCP role of this
+//! process still calls the same router in process): the all-in-one form of the program-internal listener, a Unix
+//! socket whose peers are proven by their user id. Only `platformd`'s own user is a program there, as `Platformd`
+//! in the role `platform-mcp`: the MCP role of the same process or container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
 use std::fmt;
@@ -107,6 +111,7 @@ use krishiv_platform_types::clock::{Clock, SystemClock};
 use crate::compute_internal;
 use crate::config::{CONSOLE_URL, console_url};
 use crate::managed::{ManagedCommits, STORAGE_ROOT, StorageRoot};
+use crate::mcp_mount;
 use crate::object_store::ObjectStoreConfig;
 use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::SampleData;
@@ -628,7 +633,10 @@ pub struct Started {
     public: TcpListener,
     programs: Option<(UnixListener, Router, PathBuf)>,
     /// The listener, its router and the key set its verifier reads (loaded while the listener serves).
-    compute_internal: Option<(TcpListener, Router, PlatformKeys)>,
+    compute_internal: Option<(TcpListener, Router)>,
+    /// The platform's keys, which the compute-internal verifier and the MCP token check read: loaded while the
+    /// process serves.
+    keys: PlatformKeys,
     ops_router: Router,
     public_router: Router,
     ready: Arc<Ready>,
@@ -662,7 +670,7 @@ impl fmt::Debug for Started {
                 &self
                     .compute_internal
                     .as_ref()
-                    .and_then(|(l, _, _)| l.local_addr().ok()),
+                    .and_then(|(l, _)| l.local_addr().ok()),
             )
             .finish_non_exhaustive()
     }
@@ -823,7 +831,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
                     .map(|(key, ..)| *key),
             ),
         )
-        .idempotency(Idempotency::new(store.clone(), clock))
+        .idempotency(Idempotency::new(store.clone(), Arc::clone(&clock)))
         .mount_version()?
         .mount_audit_actions()?;
     let router = krishiv_platform_identity::routes::mount(router)?;
@@ -917,8 +925,21 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         .protocol(iceberg)?
         .finish(
             PublicState::new(store.clone(), auth, computes, Arc::clone(&engine)),
-            frame,
+            frame.clone(),
         )?;
+    let keys = PlatformKeys::new();
+    let programs_router = programs_router(&store, Arc::clone(&engine), metrics).await?;
+    let public_router = match mcp_mount::router(
+        &config.console_url,
+        keys.clone(),
+        store.clone(),
+        clock,
+        programs_router.clone(),
+        frame,
+    ) {
+        Some(mcp) => public_router.merge(mcp),
+        None => public_router,
+    };
     let console = match &config.console_dir {
         Some(dir) => Console::dir(dir)?,
         None => Console::compiled(CONSOLE_FILES)?,
@@ -931,43 +952,37 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         None => public_router,
     };
 
-    let programs_router = match &config.programs_socket {
-        Some(_) => Some(programs_router(&store, Arc::clone(&engine), metrics).await?),
-        None => None,
-    };
-
     let compute_internal_router = match config.compute_internal {
-        Some(_) => {
-            let keys = PlatformKeys::new();
-            let router =
-                compute_internal::router_over(iceberg_state, keys.clone(), FrameConfig::default())?;
-            Some((router, keys))
-        }
+        Some(_) => Some(compute_internal::router_over(
+            iceberg_state,
+            keys.clone(),
+            FrameConfig::default(),
+        )?),
         None => None,
     };
 
     let ops = bind(config.ops).await?;
     let public = bind(config.public).await?;
     let compute_internal = match (config.compute_internal, compute_internal_router) {
-        (Some(addr), Some((router, keys))) => {
+        (Some(addr), Some(router)) => {
             let listener = bind(addr).await?;
             let bound = listener.local_addr().unwrap_or(addr);
             log("compute_internal", &bound.to_string());
-            Some((listener, router, keys))
+            Some((listener, router))
         }
         _ => None,
     };
-    let programs = match (&config.programs_socket, programs_router) {
-        (Some(path), Some(router)) => {
+    let programs = match &config.programs_socket {
+        Some(path) => {
             let listener =
                 bind_unix(path, PROGRAMS_SOCKET_MODE).map_err(|source| ServeError::BindSocket {
                     path: path.clone(),
                     source,
                 })?;
             log("programs_socket", &path.display().to_string());
-            Some((listener, router, path.clone()))
+            Some((listener, programs_router, path.clone()))
         }
-        _ => None,
+        None => None,
     };
     Ok(Started {
         store,
@@ -975,6 +990,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         public,
         programs,
         compute_internal,
+        keys,
         ops_router,
         public_router,
         ready,
@@ -1072,7 +1088,7 @@ impl Started {
     pub fn compute_internal_addr(&self) -> io::Result<Option<SocketAddr>> {
         self.compute_internal
             .as_ref()
-            .map(|(l, _, _)| l.local_addr())
+            .map(|(l, _)| l.local_addr())
             .transpose()
     }
 
@@ -1138,11 +1154,22 @@ impl Started {
             let _ = rx.wait_for(|s| *s >= level).await;
         };
         let mut ops = tokio::spawn(serve_tcp(self.ops, self.ops_router, at(staged.clone(), 2)));
-        let mut public = tokio::spawn(serve_tcp(
-            self.public,
-            self.public_router,
-            at(staged.clone(), 1),
-        ));
+        // The platform's key set is loaded beside the public listener, which always runs, and stops with it (the load
+        // never ends on its own).
+        let mut public = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let (public, router) = (self.public, self.public_router);
+            let load = self
+                .keys
+                .clone()
+                .run(self.store.clone(), |e| log("platform_keys", e));
+            async move {
+                tokio::select! {
+                    served = serve_tcp(public, router, stop) => served,
+                    never = load => match never {},
+                }
+            }
+        });
         // No socket: a task that waits for the stop and ends cleanly, so the stages stay one shape.
         let mut programs = tokio::spawn({
             let stop = at(staged.clone(), 1);
@@ -1176,23 +1203,14 @@ impl Started {
         let compute_internal_addr = self
             .compute_internal
             .as_ref()
-            .and_then(|(l, _, _)| l.local_addr().ok());
-        let platform_keys = self.compute_internal.as_ref().map(|(_, _, k)| k.clone());
-        // Drains with the public listener; no listener: a task that waits for the stop, as the socket's. The key
-        // set its verifier reads is loaded beside it and stops with it (the load never ends on its own).
+            .and_then(|(l, _)| l.local_addr().ok());
+        // Drains with the public listener; no listener: a task that waits for the stop, as the socket's.
         let mut compute_internal = tokio::spawn({
             let stop = at(staged.clone(), 1);
             let compute_internal = self.compute_internal;
-            let store = self.store.clone();
             async move {
                 match compute_internal {
-                    Some((listener, router, keys)) => {
-                        let load = keys.run(store, |e| log("platform_keys", e));
-                        tokio::select! {
-                            served = serve_tcp(listener, router, stop) => served,
-                            never = load => match never {},
-                        }
-                    }
+                    Some((listener, router)) => serve_tcp(listener, router, stop).await,
                     None => {
                         stop.await;
                         Ok(())
@@ -1236,7 +1254,7 @@ impl Started {
             let store = self.store.clone();
             let storage_folder = self.storage_folder;
             let keys = compute_loop::KeyUsers {
-                verifier: platform_keys,
+                verifier: self.keys,
                 mcp_signer: self.mcp_signer,
             };
             let setup = match (self.computes, self.authority.clone()) {

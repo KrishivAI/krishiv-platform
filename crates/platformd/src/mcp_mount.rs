@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The platform MCP on the public listener: `/w/{workspace}/mcp`, `/w/{workspace}/mcp/c/{compute}` and the
+//! protected-resource metadata, beside the API's router and in a frame of its own.
+//!
+//! The role never touches the store or an engine. Its tokens are checked by [`McpTokens`], and a statement goes to
+//! the program-internal route as a request with this process's program identity, through the same router the
+//! program-internal socket serves: the checks there hold whether or not the role shares the process.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::{ConnectInfo, Request};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::internal::UnixPeer;
+use krishiv_platform_api::{FrameConfig, protocol_app};
+use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_mcp::internal::STATEMENTS;
+use krishiv_platform_mcp::{
+    ConfigError, McpConfig, McpService, StatementRequest, StatementRoute, StatementText, Vocabulary,
+};
+use krishiv_platform_store::Store;
+use krishiv_platform_types::clock::Clock;
+use krishiv_platform_types::{ApiError, ErrorCode, ErrorEnvelope, SupportId};
+use tower::ServiceExt as _;
+
+use crate::mcp_tokens::McpTokens;
+use crate::serve::log;
+
+/// The paths of the MCP, with their request deadlines: a tool call may wait for a statement, whose own deadline on
+/// the internal route (45 s) ends first, so the caller reads its error and not the frame's.
+const ROOTS: [(&str, Option<Duration>); 2] = [
+    ("/w", Some(Duration::from_secs(50))),
+    ("/.well-known/oauth-protected-resource", None),
+];
+
+/// The largest answer read from the internal route. Statements are cut far below it; it bounds a fault.
+const ANSWER_LIMIT: usize = 16 * 1024 * 1024;
+
+/// The role's configuration for the install at `console_url`: the console, the sign-in routes and the MCP share that
+/// origin.
+fn config(console_url: &str) -> Result<McpConfig, ConfigError> {
+    let mut config = McpConfig::new(console_url, &format!("{console_url}/auth"))?;
+    config.serve_run_query = true;
+    Ok(config)
+}
+
+/// The default workspace's MCP address, for `platformd status`; `None` when `serve` mounts no MCP, because the
+/// console's origin is plain `http` on a host that is not this machine (a token would cross the network in clear).
+pub(crate) fn address(console_url: &str) -> Option<String> {
+    config(console_url)
+        .is_ok()
+        .then(|| format!("{console_url}/w/default/mcp"))
+}
+
+/// The internal statement route, called inside this process.
+struct InProcess {
+    programs: Router,
+}
+
+impl InProcess {
+    async fn call(
+        programs: Router,
+        statement: StatementRequest,
+    ) -> Result<StatementText, ApiError> {
+        let body = serde_json::to_vec(&statement)
+            .map_err(|_| failed().with_cause("the call could not be written as JSON"))?;
+        let mut request = Request::post(STATEMENTS.path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body))
+            .map_err(|_| failed().with_cause("the internal request could not be built"))?;
+        // What the socket's listener says of a connection from this process: the route's caller check reads it.
+        request.extensions_mut().insert(ConnectInfo(UnixPeer {
+            uid: Some(rustix::process::geteuid().as_raw()),
+        }));
+        let answer = match programs.oneshot(request).await {
+            Ok(answer) => answer,
+            Err(never) => match never {},
+        };
+        let status = answer.status();
+        let body = to_bytes(answer.into_body(), ANSWER_LIMIT)
+            .await
+            .map_err(|_| failed().with_cause("the internal answer could not be read"))?;
+        if status.is_success() {
+            return serde_json::from_slice(&body)
+                .map_err(|_| failed().with_cause("the internal answer is not the expected JSON"));
+        }
+        Err(match serde_json::from_slice::<ErrorEnvelope>(&body) {
+            Ok(envelope) => ApiError::from_envelope(status.as_u16(), envelope),
+            Err(_) => failed().with_cause("the internal error is not an envelope"),
+        })
+    }
+}
+
+impl StatementRoute for InProcess {
+    fn run(
+        &self,
+        request: StatementRequest,
+    ) -> impl Future<Output = Result<StatementText, ApiError>> + Send {
+        Self::call(self.programs.clone(), request)
+    }
+}
+
+fn failed() -> ApiError {
+    ApiError::new(ErrorCode::Internal, "The statement could not be run.")
+}
+
+/// An error the frame makes for an MCP path (its deadline, a failure): plain text, as the role's own refusals.
+fn write_error(error: &ApiError, support_id: SupportId) -> Response {
+    let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    (
+        status,
+        format!("{} (support id {support_id})", error.message()),
+    )
+        .into_response()
+}
+
+/// The MCP's router, to merge into the public one; `None`, with a log line, when the install's address cannot carry
+/// it ([`address`]) or the tool list does not load. `programs` is the program-internal router.
+pub(crate) fn router(
+    console_url: &str,
+    keys: PlatformKeys,
+    store: Store,
+    clock: Arc<dyn Clock>,
+    programs: Router,
+    frame: FrameConfig,
+) -> Option<Router> {
+    let config = match config(console_url) {
+        Ok(config) => config,
+        Err(e) => {
+            log("mcp", &format!("off: {e}"));
+            return None;
+        }
+    };
+    let vocabulary = match Vocabulary::load() {
+        Ok(vocabulary) => vocabulary,
+        Err(e) => {
+            log("mcp", &format!("off: {e}"));
+            return None;
+        }
+    };
+    let service = McpService::new(
+        config,
+        vocabulary,
+        McpTokens::new(keys, store, clock),
+        InProcess { programs },
+    );
+    Some(protocol_app(service.router(), &ROOTS, write_error, frame))
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::expect_used,
+    reason = "a failed expectation is the test's failure"
+)]
+mod tests {
+    use axum::Json;
+    use axum::routing::post;
+    use serde_json::json;
+
+    use super::*;
+
+    fn statement() -> StatementRequest {
+        serde_json::from_value(json!({
+            "org_id": "o", "workspace_id": "w", "principal": {"kind": "person", "id": "p"},
+            "client_id": "c", "jti": "j", "sql": "SELECT 1"
+        }))
+        .expect("a statement request")
+    }
+
+    #[test]
+    fn the_address_is_named_for_https_and_for_this_machine_only() {
+        assert_eq!(
+            address("http://localhost:8470").as_deref(),
+            Some("http://localhost:8470/w/default/mcp")
+        );
+        assert_eq!(
+            address("https://console.example.com").as_deref(),
+            Some("https://console.example.com/w/default/mcp")
+        );
+        assert_eq!(address("http://console.example.com"), None);
+    }
+
+    #[tokio::test]
+    async fn a_statement_carries_this_process_s_identity_and_its_answer_comes_back() {
+        let programs = Router::new().route(
+            STATEMENTS.path,
+            post(
+                |ConnectInfo(peer): ConnectInfo<UnixPeer>,
+                 Json(request): Json<StatementRequest>| async move {
+                    assert_eq!(peer.uid, Some(rustix::process::geteuid().as_raw()));
+                    Json(StatementText { text: request.sql })
+                },
+            ),
+        );
+        let answer = InProcess { programs }.run(statement()).await;
+        assert_eq!(answer.expect("an answer").text, "SELECT 1");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_keeps_its_status_class_and_message() {
+        let programs = Router::new().route(
+            STATEMENTS.path,
+            post(|| async {
+                let error = ApiError::unprocessable("No compute is chosen.")
+                    .with_class("KRISHIV_MCP_NO_COMPUTE", None);
+                (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(error.into_envelope(krishiv_platform_api::new_support_id())),
+                )
+            }),
+        );
+        let error = InProcess { programs }
+            .run(statement())
+            .await
+            .expect_err("a refusal");
+        assert_eq!(error.status(), 422);
+        assert_eq!(error.class(), Some("KRISHIV_MCP_NO_COMPUTE"));
+        assert_eq!(error.message(), "No compute is chosen.");
+    }
+
+    /// A statement stopped at its time is an answer, and the frame's own deadline leaves it time to arrive.
+    #[tokio::test(start_paused = true)]
+    async fn the_answer_of_a_statement_stopped_at_its_time_passes_the_frame() {
+        const TEXT: &str = "Stopped after 30 seconds (max_seconds).";
+        let programs = Router::new().route(
+            STATEMENTS.path,
+            post(|| async {
+                // The internal route's own deadline.
+                tokio::time::sleep(Duration::from_secs(45)).await;
+                Json(StatementText { text: TEXT.into() })
+            }),
+        );
+        let role = Arc::new(InProcess { programs });
+        let mcp = Router::new().route(
+            "/w/{workspace}/mcp",
+            post(move || {
+                let role = Arc::clone(&role);
+                async move {
+                    match role.run(statement()).await {
+                        Ok(answer) => answer.text,
+                        Err(e) => e.message().to_owned(),
+                    }
+                }
+            }),
+        );
+        let app = protocol_app(mcp, &ROOTS, write_error, FrameConfig::default());
+        let request = Request::post("/w/default/mcp")
+            .body(Body::empty())
+            .expect("a request");
+        let answer = app.oneshot(request).await.expect("an answer");
+        assert_eq!(answer.status(), StatusCode::OK);
+        let body = to_bytes(answer.into_body(), ANSWER_LIMIT)
+            .await
+            .expect("a body");
+        assert_eq!(body, TEXT);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_no_envelope_is_an_internal_error() {
+        let programs =
+            Router::new().route(STATEMENTS.path, post(|| async { StatusCode::BAD_GATEWAY }));
+        let error = InProcess { programs }
+            .run(statement())
+            .await
+            .expect_err("a failure");
+        assert_eq!(error.status(), 500);
+    }
+}

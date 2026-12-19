@@ -54,6 +54,7 @@ export function retryAfterSeconds(value: string | null, now: number = Date.now()
  */
 const IDEMPOTENT_OPERATIONS = new Set<string>([
   // The ones the console calls, as openapi.json marks them.
+  "POST /api/v1/me/client-consent",
   "POST /api/v1/me/credentials/passkey:begin",
   "POST /api/v1/me/credentials/passkey:finish",
   "POST /api/v1/me/credentials/totp:begin",

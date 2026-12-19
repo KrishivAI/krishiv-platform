@@ -91,6 +91,7 @@ export const keys = {
   version: () => ["version"] as const,
   me: () => ["me"] as const,
   recent: () => ["me", "recent"] as const,
+  clientConsent: (request: string) => ["me", "client-consent", request] as const,
   deviceRequest: (code: string) => ["me", "device-request", code] as const,
   // `token`: the subject type of `token.create|delete`.
   myTokens: () => ["me", "token", "list"] as const,

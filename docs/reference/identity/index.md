@@ -132,6 +132,5 @@ approved from a signed-in console session at `/api/v1/me/device-requests/{user_c
 
 ## MCP clients
 
-An MCP client can register itself and ask for your consent to one workspace. The sign-in is not complete in this
-release: the client gets no token yet. See
+An MCP client can register itself and ask for your consent to work in one workspace as you. See
 [Signing in from an MCP client](tokens.md#signing-in-from-an-mcp-client).
