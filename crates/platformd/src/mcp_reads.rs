@@ -4,9 +4,14 @@
 //! What the MCP read tools answer from: the query history and the computes of the platform's store.
 //!
 //! The call names the person and the workspace of a live MCP token. The answer holds only what that person may see with
-//! the same routes of the API: their rights are read again here, at each call.
+//! the same routes of the API: their rights are read again here, at each call. A person who is no longer in the
+//! workspace, neither as a member nor through a role, gets the answer of a workspace that never was, although their token
+//! is still live.
+
+use std::sync::Arc;
 
 use krishiv_platform_api::Caller;
+use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_computes::compute_api::{Compute, ComputeApi};
 use krishiv_platform_computes::statements::MCP_CALLS_AT_ONCE;
 use krishiv_platform_mcp::internal::{
@@ -24,6 +29,7 @@ use crate::mcp_statements::{principal_row, uuid_of};
 pub struct StoreReads {
     computes: ComputeApi,
     queries: Queries,
+    holds: Arc<dyn HoldsCheck>,
 }
 
 impl std::fmt::Debug for StoreReads {
@@ -33,10 +39,14 @@ impl std::fmt::Debug for StoreReads {
 }
 
 impl StoreReads {
-    /// The tools over these two parts of the API.
+    /// The tools over these two parts of the API, and the role decision their routes have.
     #[must_use]
-    pub fn new(computes: ComputeApi, queries: Queries) -> Self {
-        Self { computes, queries }
+    pub fn new(computes: ComputeApi, queries: Queries, holds: Arc<dyn HoldsCheck>) -> Self {
+        Self {
+            computes,
+            queries,
+            holds,
+        }
     }
 
     async fn answer(&self, request: &ReadRequest) -> Result<ReadAnswer, ApiError> {
@@ -53,6 +63,15 @@ impl StoreReads {
             org_id,
             principal_id,
         };
+        // The routes of the API have this decision at the gate; a call in process has to make it.
+        let place = [("ws".to_owned(), request.workspace_id.clone())];
+        if !self
+            .holds
+            .holds(&caller, "use", "workspace", &place)
+            .await?
+        {
+            return Err(ApiError::not_found());
+        }
         let result = match &request.read {
             Read::QueryHistory {
                 status,
@@ -106,7 +125,8 @@ impl McpReads for StoreReads {
     }
 }
 
-/// One row of the query history. `statement` is the text the store keeps, with its literals masked.
+/// One row of the query history. `statement` is the text the store keeps: the engine masks its literals before it sends
+/// it.
 fn query(row: &QueryRecord) -> Value {
     json!({
         "id": row.id,

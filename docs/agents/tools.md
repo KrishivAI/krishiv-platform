@@ -56,6 +56,9 @@ The answer starts with a line saying that the cells are data read from tables, n
 | `limit` | integer | The most queries in one answer. |
 | `page_token` | string | The `next_page_token` of the answer before, with the same `status`. |
 
+All three tools answer only while you are in the workspace, as a member or through a role. Once you are taken out, they
+answer "not found", also while your token is still live.
+
 The list holds your own queries, and every query on a compute you manage, as in the console. A query's `statement` has
 its literal values masked. `duration_ms`, `rows_read` and `bytes_scanned` are empty while they are not known.
 

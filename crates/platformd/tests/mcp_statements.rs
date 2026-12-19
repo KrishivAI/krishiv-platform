@@ -949,8 +949,8 @@ fn texts<'a>(answer: &'a Value, list: &str, field: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The read tools over `serve`'s own wiring: each call reads the person's rights again, so a compute given away is
-/// gone from the next answer while the token is still live.
+/// The read tools over `serve`'s own wiring: each call reads the person's rights again, so a role taken away shows in
+/// the next answer while the token is still live.
 #[tokio::test]
 async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
     let f = fixture().await?;
@@ -988,25 +988,27 @@ async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
     let list = json!({"tool": "list_computes"});
     let get = json!({"tool": "get_compute", "compute": "c1"});
 
-    // Owning `c1` shows it only to a person whose role gives `USE`, and this one has no role yet.
-    let (status, answer) = read_tool(&socket, &live, list.clone()).await?;
-    assert_eq!(status, 200, "{answer}");
-    assert!(texts(&answer, "computes", "name").is_empty(), "{answer}");
-
-    // `c1` is somebody else's now: not listed, and by name the same answer as a compute that never was. The person
-    // manages nothing, so the history is their own.
-    f.give_c1_away().await?;
-    let (status, answer) = read_tool(&socket, &live, list.clone()).await?;
-    assert_eq!(status, 200, "{answer}");
-    assert!(texts(&answer, "computes", "name").is_empty(), "{answer}");
-    let (status, hidden) = read_tool(&socket, &live, get.clone()).await?;
-    assert_eq!(status, 404, "{hidden}");
-    let absent = json!({"tool": "get_compute", "compute": "never"});
-    let (status, absent) = read_tool(&socket, &live, absent).await?;
-    assert_eq!(status, 404, "{absent}");
-    assert_eq!(hidden["error"]["message"], absent["error"]["message"]);
-
     let history = json!({"tool": "query_history"});
+
+    // Not in the workspace: every tool answers as for a workspace that never was, the person's own statements too.
+    for read in [&list, &get, &history] {
+        let (status, answer) = read_tool(&socket, &live, read.clone()).await?;
+        assert_eq!(status, 404, "{answer}");
+        assert!(!answer.to_string().contains("mine"), "{answer}");
+    }
+
+    // A role with `USE` shows the compute, its limits, and the person's own history: they manage nothing.
+    f.viewer().await?;
+    let (status, answer) = read_tool(&socket, &live, list.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(texts(&answer, "computes", "name"), ["C1"], "{answer}");
+    let (status, answer) = read_tool(&socket, &live, get.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["result"]["size"], "small", "{answer}");
+    assert_eq!(answer["result"]["limits"]["calls_at_once"], 4, "{answer}");
+    let absent = json!({"tool": "get_compute", "compute": "never"});
+    let (status, answer) = read_tool(&socket, &live, absent).await?;
+    assert_eq!(status, 404, "{answer}");
     let (status, answer) = read_tool(&socket, &live, history.clone()).await?;
     assert_eq!(status, 200, "{answer}");
     let mut seen = texts(&answer, "queries", "statement");
@@ -1024,16 +1026,37 @@ async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
     let (status, answer) = read_tool(&socket, &live, unknown).await?;
     assert_eq!(status, 400, "{answer}");
 
-    // A role with `USE` shows the compute, and still no more than the person's own history.
-    f.viewer().await?;
-    let (_, answer) = read_tool(&socket, &live, list.clone()).await?;
-    assert_eq!(texts(&answer, "computes", "name"), ["C1"], "{answer}");
-    let (status, answer) = read_tool(&socket, &live, get.clone()).await?;
-    assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer["result"]["size"], "small", "{answer}");
-    assert_eq!(answer["result"]["limits"]["calls_at_once"], 4, "{answer}");
+    // `c1` is somebody else's now: the person still may use it by role, and the history stays their own.
+    f.give_c1_away().await?;
     let (_, answer) = read_tool(&socket, &live, history.clone()).await?;
     assert_eq!(texts(&answer, "queries", "statement").len(), 2, "{answer}");
+
+    // The role is taken away while the token is live: a member with no role sees no compute, and keeps their own
+    // history, as on the console's page (`use` on the workspace).
+    f.exec(
+        "DELETE FROM role_bindings WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3",
+        &[f.org, f.ws, f.person],
+    )
+    .await?;
+    let (status, answer) = read_tool(&socket, &live, list.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert!(texts(&answer, "computes", "name").is_empty(), "{answer}");
+    let (status, answer) = read_tool(&socket, &live, get.clone()).await?;
+    assert_eq!(status, 404, "{answer}");
+    let (_, answer) = read_tool(&socket, &live, history.clone()).await?;
+    assert_eq!(texts(&answer, "queries", "statement").len(), 2, "{answer}");
+
+    // Taken out of the workspace while the token is live: the next call shows nothing, the own statements included.
+    f.exec(
+        "DELETE FROM workspace_members WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3",
+        &[f.org, f.ws, f.person],
+    )
+    .await?;
+    for read in [&list, &get, &history] {
+        let (status, answer) = read_tool(&socket, &live, read.clone()).await?;
+        assert_eq!(status, 404, "{answer}");
+        assert!(!answer.to_string().contains("mine"), "{answer}");
+    }
 
     // A token past its time, one named in another workspace, and one named as a service principal's.
     let mut stale = f.request(None);
