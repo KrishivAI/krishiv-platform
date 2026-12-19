@@ -37,6 +37,7 @@ use tokio::sync::oneshot;
 use crate::errors::{
     NO_COMPUTE, TOKEN_NOT_LIVE, invalid_argument, new_support_id, secret_in_argument,
 };
+use crate::reads::McpReads;
 use crate::secret::find_secret;
 use crate::statement::{StatementRequest, StatementText};
 
@@ -60,7 +61,7 @@ const BODY_LIMIT: usize = 256 * 1024;
 
 /// The callers: the role in the data plane (ARCH-CHANGE-1, the container `--all-in-one` starts) and the role of
 /// `platformd` itself (`--only platform-mcp`).
-const CALLERS: &[CallerKind] = &[
+pub(crate) const CALLERS: &[CallerKind] = &[
     CallerKind::Program {
         program: Program::Dataplane,
         role: Some(MCP_ROLE),
@@ -105,7 +106,7 @@ pub static STATEMENTS: RouteEntry = RouteEntry::internal(
 /// The entries of this module, for `platformd`'s table.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&STATEMENTS]
+    vec![&STATEMENTS, &crate::reads::READS]
 }
 
 /// A future the backends return.
@@ -291,7 +292,8 @@ pub type LostWriteLog = Arc<dyn Fn(&ErrorLine) + Send + Sync>;
 /// The route's state: the three backends.
 #[derive(Clone)]
 pub struct StatementBackends {
-    tokens: Arc<dyn McpTokenRows>,
+    pub(crate) tokens: Arc<dyn McpTokenRows>,
+    pub(crate) reads: Option<Arc<dyn McpReads>>,
     computes: Arc<dyn StatementComputes>,
     audit: Arc<dyn StatementAudit>,
     lost_writes: LostWriteLog,
@@ -313,10 +315,18 @@ impl StatementBackends {
     ) -> Self {
         Self {
             tokens,
+            reads: None,
             computes,
             audit,
             lost_writes: frame_lost_write_log(),
         }
+    }
+
+    /// Answers the read tools with `reads`. Without it [`READS`](crate::reads::READS) answers `not_found`.
+    #[must_use]
+    pub fn with_reads(mut self, reads: Arc<dyn McpReads>) -> Self {
+        self.reads = Some(reads);
+        self
     }
 
     /// Logs a lost record write with `log` instead of the frame's log.

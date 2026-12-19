@@ -948,6 +948,32 @@ impl Queries {
             .collect()
     }
 
+    /// The newest queries the caller may see (their own, and those of the computes they manage), newest first,
+    /// as `GET /queries` lists them.
+    ///
+    /// # Errors
+    /// `invalid_request` for an unknown `status`, a page size out of range or a page token of another list; a
+    /// store failure is `internal`.
+    pub async fn recent(
+        &self,
+        caller: Caller,
+        workspace: Uuid,
+        status: Option<String>,
+        page_size: Option<u32>,
+        page_token: Option<PageToken>,
+    ) -> Result<Page<QueryRecord>, ApiError> {
+        // Only a known word gets past `Filters::of`, so the text needs no escaping.
+        let filters = status.as_ref().map(|status| format!("status={status}"));
+        let query = ListQuery {
+            page_size,
+            page_token,
+            status,
+            ..ListQuery::default()
+        };
+        self.list(caller, workspace, &query, filters.as_deref())
+            .await
+    }
+
     /// One page of the list.
     async fn list(
         &self,

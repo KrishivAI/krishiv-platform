@@ -7,7 +7,7 @@
 use std::error::Error;
 use std::net::SocketAddr;
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,6 +26,7 @@ use krishiv_platform_mcp::internal::{
     McpTokenRows as _, StatementAudit as _, StatementCaps, StatementComputes as _,
     StatementOutcome, StatementRecord,
 };
+use krishiv_platform_mcp::reads::READS;
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::onboarding::{StepName, onboarding_state};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -33,11 +34,12 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
-    ErrorCode, OrgId, PersonId, PlatformId, PrincipalKind, PrincipalRef, ServicePrincipalId,
-    SupportId, WorkspaceId,
+    ComputeId, ErrorCode, OrgId, PersonId, PlatformId, PrincipalKind, PrincipalRef,
+    ServicePrincipalId, SupportId, WorkspaceId,
 };
 use platformd::mcp_statements::{StoreAudit, StoreComputes, StoreTokens};
 use platformd::serve::{ServeConfig, ServeError, start};
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
 use uuid::Uuid;
@@ -729,11 +731,13 @@ fn socket_dir() -> Result<PathBuf, Box<dyn Error>> {
     Ok(dir)
 }
 
+const STATEMENTS: &str = "/internal/v1/mcp/statements";
+
 /// One `POST /internal/v1/mcp/statements` over the socket: the status and the body.
-async fn post(socket: &std::path::Path, body: &str) -> Result<(u16, String), Box<dyn Error>> {
+async fn post(socket: &Path, route: &str, body: &str) -> Result<(u16, String), Box<dyn Error>> {
     let mut stream = UnixStream::connect(socket).await?;
     let request = format!(
-        "POST /internal/v1/mcp/statements HTTP/1.1\r\nhost: platformd\r\ncontent-type: application/json\r\n\
+        "POST {route} HTTP/1.1\r\nhost: platformd\r\ncontent-type: application/json\r\n\
          content-length: {}\r\nconnection: close\r\n\r\n{body}",
         body.len()
     );
@@ -760,13 +764,10 @@ async fn get_metrics(ops: SocketAddr) -> Result<String, Box<dyn Error>> {
     Ok(answer)
 }
 
-#[tokio::test]
-async fn serve_refuses_a_program_socket_it_cannot_bind() -> TestResult {
-    let f = fixture().await?;
-    let dir = socket_dir()?;
-    let socket = dir.join("missing").join("programs.sock");
+/// `serve` with every port free and its program routes on `socket`.
+fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Error>> {
     let any: SocketAddr = "127.0.0.1:0".parse()?;
-    let config = ServeConfig {
+    Ok(ServeConfig {
         app: f.db.options(Role::App),
         cross_org: f.db.options(Role::CrossOrg),
         position: f.db.options(Role::Position),
@@ -777,7 +778,7 @@ async fn serve_refuses_a_program_socket_it_cannot_bind() -> TestResult {
         console_dir: None,
         console_url: "https://console.krishiv.test".to_owned(),
         forwarded: None,
-        programs_socket: Some(socket.clone()),
+        programs_socket: Some(socket.to_owned()),
         compute_internal: None,
         authority_dir: None,
         computes: None,
@@ -785,7 +786,15 @@ async fn serve_refuses_a_program_socket_it_cannot_bind() -> TestResult {
         samples_dir: None,
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
-    };
+    })
+}
+
+#[tokio::test]
+async fn serve_refuses_a_program_socket_it_cannot_bind() -> TestResult {
+    let f = fixture().await?;
+    let dir = socket_dir()?;
+    let socket = dir.join("missing").join("programs.sock");
+    let config = programs_config(&f, &socket)?;
     let refused = start(&config).await;
     assert!(
         matches!(&refused, Err(ServeError::BindSocket { path, .. }) if *path == socket),
@@ -803,27 +812,7 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
     f.give_c1_away().await?;
     let dir = socket_dir()?;
     let socket = dir.join("programs.sock");
-    let any: SocketAddr = "127.0.0.1:0".parse()?;
-    let config = ServeConfig {
-        app: f.db.options(Role::App),
-        cross_org: f.db.options(Role::CrossOrg),
-        position: f.db.options(Role::Position),
-        housekeeping: f.db.options(Role::Housekeeping),
-        public: any,
-        ops: any,
-        object_store: None,
-        console_dir: None,
-        console_url: "https://console.krishiv.test".to_owned(),
-        forwarded: None,
-        programs_socket: Some(socket.clone()),
-        compute_internal: None,
-        authority_dir: None,
-        computes: None,
-        storage_root: None,
-        samples_dir: None,
-        egress: Egress::default(),
-        oidc_secrets: EnvOrFile::env_only(),
-    };
+    let config = programs_config(&f, &socket)?;
     let started = start(&config).await?;
     assert!(started.serves_programs());
     let ops = started.ops_addr()?;
@@ -837,16 +826,26 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
     // A token that is not live: refused before any compute is looked at, and no record.
     let mut stale = f.request(Some("c1"));
     stale.jti = "j-old".to_owned();
-    let (status, body) = post(&socket, &serde_json::to_string(&stale)?).await?;
+    let (status, body) = post(&socket, STATEMENTS, &serde_json::to_string(&stale)?).await?;
     assert_eq!(status, 404, "{body}");
     assert!(body.contains(TOKEN_NOT_LIVE), "{body}");
     // No compute named and none set: the class, one refused record.
-    let (status, body) = post(&socket, &serde_json::to_string(&f.request(None))?).await?;
+    let (status, body) = post(
+        &socket,
+        STATEMENTS,
+        &serde_json::to_string(&f.request(None))?,
+    )
+    .await?;
     assert_eq!(status, 400, "{body}");
     assert!(body.contains(NO_COMPUTE), "{body}");
     // A live token on a compute: the person has no access to it, so it is not found, one refused record
     // with the compute.
-    let (status, body) = post(&socket, &serde_json::to_string(&f.request(Some("c1")))?).await?;
+    let (status, body) = post(
+        &socket,
+        STATEMENTS,
+        &serde_json::to_string(&f.request(Some("c1")))?,
+    )
+    .await?;
     assert_eq!(status, 404, "{body}");
     assert!(body.contains("not_found"), "{body}");
 
@@ -918,6 +917,142 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
         "the second listener's socket file was removed"
     );
     drop(second);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// The answer of one read tool for `request`'s token, over the program socket.
+async fn read_tool(
+    socket: &Path,
+    request: &StatementRequest,
+    read: Value,
+) -> Result<(u16, Value), Box<dyn Error>> {
+    let body = json!({
+        "org_id": request.org_id,
+        "workspace_id": request.workspace_id,
+        "principal": request.principal,
+        "client_id": request.client_id,
+        "jti": request.jti,
+        "read": read,
+    });
+    let (status, body) = post(socket, READS.path, &body.to_string()).await?;
+    Ok((status, serde_json::from_str(&body)?))
+}
+
+/// The texts at `field` of the rows of `list`.
+fn texts<'a>(answer: &'a Value, list: &str, field: &str) -> Vec<&'a str> {
+    answer["result"][list]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row[field].as_str())
+        .collect()
+}
+
+/// The read tools over `serve`'s own wiring: each call reads the person's rights again, so a compute given away is
+/// gone from the next answer while the token is still live.
+#[tokio::test]
+async fn the_read_tools_answer_only_what_the_person_may_see() -> TestResult {
+    let f = fixture().await?;
+    let stranger = f.other().await?;
+    let mut admin = f.db.connect_admin().await?;
+    for (query, person, state) in [
+        ("mine", f.person, "finished"),
+        ("mine-failed", f.person, "failed"),
+        ("theirs", stranger, "finished"),
+    ] {
+        sqlx::query(
+            "INSERT INTO query_history (org_id, workspace_id, compute_id, compute_name, session_id, query_id, \
+             ended_at, member_id, state, principal_id, principal_kind, statement_text, submitted_at, wall_ns, seq, \
+             ended_by) \
+             VALUES ($1, $2, $3, 'C1', 's1', $4, now(), 'm1', $5, $6, 'person', $4, now() - interval '1 second', \
+             3000000, 1, 'engine')",
+        )
+        .bind(f.org)
+        .bind(f.ws)
+        .bind(ComputeId::from_uuid(f.compute).to_string())
+        .bind(query)
+        .bind(state)
+        .bind(PersonId::from_uuid(person).to_string())
+        .execute(&mut admin)
+        .await?;
+    }
+    let dir = socket_dir()?;
+    let socket = dir.join("programs.sock");
+    let started = start(&programs_config(&f, &socket)?).await?;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(started.run(async move {
+        let _ = stopped.await;
+    }));
+    let live = f.request(None);
+    let list = json!({"tool": "list_computes"});
+    let get = json!({"tool": "get_compute", "compute": "c1"});
+
+    // Owning `c1` shows it only to a person whose role gives `USE`, and this one has no role yet.
+    let (status, answer) = read_tool(&socket, &live, list.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert!(texts(&answer, "computes", "name").is_empty(), "{answer}");
+
+    // `c1` is somebody else's now: not listed, and by name the same answer as a compute that never was. The person
+    // manages nothing, so the history is their own.
+    f.give_c1_away().await?;
+    let (status, answer) = read_tool(&socket, &live, list.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert!(texts(&answer, "computes", "name").is_empty(), "{answer}");
+    let (status, hidden) = read_tool(&socket, &live, get.clone()).await?;
+    assert_eq!(status, 404, "{hidden}");
+    let absent = json!({"tool": "get_compute", "compute": "never"});
+    let (status, absent) = read_tool(&socket, &live, absent).await?;
+    assert_eq!(status, 404, "{absent}");
+    assert_eq!(hidden["error"]["message"], absent["error"]["message"]);
+
+    let history = json!({"tool": "query_history"});
+    let (status, answer) = read_tool(&socket, &live, history.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    let mut seen = texts(&answer, "queries", "statement");
+    seen.sort_unstable();
+    assert_eq!(seen, ["mine", "mine-failed"], "{answer}");
+    let failed = json!({"tool": "query_history", "status": "failed"});
+    let (_, answer) = read_tool(&socket, &live, failed).await?;
+    assert_eq!(
+        texts(&answer, "queries", "statement"),
+        ["mine-failed"],
+        "{answer}"
+    );
+    assert_eq!(answer["result"]["queries"][0]["duration_ms"], 3, "{answer}");
+    let unknown = json!({"tool": "query_history", "status": "lost"});
+    let (status, answer) = read_tool(&socket, &live, unknown).await?;
+    assert_eq!(status, 400, "{answer}");
+
+    // A role with `USE` shows the compute, and still no more than the person's own history.
+    f.viewer().await?;
+    let (_, answer) = read_tool(&socket, &live, list.clone()).await?;
+    assert_eq!(texts(&answer, "computes", "name"), ["C1"], "{answer}");
+    let (status, answer) = read_tool(&socket, &live, get.clone()).await?;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["result"]["size"], "small", "{answer}");
+    assert_eq!(answer["result"]["limits"]["calls_at_once"], 4, "{answer}");
+    let (_, answer) = read_tool(&socket, &live, history.clone()).await?;
+    assert_eq!(texts(&answer, "queries", "statement").len(), 2, "{answer}");
+
+    // A token past its time, one named in another workspace, and one named as a service principal's.
+    let mut stale = f.request(None);
+    stale.jti = "j-old".to_owned();
+    let mut elsewhere = f.request(None);
+    elsewhere.workspace_id = WorkspaceId::from_uuid(Uuid::new_v4()).to_string();
+    let mut service = f.request(None);
+    service.principal.kind = PrincipalKind::ServicePrincipal;
+    service.principal.id = ServicePrincipalId::from_uuid(f.person).to_string();
+    for dead in [stale, elsewhere, service] {
+        for read in [&list, &get, &history] {
+            let (status, answer) = read_tool(&socket, &dead, read.clone()).await?;
+            assert_eq!(status, 404, "{answer}");
+            assert!(answer.to_string().contains(TOKEN_NOT_LIVE), "{answer}");
+        }
+    }
+
+    let _ = stop.send(());
+    tokio::time::timeout(Duration::from_secs(30), task).await???;
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
