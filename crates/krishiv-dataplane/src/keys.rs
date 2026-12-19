@@ -37,6 +37,9 @@ pub(crate) struct Pace {
     pub(crate) first_retry: Duration,
     /// The longest pause between loads that fail.
     pub(crate) slowest_retry: Duration,
+    /// How long keys are used after the last good load. `platformd` can be away for a short time; a key that was
+    /// taken back meanwhile must not be good for longer than this and one `slowest_retry`.
+    pub(crate) oldest: Duration,
 }
 
 impl Pace {
@@ -46,6 +49,7 @@ impl Pace {
         wanted: Duration::from_secs(10),
         first_retry: Duration::from_secs(1),
         slowest_retry: Duration::from_secs(30),
+        oldest: Duration::from_secs(3600),
     };
 }
 
@@ -73,12 +77,14 @@ impl KeyLoader {
         }
     }
 
-    /// Loads the keys now and then again, forever. A load that fails keeps the keys there are.
+    /// Loads the keys now and then again, forever. A load that fails keeps the keys there are until they are too old.
     pub(crate) async fn run(self) {
         let mut retry = self.pace.first_retry;
+        let mut loaded: Option<Instant> = None;
         loop {
             match self.load().await {
                 Ok(()) => {
+                    loaded = Some(Instant::now());
                     retry = self.pace.first_retry;
                     let earliest = Instant::now() + self.pace.wanted;
                     let wanted = async {
@@ -92,6 +98,14 @@ impl KeyLoader {
                 }
                 Err(cause) => {
                     tracing::warn!(cause = %cause, "the keys of the notebook tickets were not loaded");
+                    if loaded.is_some_and(|at| at.elapsed() >= self.pace.oldest) {
+                        loaded = None;
+                        self.keys.replace(&KeyList { keys: Vec::new() });
+                        self.ready.send_replace(false);
+                        tracing::warn!(
+                            "the keys of the notebook tickets are too old and no longer used"
+                        );
+                    }
                     sleep(retry).await;
                     retry = (retry * 2).min(self.pace.slowest_retry);
                 }
@@ -164,6 +178,7 @@ mod tests {
 
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use krishiv_platform_kernel_relay::TicketError;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     use tokio::net::UnixListener;
 
@@ -233,8 +248,8 @@ mod tests {
         .unwrap_or_else(|_| assert!(done(), "{what}"));
     }
 
-    /// A ticket in form that names the key `k2`.
-    fn unknown_key(keys: &TicketKeys) {
+    /// The refusal of a ticket in form that names the key `k2`.
+    fn unknown_key(keys: &TicketKeys) -> TicketError {
         let part = |text: &str| URL_SAFE_NO_PAD.encode(text);
         let token = format!(
             "{}.{}.{}",
@@ -242,7 +257,7 @@ mod tests {
             part("{}"),
             URL_SAFE_NO_PAD.encode([1; 64])
         );
-        assert!(keys.verify(&token, SystemTime::now()).is_err());
+        keys.verify(&token, SystemTime::now()).expect_err("refused")
     }
 
     #[tokio::test]
@@ -262,6 +277,7 @@ mod tests {
             wanted: LONG,
             first_retry: Duration::from_millis(1),
             slowest_retry: SHORT,
+            oldest: LONG,
         };
         let (_keys, mut ready) = start(&fake.socket, pace);
         timeout(Duration::from_secs(20), ready.wait_for(|r| *r))
@@ -279,12 +295,13 @@ mod tests {
             wanted: Duration::from_millis(400),
             first_retry: LONG,
             slowest_retry: LONG,
+            oldest: LONG,
         };
         let (keys, mut ready) = start(&fake.socket, pace);
         ready.wait_for(|r| *r).await.expect("ready");
         let loaded = Instant::now();
         for _ in 0..50 {
-            unknown_key(&keys);
+            assert_eq!(unknown_key(&keys), TicketError::UnknownKey);
         }
         until("a second load", || fake.loads.load(Ordering::SeqCst) == 2).await;
         assert!(loaded.elapsed() >= Duration::from_millis(350));
@@ -305,6 +322,7 @@ mod tests {
             wanted: LONG,
             first_retry: Duration::from_millis(300),
             slowest_retry: LONG,
+            oldest: LONG,
         };
         let (_keys, mut ready) = start(&fake.socket, pace);
         ready.wait_for(|r| *r).await.expect("ready");
@@ -315,5 +333,28 @@ mod tests {
             .await
             .expect("in time")
             .expect("not ready");
+    }
+
+    #[tokio::test]
+    async fn keys_that_were_not_loaded_again_in_time_are_dropped() {
+        let fake = platformd("old", vec![(200, LIST.to_owned()), (500, String::new())]);
+        let pace = Pace {
+            refresh: SHORT,
+            wanted: LONG,
+            first_retry: SHORT,
+            slowest_retry: SHORT,
+            oldest: Duration::from_millis(400),
+        };
+        let (keys, mut ready) = start(&fake.socket, pace);
+        ready.wait_for(|r| *r).await.expect("ready");
+        let loaded = Instant::now();
+        assert_eq!(unknown_key(&keys), TicketError::UnknownKey);
+        timeout(Duration::from_secs(20), ready.wait_for(|r| !*r))
+            .await
+            .expect("in time")
+            .expect("not ready");
+        assert!(loaded.elapsed() >= Duration::from_millis(350), "not before");
+        assert_eq!(unknown_key(&keys), TicketError::NoKeys);
+        assert!(fake.loads.load(Ordering::SeqCst) > 2, "the loads go on");
     }
 }

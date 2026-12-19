@@ -85,7 +85,7 @@ pub enum Right {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TicketError {
-    /// No key was loaded yet, so no ticket can be checked.
+    /// No key is loaded: none yet, or the last ones became too old. No ticket can be checked.
     #[error("no signing key is loaded")]
     NoKeys,
     /// Not a signed token of the one form that is taken.
