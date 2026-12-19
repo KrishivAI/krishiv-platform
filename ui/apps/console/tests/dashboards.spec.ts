@@ -123,15 +123,20 @@ test("a panel that never started, one whose column is gone, and one whose result
   await expect(tile(page, "Margin")).toContainText("The saved query is missing");
 });
 
-test("without a compute to run on, the page says whom to ask", async ({ page }) => {
-  await open(page, SALES_PAGE, {
-    ...salesPage(),
-    [`POST ${RUN}`]: { status: 403, json: { error: { code: "forbidden", message: "no", support_id: "s" } } },
+for (const [name, status, error] of [
+  ["one the caller may not use", 403, { code: "forbidden" }],
+  ["an absent or hidden one", 404, { code: "not_found", class: "KRISHIV_COMPUTE_NOT_FOUND" }],
+] as const) {
+  test(`without a compute to run on, the page says whom to ask: ${name}`, async ({ page }) => {
+    await open(page, SALES_PAGE, {
+      ...salesPage(),
+      [`POST ${RUN}`]: { status, json: { error: { ...error, message: "no", support_id: "s" } } },
+    });
+    await expect(page.getByText("You cannot use this dashboard's compute")).toBeVisible();
+    await expect(page.getByText("Ask the owner to share a compute with you", { exact: false })).toBeVisible();
+    await expect(tile(page, "Orders")).toHaveCount(0);
   });
-  await expect(page.getByText("You cannot use this dashboard's compute")).toBeVisible();
-  await expect(page.getByText("Ask the owner to share a compute with you", { exact: false })).toBeVisible();
-  await expect(tile(page, "Orders")).toHaveCount(0);
-});
+}
 
 test("no such dashboard", async ({ page }) => {
   await open(page, "/w/acme/dashboards/dsh_none", {
