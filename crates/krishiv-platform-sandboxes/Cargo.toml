@@ -1,0 +1,35 @@
+[package]
+name = "krishiv-platform-sandboxes"
+description = "The sandbox manager module: the state machine, leases, the loop and the orphan sweep (sandboxes spec, layer 3)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom = { workspace = true }
+hmac = { workspace = true }
+jiff = { workspace = true }
+krishiv-platform-api = { workspace = true }
+krishiv-platform-sandbox-backend = { workspace = true }
+krishiv-platform-store = { workspace = true }
+krishiv-platform-types = { workspace = true }
+krishiv-sandbox-protocol = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v7"] }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+krishiv-platform-testkit = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "test-util", "time"] }
+uuid = { workspace = true, features = ["v4"] }

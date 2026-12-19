@@ -38,6 +38,8 @@ krishiv-platform-access = 3
 krishiv-platform-agent = 3
 # The platform MCP role (ARCH-CHANGE-1): a service crate, no store.
 krishiv-platform-mcp = 3
+# The notebook relay (NB-2): read, save and stored outputs, a role of `krishiv-dataplane`; no store.
+krishiv-platform-kernel-relay = 3
 # The compute backend interface and its conformance suite (layer 2): no store, no sqlx.
 krishiv-platform-compute-backend = 1
 # The sandbox backend interface, and the frames of the agent inside every sandbox (an Apache-2.0 island).
@@ -63,10 +65,15 @@ krishiv-platform-notebooks = 3
 krishiv-platform-records = 3
 # Saved queries, dashboards, alerts and their versions.
 krishiv-platform-dashboards = 3
+# The sandbox manager: rows, leases, the loop, the orphan sweep.
+krishiv-platform-sandboxes = 3
 krishiv-platform-compute-docker = 3
+krishiv-platform-compute-kubernetes = 3
 platformd = 4
 # A program of its own (router.md section 8); never Postgres, never a key (walls below).
 krishiv-router = 4
+# The KrishivCompute operator: kube only through the wall below, never Postgres.
+krishiv-operator = 4
 
 # The walls of TA3.8. Crate selectors: a name, a prefix ending in `*`, or `layer:N`; a name that is
 # not a workspace member yet selects nothing, so a wall is in place before its crate. `only_in`:
@@ -84,6 +91,13 @@ only_in = [
   "krishiv-platform-sandbox-kubernetes",
   "krishiv-platform-sandbox-agent-sandbox",
 ]
+
+# The environment fetch's archive crates, for
+# `krishiv-operator fetch` only. ruzstd is the pure-Rust zstd; the `zstd` crate (C library) is not allowed.
+[[forbidden]]
+ta = "TA3.8 (a), fetch"
+packages = ["tar", "ruzstd"]
+only_in = ["krishiv-operator"]
 
 [[forbidden]]
 ta = "TA3.8 (b)"

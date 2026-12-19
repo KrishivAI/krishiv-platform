@@ -27,8 +27,8 @@ pub use choice::{Candidate, InstallKind, Missing, Need, NoBackend, Policy, Rejec
 pub use krishiv_platform_compute_backend::InstallId;
 pub use krishiv_sandbox_protocol::End;
 pub use spec::{
-    BootstrapCredential, Egress, Image, InCellEndpoint, IngressRole, IpRange, Mount, MountSource,
-    Profile, SandboxSize, SandboxSpec, SpecHash, SpecProblem,
+    AllowedHost, BootstrapCredential, Egress, Image, InCellEndpoint, IngressRole, IpRange, Mount,
+    MountSource, Profile, SandboxSize, SandboxSpec, SpecHash, SpecProblem,
 };
 
 /// The labels a backend puts on everything it creates, so the orphan sweep of one install finds its own objects
