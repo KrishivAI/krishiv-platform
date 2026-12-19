@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// DB2-1: the list of dashboards and the view page: every form of panel, a broken panel beside working ones, no compute
+// to run on, the phone's order, the choices in the address, and a chart read with the keyboard.
+import { expect, test, type Page } from "@playwright/test";
+import { BROKEN, DASHBOARDS, DOCUMENT, MINE, panelState, SALES, SALES_PAGE, salesPage, WS } from "./dashboards-stubs";
+import { NOW, stubApi, type Overrides } from "./stubs";
+
+const RUN = `${WS}/dashboards/${SALES}:run`;
+
+async function open(page: Page, path: string, overrides: Overrides = salesPage()) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+  const runs = () => stubs.sent.filter((s) => s.path === RUN).map((s) => s.request.postDataJSON() as unknown);
+  return { stubs, runs };
+}
+const tile = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
+const filters = (page: Page) => page.getByRole("group", { name: "Choose what the dashboard shows" });
+
+test("the menu opens the list, and the list a dashboard", async ({ page }) => {
+  await open(page, "/w/acme");
+  await page.getByRole("navigation").getByRole("link", { name: "Dashboards" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Dashboards" })).toBeVisible();
+  const rows = page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr");
+  await expect(rows).toHaveText([/^Sales\s*asha/, /^Nightly load\s*You/]);
+  await rows.getByRole("link", { name: "Sales" }).click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
+});
+
+test("the list keeps only the caller's own, and says when there are none", async ({ page }) => {
+  const { stubs } = await open(page, "/w/acme/dashboards", {
+    ...salesPage(),
+    [`GET ${WS}/dashboards`]: { json: { items: [] } },
+  });
+  await expect(page.getByText("No dashboards yet")).toBeVisible();
+  await page.goto("/w/acme/dashboards?owner=me");
+  await expect(page.getByText("None of them is yours")).toBeVisible();
+  const last = stubs.sent.filter((s) => s.path === `${WS}/dashboards`).at(-1);
+  expect(new URL(last?.request.url() ?? "").searchParams.get("created_by")).toBe("me");
+  await page
+    .getByRole("button", { name: "Show all" })
+    .or(page.getByRole("link", { name: "Show all" }))
+    .click();
+  await expect(page).toHaveURL("/w/acme/dashboards");
+});
+
+test("a longer list goes on from its token", async ({ page }) => {
+  await open(page, "/w/acme/dashboards", {
+    ...salesPage(),
+    [`GET ${WS}/dashboards`]: { json: { items: [DASHBOARDS.items[0]], next_page_token: "t2" } },
+  });
+  await expect(page.getByText("1 dashboards shown")).toBeVisible();
+  await page.route(`**${WS}/dashboards?*page_token=t2*`, (route) => route.fulfill({ json: { items: [MINE] } }));
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.getByRole("link", { name: "Nightly load" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+});
+
+test("every form of panel shows its rows, and a broken one fails alone", async ({ page }) => {
+  const { runs } = await open(page, SALES_PAGE);
+  await expect(page.getByText("Runs as you on bi.")).toBeVisible();
+  await expect(tile(page, "Orders")).toContainText("1,284");
+  await expect(tile(page, "Orders")).toContainText("Up 9.7% vs previous period");
+  await expect(tile(page, "Revenue")).toContainText("Down 7.2% vs previous period");
+  await expect(tile(page, "About").locator("strong")).toHaveText("paid");
+  await expect(tile(page, "Orders by day").locator("path.line")).toHaveCount(2);
+  await expect(tile(page, "Revenue by region")).toContainText("United States");
+  await expect(tile(page, "Late orders").getByRole("cell", { name: "Lindqvist AB" })).toBeVisible();
+
+  const margin = tile(page, "Margin");
+  await expect(margin).toContainText("This panel failed");
+  await expect(margin).toContainText(BROKEN.message);
+  await expect(margin).toContainText(BROKEN.class);
+  await expect(margin.getByRole("link", { name: "Open query: Margin" })).toHaveAttribute(
+    "href",
+    "/w/acme/queries/st-margin",
+  );
+  await expect(tile(page, "About").getByRole("link")).toHaveCount(0);
+  expect(runs()).toEqual([{ variables: {} }]);
+});
+
+test("a panel the caller may not read says so without the engine's text", async ({ page }) => {
+  await open(page, SALES_PAGE, {
+    ...salesPage(),
+    ...panelState("margin", {
+      state: "failed",
+      error: { class: "INSUFFICIENT_PRIVILEGES", message: "asha.hidden.payroll" },
+    }),
+    ...panelState("late", { state: "cancelled" }),
+  });
+  await expect(tile(page, "Margin")).toContainText("Not available to you");
+  await expect(tile(page, "Margin")).not.toContainText("payroll");
+  await expect(tile(page, "Late orders")).toContainText("Its query was cancelled.");
+  await expect(tile(page, "Orders")).toContainText("1,284");
+});
+
+test("a panel that never started, one whose column is gone, and one whose result is", async ({ page }) => {
+  const overrides = salesPage({
+    panels: DOCUMENT.panels.map((p) => (p.id === "orders" ? { ...p, viz: { type: "number", value: "gone" } } : p)),
+  });
+  await open(page, SALES_PAGE, {
+    ...overrides,
+    [`POST ${RUN}`]: {
+      json: {
+        version: 3,
+        panels: [
+          { panel: "orders", statement_id: "st-orders" },
+          { panel: "late", statement_id: "st-late" },
+          { panel: "margin", error_class: "KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND", error_message: "no query" },
+        ],
+      },
+    },
+    [`GET ${WS}/statements/st-late/result`]: {
+      status: 410,
+      json: { error: { code: "result_expired", message: "gone", support_id: "s" } },
+    },
+  });
+  await expect(tile(page, "Orders")).toContainText('The query has no column "gone" any more.');
+  await expect(tile(page, "Late orders")).toContainText("Its result is no longer kept.");
+  await expect(tile(page, "Margin")).toContainText("The saved query is missing");
+});
+
+test("without a compute to run on, the page says whom to ask", async ({ page }) => {
+  await open(page, SALES_PAGE, {
+    ...salesPage(),
+    [`POST ${RUN}`]: { status: 403, json: { error: { code: "forbidden", message: "no", support_id: "s" } } },
+  });
+  await expect(page.getByText("You cannot use this dashboard's compute")).toBeVisible();
+  await expect(page.getByText("Ask the owner to share a compute with you", { exact: false })).toBeVisible();
+  await expect(tile(page, "Orders")).toHaveCount(0);
+});
+
+test("no such dashboard", async ({ page }) => {
+  await open(page, "/w/acme/dashboards/dsh_none", {
+    ...salesPage(),
+    [`GET ${WS}/dashboards/dsh_none`]: {
+      status: 404,
+      json: { error: { code: "not_found", message: "no", support_id: "s" } },
+    },
+  });
+  await expect(page.getByText("No such dashboard")).toBeVisible();
+  await page.getByRole("link", { name: "All dashboards" }).click();
+  await expect(page).toHaveURL("/w/acme/dashboards");
+});
+
+test("the choices are in the address and go to the run", async ({ page }) => {
+  const { runs } = await open(page, `${SALES_PAGE}?v.region=EU&v.region2=x&range=nonsense`);
+  await expect(tile(page, "Orders")).toContainText("1,284");
+  await expect(filters(page).getByRole("combobox", { name: "Region" })).toHaveValue("EU");
+  expect(runs().at(-1)).toEqual({ variables: { region: "EU" } });
+
+  await page.getByRole("button", { name: "Last 24 h" }).click();
+  await expect(page).toHaveURL(/range=last_24h/);
+  await expect(page.getByRole("button", { name: "Last 24 h" })).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => runs().at(-1)).toEqual({ variables: { region: "EU" }, time_range: "last_24h" });
+
+  await filters(page).getByRole("combobox", { name: "Region" }).selectOption("All");
+  await filters(page).getByRole("textbox", { name: "Shop" }).fill("Köln 1");
+  await filters(page).getByRole("textbox", { name: "Shop" }).press("Enter");
+  await expect.poll(() => runs().at(-1)).toEqual({ variables: { shop: "Köln 1" }, time_range: "last_24h" });
+
+  await page.getByRole("button", { name: "Last 7 days" }).click();
+  await expect(page).toHaveURL(/\?v\.shop=K%C3%B6ln(\+|%20)1$/);
+});
+
+test("a custom range needs its end after its start", async ({ page }) => {
+  const { runs } = await open(page, SALES_PAGE);
+  await page.getByRole("button", { name: "Custom" }).click();
+  const apply = page.getByRole("button", { name: "Apply" });
+  await page.getByLabel("From").fill("2026-11-02T00:00");
+  await page.getByLabel("To", { exact: true }).fill("2026-11-01T00:00");
+  await expect(page.getByRole("alert")).toHaveText("The end must be after the start.");
+  await expect(apply).toBeDisabled();
+  await page.getByLabel("To", { exact: true }).fill("2026-11-03T00:00");
+  await apply.click();
+  await expect(page).toHaveURL(/range=2026-11-0/);
+  await expect
+    .poll(() => runs().at(-1))
+    .toMatchObject({ time_range: expect.stringMatching(/^2026-11-0.*\/2026-11-0/) });
+});
+
+test("Refresh runs the panels again", async ({ page }) => {
+  const { stubs, runs } = await open(page, SALES_PAGE);
+  await expect(tile(page, "Orders")).toContainText("1,284");
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect.poll(() => runs().length).toBe(2);
+  // Each run has a key of its own.
+  const keys = stubs.sent.filter((s) => s.path === RUN).map((s) => s.request.headers()["idempotency-key"]);
+  expect(new Set(keys).size).toBe(2);
+  for (const key of keys) expect(key).toMatch(/^[0-9a-f-]{36}$/);
+});
+
+test("the arrow keys read a chart, and its rows are a table away", async ({ page }) => {
+  await open(page, SALES_PAGE);
+  const panel = tile(page, "Orders by day");
+  const chart = panel.getByRole("group", { name: /^Orders by day: line chart, 7 points/ });
+  await chart.focus();
+  await page.keyboard.press("End");
+  await expect(chart.locator("[aria-live]")).toHaveText(/28.*eu 139.*us 88/);
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowLeft");
+  await expect(chart.locator("[aria-live]")).toHaveText(/25.*eu 127.*us No value/);
+  await page.keyboard.press("Escape");
+  await expect(chart.locator("[aria-live]")).toHaveText("");
+
+  await panel.getByRole("button", { name: "Show as a table: Orders by day" }).click();
+  await expect(panel.getByRole("cell", { name: "142" })).toBeVisible();
+  await panel.getByRole("button", { name: "Show as a chart: Orders by day" }).click();
+
+  const bars = tile(page, "Revenue by region").getByRole("group", { name: /bar chart, 4 bars/ });
+  await bars.focus();
+  await page.keyboard.press("Home");
+  await expect(bars.locator("[aria-live]")).toHaveText(/Germany.*18,400/);
+});
+
+test("on a phone the numbers come first and the panels stack", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const last = DOCUMENT.panels.map((p) => (p.id === "revenue" ? { ...p, grid: { x: 0, y: 20, w: 3, h: 2 } } : p));
+  await open(page, SALES_PAGE, salesPage({ panels: last }));
+  await expect(tile(page, "Orders")).toContainText("1,284");
+  await expect(page.locator(".db-panel h2")).toHaveText([
+    "Orders",
+    "Revenue",
+    "About",
+    "Orders by day",
+    "Revenue by region",
+    "Late orders",
+    "Margin",
+  ]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test("a dashboard with nothing on it runs nothing", async ({ page }) => {
+  const { runs } = await open(page, SALES_PAGE, salesPage({ panels: [], variables: [], time_range: null }));
+  await expect(page.getByText("Nothing on it yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh" })).toHaveCount(0);
+  expect(runs()).toEqual([]);
+});

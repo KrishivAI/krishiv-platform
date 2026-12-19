@@ -103,6 +103,9 @@ const IDEMPOTENT_OPERATIONS = new Set<string>([
   // A job, and Run now.
   "POST /api/v1/w/{ws}/jobs",
   "POST /api/v1/w/{ws}/jobs/{job}:run",
+  // A dashboard; a run of its panels starts statements.
+  "POST /api/v1/w/{ws}/dashboards",
+  "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
 ]);
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);

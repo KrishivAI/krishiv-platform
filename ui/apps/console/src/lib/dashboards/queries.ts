@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The dashboard pages' calls: the list a page at a time, one dashboard, a run of its panels as the viewer, and each
+// panel's statement and rows by the statement's id.
+import { api, body } from "#lib/api/client.ts";
+import type { components } from "#lib/api/schema.gen.ts";
+import type { Cell } from "#lib/sql/cells.ts";
+import { isTerminal } from "#lib/sql/statement.ts";
+import { REFRESH_MS, type DashboardObject, type DashboardSummary, type Refresh } from "./document.ts";
+import type { Rows } from "./rows.ts";
+
+type Statement = components["schemas"]["Statement"];
+type RunDashboard = components["schemas"]["RunDashboard"];
+
+const PAGE_SIZE = 50;
+export type DashboardPage = { items: DashboardSummary[]; next_page_token?: string | null };
+
+/** Every read of a workspace's dashboards starts with this key. */
+export const dashboardsKey = (ws: string) => ["w", ws, "dashboard"] as const;
+
+export const dashboardsQuery = (ws: string, mine: boolean) => ({
+  queryKey: [...dashboardsKey(ws), "list", { mine }] as const,
+  queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<DashboardPage> =>
+    body(
+      await api.GET("/api/v1/w/{ws}/dashboards", {
+        params: {
+          path: { ws },
+          query: {
+            page_size: PAGE_SIZE,
+            ...(mine ? { created_by: "me" as const } : {}),
+            ...(pageParam ? { page_token: pageParam } : {}),
+          },
+        },
+      }),
+    ),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: DashboardPage) => last.next_page_token ?? undefined,
+});
+
+export const dashboardQuery = (ws: string, dashboard: string) => ({
+  queryKey: [...dashboardsKey(ws), dashboard] as const,
+  queryFn: async (): Promise<DashboardObject> =>
+    body(await api.GET("/api/v1/w/{ws}/dashboards/{dashboard}", { params: { path: { ws, dashboard } } })),
+});
+
+/**
+ * A run of the panels for the choices made. It starts statements on the viewer's compute, so it runs on open, on a
+ * changed choice, on Refresh and at the document's own interval while the page is in sight, never on a refocus.
+ */
+export const runQuery = (
+  ws: string,
+  dashboard: string,
+  o: { version: number | undefined; refresh: Refresh; enabled: boolean; request: RunDashboard },
+) => ({
+  queryKey: [...dashboardsKey(ws), dashboard, "run", o.version, o.request] as const,
+  queryFn: async () =>
+    body(
+      await api.POST("/api/v1/w/{ws}/dashboards/{dashboard}:run", {
+        params: { path: { ws, dashboard } },
+        body: o.request,
+      }),
+    ),
+  enabled: o.enabled,
+  staleTime: REFRESH_MS[o.refresh] || Infinity,
+  gcTime: 5 * 60_000,
+  refetchInterval: REFRESH_MS[o.refresh],
+  refetchIntervalInBackground: false,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+  retry: false,
+});
+
+/** A panel's statement, read often at first, as most panels answer from the cache, then every 2 s. */
+export const panelStatementQuery = (ws: string, id: string | undefined) => ({
+  queryKey: [...dashboardsKey(ws), "statement", id ?? ""] as const,
+  queryFn: async (): Promise<Statement> =>
+    body(await api.GET("/api/v1/w/{ws}/statements/{statement}", { params: { path: { ws, statement: id ?? "" } } })),
+  enabled: id !== undefined,
+  staleTime: Infinity,
+  refetchOnWindowFocus: false,
+  refetchInterval: (q: { state: { data?: Statement; dataUpdateCount: number } }) =>
+    isTerminal(q.state.data?.state) ? false : q.state.dataUpdateCount < 8 ? 250 : 2_000,
+  retry: false,
+});
+
+/** A panel's rows, up to `most`, then no further page. The rows before them stay until these are there. */
+export const panelRowsQuery = (ws: string, id: string | undefined, most: number, enabled: boolean) => ({
+  queryKey: [...dashboardsKey(ws), "rows", id ?? "", most] as const,
+  queryFn: async (): Promise<Rows> => {
+    const held: Rows = { columns: [], rows: [], more: false };
+    let token: string | undefined;
+    do {
+      const page = body(
+        await api.GET("/api/v1/w/{ws}/statements/{statement}/result", {
+          params: { path: { ws, statement: id ?? "" }, query: token ? { page_token: token } : {} },
+          headers: { Accept: "application/json" },
+        }),
+      ) as components["schemas"]["ResultPage"];
+      held.columns = page.columns;
+      for (const row of page.rows) held.rows.push(row as Cell[]);
+      token = page.next_page_token ?? undefined;
+    } while (token !== undefined && held.rows.length < most);
+    held.more = token !== undefined || held.rows.length > most;
+    held.rows.length = Math.min(held.rows.length, most);
+    return held;
+  },
+  enabled: enabled && id !== undefined,
+  placeholderData: (before: Rows | undefined) => before,
+  staleTime: Infinity,
+  gcTime: 5 * 60_000,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+  retry: false,
+});

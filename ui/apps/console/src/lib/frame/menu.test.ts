@@ -53,7 +53,17 @@ describe("entries without a page in this build", () => {
       WORKSPACE_PAGES,
       (e) => e.id,
     ).map((e) => e.id);
-    expect(shown).toEqual(["home", "catalog", "sql", "jobs", "computes", "queries", "access", "settings"]);
+    expect(shown).toEqual([
+      "home",
+      "catalog",
+      "sql",
+      "dashboards",
+      "jobs",
+      "computes",
+      "queries",
+      "access",
+      "settings",
+    ]);
     const created = withPages(NEW_MENU, NEW_PAGES, (e) => e.create).map((e) => e.path);
     expect(created).toEqual(["/sql", "/jobs/new", "/computes/new", "/catalog/__connect"]);
     // Its page exists; the entry waits until the server can load a file into a table.

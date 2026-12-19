@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// DB2-2: the dashboard editor: make one, add panels, place them with the keys and the pointer, filters, undo, and a save
+// that is refused, late or against somebody else's.
+import { expect, test, type Page } from "@playwright/test";
+import { DOCUMENT, editPage, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
+import { NOW, stubApi, type Overrides } from "./stubs";
+
+const ONE = `${WS}/dashboards/${SALES}`;
+type Doc = {
+  title: string;
+  variables: { name: string; label: string; kind: object }[];
+  panels: { id: string; title: string; grid: object; source: object; viz: object }[];
+};
+
+async function open(page: Page, overrides: Overrides = editPage(), path = `${SALES_PAGE}/edit`) {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+  const saves = () =>
+    stubs.sent
+      .filter((s) => s.path === ONE && s.request.method() === "PATCH")
+      .map((s) => ({
+        match: s.request.headers()["if-match"],
+        document: (s.request.postDataJSON() as { document: Doc }).document,
+      }));
+  return { stubs, saves };
+}
+/** The object as the server holds it, at a version. */
+const held = (version: number, document: object) => ({
+  id: SALES,
+  name: "sales",
+  created_by: { kind: "person", id: "asha" },
+  created_at: NOW,
+  updated_at: NOW,
+  version,
+  document,
+});
+const handle = (page: Page, title: string) => page.getByRole("button", { name: `Move or edit: ${title}`, exact: true });
+const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
+const settings = (page: Page) => page.getByRole("complementary", { name: "Dashboard settings" });
+const panel = (page: Page) => page.getByRole("complementary", { name: "Panel settings" });
+
+test("a new dashboard: the name follows the title, one in use is said, and it opens in the editor", async ({
+  page,
+}) => {
+  const create = `POST ${WS}/dashboards`;
+  const overrides: Overrides = {
+    ...editPage({ title: "Weekly sales", panels: [], variables: [] }),
+    [create]: { status: 409, json: { error: { code: "CONFLICT", message: "in use" } } },
+  };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Title").fill("Weekly sales");
+  await expect(dialog.getByLabel("Name")).toHaveValue("weekly_sales");
+  await dialog.getByRole("button", { name: "Create dashboard" }).click();
+  await expect(dialog.getByText("A dashboard with this name exists. Choose another name.")).toBeVisible();
+
+  overrides[create] = { status: 201, json: held(1, { ...DOCUMENT, title: "Weekly sales", panels: [], variables: [] }) };
+  await dialog.getByLabel("Name").fill("weekly_sales_2");
+  await dialog.getByRole("button", { name: "Create dashboard" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}/edit`);
+  await expect(page.getByRole("heading", { level: 1, name: "Edit Weekly sales" })).toBeVisible();
+  await expect(page.getByText("Nothing on this dashboard yet")).toBeVisible();
+  const sent = stubs.sent.filter((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST").at(-1);
+  expect(sent?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(sent?.request.postDataJSON()).toMatchObject({
+    name: "weekly_sales_2",
+    document: { version: 1, title: "Weekly sales", panels: [] },
+  });
+});
+
+test("the view has a link to the editor, and Done goes back", async ({ page }) => {
+  await open(page, editPage(), SALES_PAGE);
+  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Edit Sales" })).toBeVisible();
+  await expect(save(page)).toBeDisabled();
+  await page.getByRole("link", { name: "Done" }).click();
+  await expect(page).toHaveURL(SALES_PAGE);
+});
+
+test("a panel from a saved query shows its rows before the save, and the save sends the version read", async ({
+  page,
+}) => {
+  const overrides = editPage();
+  const { stubs, saves } = await open(page, overrides);
+  await settings(page).getByRole("button", { name: "Add a panel" }).click();
+  await expect(panel(page).getByLabel("Title")).toBeFocused();
+  await panel(page).getByLabel("Title").fill("Who waits");
+  await panel(page).getByRole("combobox", { name: "Saved query" }).selectOption("late_orders_by_customer");
+  const made = page.getByRole("region", { name: "Who waits", exact: true });
+  await expect(made.getByText("Lindqvist AB")).toBeVisible();
+  const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  expect(ran?.request.postDataJSON()).toMatchObject({ text: "SELECT * FROM late", compute: "bi" });
+  await expect(page.getByText("Not saved", { exact: true })).toBeVisible();
+
+  // The server answers with what it stored.
+  await page.route(`**${ONE}`, async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    const { document } = route.request().postDataJSON() as { document: object };
+    overrides[`PATCH ${ONE}`] = { json: held(4, document) };
+    overrides[`GET ${ONE}`] = { json: held(4, document) };
+    return route.fallback();
+  });
+  await save(page).click();
+  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  await expect(save(page)).toBeDisabled();
+  const [first] = saves();
+  expect(first?.match).toMatch(/^"?3"?$/);
+  expect(first?.document.panels).toHaveLength(DOCUMENT.panels.length + 1);
+  expect(first?.document.panels.at(-1)).toMatchObject({
+    title: "Who waits",
+    source: { type: "saved_query", name: "late_orders_by_customer" },
+    viz: { type: "table" },
+  });
+});
+
+test("the arrows move a panel and Shift sizes it; Escape puts it back, Undo takes one step", async ({ page }) => {
+  const { saves } = await open(page);
+  const late = handle(page, "Late orders");
+  await late.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByText("Late orders: column 1, row 9, 8 wide, 5 high")).toBeAttached();
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect(page.getByText("Late orders: column 1, row 9, 7 wide, 5 high")).toBeAttached();
+  await page.keyboard.press("Escape");
+  await expect(save(page)).toBeDisabled();
+
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await handle(page, "Orders").focus();
+  await expect(save(page)).toBeEnabled();
+  await save(page).click();
+  await expect.poll(() => saves().length).toBe(1);
+  expect(saves()[0]?.document.panels.find((p) => p.id === "late")?.grid).toEqual({ x: 0, y: 7, w: 6, h: 5 });
+});
+
+test("Undo goes back over a move in one step", async ({ page }) => {
+  await open(page);
+  await handle(page, "Late orders").focus();
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(save(page)).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
+});
+
+test("the pointer drags a panel to a place, and the others make room", async ({ page }) => {
+  const { saves } = await open(page);
+  const from = await handle(page, "Orders").boundingBox();
+  const target = await page.getByRole("region", { name: "Revenue", exact: true }).boundingBox();
+  const own = await page.getByRole("region", { name: "Orders", exact: true }).boundingBox();
+  if (!from || !target || !own) throw new Error("a panel is not on the page");
+  const x = from.x + from.width / 2;
+  const y = from.y + from.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 20, y, { steps: 3 });
+  await page.mouse.move(x + target.x - own.x, y, { steps: 6 });
+  await page.mouse.up();
+  await save(page).click();
+  await expect.poll(() => saves().length).toBe(1);
+  const at = (id: string) => saves()[0]?.document.panels.find((p) => p.id === id)?.grid as { x: number; y: number };
+  expect(at("orders")).toMatchObject({ x: 3, y: 0 });
+  expect(at("revenue").y).toBeGreaterThan(0);
+});
+
+test("what is missing is listed, and leads to its field", async ({ page }) => {
+  const { saves } = await open(page);
+  await settings(page).getByRole("button", { name: "Add a panel" }).click();
+  await panel(page).getByLabel("Title").fill("Empty one");
+  await panel(page).getByRole("button", { name: "Dashboard settings" }).click();
+  await settings(page).getByLabel("Title", { exact: true }).fill("");
+  await save(page).click();
+  const list = page.getByRole("alert").filter({ hasText: "Not saved yet. First:" });
+  await list.getByRole("button", { name: /give the dashboard a title/ }).click();
+  await expect(settings(page).getByLabel("Title", { exact: true })).toBeFocused();
+  await list.getByRole("button", { name: "Empty one: choose a saved query" }).click();
+  await expect(panel(page).getByLabel("Title")).toHaveValue("Empty one");
+  expect(saves()).toHaveLength(0);
+});
+
+test("a filter of listed values is added and taken away", async ({ page }) => {
+  const { saves } = await open(page);
+  await settings(page).getByRole("button", { name: "Add a filter" }).click();
+  const third = settings(page).locator("fieldset.de-filter").nth(2);
+  await third.getByLabel("Label", { exact: true }).fill("Carrier");
+  await third.getByLabel("Name", { exact: true }).fill("carrier");
+  await third.getByRole("combobox", { name: "Values", exact: true }).selectOption({ label: "A list" });
+  await third.getByRole("textbox", { name: "Values in the list" }).fill("north\nsouth");
+  await settings(page).getByRole("group", { name: "Shop" }).getByRole("button", { name: "Remove filter" }).click();
+  await save(page).click();
+  await expect.poll(() => saves().length).toBe(1);
+  expect(saves()[0]?.document.variables).toMatchObject([
+    { name: "region" },
+    { name: "carrier", label: "Carrier", kind: { type: "list", values: ["north", "south"] } },
+  ]);
+});
+
+test("somebody else saved first: both changes are kept, and the next save is against theirs", async ({ page }) => {
+  const overrides = editPage();
+  const { saves } = await open(page, overrides);
+  await settings(page).getByLabel("Title", { exact: true }).fill("Sales, north");
+  const theirs = DOCUMENT.panels.map((p) => (p.id === "orders" ? { ...p, title: "Paid orders" } : p));
+  overrides[`PATCH ${ONE}`] = { status: 412, json: { error: { code: "PRECONDITION_FAILED", message: "stale" } } };
+  overrides[`GET ${ONE}`] = { json: held(5, { ...DOCUMENT, panels: theirs }) };
+  await save(page).click();
+  const note = page.getByRole("alert").filter({ hasText: "Somebody else saved this dashboard" });
+  await expect(note).toContainText("Their changes are in, beside yours");
+  await expect(handle(page, "Paid orders")).toBeVisible();
+  await expect(settings(page).getByLabel("Title", { exact: true })).toHaveValue("Sales, north");
+  await save(page).click();
+  await expect.poll(() => saves().length).toBe(2);
+  expect(saves()[1]?.match).toMatch(/^"?5"?$/);
+  expect(saves()[1]?.document.title).toBe("Sales, north");
+});
+
+test("a reader is told that they cannot change it", async ({ page }) => {
+  await open(page, {
+    ...editPage(),
+    [`PATCH ${ONE}`]: { status: 403, json: { error: { code: "PERMISSION_DENIED", message: "no" } } },
+  });
+  await settings(page).getByLabel("Title", { exact: true }).fill("Mine now");
+  await save(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "You cannot change this dashboard" })).toBeVisible();
+});
+
+test("leaving with unsaved changes asks first", async ({ page }) => {
+  await open(page);
+  await settings(page).getByLabel("Title", { exact: true }).fill("Half done");
+  await page.getByRole("link", { name: "Done" }).click();
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await ask.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}/edit`);
+  await page.getByRole("link", { name: "Done" }).click();
+  await ask.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page).toHaveURL(SALES_PAGE);
+});
+
+test("a phone is sent to the view", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await expect(page.getByText("Editing needs a wider screen")).toBeVisible();
+  await page.getByRole("link", { name: "Open the dashboard" }).click();
+  await expect(page).toHaveURL(SALES_PAGE);
+});
