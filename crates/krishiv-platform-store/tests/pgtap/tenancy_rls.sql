@@ -17,8 +17,9 @@
 -- A row of `tenant_tables()` has exactly the two policies `tenancy` and `cross_org` (and the migration owner's
 -- select-only `owner_read` on the six tables the partition drop reads, AU-T8; on `query_history` the owner's
 -- `owner_select`, `owner_delete` and `owner_insert` for `query_history_rewrite()`, AU-T2, each with tenancy's own
--- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression), and
--- the position role reads
+-- expression; on `query_live` the owner's `owner_select` for `query_history_end()`, the same expression; on
+-- `grants` the application role's restrictive `unexpired` and the owner's `owner_select` and `owner_delete`, which reach
+-- lapsed rows only, for `grants_lapse()` and the two triggers, ID1-e), and the position role reads
 -- nothing, unless it is `positioned` (`position_apply`, the testkit's `POSITIONED`): then it also has the position
 -- role's `position_read` and `position_stamp`, the application role inserts content columns only and updates or
 -- deletes nothing, and the position role reads the positions of every organization (never the content) and stamps
@@ -299,6 +300,15 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author) '
          'VALUES ({org}, {ws}, ''dashboard'', gen_random_uuid(), 1, ''{}'', gen_random_uuid())',
          'note = ''renamed''', false, NULL, false, NULL),
+        ('sandboxes', 'org_id', 'workspace',
+         'INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, '
+         'memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''session'', gen_random_uuid(), ''{}'', 1, 1, 1, ''{}'', now(), now())',
+         'version = 2', false, NULL, false, NULL),
+        ('sandbox_intervals', 'org_id', 'workspace',
+         'INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, '
+         'disk_bytes, started_at) VALUES ({org}, {ws}, gen_random_uuid(), ''session'', 1, 1, 1, now())',
+         'profile = ''renamed''', false, NULL, false, NULL),
         ('webhook_endpoints', 'org_id', 'workspace',
          'INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) '
          'VALUES ({org}, {ws}, gen_random_uuid(), ''x'', gen_random_uuid()::text, ''https://x'', ''{run.finished}'', ''env:X'', 0, gen_random_uuid())',
@@ -700,6 +710,16 @@ BEGIN
     INSERT INTO object_versions (org_id, workspace_id, kind, object_id, n, document, author)
     SELECT tap_tests.id(o), tap_tests.id(w), 'dashboard', gen_random_uuid(), 1, '{}', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- The sandbox manager's tables: a sandbox and an open interval per workspace.
+    INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis,
+                           memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'session', gen_random_uuid(), '{}', 1, 1, 1, '{}',
+           now(), now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO sandbox_intervals (org_id, workspace_id, sandbox_id, profile, cpu_millis, memory_bytes, disk_bytes,
+                                   started_at)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'session', 1, 1, 1, now()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO webhook_endpoints (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position,
                                    owner_id)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id(w), 'x', 'x', 'https://x', '{run.finished}', 'env:X', 0,
@@ -925,6 +945,28 @@ BEGIN
         RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'owner_select'),
                        (SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = 'tenancy'),
                        tbl || ': owner_select reaches the holder''s rows only, tenancy''s expression');
+    ELSIF tbl = 'grants' THEN
+        -- A grant with an end (ID1-e; the testkit's `RESTRICTIVE_POLICIES` and `OWNER_POLICIES`).
+        RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org', 'unexpired', 'owner_select',
+                                                      'owner_delete'],
+                                 tbl || ': exactly the two policies, the end''s and the owner''s two');
+        RETURN NEXT policy_roles_are('public', tbl, 'unexpired', ARRAY['krishiv_platform_app'],
+                                     tbl || ': unexpired binds the application role');
+        RETURN NEXT policy_cmd_is('public', tbl, 'unexpired', 'SELECT', tbl || ': unexpired covers reads');
+        RETURN NEXT is((SELECT permissive || ' ' || qual FROM pg_policies
+                        WHERE tablename = tbl AND policyname = 'unexpired'),
+                       'RESTRICTIVE ((expires_at IS NULL) OR (expires_at > statement_timestamp()))',
+                       tbl || ': unexpired only narrows, to the rows without an end or before it');
+        FOREACH p IN ARRAY ARRAY['owner_select', 'owner_delete'] LOOP
+            RETURN NEXT policy_roles_are('public', tbl, p, ARRAY['krishiv_platform_owner'],
+                                         tbl || ': ' || p || ' is the migration owner''s only');
+            RETURN NEXT is((SELECT qual FROM pg_policies WHERE tablename = tbl AND policyname = p),
+                           '((org_id = (NULLIF(current_setting(''krishiv.org_id''::text, true), ''''::text))::uuid) '
+                           'AND (expires_at <= statement_timestamp()))',
+                           tbl || ': ' || p || ' reaches lapsed rows of the holder''s organization only');
+        END LOOP;
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_select', 'SELECT', tbl || ': owner_select only reads');
+        RETURN NEXT policy_cmd_is('public', tbl, 'owner_delete', 'DELETE', tbl || ': owner_delete only deletes');
     ELSE
         RETURN NEXT policies_are('public', tbl, ARRAY['tenancy', 'cross_org'], tbl || ': exactly the two policies');
     END IF;

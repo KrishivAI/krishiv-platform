@@ -757,7 +757,8 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
         &[w.org, admin],
     )
     .await?;
-    // `holder` and `agent` hold MANAGE on `team`; `other_team` (so `via`) on `sp`.
+    // `holder` and `agent` hold MANAGE on `team`; `other_team` (so `via`) on `sp`, on which `stranger`
+    // holds `USE` only: work may run as it, and its tokens stay out of reach.
     exec(
         db,
         w.org,
@@ -765,8 +766,9 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
         "INSERT INTO org_grants (org_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) VALUES \
          ($1, gen_random_uuid(), 'team', $2::text, 'MANAGE', '', $3, $6), \
          ($1, gen_random_uuid(), 'team', $2::text, 'MANAGE', '', $4, $6), \
-         ($1, gen_random_uuid(), 'service_principal', $5::text, 'MANAGE', '', $7, $6)",
-        &[w.org, team, holder, agent, sp, admin, other_team],
+         ($1, gen_random_uuid(), 'service_principal', $5::text, 'MANAGE', '', $7, $6), \
+         ($1, gen_random_uuid(), 'service_principal', $5::text, 'USE', '', $8, $6)",
+        &[w.org, team, holder, agent, sp, admin, other_team, stranger],
     )
     .await?;
     let team_uri = |t: Uuid| format!("/api/v1/org/teams/{}/members", TeamId::from_uuid(t));
@@ -801,6 +803,7 @@ async fn a_manage_holder_reaches_its_team_and_service_principal_routes_only() ->
         (sp_uri(sp), via, StatusCode::OK),
         (sp_uri(sp), admin, StatusCode::OK),
         (sp_uri(sp), holder, StatusCode::FORBIDDEN),
+        (sp_uri(sp), stranger, StatusCode::FORBIDDEN),
         (sp_uri(holder), via, StatusCode::FORBIDDEN),
         // A team's grant names no service principal of the same id, and an id that does not parse names nothing.
         (sp_uri(team), holder, StatusCode::FORBIDDEN),

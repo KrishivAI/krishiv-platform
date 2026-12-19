@@ -6,6 +6,7 @@
 //! `krishiv setup`.
 
 mod act_as;
+mod capability_lists;
 pub mod catalog_objects;
 pub mod compute_internal;
 pub mod compute_loop;
@@ -25,12 +26,14 @@ mod mounts;
 pub mod object_store;
 pub mod probe;
 pub mod program_engine;
+pub mod run_as;
 pub mod serve;
 pub mod setup;
 mod statement_access;
 pub mod status;
 pub mod trash;
 mod trash_gate;
+pub mod webhook_sender;
 
 use krishiv_platform_api::{RouteProblem, RouteTable, frame_entries};
 

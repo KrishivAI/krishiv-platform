@@ -35,6 +35,7 @@ pub mod picker;
 mod principal_state;
 pub mod profile;
 pub mod routes;
+pub mod sandbox_key;
 pub mod secret_ref;
 pub mod service_principal;
 pub mod service_principal_routes;

@@ -38,6 +38,14 @@ class AuditFieldInfo(TypedDict):
     secret: Required[bool]
 
 
+class CapabilityReport(TypedDict):
+    """What the caller may do in a workspace."""
+
+    closed: Required[list["ClosedPage"]]
+    pages: Required[list[str]]
+    verbs: Required[dict[str, list[str]]]
+
+
 class CatalogColumn(TypedDict):
     """One column of [`ObjectItem::columns`]."""
 
@@ -63,11 +71,19 @@ class CatalogItem(TypedDict):
 class ChainLink(TypedDict):
     """One link of a decision's chain: the grant, where it sits and how the principal holds it."""
 
+    expires_at: NotRequired[str]
     held_by: Required[str]
     object: Required[str]
     role: NotRequired[str]
     through: NotRequired[str]
     verb: Required[str]
+
+
+class ClosedPage(TypedDict):
+    """A console page that is closed to the caller."""
+
+    page: Required[str]
+    reason: Required["ClosedReason"]
 
 
 class CommitItem(TypedDict):
@@ -380,6 +396,7 @@ class FloorReplace(TypedDict):
 class Grant(TypedDict):
     """One row of an object's grants."""
 
+    expires_at: NotRequired[str]
     grantee: Required["PrincipalRef"]
     kind: Required[str]
     source: Required["GrantSource"]
@@ -388,8 +405,10 @@ class Grant(TypedDict):
 
 class GrantChange(TypedDict):
     """The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-    not are no change; a call that changes nothing writes nothing."""
+    not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+    writes nothing."""
 
+    expires_at: NotRequired[Union[str, None]]
     grantee: Required[str]
     kind: NotRequired[str]
     object: Required[str]
@@ -888,6 +907,7 @@ class RunRequest(TypedDict):
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
     parameters: NotRequired[Union[dict[str, Any], None]]
+    positional_parameters: NotRequired[Union[list[Any], None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
@@ -967,6 +987,7 @@ class SetupLink(TypedDict):
 class Shared(TypedDict):
     """One row of the shared lists."""
 
+    expires_at: NotRequired[str]
     granted_at: Required[str]
     granted_by: Required["PrincipalRef"]
     grantee: Required["PrincipalRef"]
@@ -1153,6 +1174,8 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -1244,9 +1267,12 @@ __all__ = [
     "AuditActionInfo",
     "AuditActions",
     "AuditFieldInfo",
+    "CapabilityReport",
     "CatalogColumn",
     "CatalogItem",
     "ChainLink",
+    "ClosedPage",
+    "ClosedReason",
     "CommitItem",
     "Compute",
     "ComputeCreate",
@@ -1441,6 +1467,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
     "get_me": ("GET", "/api/v1/me"),
+    "get_my_capabilities": ("GET", "/api/v1/w/{ws}/me/capabilities"),
     "get_object": ("GET", "/api/v1/w/{ws}/objects/{id}"),
     "get_oidc_provider": ("GET", "/api/v1/org/oidc-providers/{provider}"),
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),

@@ -1230,7 +1230,7 @@ export interface paths {
         /** The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows. */
         get: operations["list_grants"];
         put?: never;
-        /** Adds verbs on an object to a grantee; notifies the members it reaches. */
+        /** Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches. */
         post: operations["add_grants"];
         /** Removes verbs on an object from a grantee. */
         delete: operations["remove_grants"];
@@ -1265,6 +1265,23 @@ export interface paths {
         };
         /** A dotted name to the ids and kinds of the securables that have it, with the alias rules. */
         get: operations["lookup_name"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/me/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The console pages open to the caller in the workspace, the closed ones with a reason, and the kinds the caller may create. */
+        get: operations["get_my_capabilities"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1739,6 +1756,20 @@ export interface components {
             /** @description Whether it is a secret: the record says it changed, never from what to what. */
             secret: boolean;
         };
+        /** @description What the caller may do in a workspace. */
+        CapabilityReport: {
+            /** @description The console pages that are not, with the reason. */
+            closed: components["schemas"]["ClosedPage"][];
+            /** @description The console pages that are open to the caller, in menu order. */
+            pages: string[];
+            /**
+             * @description By object kind, the verbs the caller holds on a new object of it in this workspace: `CREATE` today. A kind the
+             *     caller may not create has an empty list. A kind that this release cannot create is absent.
+             */
+            verbs: {
+                [key: string]: string[];
+            };
+        };
         /** @description One column of [`ObjectItem::columns`]. */
         CatalogColumn: {
             /** @description The comment, if any. */
@@ -1778,6 +1809,11 @@ export interface components {
         /** @description One link of a decision's chain: the grant, where it sits and how the principal holds it. */
         ChainLink: {
             /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end or is no grant.
+             */
+            expires_at?: string;
+            /**
              * @description How it is held: `direct`, `team`, `role`, `owner`, `member` (membership gives `USE` on the workspace),
              *     `organization_admin`; or `missing`.
              */
@@ -1791,6 +1827,15 @@ export interface components {
             /** @description The verb. */
             verb: string;
         };
+        /** @description A console page that is closed to the caller. */
+        ClosedPage: {
+            /** @description The page. */
+            page: string;
+            /** @description Why it is closed. */
+            reason: components["schemas"]["ClosedReason"];
+        };
+        /** @description Why a console page is closed; an open value. */
+        ClosedReason: ("role" | "phase") | string;
         /** @description `GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first. */
         CommitItem: {
             /** @description When. */
@@ -2372,6 +2417,12 @@ export interface components {
         };
         /** @description One row of an object's grants. */
         Grant: {
+            /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end; an inherited row
+             *     shows the parent grant's end, and a role has none.
+             */
+            expires_at?: string;
             /** @description The grantee. */
             grantee: components["schemas"]["PrincipalRef"];
             /** @description For `CREATE`, the object kind it creates; empty for every other verb. */
@@ -2383,9 +2434,17 @@ export interface components {
         };
         /**
          * @description The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
-         *     not are no change; a call that changes nothing writes nothing.
+         *     not are no change (an add that asks for another end than the grant has changes it); a call that changes nothing
+         *     writes nothing.
          */
         GrantChange: {
+            /**
+             * Format: date-time
+             * @description `POST` on an object of a workspace only: when the grants end (RFC 3339 with an offset, in the future).
+             *     Absent, a grant that exists keeps its end and a new one has none; `null` removes the end. `MANAGE` takes no
+             *     end.
+             */
+            expires_at?: string | null;
             /** @description The grantee's id. */
             grantee: string;
             /** @description For `CREATE`, the object kind it creates. */
@@ -3243,10 +3302,18 @@ export interface components {
             catalog?: string | null;
             /** @description The compute's name. */
             compute: string;
-            /** @description Named parameter values; not taken yet: a request with any is refused. */
+            /**
+             * @description The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a
+             *     value (never spliced into the text). Not with `positional_parameters`.
+             */
             parameters?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description The statement's parameters by position: the `?` markers' values, in order, bound as `parameters` are. Not
+             *     with `parameters`.
+             */
+            positional_parameters?: unknown[] | null;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */
@@ -3408,6 +3475,11 @@ export interface components {
         SetupLinkKind: ("setup" | "recover") | string;
         /** @description One row of the shared lists. */
         Shared: {
+            /**
+             * Format: date-time
+             * @description When the grant ends (RFC 3339): from then on it gives nothing. Absent when it has no end.
+             */
+            expires_at?: string;
             /**
              * Format: date-time
              * @description When (RFC 3339).
@@ -7904,6 +7976,42 @@ export interface operations {
             };
         };
     };
+    get_my_capabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id or its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the caller may do. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapabilityReport"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_members: {
         parameters: {
             query?: {
@@ -9132,7 +9240,10 @@ export interface operations {
     };
     get_statement: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description How long to wait for a running statement to end, in seconds. */
+                wait_timeout?: number;
+            };
             header?: never;
             path: {
                 /** @description The workspace's id or its name. */
@@ -9170,7 +9281,10 @@ export interface operations {
     };
     get_statement_result: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The previous page's `next_page_token`; none for the first page. */
+                page_token?: string;
+            };
             header?: never;
             path: {
                 /** @description The workspace's id or its name. */

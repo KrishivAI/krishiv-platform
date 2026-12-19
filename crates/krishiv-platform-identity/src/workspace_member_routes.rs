@@ -120,6 +120,20 @@ fn kind_of(name: &str) -> Option<PrincipalKind> {
     }
 }
 
+/// Refuses a NUL in the search text: no name holds one, and the database does not take it.
+fn searchable(q: Option<&str>) -> Result<(), HttpError> {
+    if !q.is_some_and(|q| q.contains('\0')) {
+        return Ok(());
+    }
+    Err(HttpError(ApiError::invalid_fields(
+        "The search has a character no name can have.",
+        vec![FieldProblem {
+            field: "q".to_owned(),
+            problem: "Remove the NUL character.".to_owned(),
+        }],
+    )))
+}
+
 fn caller_of(signed: &Signed) -> Caller {
     Caller {
         org_id: signed.org_id,
@@ -182,21 +196,16 @@ fn invalid(message: &str, field: &str, problem: &str) -> HttpError {
     ))
 }
 
-/// The text to search for: not blank, and without a NUL, which no name holds and the database does not take.
+/// The text to search for: not blank, and [`searchable`].
 fn searched(q: Option<&str>) -> Result<&str, HttpError> {
-    match q {
-        Some(q) if q.contains('\0') => Err(invalid(
-            "The search has a character no name can have.",
-            "q",
-            "Remove the NUL character.",
-        )),
-        Some(q) if !q.trim().is_empty() => Ok(q),
-        _ => Err(invalid(
+    searchable(q)?;
+    q.filter(|q| !q.trim().is_empty()).ok_or_else(|| {
+        invalid(
             "Give the start of a name or an e-mail address to search for.",
             "q",
             "At least 1 character.",
-        )),
-    }
+        )
+    })
 }
 
 /// `GET /api/v1/w/{ws}/principals`: the first matches by name. Every member may ask about the workspace; the whole
@@ -280,6 +289,7 @@ async fn list(
     let Path(ws) = path.map_err(|_| HttpError(ApiError::not_found()))?;
     let workspace = workspace_of(&ws)?;
     known_kind(query.kind.as_deref())?;
+    searchable(query.q.as_deref())?;
     let wanted = ListQuery {
         page_size: query.page_size,
         page_token: query.page_token,

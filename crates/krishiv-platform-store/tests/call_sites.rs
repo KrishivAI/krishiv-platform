@@ -32,6 +32,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/queries.rs",
         "AssertSqlSafe",
     ),
+    // The sandbox manager's loop, admission and orphan sweep (NB1-2): they find the rows of every organization, set a
+    // row's holder before they write it, and hand no row to a caller.
+    (
+        "crates/krishiv-platform-sandboxes/src/store.rs",
+        ".cross_organization()",
+    ),
     // The records ingest (AU-T2, audit section 3 and section 4 row `query_live`): one batch per cross-organization
     // transaction with the member's holder set first; its statements are built from fixed column names (the
     // `Columns` lists in the file, never a caller's text), every value is a bound `$n` or the `$1`/`$6` record.
@@ -47,6 +53,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // row of any organization, rolled back.
     (
         "crates/krishiv-platform-records/src/serve.rs",
+        ".cross_organization()",
+    ),
+    // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
+    // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
+    (
+        "crates/platformd/src/webhook_sender.rs",
         ".cross_organization()",
     ),
     // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and

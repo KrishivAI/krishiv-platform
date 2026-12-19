@@ -4,19 +4,31 @@
 //! crate (`licensing.toml`): the agent ships inside images customers extend, and links no platform crate.
 //!
 //! - The **control channel** belongs to the sandbox manager: the identity directory, the deadline, the status and
-//!   the stop ([`ControlRequest`], [`ControlReply`]). It carries tokens, times and states, never a sandbox's content.
+//!   the stop ([`ControlRequest`], [`ControlReply`]). It carries tokens, times and states, and one piece of a
+//!   sandbox's content: the values a task leaves behind ([`ControlReply::Values`]), at most [`MAX_VALUES`] bytes and
+//!   only when asked for. Whoever asks treats them as untrusted input.
 //! - The **data channel** belongs to the data-plane role that uses the sandbox: a command with its input and output,
 //!   and files ([`DataRequest`], [`DataReply`]). One connection carries one operation.
 //!
 //! The two sets of frames share no kind byte, so a content operation sent on the control channel (or the reverse)
 //! does not decode: it is [`FrameError::WrongChannel`], whatever the credential was.
 //!
+//! [`AgentConfig`] is what the agent is started with.
+//!
 //! This crate does no I/O: [`encode`] makes the bytes, [`decode`] reads the first frame of a buffer. Who is on the
 //! other side (certificates, the credential of [`Open`]) is checked by the callers.
 
+mod config;
 mod frame;
 mod message;
 
+/// The most bytes of [`ControlReply::Values`]. A task that leaves more gets [`RefusalCode::TooLarge`], never a part.
+pub const MAX_VALUES: usize = 64 * 1024;
+
+pub use config::{
+    AgentConfig, ConfigError, Endpoint, Landlock, SandboxCommand, SandboxLimits, SandboxUser,
+    check_argv, check_env,
+};
 pub use frame::{ChannelFrame, FrameError, HEADER_LEN, decode, encode};
 pub use message::{
     Bytes, ControlReply, ControlRequest, Credential, DataReply, DataRequest, End, Entry, EntryKind,
