@@ -20,6 +20,7 @@ krishiv-platform-access = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-catalog = { workspace = true }
 krishiv-platform-computes = { workspace = true }
+krishiv-platform-dashboards = { workspace = true }
 krishiv-platform-engine-client = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-identity = { workspace = true }

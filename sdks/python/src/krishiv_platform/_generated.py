@@ -70,6 +70,16 @@ class ChainLink(TypedDict):
     verb: Required[str]
 
 
+class Change(TypedDict):
+    """One change between two versions."""
+
+    after: NotRequired[Any]
+    before: NotRequired[Any]
+    kind: Required["ChangeKind"]
+    lines: NotRequired[list["DiffLine"]]
+    path: Required[str]
+
+
 class CommitItem(TypedDict):
     """`GET /tables/{id}/commits` item: one row of the table's `commit_log`, newest first."""
 
@@ -192,6 +202,18 @@ class ComputeSizeList(TypedDict):
     items: Required[list["ComputeSize"]]
 
 
+class CreateDashboard(TypedDict):
+    document: Required["Dashboard"]
+    name: Required[str]
+    note: NotRequired[Union[str, None]]
+
+
+class CreateSavedQuery(TypedDict):
+    document: Required["SavedQuery"]
+    name: Required[str]
+    note: NotRequired[Union[str, None]]
+
+
 class CreatedToken(TypedDict):
     """A token just made: the secret is in this answer once, and never again."""
 
@@ -208,6 +230,37 @@ class Credential(TypedDict):
     last_used_at: NotRequired[str]
     name: NotRequired[str]
     remaining: NotRequired[int]
+
+
+class Dashboard(TypedDict):
+    """A dashboard definition."""
+
+    compute: NotRequired[Union[str, None]]
+    panels: NotRequired[list["Panel"]]
+    refresh: NotRequired["Refresh"]
+    time_range: NotRequired[Union[str, None]]
+    title: Required[str]
+    variables: NotRequired[list["Variable"]]
+    version: Required[int]
+
+
+class DashboardObject(TypedDict):
+    created_at: Required[str]
+    created_by: Required["ObjectAuthor"]
+    document: Required[dict[str, Any]]
+    id: Required[str]
+    name: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
+class DashboardVersion(TypedDict):
+    author: Required["ObjectAuthor"]
+    document: Required[dict[str, Any]]
+    id: Required[str]
+    note: NotRequired[Union[str, None]]
+    number: Required[int]
+    saved_at: Required[str]
 
 
 class Deactivate(TypedDict):
@@ -251,6 +304,15 @@ class DeviceStart(TypedDict):
     """`POST /api/v1/auth/device`: the CLI asks for a device code (RFC 8628 section 3.1)."""
 
     client_name: Required[str]
+
+
+class DiffLine(TypedDict):
+    """One line of a text's diff. Lines far from a change are left out: the numbers show the gap."""
+
+    after: NotRequired[Union[int, None]]
+    before: NotRequired[Union[int, None]]
+    kind: Required["LineKind"]
+    text: Required[str]
 
 
 class DroppedList(TypedDict):
@@ -401,6 +463,15 @@ class GrantWarning(TypedDict):
 
     code: Required["GrantWarningCode"]
     grantee: Required["PrincipalRef"]
+
+
+class GridPos(TypedDict):
+    """A panel's place on the grid, in grid columns and rows."""
+
+    h: Required[int]
+    w: Required[int]
+    x: Required[int]
+    y: Required[int]
 
 
 class Group(Figures):
@@ -564,6 +635,23 @@ class NewToken(TypedDict):
     workspaces: NotRequired[list["WorkspaceId"]]
 
 
+class ObjectAuthor(TypedDict):
+    """Who made an object or saved a version."""
+
+    id: Required[str]
+    kind: Required[str]
+
+
+ObjectDiff = TypedDict(
+    "ObjectDiff",
+    {
+        "changes": "Required[list[\"Change\"]]",
+        "from": "Required[int]",
+        "to": "Required[int]",
+    },
+)
+
+
 class ObjectGrants(TypedDict):
     """The grants of one object (`GET …/grants?object=<kind>/<id>`)."""
 
@@ -597,6 +685,29 @@ class ObjectPatch(TypedDict):
     Takes `If-Match`."""
 
     comment: NotRequired[Union[str, None]]
+
+
+class ObjectSummary(TypedDict):
+    """One object in a list, without its document."""
+
+    created_at: Required[str]
+    created_by: Required["ObjectAuthor"]
+    id: Required[str]
+    name: Required[str]
+    title: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
+class ObjectVersion(TypedDict):
+    """One kept version. A save takes the place of the newest version when the same person made that one and it was
+    first written less than a minute ago; any other save, and every restore, adds one. So `number` counts the kept versions, not the saves, and is not the object's `version`."""
+
+    author: Required["ObjectAuthor"]
+    id: Required[str]
+    note: NotRequired[Union[str, None]]
+    number: Required[int]
+    saved_at: Required[str]
 
 
 class OidcBegin(TypedDict):
@@ -682,6 +793,44 @@ class OwnedObject(TypedDict):
     kind: Required[str]
     name: Required[str]
     workspace: Required["WorkspaceId"]
+
+
+class Panel(TypedDict):
+    """One panel: one query and one visualisation, at a place on the grid."""
+
+    grid: Required["GridPos"]
+    id: Required[str]
+    source: Required["PanelSource"]
+    title: Required[str]
+    viz: Required["Viz"]
+
+
+class PanelSourceNone(TypedDict):
+    """No rows: a text panel."""
+
+    type: Required[Literal["none"]]
+
+
+class PanelSourceSavedQuery(TypedDict):
+    """A saved query, by name (it has its own versions)."""
+
+    name: Required[str]
+    type: Required[Literal["saved_query"]]
+
+
+class PanelSourceSql(TypedDict):
+    """SQL kept in the dashboard itself."""
+
+    sql: Required[str]
+    type: Required[Literal["sql"]]
+
+
+class Parameter(TypedDict):
+    """A named, typed parameter of a saved query."""
+
+    default: NotRequired[Union[str, None]]
+    name: Required[str]
+    type: Required["ParameterType"]
 
 
 class PasskeyChallenge(TypedDict):
@@ -824,7 +973,14 @@ class ResourceRef(TypedDict):
     """A resource: its kind and its id."""
 
     id: Required[str]
-    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "sandbox", "project deployment", "project plan"], str]]
+    type: Required[Union[Literal["organization", "workspace", "operation", "person", "service principal", "team", "session", "token", "credential", "agent credential", "proposal", "context item", "oidc provider", "grant", "job", "run", "catalog", "table", "volume", "statement", "compute", "saved query", "dashboard", "alert", "sandbox", "project deployment", "project plan"], str]]
+
+
+class RestoreVersion(TypedDict):
+    """`POST …:restore`."""
+
+    note: NotRequired[Union[str, None]]
+    number: Required[int]
 
 
 class ResultColumn(TypedDict):
@@ -876,6 +1032,36 @@ class RunRequest(TypedDict):
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
+
+
+class SavedQuery(TypedDict):
+    """A saved query definition."""
+
+    compute: NotRequired[Union[str, None]]
+    description: NotRequired[str]
+    parameters: NotRequired[list["Parameter"]]
+    sql: Required[str]
+    title: Required[str]
+    version: Required[int]
+
+
+class SavedQueryObject(TypedDict):
+    created_at: Required[str]
+    created_by: Required["ObjectAuthor"]
+    document: Required[dict[str, Any]]
+    id: Required[str]
+    name: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
+class SavedQueryVersion(TypedDict):
+    author: Required["ObjectAuthor"]
+    document: Required[dict[str, Any]]
+    id: Required[str]
+    note: NotRequired[Union[str, None]]
+    number: Required[int]
+    saved_at: Required[str]
 
 
 class SchemaItem(TypedDict):
@@ -1086,6 +1272,16 @@ class UndropRequest(TypedDict):
     as_name: NotRequired[Union[str, None]]
 
 
+class UpdateDashboard(TypedDict):
+    document: Required["Dashboard"]
+    note: NotRequired[Union[str, None]]
+
+
+class UpdateSavedQuery(TypedDict):
+    document: Required["SavedQuery"]
+    note: NotRequired[Union[str, None]]
+
+
 UsageBody = TypedDict(
     "UsageBody",
     {
@@ -1103,12 +1299,77 @@ UsageBody = TypedDict(
 )
 
 
+class Variable(TypedDict):
+    """A dashboard variable: a named value the panels' queries take as a parameter."""
+
+    default: NotRequired[Union[str, None]]
+    kind: Required["VariableKind"]
+    label: Required[str]
+    name: Required[str]
+
+
+class VariableKindList(TypedDict):
+    """One of a fixed list."""
+
+    type: Required[Literal["list"]]
+    values: Required[list[str]]
+
+
+class VariableKindQuery(TypedDict):
+    """One of the values of the first column a saved query returns (run as the viewer)."""
+
+    saved_query: Required[str]
+    type: Required[Literal["query"]]
+
+
+class VariableKindText(TypedDict):
+    """Free text."""
+
+    type: Required[Literal["text"]]
+
+
 class VersionInfo(TypedDict):
     """The body of `GET /api/v1/version`."""
 
     api: Required[str]
     deprecated: Required[list["Deprecated"]]
     platform: Required[str]
+
+
+class VizBar(TypedDict):
+    """Bars, one per category."""
+
+    type: Required[Literal["bar"]]
+    x: Required[str]
+    y: Required[list[str]]
+
+
+class VizLine(TypedDict):
+    """A time series."""
+
+    type: Required[Literal["line"]]
+    x: Required[str]
+    y: Required[list[str]]
+
+
+class VizNumber(TypedDict):
+    """One number, with its change against the previous period when the query returns two rows."""
+
+    type: Required[Literal["number"]]
+    value: Required[str]
+
+
+class VizTable(TypedDict):
+    """The rows as a table."""
+
+    type: Required[Literal["table"]]
+
+
+class VizText(TypedDict):
+    """Text in Markdown (for a panel whose source is `none`)."""
+
+    markdown: Required[str]
+    type: Required[Literal["text"]]
 
 
 class Workspace(TypedDict):
@@ -1138,6 +1399,8 @@ class WorkspaceRole(TypedDict):
     name: Required[str]
     role: Required[str]
 
+ChangeKind: TypeAlias = Union[Literal["added", "removed", "changed", "moved"], str]
+
 CredentialId: TypeAlias = str
 
 CredentialKind: TypeAlias = Union[Literal["password", "passkey", "totp", "recovery"], str]
@@ -1158,6 +1421,8 @@ GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inher
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
+LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
+
 OidcProviderId: TypeAlias = str
 
 OperationId: TypeAlias = str
@@ -1167,6 +1432,10 @@ OperationState: TypeAlias = Union[Literal["pending", "running", "succeeded", "fa
 OrgId: TypeAlias = str
 
 PageToken: TypeAlias = str
+
+PanelSource: TypeAlias = Union["PanelSourceSavedQuery", "PanelSourceSql", "PanelSourceNone"]
+
+ParameterType: TypeAlias = Literal["string", "long", "double", "boolean", "date", "timestamp"]
 
 PersonId: TypeAlias = str
 
@@ -1179,6 +1448,8 @@ Privilege: TypeAlias = Union[Literal["USE", "RUN", "MANAGE"], str]
 QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
+
+Refresh: TypeAlias = Literal["off", "one_minute", "five_minutes", "fifteen_minutes", "one_hour"]
 
 Role: TypeAlias = Union[Literal["viewer", "operator", "admin", "org_admin"], str]
 
@@ -1216,6 +1487,10 @@ UsageBasis: TypeAlias = Union[Literal["queries"], str]
 
 UsageScope: TypeAlias = Union[Literal["workspace", "own"], str]
 
+VariableKind: TypeAlias = Union["VariableKindText", "VariableKindList", "VariableKindQuery"]
+
+Viz: TypeAlias = Union["VizNumber", "VizLine", "VizBar", "VizTable", "VizText"]
+
 WireState: TypeAlias = Union[Literal["pending", "running", "succeeded", "failed", "cancelled"], str]
 
 WorkspaceId: TypeAlias = str
@@ -1232,6 +1507,8 @@ __all__ = [
     "CatalogColumn",
     "CatalogItem",
     "ChainLink",
+    "Change",
+    "ChangeKind",
     "CommitItem",
     "Compute",
     "ComputeCreate",
@@ -1241,15 +1518,21 @@ __all__ = [
     "ComputePrincipal",
     "ComputeSize",
     "ComputeSizeList",
+    "CreateDashboard",
+    "CreateSavedQuery",
     "CreatedToken",
     "Credential",
     "CredentialId",
     "CredentialKind",
+    "Dashboard",
+    "DashboardObject",
+    "DashboardVersion",
     "Deactivate",
     "Deprecated",
     "DeviceCode",
     "DeviceRequest",
     "DeviceStart",
+    "DiffLine",
     "DroppedList",
     "DroppedObject",
     "Endpoints",
@@ -1273,6 +1556,7 @@ __all__ = [
     "GrantType",
     "GrantWarning",
     "GrantWarningCode",
+    "GridPos",
     "Group",
     "HomeBody",
     "HomeCompute",
@@ -1281,6 +1565,7 @@ __all__ = [
     "InvitedWorkspace",
     "IssuedToken",
     "LastFailure",
+    "LineKind",
     "LookupAnswer",
     "LookupItem",
     "Me",
@@ -1292,9 +1577,13 @@ __all__ = [
     "NewPasskey",
     "NewPerson",
     "NewToken",
+    "ObjectAuthor",
+    "ObjectDiff",
     "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
+    "ObjectSummary",
+    "ObjectVersion",
     "OidcBegin",
     "OidcChoice",
     "OidcProvider",
@@ -1309,6 +1598,13 @@ __all__ = [
     "Organization",
     "OwnedObject",
     "PageToken",
+    "Panel",
+    "PanelSource",
+    "PanelSourceNone",
+    "PanelSourceSavedQuery",
+    "PanelSourceSql",
+    "Parameter",
+    "ParameterType",
     "PasskeyChallenge",
     "PasskeyResponse",
     "PasswordSignIn",
@@ -1328,7 +1624,9 @@ __all__ = [
     "RecentKind",
     "RecoveryCodes",
     "Redirect",
+    "Refresh",
     "ResourceRef",
+    "RestoreVersion",
     "ResultColumn",
     "ResultLimits",
     "ResultPage",
@@ -1336,6 +1634,9 @@ __all__ = [
     "RoleBinding",
     "Roles",
     "RunRequest",
+    "SavedQuery",
+    "SavedQueryObject",
+    "SavedQueryVersion",
     "SchemaItem",
     "SecondStepKind",
     "Secret",
@@ -1372,10 +1673,23 @@ __all__ = [
     "TokenScope",
     "UndropAnswer",
     "UndropRequest",
+    "UpdateDashboard",
+    "UpdateSavedQuery",
     "UsageBasis",
     "UsageBody",
     "UsageScope",
+    "Variable",
+    "VariableKind",
+    "VariableKindList",
+    "VariableKindQuery",
+    "VariableKindText",
     "VersionInfo",
+    "Viz",
+    "VizBar",
+    "VizLine",
+    "VizNumber",
+    "VizTable",
+    "VizText",
     "WireState",
     "Workspace",
     "WorkspaceId",
@@ -1397,8 +1711,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
+    "create_dashboard": ("POST", "/api/v1/w/{ws}/dashboards"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_team": ("POST", "/api/v1/org/teams"),
@@ -1406,18 +1722,24 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deactivate_person": ("POST", "/api/v1/org/people/{person}:deactivate"),
     "deactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:deactivate"),
     "delete_compute": ("DELETE", "/api/v1/w/{ws}/computes/{compute}"),
+    "delete_dashboard": ("DELETE", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "delete_my_current_token": ("DELETE", "/api/v1/me/tokens/current"),
     "delete_my_session": ("DELETE", "/api/v1/me/sessions/{session}"),
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
     "delete_oidc_provider": ("DELETE", "/api/v1/org/oidc-providers/{provider}"),
+    "delete_saved_query": ("DELETE", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
     "delete_service_token": ("DELETE", "/api/v1/org/service-principals/{service_principal}/tokens/{token}"),
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
+    "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
+    "get_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}"),
+    "get_dashboard_version": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions/{number}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
     "get_home": ("GET", "/api/v1/w/{ws}/home"),
     "get_invitation": ("GET", "/api/v1/auth/invitations/{code}"),
@@ -1429,6 +1751,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_organization": ("GET", "/api/v1/org"),
     "get_person": ("GET", "/api/v1/org/people/{person}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
+    "get_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
+    "get_saved_query_version": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}"),
     "get_schema": ("GET", "/api/v1/w/{ws}/schemas/{sch}"),
     "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
     "get_setup_link": ("GET", "/api/v1/auth/setup/{code}"),
@@ -1446,6 +1770,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_catalogs": ("GET", "/api/v1/w/{ws}/catalogs"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
+    "list_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/versions"),
+    "list_dashboards": ("GET", "/api/v1/w/{ws}/dashboards"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_my_sessions": ("GET", "/api/v1/me/sessions"),
@@ -1458,6 +1784,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
     "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
+    "list_saved_queries": ("GET", "/api/v1/w/{ws}/saved-queries"),
+    "list_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions"),
     "list_schemas": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "list_service_principals": ("GET", "/api/v1/org/service-principals"),
     "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
@@ -1479,6 +1807,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
+    "restore_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:restore"),
+    "restore_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries/{saved_query}:restore"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
     "retry_workspace": ("POST", "/api/v1/org/workspaces/{ws}:retry"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
@@ -1502,10 +1832,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undrop_object": ("POST", "/api/v1/w/{ws}/objects/{id}:undrop"),
     "undrop_schema": ("POST", "/api/v1/w/{ws}/schemas/{sch}:undrop"),
     "update_compute": ("PATCH", "/api/v1/w/{ws}/computes/{compute}"),
+    "update_dashboard": ("PATCH", "/api/v1/w/{ws}/dashboards/{dashboard}"),
     "update_me": ("PATCH", "/api/v1/me"),
     "update_oidc_provider": ("PATCH", "/api/v1/org/oidc-providers/{provider}"),
     "update_organization": ("PATCH", "/api/v1/org"),
     "update_person": ("PATCH", "/api/v1/org/people/{person}"),
+    "update_saved_query": ("PATCH", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "update_service_principal": ("PATCH", "/api/v1/org/service-principals/{service_principal}"),
     "update_team": ("PATCH", "/api/v1/org/teams/{team}"),
     "update_workspace": ("PATCH", "/api/v1/org/workspaces/{ws}"),

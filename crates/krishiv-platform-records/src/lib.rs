@@ -11,6 +11,7 @@
 //! [`write`](mod@write) is the batch's transaction, [`serve`] the route's handler and the in-process post that call it.
 
 pub mod collect;
+pub mod history;
 pub mod ingest;
 pub mod queries;
 pub mod serve;

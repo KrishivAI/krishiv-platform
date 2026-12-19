@@ -287,7 +287,7 @@ fn action(entry: &RouteEntry) -> &'static str {
 }
 
 /// The served operations that record and need a caller. A new one is called by the tests here too.
-const OPERATIONS: usize = 65;
+const OPERATIONS: usize = 73;
 
 #[tokio::test]
 async fn every_operation_refused_to_its_caller_leaves_one_denied_record() -> TestResult {
@@ -341,6 +341,7 @@ impl Run<'_> {
         operation: &'static str,
         call: Call<'_>,
         outcome: &str,
+        answer: Option<u16>,
     ) -> Result<Value, Box<dyn Error>> {
         let entry = *operations().get(operation).ok_or(operation)?;
         let path = self.w.path(entry, call.last);
@@ -359,7 +360,7 @@ impl Run<'_> {
         let records = audit_action(action).ok_or(action)?.records;
         let good = match outcome {
             "allowed" => (200..300).contains(&status),
-            _ => status >= 400,
+            _ => answer.map_or(status >= 400, |expected| status == expected),
         };
         let expected = match records {
             AuditRecords::DeniedOnly => Vec::new(),
@@ -382,13 +383,26 @@ impl Run<'_> {
         call: Call<'_>,
     ) -> Result<Value, Box<dyn Error>> {
         self.allowed.insert(operation);
-        self.call(operation, call, "allowed").await
+        self.call(operation, call, "allowed", None).await
     }
 
     /// A call that is allowed and then fails.
     async fn fails(&mut self, operation: &'static str, call: Call<'_>) -> TestResult {
         self.failed.insert(operation);
-        self.call(operation, call, "failed").await.map(|_| ())
+        self.call(operation, call, "failed", None).await.map(|_| ())
+    }
+
+    /// A call that is allowed and then fails with `status`, so not for another reason.
+    async fn fails_with(
+        &mut self,
+        status: u16,
+        operation: &'static str,
+        call: Call<'_>,
+    ) -> TestResult {
+        self.failed.insert(operation);
+        self.call(operation, call, "failed", Some(status))
+            .await
+            .map(|_| ())
     }
 }
 
@@ -675,6 +689,46 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
         .execute(&mut admin)
         .await?;
     run.made("install_samples", to("")).await?;
+
+    // The saved queries and the dashboards.
+    let query = |sql: &str| json!({"version": 1, "title": "Sales", "sql": sql});
+    let board = |title: &str| json!({"version": 1, "title": title, "panels": []});
+    for (operations, first, second) in [
+        (
+            [
+                "create_saved_query",
+                "update_saved_query",
+                "restore_saved_query",
+                "delete_saved_query",
+            ],
+            query("SELECT 1"),
+            query("SELECT 2"),
+        ),
+        (
+            [
+                "create_dashboard",
+                "update_dashboard",
+                "restore_dashboard",
+                "delete_dashboard",
+            ],
+            board("One"),
+            board("Two"),
+        ),
+    ] {
+        let [create, update, restore, delete] = operations;
+        let body = json!({"name": "sales", "document": first});
+        let made = run.made(create, with("", body.clone())).await?;
+        let id = text(&made, "id")?;
+        run.fails_with(409, create, with("", body)).await?;
+        let body = json!({"document": second});
+        run.made(update, with(&id, body.clone())).await?;
+        run.fails_with(412, update, stale(&id, body)).await?;
+        let body = json!({"number": 1});
+        run.made(restore, with(&id, body.clone())).await?;
+        run.fails_with(412, restore, stale(&id, body)).await?;
+        run.fails_with(412, delete, stale(&id, Value::Null)).await?;
+        run.made(delete, to(&id)).await?;
+    }
 
     // Who may do what, for Ravi and the team Data, neither of them in the workspace.
     let (ravi, data) = (Uuid::now_v7(), Uuid::now_v7());

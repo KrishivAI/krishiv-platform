@@ -35,8 +35,9 @@ use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
-    ApiError, ComputeId, CredentialId, ErrorCode, HiddenObject, OidcProviderId, OperationId, OrgId,
-    PersonId, PlatformId, ServicePrincipalId, SessionId, StatementId, TeamId, TokenId, WorkspaceId,
+    AlertId, ApiError, ComputeId, CredentialId, DashboardId, ErrorCode, HiddenObject,
+    OidcProviderId, OperationId, OrgId, PersonId, PlatformId, SavedQueryId, ServicePrincipalId,
+    SessionId, StatementId, TeamId, TokenId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -48,15 +49,18 @@ use crate::{Audit, Caller, Credential, RouteEntry};
 /// (a code) is not here: the record then names the caller or the place, and `platformd`'s `audit_registry` test lists
 /// those parameters.
 pub const OBJECT_PARAMS: &[(&str, &str)] = &[
+    ("alert", "alert"),
     ("cat", "catalog"),
     ("compute", "compute"),
     ("credential", "credential"),
+    ("dashboard", "dashboard"),
     ("id", "object"),
     ("key", "workspace_setting"),
     ("op", "operation"),
     ("person", "person"),
     ("principal", "principal"),
     ("provider", "oidc_provider"),
+    ("saved_query", "saved_query"),
     ("sch", "schema"),
     ("service_principal", "service_principal"),
     ("session", "session"),
@@ -322,15 +326,18 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         text.parse::<T>().ok().map(|id| id.to_string())
     }
     match param {
+        "alert" => id::<AlertId>(text),
         // A catalog's securables are named by their row's UUID.
         "cat" | "id" | "sch" => text.parse::<Uuid>().ok().map(|id| id.to_string()),
         "credential" => id::<CredentialId>(text),
+        "dashboard" => id::<DashboardId>(text),
         "op" => id::<OperationId>(text),
         "person" => id::<PersonId>(text),
         "principal" => id::<PersonId>(text)
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
         "provider" => id::<OidcProviderId>(text),
+        "saved_query" => id::<SavedQueryId>(text),
         "service_principal" => id::<ServicePrincipalId>(text),
         "session" => id::<SessionId>(text),
         "statement" => id::<StatementId>(text),

@@ -611,6 +611,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_computes::compute_api::entries());
     entries.extend(query_entries());
+    entries.extend(krishiv_platform_dashboards::routes::entries());
     entries
 }
 
@@ -875,6 +876,12 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
         Arc::new(RoleCheck::new(store.clone())),
     );
     let router = mount_usage(router, &usage)?;
+    // Saved queries and dashboards: a caller's own, and every one of a workspace for its admin, by the role check.
+    let dashboards = krishiv_platform_dashboards::routes::Dashboards::new(
+        store.clone(),
+        Arc::new(RoleCheck::new(store.clone())),
+    );
+    let router = krishiv_platform_dashboards::routes::mount(router, &dashboards)?;
     // The Iceberg routes inside the frame under their own root (see `mounts`): their errors keep the protocol's
     // body, the root takes a bearer credential only, and a commit's own time limits fit in its deadline.
     let (commits, bundle): (Arc<dyn Commits>, Arc<dyn SampleData>) =

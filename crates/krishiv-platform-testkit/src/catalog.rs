@@ -780,6 +780,19 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
 /// secret or its hash: no secret column, SH1-1; a table whose loop needs only some columns); every other table's
 /// is `{table}`.
 pub const XORG_SELECT: &[(&str, &[&str])] = &[
+    // The alert evaluator's find step: which alerts are due or running, and never a document, statement or number.
+    ("alerts", &["org_id", "workspace_id"]),
+    (
+        "alert_states",
+        &[
+            "org_id",
+            "workspace_id",
+            "alert_id",
+            "next_due_at",
+            "started_at",
+        ],
+    ),
+    ("alert_evaluations", &["org_id", "workspace_id"]),
     // With its row key's identifiers: the ingest loop's replace deletes a row by its key (audit section 4).
     (
         "query_history",
