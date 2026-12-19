@@ -6,7 +6,9 @@
     "0.3.2"
   ],
   "kubernetes_min": null,
-  "kubernetes_tested": [],
+  "kubernetes_tested": [
+    "1.37"
+  ],
   "postgres_tested": [],
   "crds_version": null
 }

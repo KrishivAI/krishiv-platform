@@ -161,6 +161,8 @@ const fn starting(
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("catalog.purge", &["purge_catalog"]),
+    action("catalog.undrop", &["undrop_catalog"]),
     action("client.consent", &["decide_client_consent"]),
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
@@ -196,6 +198,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("me.update", &["update_me"]),
     action("network.connection.refused", &[]),
+    action("object.purge", &["purge_object"]),
+    action("object.undrop", &["undrop_object"]),
+    action("object.update", &["patch_object"]),
     action("oidc_provider.create", &["create_oidc_provider"]),
     action("oidc_provider.delete", &["delete_oidc_provider"]),
     action("oidc_provider.test", &["test_oidc_provider"]),
@@ -230,6 +235,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("retention.update", &[], RETENTION_DAYS),
     action("role_binding.set", &["set_role_binding"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    action("schema.purge", &["purge_schema"]),
+    action("schema.undrop", &["undrop_schema"]),
     action("service_principal.create", &["create_service_principal"]),
     action(
         "service_principal.deactivate",
