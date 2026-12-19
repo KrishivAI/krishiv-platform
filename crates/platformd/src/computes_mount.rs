@@ -24,6 +24,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_catalog::names;
+use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege,
 };
@@ -83,7 +84,7 @@ impl SetupCompute for SetupComputes {
 /// # Errors
 /// [`IdleMaxTooShort`] were [`IDLE_MAX_SECONDS`] below the one-minute floor (it is not; the config reader that
 /// replaces the constant refuses such a maximum the same way).
-pub(crate) fn install_rules() -> Result<ComputeRules, IdleMaxTooShort> {
+pub(crate) fn install_rules(admission: Admission) -> Result<ComputeRules, IdleMaxTooShort> {
     Ok(ComputeRules {
         sizes: SizeList::open_default(),
         idle: IdleRange::up_to(IDLE_MAX_SECONDS)?,
@@ -92,6 +93,7 @@ pub(crate) fn install_rules() -> Result<ComputeRules, IdleMaxTooShort> {
         backends: vec![local::KIND.to_owned()],
         spark_version: SPARK_VERSION.to_owned(),
         label: krishiv_platform_tenancy::label::new_label,
+        admission,
     })
 }
 

@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET operation_id = $4, operation_deadline = now() + make_interval(secs => $5::bigint) WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "058222b898b874cd63c8cb1076ef981e02887bbf7e64ee924266d7a27173f3af"
+}

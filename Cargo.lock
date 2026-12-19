@@ -2398,6 +2398,7 @@ name = "krishiv-platform-compute-backend"
 version = "0.1.0"
 dependencies = [
  "jiff 0.2.46",
+ "rustix",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
@@ -3518,10 +3519,13 @@ dependencies = [
  "krishiv-platform-types",
  "rustix",
  "rustls",
+ "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tonic",
  "tower",
  "uuid",

@@ -23,10 +23,11 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::wire::{
-    Compute, ComputeList, Endpoints, EndpointsNote, LastFailure, Privilege, StatementsCapability,
-    StatementsUnavailable, TlsRoot,
+    Compute, ComputeList, Effective, Endpoints, EndpointsNote, LastFailure, LimitEnforcement,
+    Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
 use super::{ComputeApi, caller, internal, invalid};
+use crate::auto::Auto;
 use crate::compute_state::{DesiredState, LiveMember, PageState, StopReason};
 use crate::home::{REGISTERED_FRESH_SECONDS, page_state, page_word, parsed};
 use crate::member::MemberState;
@@ -60,6 +61,10 @@ pub(super) struct Row {
     pub(super) spark_version: String,
     pub(super) idle_timeout: Option<i32>,
     pub(super) limits: String,
+    pub(super) mode: String,
+    pub(super) auto_bounds: serde_json::Value,
+    pub(super) pinned: Vec<String>,
+    pub(super) auto_values: serde_json::Value,
     pub(super) owner_principal: Uuid,
     pub(super) url: Option<String>,
     pub(super) flight_sql_url: Option<String>,
@@ -68,6 +73,7 @@ pub(super) struct Row {
     pub(super) trust_stale: bool,
     pub(super) fresh: bool,
     pub(super) health_reason: Option<String>,
+    /// `running` too while the start of a stopped compute waits for its turn: it was asked to run.
     pub(super) desired_state: String,
     pub(super) stop_reason: Option<String>,
     pub(super) start_refusal: Option<String>,
@@ -231,13 +237,18 @@ fn wire(
 ) -> Result<Compute, HttpError> {
     let limits = Limits::from_json(&serde_json::from_str(&row.limits).map_err(internal)?)
         .map_err(internal)?;
-    let idle_timeout = row.idle_timeout.and_then(|s| u32::try_from(s).ok());
+    let auto = Auto::from_columns(&row.mode, &row.auto_bounds, &row.pinned, &row.auto_values)
+        .map_err(internal)?;
+    let own_idle = row.idle_timeout.and_then(|s| u32::try_from(s).ok());
+    let idle_timeout = auto.idle_timeout(own_idle);
+    let in_effect = auto.limits(limits);
     let mut compute = Compute {
         id: ComputeId::from_uuid(row.id).to_string(),
         name: row.name,
         kind: row.kind,
         size: row.size,
         profile: row.profile,
+        enforcement: LimitEnforcement::of(&in_effect, &row.backend),
         backend: row.backend,
         workload: row.workload,
         state: String::new(),
@@ -255,8 +266,15 @@ fn wire(
         engine_setting: row.engine_setting,
         engine_version: None,
         spark_version: row.spark_version,
-        idle_timeout,
+        idle_timeout: own_idle,
         limits: limits.into(),
+        mode: auto.mode.into(),
+        auto: auto.bounds.into(),
+        pinned: auto.pinned.iter().copied().map(Into::into).collect(),
+        effective: Effective {
+            idle_timeout,
+            concurrency: in_effect.concurrency,
+        },
         running_queries: None,
         queued_queries: None,
         running_since: None,
@@ -508,10 +526,14 @@ pub(super) async fn list(
         let rows = sqlx::query_as!(
             Row,
             "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                    limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
+                    limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                     trusts_install_root, trust_stale, \
                     coalesce(health_checked_at >= now() - make_interval(secs => $6), false) AS \"fresh!\", \
-                    health_reason, desired_state, stop_reason, start_refusal, generation, \
+                    health_reason, stop_reason, start_refusal, generation, \
+                    CASE WHEN EXISTS (SELECT 1 FROM compute_claims q \
+                        WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id \
+                          AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) \
+                        THEN 'running' ELSE desired_state END AS \"desired_state!\", \
                     (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" \
              FROM computes \
              WHERE org_id = $1 \
@@ -608,10 +630,14 @@ pub(super) async fn one(
     let row = sqlx::query_as!(
         Row,
         "SELECT id, name, kind, size, profile, backend, workload, engine_setting, spark_version, idle_timeout, \
-                limits::text AS \"limits!\", owner_principal, url, flight_sql_url, health_ok, \
+                limits::text AS \"limits!\", mode, auto_bounds, pinned, auto_values, owner_principal, url, flight_sql_url, health_ok, \
                 trusts_install_root, trust_stale, \
                 coalesce(health_checked_at >= now() - make_interval(secs => $3), false) AS \"fresh!\", \
-                health_reason, desired_state, stop_reason, start_refusal, generation, \
+                health_reason, stop_reason, start_refusal, generation, \
+                CASE WHEN EXISTS (SELECT 1 FROM compute_claims q \
+                    WHERE q.org_id = computes.org_id AND q.workspace_id = computes.workspace_id \
+                      AND q.compute_id = computes.id AND q.start_cause IS NOT NULL AND q.start_turn IS NOT NULL) \
+                    THEN 'running' ELSE desired_state END AS \"desired_state!\", \
                 (extract(epoch FROM created_at) * 1000000)::bigint AS \"created_us!\" \
          FROM computes \
          WHERE org_id = $1 \

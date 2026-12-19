@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! Removal of a member's tree that customer code may have made unremovable: [`remove_tree`] for `platformd`'s
-//! delete of a member running as `platformd`'s user, [`empty`] for the `clean` helper, which runs as the member's
-//! user. Both walk a tree of any depth with a bounded number of descriptors: customer code may make a tree deeper
-//! than the descriptor limit, and a tree that cannot be removed would hold its user back for good.
+//! delete of a member running as `platformd`'s user (on `local`, and the directory a `docker` member may write),
+//! [`empty`] for the `clean` helper, which runs as the member's user. Both walk a tree of any depth with a bounded
+//! number of descriptors: customer code may make a tree deeper than the descriptor limit, and a tree that cannot be
+//! removed would hold its user back for good.
 
 use std::ffi::CString;
 use std::io;
@@ -23,7 +24,7 @@ fn path_flags() -> OFlags {
 ///
 /// # Errors
 /// `dir` is not a directory (a symlink is refused), or an entry could not be removed.
-pub(super) fn empty(dir: &Path) -> io::Result<()> {
+pub fn empty(dir: &Path) -> io::Result<()> {
     let top = rustix::fs::open(dir, path_flags(), Mode::empty())?;
     empty_at(top)
 }
@@ -34,7 +35,7 @@ pub(super) fn empty(dir: &Path) -> io::Result<()> {
 ///
 /// # Errors
 /// `dir` is not a directory (a symlink is refused), or an entry could not be removed.
-pub(super) fn remove_tree(dir: &Path) -> io::Result<()> {
+pub fn remove_tree(dir: &Path) -> io::Result<()> {
     let top = match rustix::fs::open(dir, path_flags(), Mode::empty()) {
         Ok(top) => top,
         Err(Errno::NOENT) => return Ok(()),

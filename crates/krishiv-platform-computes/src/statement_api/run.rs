@@ -22,11 +22,11 @@ use super::{
 };
 use crate::claims::ComputeKey;
 use crate::refusal::GateRefusal;
-use crate::start::{AskError, Outside};
+use crate::start::{AskError, AskedStart, Outside};
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, NewStatement, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE,
-    Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError, StatementState, Submitting,
-    Unsubmitted, Waiting,
+    self, End, ErrorDetail, Inserted, NewStatement, NotRun, OUTCOME_UNKNOWN,
+    OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError,
+    StatementState, Submitting, Unsubmitted, Waiting,
 };
 
 /// `POST /api/v1/w/{ws}/statements`.
@@ -119,7 +119,8 @@ pub(super) async fn run(
             workspace_id,
             compute_id,
         };
-        match statements::start_for_statement(&api.store, &compute, &outside).await {
+        match statements::start_for_statement(&api.store, &compute, &outside, &api.admission).await
+        {
             Ok(_) => {
                 let task = Task {
                     api: api.clone(),
@@ -158,10 +159,22 @@ pub(super) async fn run(
             }
             Err(AskError::NotFound) => {
                 // Deleted since the lookup: the row never ran.
-                statements::not_run(&api.store, &owner, row.id, now)
+                statements::not_run(&api.store, &owner, row.id, NotRun::NoMember, now)
                     .await
                     .map_err(store_internal)?;
                 return Err(HttpError(ApiError::not_found()));
+            }
+            Err(AskError::Full(full)) => {
+                full.count(&api.metrics, AskedStart::Statement.class());
+                // Only a row that names no member never ran: the caller sends the statement again later, with
+                // a new key (this one answers the ended row). A row with a member may have run, so it is
+                // answered as it is and the reattach settles it.
+                let ended = statements::not_run(&api.store, &owner, row.id, NotRun::QueueFull, now)
+                    .await
+                    .map_err(store_internal)?;
+                if ended {
+                    return Err(HttpError(full.statement_error()));
+                }
             }
             Err(AskError::Store(e)) => return Err(store_internal(e)),
             // Only a `:restart` answers it.
@@ -261,31 +274,41 @@ struct Task {
 }
 
 impl Task {
+    /// Ends the row as never submitted. A store error leaves it to the housekeeping.
+    async fn not_run(&self, why: NotRun, at: Timestamp) {
+        let _ = statements::not_run(&self.api.store, &self.owner, self.row.id, why, at).await;
+    }
+
     /// Waits for a serving member and submits to it; past the edge, or when the start is off, the row ends
-    /// `NOT_RUN` (only while it names no member: a member recorded elsewhere is that caller's).
+    /// with the [`NotRun`] class of why (only while it names no member: a member recorded elsewhere is that caller's).
     async fn drive(self) {
         let Some(edge) = submit_edge(self.row.created_at) else {
             return;
         };
         loop {
             let now = self.api.clock.now();
+            let waiting =
+                statements::waiting_for_start(&self.api.store, &self.compute, &self.outside).await;
             if now >= edge {
-                let _ = statements::not_run(&self.api.store, &self.owner, self.row.id, now).await;
+                let why = match waiting {
+                    Ok(Waiting::Queued) => NotRun::QueueTimeout,
+                    Ok(Waiting::Off(why)) => why,
+                    Ok(Waiting::Starting | Waiting::Serving { .. }) | Err(_) => NotRun::NoMember,
+                };
+                self.not_run(why, now).await;
                 return;
             }
-            match statements::waiting_for_start(&self.api.store, &self.compute, &self.outside).await
-            {
+            match waiting {
                 Ok(Waiting::Serving { member_id, address }) => {
                     self.submit(member_id, address).await;
                     return;
                 }
-                Ok(Waiting::Off) => {
-                    let _ =
-                        statements::not_run(&self.api.store, &self.owner, self.row.id, now).await;
+                Ok(Waiting::Off(why)) => {
+                    self.not_run(why, now).await;
                     return;
                 }
                 // A store error is retried at the next poll; the edge bounds the retries.
-                Ok(Waiting::Starting) | Err(_) => {
+                Ok(Waiting::Starting | Waiting::Queued) | Err(_) => {
                     tokio::time::sleep(self.api.start_poll).await;
                     // A row that left `pending` meanwhile (a cancel) needs no submit.
                     if let Ok(row) =

@@ -6,6 +6,8 @@
 //! is idempotent on the member id, and the reconcile loop retries a call that failed with a
 //! [retryable](BackendError::is_retryable) error. The futures are `Send`, so the loop can run them on any worker.
 
+pub mod tree;
+
 use std::fmt;
 use std::future::Future;
 use std::time::Duration;
@@ -248,6 +250,10 @@ pub struct MemberSpec {
     pub spark_version: String,
     /// The engine configuration the platform writes: limits, resource groups, locked settings. Sorted by key.
     pub engine_config: Vec<(String, String)>,
+    /// The resource-group document the member starts with. The backend gives the member a file of its
+    /// own with it, which the engine can replace, and sets the engine's setting to that file. It is the first value
+    /// only: the running engine's document is what the compute's pass compares. `None`: the engine has no groups.
+    pub resource_groups: Option<String>,
     /// The Python environment, when the compute has one.
     pub environment_ref: Option<String>,
     /// The trust material.
