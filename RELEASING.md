@@ -147,6 +147,9 @@ The compose form names three images, every one by digest (`cargo xtask install-b
   tags are pushed before the scans and `sign`, so a tag run that fails after `images` leaves unsigned images under
   the version tags (in the private package; compose.yml names digests, never tags): delete them, or let the rerun
   of the tag replace them.
+- **router** `ghcr.io/krishivai/krishiv-router`, not named by compose.yml: the two archives' `krishiv-router` in the
+  same base with the same updates (`deploy/images/router-image.sh`), signed, attested and scanned as platformd is. It
+  runs as 65533:65532 (its own user, platformd's group) and reads `/etc/krishiv/router.toml`.
 - **the engine** `ghcr.io/krishivai/krishiv`, not named by compose.yml: the engine release in `engine-version.toml`,
   resolved to its digest and accepted only with the attestation the engine's `publish-docker.yml` pushed for that tag.
   The release does not change or retag it.
