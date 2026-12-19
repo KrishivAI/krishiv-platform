@@ -15,8 +15,10 @@
 //! code in a statement that only reads cannot change the catalog with the member's token. The catalog cannot tell
 //! two open statements of one owner on one member apart, so then the one that writes decides for both.
 //! A job's attempt always may write. It counts from the moment its session's member is stored, which is before its first
-//! statement, until it ends: what an engine still sends for an attempt that is over is refused, a late commit too, unless
-//! the same principal has other open work on the member. So a repair waits until the old session is closed.
+//! statement, until it ends: what an engine still sends for an attempt that is over is refused, a late commit too, **but
+//! only while the same principal has no other open work on the member**: the check admits a principal on a member, not an
+//! attempt. So a repair waits until the old session is closed; one that was told not to wait (`accept_unfinished`) and
+//! runs on the same member lets the old attempt's late commit through again.
 //!
 //! The header is read **only** here: the public listener's authenticator never looks at it.
 //!

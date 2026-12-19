@@ -3,14 +3,13 @@
 //! The client against the in-process fake engine (`krishiv_platform_engine_client::fake`): what each call sends,
 //! and how each engine answer (and each non-answer) comes back.
 
-use std::collections::BTreeMap;
 use std::error::Error;
 
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::ExecutePlanResponse;
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
-    Release, SessionMode, Version, is_query,
+    ParamValue, Parameters, Release, SessionMode, SqlProto as _, Version, is_query,
 };
 use tokio_stream::StreamExt as _;
 use tonic::Code;
@@ -443,7 +442,7 @@ async fn a_call_that_names_the_engines_own_id_reaches_that_session_or_none() -> 
         ..writes
     };
 
-    let none = BTreeMap::new();
+    let none = Parameters::None;
     let insert = "INSERT INTO t VALUES (1)";
     ids_of(client.execute_command(ids, insert, &none, &[]).await?).await;
     // A command's operation id is taken once, also with the same text.
@@ -487,7 +486,10 @@ async fn a_query_sent_as_a_command_comes_back_to_be_run() -> TestResult {
         observed: Some(&own),
         ..IDS
     };
-    let parameters = BTreeMap::from([("day".to_owned(), "2026-12-19".to_owned())]);
+    let parameters = Parameters::Named(vec![(
+        "day".to_owned(),
+        ParamValue::String("2026-12-19".to_owned()),
+    )]);
     let first = |sql: &'static str, ids| {
         let (client, parameters) = (client.clone(), parameters.clone());
         async move {
@@ -510,7 +512,9 @@ async fn a_query_sent_as_a_command_comes_back_to_be_run() -> TestResult {
         ..ids
     };
     assert!(!first("INSERT INTO t VALUES (:day)", insert).await?);
-    assert_eq!(fake.lock().arguments, vec![parameters.clone(); 3]);
+    let sent = fake.lock().relations.clone();
+    let queries = ["SELECT :day", "SELECT :day", "INSERT INTO t VALUES (:day)"];
+    assert_eq!(sent, queries.map(|q| parameters.sql(q)));
     Ok(())
 }
 

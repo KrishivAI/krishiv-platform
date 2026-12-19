@@ -19,7 +19,7 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 
 /// One field's encode, merge and length, by its kind: `scalar` (proto3 implicit presence: sent when not the
 /// default), `optional` (sent when `Some`, proto3 `optional` or a message field), `repeated`, `map` (string to
-/// string), `keyed` (string to the module's type).
+/// string).
 macro_rules! field {
     (encode scalar $m:ident, $tag:literal, $v:expr, $buf:ident) => {
         if !is_default($v) {
@@ -45,17 +45,6 @@ macro_rules! field {
             $buf,
         );
     };
-    (encode keyed $m:ident, $tag:literal, $v:expr, $buf:ident) => {
-        ::prost::encoding::btree_map::encode(
-            ::prost::encoding::string::encode,
-            ::prost::encoding::string::encoded_len,
-            ::prost::encoding::$m::encode,
-            ::prost::encoding::$m::encoded_len,
-            $tag,
-            $v,
-            $buf,
-        );
-    };
     (merge scalar $m:ident, $wt:ident, $v:expr, $buf:ident, $ctx:ident) => {
         ::prost::encoding::$m::merge($wt, $v, $buf, $ctx)
     };
@@ -69,16 +58,6 @@ macro_rules! field {
         ::prost::encoding::check_wire_type(::prost::encoding::WireType::LengthDelimited, $wt)?;
         ::prost::encoding::btree_map::merge(
             ::prost::encoding::$m::merge,
-            ::prost::encoding::$m::merge,
-            $v,
-            $buf,
-            $ctx,
-        )
-    }};
-    (merge keyed $m:ident, $wt:ident, $v:expr, $buf:ident, $ctx:ident) => {{
-        ::prost::encoding::check_wire_type(::prost::encoding::WireType::LengthDelimited, $wt)?;
-        ::prost::encoding::btree_map::merge(
-            ::prost::encoding::string::merge,
             ::prost::encoding::$m::merge,
             $v,
             $buf,
@@ -107,18 +86,10 @@ macro_rules! field {
             $v,
         )
     };
-    (len keyed $m:ident, $tag:literal, $v:expr) => {
-        ::prost::encoding::btree_map::encoded_len(
-            ::prost::encoding::string::encoded_len,
-            ::prost::encoding::$m::encoded_len,
-            $tag,
-            $v,
-        )
-    };
 }
 
 /// A message struct and its `prost::Message` impl: each field `name: Type = tag kind module`, `module` one of
-/// `prost::encoding`'s (`string`, `bool`, `int32`, `int64`, `bytes`, `message`).
+/// `prost::encoding`'s (`string`, `bool`, `int32`, `int64`, `uint32`, `double`, `bytes`, `message`).
 macro_rules! message {
     (
         $(#[$m:meta])*
@@ -173,15 +144,61 @@ message! {
 }
 
 message! {
-    /// `Expression.Literal`: only a string.
-    Literal {
-        /// `string = 13`.
-        string: Option<String> = 13 optional string,
+    /// `Expression.Literal.Decimal`: the value as text, with its type's precision and scale.
+    LiteralDecimal {
+        /// The digits, with a sign and a point when it has them.
+        value: String = 1 scalar string,
+        /// The type's precision.
+        precision: Option<i32> = 2 optional int32,
+        /// The type's scale.
+        scale: Option<i32> = 3 optional int32,
     }
 }
 
 message! {
-    /// `spark.connect.Expression`: only the arm `literal`.
+    /// `Expression.Literal.Array`.
+    LiteralArray {
+        /// The element's type (deprecated in Spark 4.1 for the root literal's `data_type`, which this client sends
+        /// as well; every engine reads this one).
+        element_type: Option<DataType> = 1 optional message,
+        /// The elements, in order.
+        elements: Vec<Literal> = 2 repeated message,
+    }
+}
+
+message! {
+    /// `Expression.Literal`: the `literal_type` arms a statement parameter uses (set exactly one), and the
+    /// literal's own type.
+    Literal {
+        /// `null = 1`: a null of this type.
+        null: Option<DataType> = 1 optional message,
+        /// `boolean = 3`.
+        boolean: Option<bool> = 3 optional bool,
+        /// `integer = 6`.
+        integer: Option<i32> = 6 optional int32,
+        /// `long = 7`.
+        long: Option<i64> = 7 optional int64,
+        /// `double = 11`.
+        double: Option<f64> = 11 optional double,
+        /// `decimal = 12`.
+        decimal: Option<LiteralDecimal> = 12 optional message,
+        /// `string = 13`.
+        string: Option<String> = 13 optional string,
+        /// `date = 16`: days since 1970-01-01.
+        date: Option<i32> = 16 optional int32,
+        /// `timestamp = 17`: microseconds since the epoch.
+        timestamp: Option<i64> = 17 optional int64,
+        /// `timestamp_ntz = 18`: microseconds since 1970-01-01T00:00 of a wall clock.
+        timestamp_ntz: Option<i64> = 18 optional int64,
+        /// `array = 22`.
+        array: Option<LiteralArray> = 22 optional message,
+        /// `data_type = 100`: the literal's type (Spark 4.1+), sent on an array.
+        data_type: Option<DataType> = 100 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Expression`: only the `expr_type` arm `literal`.
     Expression {
         /// `literal = 1`.
         literal: Option<Literal> = 1 optional message,
@@ -189,12 +206,26 @@ message! {
 }
 
 message! {
-    /// `spark.connect.SQL`: the text and its named arguments.
+    /// One entry of `SQL.named_arguments` (`map<string, Expression>`: on the wire a map is its entries, each a
+    /// message with the key as field 1 and the value as field 2).
+    NamedArgument {
+        /// The parameter's name, without the colon.
+        key: String = 1 scalar string,
+        /// Its value.
+        value: Option<Expression> = 2 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.SQL`: the text and its parameters, named (`:name`) or positional (`?`), never both. The
+    /// deprecated `args` and `pos_args` are not sent.
     Sql {
         /// The statement text.
         query: String = 1 scalar string,
-        /// The values of its `:name` markers, by name.
-        named_arguments: BTreeMap<String, Expression> = 4 keyed message,
+        /// `named_arguments = 4`.
+        named_arguments: Vec<NamedArgument> = 4 repeated message,
+        /// `pos_arguments = 5`.
+        pos_arguments: Vec<Expression> = 5 repeated message,
     }
 }
 
@@ -345,6 +376,8 @@ message! {
     ArrayType {
         /// The element's type.
         element_type: Option<Box<DataType>> = 1 optional message,
+        /// Whether an element may be null.
+        contains_null: bool = 2 scalar bool,
     }
 }
 
@@ -377,10 +410,47 @@ message! {
 }
 
 message! {
-    /// `spark.connect.DataType` (`types.proto`): only the arms whose Spark type says more than its Arrow type
+    /// A `DataType` arm that says nothing but its kind (`DataType.Boolean`, `DataType.Long`, ...).
+    PlainType {
+        /// `type_variation_reference` (never set by this client).
+        type_variation_reference: u32 = 1 scalar uint32,
+    }
+}
+
+message! {
+    /// `DataType.Decimal`.
+    DecimalType {
+        /// The scale; `None` is 0.
+        scale: Option<i32> = 1 optional int32,
+        /// The precision; `None` is 10.
+        precision: Option<i32> = 2 optional int32,
+    }
+}
+
+message! {
+    /// `spark.connect.DataType` (`types.proto`). Read: only the arms whose Spark type says more than its Arrow type
     /// (collation, interval fields, a time's precision) and the nested arms that can hold them; any other arm is
-    /// skipped, and the type is then read from the Arrow schema alone.
+    /// skipped, and the type is then read from the Arrow schema alone. Sent: the arms a statement parameter's type
+    /// uses (set exactly one).
     DataType {
+        /// `null = 1`.
+        null: Option<PlainType> = 1 optional message,
+        /// `boolean = 3`.
+        boolean: Option<PlainType> = 3 optional message,
+        /// `integer = 6`.
+        integer: Option<PlainType> = 6 optional message,
+        /// `long = 7`.
+        long: Option<PlainType> = 7 optional message,
+        /// `double = 9`.
+        double: Option<PlainType> = 9 optional message,
+        /// `decimal = 10`.
+        decimal: Option<DecimalType> = 10 optional message,
+        /// `date = 14`.
+        date: Option<PlainType> = 14 optional message,
+        /// `timestamp = 15`.
+        timestamp: Option<PlainType> = 15 optional message,
+        /// `timestamp_ntz = 16`.
+        timestamp_ntz: Option<PlainType> = 16 optional message,
         /// `string = 11`.
         string: Option<StringType> = 11 optional message,
         /// `year_month_interval = 18`.
@@ -861,6 +931,7 @@ mod tests {
         let value = Expression {
             literal: Some(Literal {
                 string: Some("v".into()),
+                ..Literal::default()
             }),
         };
         let plan = Plan {
@@ -870,7 +941,11 @@ mod tests {
                     input: Some(Relation {
                         sql: Some(Sql {
                             query: "x".into(),
-                            named_arguments: BTreeMap::from([("k".to_owned(), value)]),
+                            named_arguments: vec![NamedArgument {
+                                key: "k".into(),
+                                value: Some(value),
+                            }],
+                            ..Sql::default()
                         }),
                         ..Default::default()
                     }),
@@ -920,6 +995,69 @@ mod tests {
             FetchErrorDetailsResponse::decode(&[0x08u8, 0][..])?.root_error_idx,
             Some(0)
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_parameter_is_a_map_entry_and_a_oneof_arm_is_sent_at_its_default()
+    -> Result<(), prost::DecodeError> {
+        let long_zero = Expression {
+            literal: Some(Literal {
+                long: Some(0),
+                ..Default::default()
+            }),
+        };
+        let named = Sql {
+            query: "q".into(),
+            named_arguments: vec![NamedArgument {
+                key: "a".into(),
+                value: Some(long_zero.clone()),
+            }],
+            pos_arguments: Vec::new(),
+        };
+        // query = 1; named_arguments = 4: the entry {key = 1 "a", value = 2 {literal = 1 {long = 7: 0}}}.
+        let bytes = vec![
+            0x0a, 1, b'q', 0x22, 9, 0x0a, 1, b'a', 0x12, 4, 0x0a, 2, 0x38, 0,
+        ];
+        assert_eq!(named.encode_to_vec(), bytes);
+        assert_eq!(Sql::decode(bytes.as_slice())?, named);
+        // pos_arguments = 5.
+        let positional = Sql {
+            query: "q".into(),
+            named_arguments: Vec::new(),
+            pos_arguments: vec![long_zero],
+        };
+        assert_eq!(
+            positional.encode_to_vec(),
+            vec![0x0a, 1, b'q', 0x2a, 4, 0x0a, 2, 0x38, 0]
+        );
+        // A false boolean, an empty string and an array of nothing are sent too: an arm is present when set.
+        for (literal, bytes) in [
+            (
+                Literal {
+                    boolean: Some(false),
+                    ..Default::default()
+                },
+                vec![0x18, 0],
+            ),
+            (
+                Literal {
+                    string: Some(String::new()),
+                    ..Default::default()
+                },
+                vec![0x6a, 0],
+            ),
+            (
+                Literal {
+                    array: Some(LiteralArray::default()),
+                    ..Default::default()
+                },
+                vec![0xb2, 0x01, 0],
+            ),
+        ] {
+            assert_eq!(literal.encode_to_vec(), bytes);
+            assert_eq!(Literal::decode(bytes.as_slice())?, literal);
+        }
         Ok(())
     }
 }

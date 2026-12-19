@@ -3,13 +3,15 @@
 //! The calls: one method per Spark Connect RPC the statement path uses, over one member's channel. Every call is
 //! bounded by its caller; a call that gets no engine answer is [`CallError::NoAnswer`], never taken for one.
 //!
-//! **Every call asks for a session that only reads** ([`READ_ONLY`]): the engine then refuses reads by path, writes
-//! and session changes, and shows a person their own rows of the system tables. An engine that does not know the
-//! header ignores it and runs the statement with the caller's full role, so every answer must confirm it
-//! ([`CallError::NotReadOnly`]), and a plan is sent only after an answer to a call that carries none has.
+//! **Every call asks for one of two session modes** ([`SessionMode`]): one that only reads ([`READ_ONLY`]), where the
+//! engine refuses reads by path, writes and session changes, or one that may write under its principal's grants
+//! ([`NO_PATHS`]), where it refuses paths, client code and session changes. Both show a person their own rows of the
+//! system tables. An engine that does not know the header ignores it and runs the statement with the caller's full
+//! role, so every answer must confirm it
+//! ([`CallError::NotConfirmed`]), and a plan is sent only after an answer to a call that carries none has.
 
 use crate::codec::ProstCodec;
-use std::collections::BTreeMap;
+use crate::params::{Parameters, SqlProto};
 use std::time::Duration;
 
 use http::uri::PathAndQuery;
@@ -23,11 +25,11 @@ use tonic::transport::{Certificate, Channel, ClientTlsConfig, Endpoint, Identity
 use crate::proto::{
     CONTEXT_TYPE_SQL, Catalog, Command, ConfigGetOption, ConfigOperation, ConfigRequest,
     ConfigResponse, ERROR_INFO_TYPE_URL, ErrorInfo, ExecutePlanRequest, ExecutePlanResponse,
-    Expression, FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetStatusRequest,
-    GetStatusResponse, INTERRUPT_TYPE_OPERATION_ID, InterruptRequest, InterruptResponse, Literal,
-    OperationStatusRequest, Plan, ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll,
-    ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse,
-    ReleaseUntil, RequestOption, RpcStatus, SetCurrentCatalog, Sql, SqlCommand, UserContext,
+    FetchErrorDetailsRequest, FetchErrorDetailsResponse, GetStatusRequest, GetStatusResponse,
+    INTERRUPT_TYPE_OPERATION_ID, InterruptRequest, InterruptResponse, OperationStatusRequest, Plan,
+    ReattachExecuteRequest, ReattachOptions, Relation, ReleaseAll, ReleaseExecuteRequest,
+    ReleaseExecuteResponse, ReleaseSessionRequest, ReleaseSessionResponse, ReleaseUntil,
+    RequestOption, RpcStatus, SetCurrentCatalog, SqlCommand, UserContext,
 };
 
 /// The `client_type` every request names.
@@ -444,12 +446,27 @@ impl EngineClient {
         sql: &str,
         reattachable: bool,
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
-        let relation = sql_relation(sql, &BTreeMap::new());
+        self.execute_sql_with(ids, sql, &Parameters::None, reattachable)
+            .await
+    }
+
+    /// [`EngineClient::execute_sql`] with the statement's parameters, which the engine binds as values.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn execute_sql_with(
+        &self,
+        ids: Ids<'_>,
+        sql: &str,
+        parameters: &Parameters,
+        reattachable: bool,
+    ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
+        let relation = sql_relation(sql, parameters);
         self.execute(ids, root(relation), reattachable, &[]).await
     }
 
     /// Opens the session of `ids`, or finds it, with a call that runs no statement, and answers the engine's own id of
-    /// it ([`Ids::observed`]).
+    /// it ([`field@Ids::observed`]).
     ///
     /// # Errors
     /// The engine's refusal, or no answer.
@@ -485,7 +502,7 @@ impl EngineClient {
         &self,
         ids: Ids<'_>,
         sql: &str,
-        parameters: &BTreeMap<String, String>,
+        parameters: &Parameters,
         tags: &[String],
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
         let plan = Plan {
@@ -507,7 +524,7 @@ impl EngineClient {
         &self,
         ids: Ids<'_>,
         sql: &str,
-        parameters: &BTreeMap<String, String>,
+        parameters: &Parameters,
         tags: &[String],
     ) -> Result<Streaming<ExecutePlanResponse>, CallError> {
         self.execute(ids, root(sql_relation(sql, parameters)), true, tags)
@@ -748,20 +765,9 @@ fn root(relation: Relation) -> Plan {
     }
 }
 
-fn sql_relation(sql: &str, parameters: &BTreeMap<String, String>) -> Relation {
-    let string = |value: &String| Expression {
-        literal: Some(Literal {
-            string: Some(value.clone()),
-        }),
-    };
+fn sql_relation(sql: &str, parameters: &Parameters) -> Relation {
     Relation {
-        sql: Some(Sql {
-            query: sql.to_owned(),
-            named_arguments: parameters
-                .iter()
-                .map(|(name, value)| (name.clone(), string(value)))
-                .collect(),
-        }),
+        sql: Some(parameters.sql(sql)),
         catalog: None,
     }
 }

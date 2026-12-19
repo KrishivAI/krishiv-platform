@@ -62,6 +62,8 @@ use helper::{
     policies_of,
 };
 
+mod webhooks;
+
 /// One install-wide table: its row-security state and the exact privileges each role has (table-level privileges
 /// as `SELECT`, column-level as `SELECT (col)`). The migration owner owns every table and is not listed.
 #[derive(Debug, Clone, Copy)]
@@ -313,7 +315,12 @@ pub struct XorgGrant {
     pub why: &'static str,
 }
 
-/// The cross-organization role's named writes on tenant tables, exactly.
+/// [`XORG_GRANTS`] and the lists kept in files of their own.
+fn xorg_grants() -> impl Iterator<Item = &'static XorgGrant> {
+    XORG_GRANTS.iter().chain(webhooks::GRANTS)
+}
+
+/// The cross-organization role's named writes on tenant tables, exactly (with `webhooks::GRANTS`).
 pub const XORG_GRANTS: &[XorgGrant] = &[
     XorgGrant {
         table: "workspaces",
@@ -1793,8 +1800,7 @@ fn expected_grants(table: &str, helper: &BTreeSet<(String, String)>) -> BTreeSet
             .map(|(_, c)| (POSITION.to_owned(), format!("SELECT ({c})"))),
     );
     out.extend(
-        XORG_GRANTS
-            .iter()
+        xorg_grants()
             .filter(|g| g.table == table)
             .map(|g| (XORG.to_owned(), g.privilege.to_owned())),
     );

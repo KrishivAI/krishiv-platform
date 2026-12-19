@@ -1250,6 +1250,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "enumflags2"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
+dependencies = [
+ "enumflags2_derive",
+]
+
+[[package]]
+name = "enumflags2_derive"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2266,6 +2286,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-dataplane"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "krishiv-notebook-format",
+ "krishiv-platform-http",
+ "krishiv-platform-kernel-relay",
+ "krishiv-platform-telemetry",
+ "krishiv-platform-types",
+ "p256",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "krishiv-notebook-format"
 version = "0.1.0"
 dependencies = [
@@ -2281,6 +2324,7 @@ dependencies = [
 name = "krishiv-operator"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "k8s-openapi",
  "krishiv-platform-compute-backend",
  "krishiv-platform-compute-kubernetes",
@@ -2293,6 +2337,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "toml",
 ]
 
@@ -2618,11 +2663,20 @@ dependencies = [
 name = "krishiv-platform-kernel-relay"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "http-body-util",
  "krishiv-notebook-format",
+ "krishiv-platform-http",
+ "krishiv-platform-types",
+ "p256",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
+ "tower",
+ "uuid",
 ]
 
 [[package]]
@@ -2663,11 +2717,13 @@ name = "krishiv-platform-outbound"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "hmac",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
  "rustls",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -2735,6 +2791,7 @@ dependencies = [
 name = "krishiv-platform-sandboxes"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "getrandom 0.4.3",
  "hmac",
  "jiff 0.2.46",
@@ -2744,13 +2801,16 @@ dependencies = [
  "krishiv-platform-testkit",
  "krishiv-platform-types",
  "krishiv-sandbox-protocol",
+ "rustls",
  "serde_json",
  "sha2",
+ "signature",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uuid",
+ "x509-cert",
  "zeroize",
 ]
 
@@ -2768,6 +2828,7 @@ dependencies = [
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -2790,6 +2851,7 @@ dependencies = [
  "axum",
  "jiff 0.2.46",
  "krishiv-platform-api",
+ "krishiv-platform-catalog",
  "krishiv-platform-identity",
  "krishiv-platform-store",
  "krishiv-platform-testkit",
@@ -2854,6 +2916,30 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "krishiv-sandboxd"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "krishiv-sandbox-protocol",
+ "landlock",
+ "libc",
+ "p256",
+ "rustix",
+ "rustls",
+ "rustls-webpki",
+ "seccompiler",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "webpki-root-certs",
+ "x509-cert",
 ]
 
 [[package]]
@@ -2965,6 +3051,17 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+]
+
+[[package]]
+name = "landlock"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3523,6 +3620,7 @@ name = "platformd"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "http",
  "jiff 0.2.46",
  "krishiv-platform-access",
  "krishiv-platform-api",
@@ -3530,6 +3628,7 @@ dependencies = [
  "krishiv-platform-computes",
  "krishiv-platform-engine-client",
  "krishiv-platform-ext",
+ "krishiv-platform-http",
  "krishiv-platform-identity",
  "krishiv-platform-jobs",
  "krishiv-platform-mcp",
@@ -4139,6 +4238,15 @@ dependencies = [
  "hybrid-array",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

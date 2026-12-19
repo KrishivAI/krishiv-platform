@@ -35,7 +35,14 @@
 //! [`Caller`](krishiv_platform_api::Caller); none leaves the request without one, so a `Credential::Needs` route answers `401`) and decides
 //! with the access module's minimal checker ([`RoleCheck`], ID1-6a: organization admin and workspace roles). The
 //! sign-in routes ([`krishiv_platform_identity::routes`]: setup link, setup, password, methods, OIDC) and the
-//! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted. A cookie session's
+//! caller's own profile, sessions and tokens ([`krishiv_platform_identity::own`]) are mounted, and so are the access
+//! module's grant, `access:explain`, shared-with and role-binding routes, workspace and organization
+//! ([`krishiv_platform_access::entries`]; grants resolve the `workspace` kind only, every other kind is `404` until
+//! its module registers a resolver with `GrantRoutes::with`). **The gate honours less than these routes write:** they
+//! write and explain by the full decision, the gate reads memberships and the roles bound to the caller itself. So a
+//! role bound to a team, `USE` granted to a person who is not a member, and `MANAGE` on the workspace given by a grant
+//! have no effect on `serve`'s routes until it decides with the full decision, although `access:explain` says they
+//! hold. A cookie session's
 //! state-changing request is admitted only from the console's origin ([`CONSOLE_URL`], the frame's
 //! `allowed_origins`); the sign-in routes' host is that origin's. The public table holds only the entries of
 //! mounted modules: [`krishiv_platform_api::ApiRouter::finish`] refuses an unmounted one. The Iceberg REST catalog
@@ -62,6 +69,12 @@ use std::time::Duration;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue};
 use krishiv_platform_access::decide::RoleCheck;
+use krishiv_platform_access::explain::mount_explain;
+use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
+use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
+use krishiv_platform_access::shared::mount_shared;
+use krishiv_platform_api::catalog_names::CatalogNames;
 use krishiv_platform_api::console::{Console, ConsoleError};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::forwarded::{Forwarded, ProxyNetwork};
@@ -82,6 +95,8 @@ use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, ROOT as ICEBERG_ROOT,
     frame_error,
 };
+use krishiv_platform_catalog::workspace_names::WorkspaceNames;
+use krishiv_platform_catalog::{FoldVersionError, check_fold_version};
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::home::ComputesHome;
 use krishiv_platform_computes::statement_api::{EngineReattach, StatementEngine};
@@ -238,6 +253,9 @@ pub enum ServeError {
     /// The store refused a role or could not be reached.
     #[error("the store: {0}")]
     Store(#[from] StoreError),
+    /// The stored name keys were made by another fold version: names would be found and compared wrongly.
+    #[error("the name keys: {0}")]
+    Names(#[from] FoldVersionError),
     /// The start's sweep of stopped sample installs failed (the store, not a setting).
     #[error("the samples sweep: {0}")]
     Sweep(#[from] SweepError),
@@ -593,6 +611,7 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::team_routes::entries());
     entries.extend(krishiv_platform_identity::people_routes::entries());
     entries.extend(krishiv_platform_identity::passkey_routes::entries());
+    entries.extend(krishiv_platform_access::entries());
     entries.extend(krishiv_platform_tenancy::entries());
     entries.extend(krishiv_platform_computes::statement_api::entries());
     entries.extend(krishiv_platform_catalog::samples::route::entries());
@@ -601,6 +620,11 @@ pub fn public_entries() -> Vec<&'static RouteEntry> {
     entries.extend(query_entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries
+}
+
+/// What the workspace routes ask about a workspace's name: the catalog's answer.
+fn workspace_names() -> Arc<dyn CatalogNames> {
+    Arc::new(WorkspaceNames)
 }
 
 /// The compatibility row, read on the cross-organization pool (the row is granted to it), each statement bounded
@@ -613,6 +637,21 @@ async fn read_compat(store: &Store) -> Result<Option<SchemaCompat>, StoreError> 
     let compat = migrate::schema_compat(&mut tx).await?;
     tx.rollback().await?;
     Ok(compat)
+}
+
+/// The catalog's check that the stored name keys were made by this build's fold (`catalog.md` section 3.2), read as
+/// [`read_compat`] reads. The store's own failure stays a [`StoreError`], so the outer result is the read's.
+async fn read_fold_version(store: &Store) -> Result<Result<(), FoldVersionError>, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    sqlx::raw_sql(PROBE_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await?;
+    let checked = match check_fold_version(&mut tx).await {
+        Err(FoldVersionError::Store(e)) => return Err(e.into()),
+        checked => checked,
+    };
+    tx.rollback().await?;
+    Ok(checked)
 }
 
 /// Runs one database step of [`start`] under [`START_STEP_TIMEOUT`].
@@ -726,6 +765,7 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
             schema: compat,
         });
     }
+    step("the fold version read", read_fold_version(&store)).await??;
     let made = step("the records partition ensure", partitions::ensure(&store)).await?;
     log("records_partitions", &format!("made {made}"));
     // One registry: the public, ops and program-internal frames and the install authority count into it, `/metrics` renders it.
@@ -834,7 +874,16 @@ pub async fn start(config: &ServeConfig) -> Result<Started, ServeError> {
     let router = krishiv_platform_identity::team_routes::mount(router)?;
     let router = krishiv_platform_identity::people_routes::mount(router)?;
     let router = krishiv_platform_identity::passkey_routes::mount(router)?;
-    let router = krishiv_platform_tenancy::mount(router)?;
+    // Grants, `access:explain`, shared-with, role bindings and organization grants (ID1-6, ID1-7). `GrantRoutes::new`
+    // resolves the `workspace` kind only: grants on any other kind answer `404` until its module adds a resolver.
+    let grants = GrantRoutes::new(store.clone());
+    let router = mount_shared(
+        mount_explain(mount_grants(router, &grants)?, &grants)?,
+        &grants,
+    )?;
+    let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
+    let router = mount_org_grants(router, &OrgGrantRoutes::new(store.clone()))?;
+    let router = krishiv_platform_tenancy::mount(router, &workspace_names())?;
     let router = krishiv_platform_computes::statement_api::mount(router)?;
     // The compute routes (CM-T11) over the role decision and the install's rules (see `computes_mount`).
     let router = krishiv_platform_computes::compute_api::mount(router)?;

@@ -76,8 +76,8 @@ use super::engine::{
 };
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
-    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NOT_BY_NAME,
-    NOT_BY_NAME_MESSAGE, POSITION_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE,
+    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
+    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, POSITION_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE,
     READ_ONLY_POSITION_MESSAGE, groups,
 };
 use crate::statements::Sqlstate;
@@ -451,7 +451,8 @@ fn position(catalog: Option<&str>, schema: Option<&str>) -> Option<Position> {
 impl ConnectEngine {
     /// The engine's error as the row's failure: class, SQLSTATE, position and message. The class is the status's,
     /// or (long parameters leave it out there) the one the engine kept under the `errorId`.
-    /// A refusal of the session's mode has the platform's own class and words.
+    /// A refusal of the session's mode has the platform's own class and words; one of a place in the engine's files
+    /// keeps its class.
     pub(super) async fn failure(
         client: &EngineClient,
         ids: Ids<'_>,
@@ -464,6 +465,10 @@ impl ConnectEngine {
         } else if failure.class == "KRISHIV_SESSION_MODE_NOT_ALLOWED" {
             NOT_BY_NAME.clone_into(&mut failure.class);
             NOT_BY_NAME_MESSAGE.clone_into(&mut failure.message);
+        } else if failure.class == "KRISHIV_INSUFFICIENT_PERMISSIONS"
+            && failure.message.contains(" on path '")
+        {
+            NO_PATH_GRANT_MESSAGE.clone_into(&mut failure.message);
         }
         failure
     }
@@ -545,7 +550,7 @@ impl ConnectEngine {
             }
         }
         let first = match client
-            .execute_sql(owned.ids(), &submission.text, true)
+            .execute_sql_with(owned.ids(), &submission.text, &submission.parameters, true)
             .await
         {
             Ok(mut stream) => match stream.message().await {
@@ -1057,6 +1062,7 @@ mod tests {
             text: "RUNNING".to_owned(),
             catalog: None,
             schema: None,
+            parameters: Default::default(),
         };
         engine.submit(&submission).await?;
         Ok((fake, engine, target))

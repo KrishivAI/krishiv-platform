@@ -120,8 +120,6 @@ pub struct State {
     pub sessions: HashSet<String>,
     /// The engine's own id of each session, made when it is first needed.
     pub server_ids: HashMap<String, String>,
-    /// The named arguments of every ExecutePlan, in order.
-    pub arguments: Vec<BTreeMap<String, String>>,
     /// The tags of every ExecutePlan, in order.
     pub tags: Vec<Vec<String>>,
     /// An ExecutePlan of this text is refused with this class.
@@ -155,6 +153,8 @@ pub struct State {
     pub catalogs: Vec<String>,
     /// The SQL text of every ExecutePlan.
     pub queries: Vec<String>,
+    /// The `SQL` relation of every ExecutePlan that sent one, with its parameters.
+    pub relations: Vec<crate::proto::Sql>,
     /// `last_response_id` of every reattach.
     pub reattaches: Vec<Option<String>>,
     /// A reattach after this response id is taken and never answered, as a stalled engine's.
@@ -416,16 +416,10 @@ impl Fake {
                 &op, "c1", None,
             ))])));
         }
+        if let Some(sql) = &root.sql {
+            st.relations.push(sql.clone());
+        }
         let sql = root.sql.unwrap_or_default();
-        st.arguments.push(
-            sql.named_arguments
-                .iter()
-                .map(|(name, e)| {
-                    let value = e.literal.as_ref().and_then(|l| l.string.clone());
-                    (name.clone(), value.unwrap_or_default())
-                })
-                .collect(),
-        );
         let query = sql.query.clone();
         st.queries.push(query.clone());
         st.tags.push(r.tags);
@@ -455,6 +449,13 @@ impl Fake {
                     "KRISHIV_SESSION_MODE_NOT_ALLOWED",
                     "42501",
                     "The session mode no-paths does not allow a read or write by path.",
+                ));
+            }
+            "WRITE OWN FILES" => {
+                return Err(engine_error(
+                    "KRISHIV_INSUFFICIENT_PERMISSIONS",
+                    "42501",
+                    "The principal `p` lacks the MODIFY privilege on path 'file:/srv/warehouse/mine'.",
                 ));
             }
             "LONG ERROR" => return Err(long_error()),

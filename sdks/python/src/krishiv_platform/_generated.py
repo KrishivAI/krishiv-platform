@@ -63,6 +63,13 @@ class CatalogColumn(TypedDict):
     type: Required[str]
 
 
+class CatalogCreate(TypedDict):
+    """`POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root."""
+
+    comment: NotRequired[Union[str, None]]
+    name: Required[str]
+
+
 class CatalogItem(TypedDict):
     """`GET /catalogs` item: a catalog the caller may `USE`."""
 
@@ -73,6 +80,16 @@ class CatalogItem(TypedDict):
     name: Required[str]
     owner: Required[str]
     version: Required[int]
+
+
+class ChainLink(TypedDict):
+    """One link of a decision's chain: the grant, where it sits and how the principal holds it."""
+
+    held_by: Required[str]
+    object: Required[str]
+    role: NotRequired[str]
+    through: NotRequired[str]
+    verb: Required[str]
 
 
 class CommitItem(TypedDict):
@@ -266,6 +283,15 @@ class DeviceStart(TypedDict):
     client_name: Required[str]
 
 
+class DropAnswer(TypedDict):
+    """`DELETE /{catalogs|schemas|objects}/{id}` answer: what was dropped."""
+
+    full_name: Required[str]
+    id: Required[str]
+    in_trash: Required[bool]
+    kind: Required["SecurableKind"]
+
+
 class DroppedList(TypedDict):
     """`GET /dropped` answer: a TA4.3 page, newest drop first, and the workspace's period."""
 
@@ -335,6 +361,22 @@ class ErrorEnvelope(TypedDict):
     error: Required["ErrorBody"]
 
 
+class ExplainRequest(TypedDict):
+    """`POST /api/v1/w/{ws}/access:explain`."""
+
+    object: Required[str]
+    principal: NotRequired[str]
+    verb: Required[str]
+
+
+class Explanation(TypedDict):
+    """The answer of `access:explain`."""
+
+    allowed: Required[bool]
+    chain: Required[list["ChainLink"]]
+    state: NotRequired[str]
+
+
 class FieldProblem(TypedDict):
     """One problem with one request field, for `invalid_request`."""
 
@@ -395,6 +437,32 @@ class FloorReplace(TypedDict):
 
     engine_setting: Required[str]
     last_failure: NotRequired[Union[str, None]]
+
+
+class Grant(TypedDict):
+    """One row of an object's grants."""
+
+    grantee: Required["PrincipalRef"]
+    kind: Required[str]
+    source: Required["GrantSource"]
+    verb: Required[str]
+
+
+class GrantChange(TypedDict):
+    """The body of `POST` (adds) and `DELETE` (removes) of `…/grants`. An add that exists and a remove that does
+    not are no change; a call that changes nothing writes nothing."""
+
+    grantee: Required[str]
+    kind: NotRequired[str]
+    object: Required[str]
+    verbs: Required[list[str]]
+
+
+class GrantWarning(TypedDict):
+    """A warning about one grantee's rows; a caller without `MANAGE` gets only those about its own."""
+
+    code: Required["GrantWarningCode"]
+    grantee: Required["PrincipalRef"]
 
 
 class Group(Figures):
@@ -560,7 +628,7 @@ class Member(TypedDict):
 
 
 class Named(TypedDict):
-    """The body that makes or renames a team, a service principal or an organization (a merge patch for a rename)."""
+    """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
     name: Required[str]
 
@@ -603,6 +671,14 @@ class NewToken(TypedDict):
     name: Required[str]
     scope: NotRequired[Literal["read", "run", "write"]]
     workspaces: NotRequired[list["WorkspaceId"]]
+
+
+class ObjectGrants(TypedDict):
+    """The grants of one object (`GET …/grants?object=<kind>/<id>`)."""
+
+    items: Required[list["Grant"]]
+    owner: NotRequired["PrincipalRef"]
+    warnings: Required[list["GrantWarning"]]
 
 
 class ObjectItem(TypedDict):
@@ -862,6 +938,13 @@ class Redirect(TypedDict):
     authorization_url: Required[str]
 
 
+class RenameRequest(TypedDict):
+    """`POST /objects/{id}:rename` body: the object's new name, in its schema or another of the same catalog."""
+
+    name: Required[str]
+    schema_id: NotRequired[Union[str, None]]
+
+
 class RepairRun(TypedDict):
     """`POST /runs/{run}:repair`."""
 
@@ -900,6 +983,21 @@ class ResultPage(TypedDict):
     next_page_token: NotRequired[str]
     oversized_row: NotRequired[bool]
     rows: Required[list[list[Any]]]
+
+
+class RoleBinding(TypedDict):
+    """One principal's roles in a scope."""
+
+    id: Required[str]
+    name: Required[str]
+    principal: Required["PrincipalRef"]
+    roles: Required[list["Role"]]
+
+
+class Roles(TypedDict):
+    """The body of `PUT …/role-bindings/{principal}`."""
+
+    roles: Required[list[Literal["viewer", "operator", "admin", "org_admin"]]]
 
 
 class Run(TypedDict):
@@ -952,9 +1050,17 @@ class RunRequest(TypedDict):
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
     parameters: NotRequired[Union[dict[str, Any], None]]
+    positional_parameters: NotRequired[Union[list[Any], None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
+
+
+class SchemaCreate(TypedDict):
+    """`POST /catalogs/{cat}/schemas` body: a new schema."""
+
+    comment: NotRequired[Union[str, None]]
+    name: Required[str]
 
 
 class SchemaItem(TypedDict):
@@ -1026,6 +1132,27 @@ class SetupLink(TypedDict):
     host: Required[str]
     kind: Required["SetupLinkKind"]
     version: Required[str]
+
+
+class Shared(TypedDict):
+    """One row of the shared lists."""
+
+    granted_at: Required[str]
+    granted_by: Required["PrincipalRef"]
+    grantee: Required["PrincipalRef"]
+    id: Required["GrantId"]
+    kind: Required[str]
+    name: Required[str]
+    object: Required[str]
+    verb: Required[str]
+
+
+class SharedPage(TypedDict):
+    """One page of `GET …/shared`: the objects shared with the caller, only those the caller may see."""
+
+    items: Required[list["Shared"]]
+    next_page_token: NotRequired["PageToken"]
+    truncated: NotRequired[bool]
 
 
 class SignIn(TypedDict):
@@ -1206,7 +1333,13 @@ ErrorCode: TypeAlias = Union[Literal["invalid_request", "unauthenticated", "perm
 
 ErrorDetails: TypeAlias = Union[list["FieldProblem"], dict[str, Any]]
 
+GrantId: TypeAlias = str
+
+GrantSource: TypeAlias = Union[Union[Literal["direct"], str], dict[str, Any]]
+
 GrantType: TypeAlias = Literal["device_code", "authorization_code"]
+
+GrantWarningCode: TypeAlias = Union[Literal["parent_not_visible", "already_inherited"], str]
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
 
@@ -1233,6 +1366,8 @@ QueryPhase: TypeAlias = Union[Literal["live", "history"], str]
 RecentKind: TypeAlias = Union[Literal["query", "notebook", "run"], str]
 
 RepairVersion: TypeAlias = Literal["current", "original"]
+
+Role: TypeAlias = Union[Literal["viewer", "operator", "admin", "org_admin"], str]
 
 SecondStepKind: TypeAlias = Union[Literal["totp", "passkey"], str]
 
@@ -1283,7 +1418,9 @@ __all__ = [
     "AuditActions",
     "AuditFieldInfo",
     "CatalogColumn",
+    "CatalogCreate",
     "CatalogItem",
+    "ChainLink",
     "CommitItem",
     "Compute",
     "ComputeCreate",
@@ -1303,6 +1440,7 @@ __all__ = [
     "DeviceCode",
     "DeviceRequest",
     "DeviceStart",
+    "DropAnswer",
     "DroppedList",
     "DroppedObject",
     "Endpoints",
@@ -1312,6 +1450,8 @@ __all__ = [
     "ErrorCode",
     "ErrorDetails",
     "ErrorEnvelope",
+    "ExplainRequest",
+    "Explanation",
     "FieldProblem",
     "Figures",
     "FireTime",
@@ -1320,7 +1460,13 @@ __all__ = [
     "FirstStep",
     "FirstSteps",
     "FloorReplace",
+    "Grant",
+    "GrantChange",
+    "GrantId",
+    "GrantSource",
     "GrantType",
+    "GrantWarning",
+    "GrantWarningCode",
     "Group",
     "HomeBody",
     "HomeCompute",
@@ -1344,6 +1490,7 @@ __all__ = [
     "NewPasskey",
     "NewPerson",
     "NewToken",
+    "ObjectGrants",
     "ObjectItem",
     "ObjectPatch",
     "OidcBegin",
@@ -1380,17 +1527,22 @@ __all__ = [
     "RecentKind",
     "RecoveryCodes",
     "Redirect",
+    "RenameRequest",
     "RepairRun",
     "RepairVersion",
     "ResourceRef",
     "ResultColumn",
     "ResultLimits",
     "ResultPage",
+    "Role",
+    "RoleBinding",
+    "Roles",
     "Run",
     "RunBrief",
     "RunEvent",
     "RunJob",
     "RunRequest",
+    "SchemaCreate",
     "SchemaItem",
     "SecondStepKind",
     "Secret",
@@ -1404,6 +1556,8 @@ __all__ = [
     "Setup",
     "SetupLink",
     "SetupLinkKind",
+    "Shared",
+    "SharedPage",
     "SignIn",
     "SignInMethods",
     "SignInState",
@@ -1439,6 +1593,8 @@ __all__ = [
 
 
 OPERATIONS: dict[str, tuple[str, str]] = {
+    "add_grants": ("POST", "/api/v1/w/{ws}/grants"),
+    "add_org_grants": ("POST", "/api/v1/org/grants"),
     "add_passkey_begin": ("POST", "/api/v1/me/credentials/passkey:begin"),
     "add_passkey_finish": ("POST", "/api/v1/me/credentials/passkey:finish"),
     "add_person": ("POST", "/api/v1/org/people"),
@@ -1448,10 +1604,12 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_run": ("POST", "/api/v1/w/{ws}/runs/{run}:cancel"),
     "cancel_statement": ("POST", "/api/v1/w/{ws}/statements/{statement}:cancel"),
+    "create_catalog": ("POST", "/api/v1/w/{ws}/catalogs"),
     "create_compute": ("POST", "/api/v1/w/{ws}/computes"),
     "create_job": ("POST", "/api/v1/w/{ws}/jobs"),
     "create_my_token": ("POST", "/api/v1/me/tokens"),
     "create_oidc_provider": ("POST", "/api/v1/org/oidc-providers"),
+    "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_team": ("POST", "/api/v1/org/teams"),
@@ -1469,6 +1627,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_team": ("DELETE", "/api/v1/org/teams/{team}"),
     "delete_workspace": ("DELETE", "/api/v1/org/workspaces/{ws}"),
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
+    "drop_catalog": ("DELETE", "/api/v1/w/{ws}/catalogs/{cat}"),
+    "drop_object": ("DELETE", "/api/v1/w/{ws}/objects/{id}"),
+    "drop_schema": ("DELETE", "/api/v1/w/{ws}/schemas/{sch}"),
+    "explain_access": ("POST", "/api/v1/w/{ws}/access:explain"),
     "get_catalog": ("GET", "/api/v1/w/{ws}/catalogs/{cat}"),
     "get_compute": ("GET", "/api/v1/w/{ws}/computes/{compute}"),
     "get_device_request": ("GET", "/api/v1/me/device-requests/{user_code}"),
@@ -1502,6 +1664,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
     "list_dropped": ("GET", "/api/v1/w/{ws}/dropped"),
+    "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires"),
     "list_job_versions": ("GET", "/api/v1/w/{ws}/jobs/{job}/versions"),
     "list_jobs": ("GET", "/api/v1/w/{ws}/jobs"),
@@ -1509,21 +1672,27 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_my_tokens": ("GET", "/api/v1/me/tokens"),
     "list_objects": ("GET", "/api/v1/w/{ws}/schemas/{sch}/objects"),
     "list_oidc_providers": ("GET", "/api/v1/org/oidc-providers"),
+    "list_org_grants": ("GET", "/api/v1/org/grants"),
+    "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
     "list_queries": ("GET", "/api/v1/w/{ws}/queries"),
+    "list_role_bindings": ("GET", "/api/v1/w/{ws}/role-bindings"),
     "list_run_events": ("GET", "/api/v1/w/{ws}/runs/{run}/events"),
     "list_run_tasks": ("GET", "/api/v1/w/{ws}/runs/{run}/tasks"),
     "list_runs": ("GET", "/api/v1/w/{ws}/runs"),
     "list_schemas": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
     "list_service_principals": ("GET", "/api/v1/org/service-principals"),
     "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
+    "list_shared": ("GET", "/api/v1/w/{ws}/shared"),
     "list_table_commits": ("GET", "/api/v1/w/{ws}/tables/{id}/commits"),
     "list_team_members": ("GET", "/api/v1/org/teams/{team}/members"),
     "list_teams": ("GET", "/api/v1/org/teams"),
     "list_workspaces": ("GET", "/api/v1/org/workspaces"),
     "lookup_name": ("GET", "/api/v1/w/{ws}/lookup"),
+    "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
+    "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
     "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
     "preview_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires/preview"),
     "purge_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:purge"),
@@ -1533,7 +1702,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "reactivate_service_principal": ("POST", "/api/v1/org/service-principals/{service_principal}:reactivate"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
+    "remove_grants": ("DELETE", "/api/v1/w/{ws}/grants"),
+    "remove_org_grants": ("DELETE", "/api/v1/org/grants"),
     "remove_team_member": ("DELETE", "/api/v1/org/teams/{team}/members/{principal}"),
+    "rename_object": ("POST", "/api/v1/w/{ws}/objects/{id}:rename"),
     "repair_run": ("POST", "/api/v1/w/{ws}/runs/{run}:repair"),
     "restart_compute": ("POST", "/api/v1/w/{ws}/computes/{compute}:restart"),
     "restore_workspace": ("POST", "/api/v1/org/workspaces/{ws}:restore"),
@@ -1543,6 +1715,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
     "run_statement": ("POST", "/api/v1/w/{ws}/statements"),
+    "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
+    "set_role_binding": ("PUT", "/api/v1/w/{ws}/role-bindings/{principal}"),
     "set_workspace_setting": ("PUT", "/api/v1/w/{ws}/settings/{key}"),
     "setup": ("POST", "/api/v1/auth/setup"),
     "sign_in_oidc_begin": ("POST", "/api/v1/auth/oidc/{provider}:begin"),

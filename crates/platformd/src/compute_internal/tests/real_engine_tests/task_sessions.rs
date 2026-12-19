@@ -358,9 +358,9 @@ async fn a_copy_that_stops_leaves_at_most_one_insert() -> TestResult {
         reached = tokio::time::timeout(LONG, hold.reached.notified()) => reached?,
     }
     hold.go.notify_one();
-    let answer = task.run(&insert, INSERT, true).await?;
-    task.at_most_once(&answer).await?;
-    // A statement the engine never saw is not started by one who follows it.
+    let inserted = task.run(&insert, INSERT, true).await?;
+    task.at_most_once(&inserted).await?;
+    // A statement the engine never saw is not started by one who follows it: the table holds what it held.
     let answer = task
         .run(&id(), "INSERT INTO lab.n.t VALUES (5)", true)
         .await?;
@@ -368,11 +368,7 @@ async fn a_copy_that_stops_leaves_at_most_one_insert() -> TestResult {
         matches!(answer, EngineAnswer::OutcomeUnknown { .. }),
         "{answer:?}"
     );
-    holds(&task.lab, task.lab.asha, &[5])
-        .await
-        .err()
-        .ok_or("a followed statement ran")?;
-    Ok(())
+    task.at_most_once(&inserted).await
 }
 
 /// Test 5: every connection to the member is cut while the commit is under way.

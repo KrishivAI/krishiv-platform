@@ -107,6 +107,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/serve.rs",
         ".cross_organization()",
     ),
+    // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
+    // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
+    (
+        "crates/platformd/src/webhook_sender.rs",
+        ".cross_organization()",
+    ),
     // The owned-kinds reads and moves (ID1-5) build their statements from an `OwnedKind`'s table, kind, owner and
     // touch text, `&'static str` constants the modules register at compile time (catalog's and computes'
     // `OWNED_KINDS`); every value is a `$n` placeholder, never text in the statement.
@@ -315,6 +321,9 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // The router's wake call: one HTTP request to `platformd` over its program Unix socket (router.md 5.3); no
     // database.
     ("crates/krishiv-router/src/wake_call.rs", "::connect("),
+    // The data plane's load of the notebook ticket keys: one HTTP request to `platformd` over its program Unix
+    // socket; no database.
+    ("crates/krishiv-dataplane/src/keys.rs", "::connect("),
     // `platformd migrate` reads the owner's URL file into connection options and hands them to the store's
     // `migrate`, which opens the connection; it opens none itself (AO1-1 CLI).
     ("crates/platformd/src/migrate.rs", "PgConnectOptions"),

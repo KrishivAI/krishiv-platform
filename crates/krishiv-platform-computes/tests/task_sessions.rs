@@ -15,6 +15,7 @@ use krishiv_platform_computes::statement_api::{
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::{OPERATION_STATE_CANCELLED, OPERATION_STATE_RUNNING};
+use krishiv_platform_engine_client::{ParamValue, Parameters, SqlProto as _};
 use krishiv_platform_testkit::TestDb;
 use uuid::Uuid;
 
@@ -157,7 +158,8 @@ async fn an_open_session_is_found_again_and_a_statement_is_sent_with_its_paramet
     assert_eq!(lab.run("q1", INSERT, false).await, EngineAnswer::Done);
     assert_eq!(lab.sent(), [INSERT]);
     let st = lab.fake.lock();
-    assert_eq!(st.arguments[0]["day"], "x");
+    let day = Parameters::Named(vec![("day".into(), ParamValue::String("x".into()))]);
+    assert_eq!(st.relations, [day.sql(INSERT)]);
     assert_eq!(st.tags, [["job_id=j"]], "a tag with a comma is left out");
     assert!(st.no_paths.iter().all(|v| v.as_deref() == Some("true")));
     let run_as = lab.session.run_as.to_string();

@@ -18,7 +18,6 @@
 //! The session has the mode [`SessionMode::Write`]: it names every table, and the engine checks each with the grants of the
 //! principal it acts as.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use krishiv_platform_api::task_session::{
@@ -26,7 +25,7 @@ use krishiv_platform_api::task_session::{
     TaskStatement,
 };
 use krishiv_platform_engine_client::{
-    CallError, EngineClient, EngineError, Ids, SessionMode, is_query,
+    CallError, EngineClient, EngineError, Ids, ParamValue, Parameters, SessionMode, is_query,
 };
 use krishiv_platform_store::{Store, StoreError};
 use sha2::{Digest as _, Sha256};
@@ -108,7 +107,7 @@ struct Call<'a> {
     session_id: String,
     run_as: String,
     sql: &'a str,
-    parameters: &'a BTreeMap<String, String>,
+    parameters: Parameters,
     tags: Vec<String>,
 }
 
@@ -286,12 +285,12 @@ impl ConnectSessions {
             let stream = match sent {
                 Next::Command => {
                     client
-                        .execute_command(ids, call.sql, call.parameters, &call.tags)
+                        .execute_command(ids, call.sql, &call.parameters, &call.tags)
                         .await
                 }
                 Next::Query => {
                     client
-                        .execute_query(ids, call.sql, call.parameters, &call.tags)
+                        .execute_query(ids, call.sql, &call.parameters, &call.tags)
                         .await
                 }
                 Next::Follow => client.reattach(ids, last.as_deref()).await,
@@ -363,7 +362,13 @@ impl ConnectSessions {
             session_id: session.session_id.to_string(),
             run_as: session.run_as.to_string(),
             sql: statement.sql,
-            parameters: statement.parameters,
+            parameters: Parameters::Named(
+                statement
+                    .parameters
+                    .iter()
+                    .map(|(name, value)| (name.clone(), ParamValue::String(value.clone())))
+                    .collect(),
+            ),
             tags: session
                 .tags
                 .iter()

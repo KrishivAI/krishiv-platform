@@ -398,6 +398,7 @@ async fn run_at(
         text: text.to_owned(),
         catalog: catalog.map(str::to_owned),
         schema: schema.map(str::to_owned),
+        parameters: Default::default(),
     };
     submit(authority, server, &submission).await
 }
@@ -731,6 +732,7 @@ impl Lab {
             text: text.to_owned(),
             catalog: None,
             schema: None,
+            parameters: Default::default(),
         };
         submit(&self.authority, &self.server, &submission).await
     }
@@ -989,8 +991,8 @@ async fn a_statement_that_may_write_writes_what_its_owner_s_grants_allow() -> Te
         let f = failure(lab.writing(lab.asha, &text).await?)?;
         assert_eq!(f.class, NOT_BY_NAME, "{text}: {f:?} {}", f.message);
     }
-    // No path named. Client code is refused by its own class, and the one root a member may use keeps the engine's own
-    // catalog from writing.
+    // No path named. Client code is refused by its own class. The engine's own catalog would write in its warehouse, where
+    // the principal has no grant: a member may use one root only.
     for (text, class) in [
         (
             "CREATE TEMPORARY FUNCTION f AS 'com.example.F'",
@@ -998,15 +1000,16 @@ async fn a_statement_that_may_write_writes_what_its_owner_s_grants_allow() -> Te
         ),
         (
             "CREATE TABLE spark_catalog.default.mine USING parquet AS SELECT 1 AS a",
-            NOT_BY_NAME,
+            NO_PERMISSION,
         ),
         (
             "CREATE TABLE spark_catalog.default.mine (a INT) USING parquet",
-            NOT_BY_NAME,
+            NO_PERMISSION,
         ),
     ] {
         let f = failure(lab.writing(lab.asha, text).await?)?;
         assert_eq!(f.class, class, "{text}: {f:?} {}", f.message);
+        assert!(!f.message.contains("file:"), "{text}: {}", f.message);
     }
     rows(1).await
 }
