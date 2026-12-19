@@ -342,7 +342,8 @@ impl RouteEntry {
         self
     }
 
-    /// Marks the route a list with its total order: the item fields it sorts by, ending in `id`.
+    /// Marks the route a list with its total order: the item fields it sorts by, ending in `id`; one
+    /// it sorts from the newest is written `<field> descending`.
     #[must_use]
     pub const fn lists(mut self, order: &'static [&'static str]) -> Self {
         self.list_order = Some(order);
