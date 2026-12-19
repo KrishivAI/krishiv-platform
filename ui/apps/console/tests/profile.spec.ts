@@ -19,11 +19,7 @@ const sent = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: str
   stubs.sent.filter((s) => s.method === method && s.path === path);
 
 test("the page shows the person, their sign-in, passkeys and sessions, this browser first", async ({ page }) => {
-  const stubs = await open(page);
-  // The person's stream, with the subjects this page shows.
-  await expect
-    .poll(() => sent(stubs, "GET", "/api/v1/me/events").map((s) => new URL(s.request.url()).searchParams.get("topics")))
-    .toEqual(["credential.delete,credential.enrol,credential.update,me.update,session.delete,session.revoke_all"]);
+  await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("My profile");
   await expect(
     page.getByRole("navigation", { name: "Your account" }).getByRole("link", { name: "My profile" }),
@@ -234,8 +230,6 @@ test("Sign out ends one other session", async ({ page }) => {
 
 test("Sign out everywhere asks once, then lands on the sign-in page", async ({ page }) => {
   const stubs = await open(page);
-  // A workspace whose Home already opened the setup page in this tab (AO1-7): the next person gets their own.
-  await page.evaluate(() => sessionStorage.setItem("krishiv.setupShown", "acme"));
   await page
     .getByRole("region", { name: "Where you are signed in" })
     .getByRole("button", { name: "Sign out everywhere" })
@@ -246,7 +240,6 @@ test("Sign out everywhere asks once, then lands on the sign-in page", async ({ p
   await dialog.getByRole("button", { name: "Sign out everywhere" }).click();
   await page.waitForURL("**/login");
   expect(sent(stubs, "POST", "/api/v1/me/sessions:revoke-all")).toHaveLength(1);
-  expect(await page.evaluate(() => sessionStorage.getItem("krishiv.setupShown"))).toBeNull();
 });
 
 test("a failed read of the sessions says so and offers a retry", async ({ page }) => {

@@ -18,7 +18,6 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path.startsWith(path));
 const field = (page: Page, name: string) => page.getByRole("textbox", { name });
-const READ = "Ask before a statement reads more than (GB)";
 const QUOTA = "Personal schema quota (GB)";
 const ROWS = "Most rows in one download";
 const save = (page: Page) => page.getByRole("button", { name: "Save changes" }).click();
@@ -28,7 +27,6 @@ test("the settings read as they are, and nothing is to save", async ({ page }) =
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
   await expect(field(page, "Workspace name")).toHaveValue("acme");
   await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue("cmp-1");
-  await expect(field(page, READ)).toHaveValue("10");
   await expect(field(page, QUOTA)).toHaveValue("100");
   await expect(field(page, ROWS)).toHaveValue("500000");
   await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
@@ -69,29 +67,29 @@ test("a rename goes last, on its version, and the address follows it", async ({ 
 
 test("a value that cannot be read is said at its field, and nothing is sent", async ({ page }) => {
   const stubs = await open(page);
-  await field(page, READ).fill("ten");
+  await field(page, QUOTA).fill("ten");
   await field(page, ROWS).fill("0");
   await save(page);
   await expect(page.getByText("Enter a number of GB, such as 10 or 0.5.")).toBeVisible();
   await expect(page.locator(".k-field-msg").getByText("Enter a whole number, at least 1.")).toBeVisible();
-  await expect(field(page, READ)).toBeFocused();
+  await expect(field(page, QUOTA)).toBeFocused();
   expect(sentTo(stubs, "PUT", SETTINGS_PATH)).toHaveLength(0);
   await page.getByRole("button", { name: "Discard" }).click();
-  await expect(field(page, READ)).toHaveValue("10");
+  await expect(field(page, QUOTA)).toHaveValue("100");
 });
 
 test("a setting someone else changed is named with their value, and a second Save replaces it", async ({ page }) => {
-  const path = `${SETTINGS_PATH}statement.read_threshold_bytes`;
+  const path = `${SETTINGS_PATH}schema.personal_quota_bytes`;
   const overrides: Overrides = {};
   const stubs = await open(page, overrides);
-  await field(page, READ).fill("20");
+  await field(page, QUOTA).fill("20");
   overrides[`PUT ${path}`] = { status: 412, json: ERROR("conflict") };
   overrides[`GET ${path}`] = {
-    json: { ...SETTINGS["statement.read_threshold_bytes"], value: 5_000_000_000, version: 1 },
+    json: { ...SETTINGS["schema.personal_quota_bytes"], value: 5_000_000_000, version: 1 },
   };
   await save(page);
   await expect(page.getByText("Someone else changed this to 5 while you were here.")).toBeVisible();
-  await expect(field(page, READ)).toHaveValue("20");
+  await expect(field(page, QUOTA)).toHaveValue("20");
   delete overrides[`PUT ${path}`];
   await save(page);
   await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
@@ -117,13 +115,13 @@ test("what saved stays saved when another change is refused", async ({ page }) =
     "PATCH /api/v1/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a": { status: 409, json: ERROR("conflict") },
   });
   await field(page, "Workspace name").fill("beta");
-  await field(page, READ).fill("20");
+  await field(page, QUOTA).fill("20");
   await field(page, ROWS).fill("9000");
   await save(page);
   await expect(page.getByText("Another workspace is called beta.")).toBeVisible();
   await expect(field(page, "Workspace name")).toBeFocused();
   await expect(page.getByText("Unsaved changes: 2")).toBeVisible();
-  await expect(field(page, READ)).toHaveValue("20");
+  await expect(field(page, QUOTA)).toHaveValue("20");
   await expect(field(page, ROWS)).toHaveAttribute("aria-invalid", "true");
   await expect(page).toHaveURL(/\/w\/acme\/settings$/);
 });
@@ -160,7 +158,7 @@ test("a capability report that cannot be read is an error with a retry, not a mi
   await expect(page.getByText("Not found")).toHaveCount(0);
   delete overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities"];
   await retry.click();
-  await expect(field(page, READ)).toHaveValue("10");
+  await expect(field(page, QUOTA)).toHaveValue("100");
 });
 
 test("a computes list that cannot be read says so with a retry, and the set compute is not called gone", async ({
@@ -176,7 +174,7 @@ test("a computes list that cannot be read says so with a retry, and the set comp
   await expect(compute).toHaveValue("cmp-1");
   await expect(page.getByText("The list of computes did not load")).toBeVisible({ timeout: 15_000 });
   await expect(compute.getByRole("option", { name: /not in the list/ })).toHaveCount(0);
-  await expect(field(page, READ)).toBeEnabled();
+  await expect(field(page, QUOTA)).toBeEnabled();
   delete overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes"];
   await page.getByRole("main").getByRole("button", { name: "Try again" }).click();
   await expect(compute.getByRole("option", { name: COMPUTES.items[0]?.name ?? "", exact: true })).toBeAttached();

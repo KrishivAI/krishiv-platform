@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The API a signed-in page reads, stubbed for Playwright (api/openapi.stub.json shapes): me, the workspaces, the
-// capability report, the version, recent objects, search, the onboarding steps (all done, so Home stays Home) and
-// the stream. The stream is held open and sends nothing, as a quiet live stream does, so the frame shows no stale
-// line; a page with it open never reaches `networkidle`, so `settled` waits for the frame's reads and `idle` for
-// the API to go quiet instead.
+// capability report and the version. A route that no row serves yet has no answer here, as on the server, so a page
+// that calls one fails its tests (src/lib/api/served.test.ts holds the list). `settled` waits for the frame's reads
+// and `idle` for the API to go quiet.
 import { expect, type Page, type Request, type Route } from "@playwright/test";
 import type { components } from "../src/lib/api/schema.gen";
 import { projectAnswer } from "./stubs-projects";
@@ -40,7 +39,6 @@ export const SETTINGS: Record<string, { key: string; value: unknown; version: nu
   Object.fromEntries(
     [
       { key: "compute.default", value: "cmp-1", version: 2 },
-      { key: "statement.read_threshold_bytes", value: 10_000_000_000, version: 0 },
       { key: "schema.personal_quota_bytes", value: 100_000_000_000, version: 0 },
       { key: "results.download_max_rows", value: 500_000, version: 4 },
     ].map((s) => [s.key, { ...s, set_at: WORKSPACE.created_at }]),
@@ -88,16 +86,6 @@ export const CAPABILITIES = {
 };
 
 export const VERSION = { platform: "0.1.0", api: "1" };
-
-export const RECENT = {
-  items: [
-    { type: "table", id: "t-1", name: "orders", context: "main.sales", path: "/w/acme/catalog/main/sales/orders" },
-  ],
-};
-
-export const SEARCH = {
-  items: [{ type: "file", id: "f-1", name: "orders report", context: "Files", path: "/w/acme/files/f-1" }],
-};
 
 /** `GET /api/v1/auth/methods` (`SignInMethods`): no person's name or host on a public route. */
 export const AUTH_METHODS = {
@@ -304,27 +292,6 @@ export const WORKLOAD = {
       scan_window_resets_at: "2026-11-28T18:00:00Z",
     }),
   ],
-};
-
-const advised = (rank: number, column_name: string, column_queries: number, partitions: number, pruned: number) => ({
-  rank,
-  column_name,
-  column_queries,
-  partitions,
-  pruned_fraction: pruned,
-});
-
-/** etl-m's partition advice (system.partition_advice): one table with two candidates, one with one. */
-export const ADVICE = {
-  items: [
-    {
-      table_name: "lake.sales.orders",
-      table_queries: 120,
-      columns: [advised(2, "region", 40, 12, 0.31), advised(1, "order_date", 96, 365, 0.78)],
-    },
-    { table_name: "lake.fleet.readings", table_queries: 44, columns: [advised(1, "device_id", 30, 9000, 0.0004)] },
-  ],
-  truncated: false,
 };
 
 export const SESSIONS = {
@@ -1007,16 +974,6 @@ export const QUERY_RECORD: QueryRecord = {
 
 export const CAPABILITIES_CREATE_COMPUTE = { ...CAPABILITIES, create: [...CAPABILITIES.create, "compute"] };
 
-const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
-
-/** `GET /api/v1/w/{ws}/onboarding` with the first `done` steps done; all done by default. */
-export const onboarding = (done: number = STEPS.length, extra: { dismissed?: boolean; sample?: string } = {}) => ({
-  workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
-  steps: STEPS.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T09:30:00Z" : null })),
-  sample: { state: extra.sample ?? "absent", operation: null },
-  dismissed: extra.dismissed ?? false,
-});
-
 /** Every request to the API, in order, for the tests that check what was sent. */
 /** The notebook page (): a file id, its `.ipynb` with a Markdown, a SQL and a Python cell, the person's notebook
  * session, and the relay's read of it (the console's proposed envelope, `#lib/notebooks/calls.ts`). */
@@ -1101,37 +1058,20 @@ export type Stubs = {
   /** The frame's reads have been answered (me, workspaces, version; in a workspace also its capabilities and the
    * compute picker's list), and the fonts loaded. */
   settled: () => Promise<void>;
-  /** No API request (the stream aside) has been open for 500 ms, no loading skeleton (`aria-busy`) is on the page,
-   * and the fonts loaded: `networkidle` without it. */
+  /** No API request has been open for 500 ms, no loading skeleton (`aria-busy`) is on the page, and the fonts
+   * loaded. */
   idle: () => Promise<void>;
 };
 
 /** Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204). */
 export type Overrides = Record<string, { status?: number; json?: unknown }>;
 
-/** Holds the live streams open, as `stubApi` does, until `send` answers those of `path` (`/api/v1/org/events`) with one
- * event, waiting first for one to be open; each stream then ends and the console opens a new one, held again. Call it after `stubApi`, whose stream
- * route it then takes over (the streams it holds are not in `sent`). */
-export async function liveEvents(page: Page) {
-  const held: Route[] = [];
-  await page.route(/\/api\/v1\/(w\/[^/]+|org|me)\/events(\?|$)/, (route) => {
-    held.push(route);
-  });
-  return {
-    send: async (path: string, event: { type: string; subject: { type: string; id: string } }) => {
-      const of = () => held.filter((r) => new URL(r.request().url()).pathname === path);
-      // `settled()` waits for the frame's reads only: the page opens its stream after them, so wait for it here.
-      await expect.poll(() => of().length, { message: `a stream of ${path} is open` }).toBeGreaterThan(0);
-      const mine = of();
-      held.splice(0, held.length, ...held.filter((r) => !mine.includes(r)));
-      const body = `id: 1\ndata: ${JSON.stringify({ id: "1", ...event })}\n\n`;
-      // A stream the console has since closed refuses the answer: only the open one reads it.
-      await Promise.allSettled(
-        mine.map((r) => r.fulfill({ status: 200, headers: { "content-type": "text/event-stream" }, body })),
-      );
-    },
-  };
-}
+/** The page's clock at NOW, its timers still running; call it before the page loads, then `nextPoll` to let the
+ * console read again what it watches. */
+export const runningClock = (page: Page) => page.clock.install({ time: new Date(NOW) });
+
+/** Passes the half minute after which an open page reads what it watches again (`WATCH_POLL_MS`). */
+export const nextPoll = (page: Page) => page.clock.fastForward(31_000);
 
 /** A job's run as a job's list holds it (`recent_runs`), `i` days before NOW. */
 const recentRun = (job: string, i: number, state: string) => ({
@@ -1243,45 +1183,6 @@ export const FIRES_PREVIEW = {
   }),
 };
 
-/** `GET …/runs/run_211/comparison?with=run_212`: version 3 changed a statement of extract, so it failed. */
-const compared = (state: string, extra: Record<string, unknown> = {}) => ({
-  task_kind: "sql",
-  state,
-  repair_pass: 0,
-  attempt: 1,
-  replayed: false,
-  duration_ms: 44_000,
-  bytes_scanned: 1_288_490_189,
-  rows_read: 48_210,
-  rows_written: 1_912,
-  ...extra,
-});
-export const COMPARISON = {
-  a: fullRun(211, "succeeded", { trigger_kind: "manual", job_version: 2, parameters: { day: "2026-11-26" } }),
-  b: fullRun(212, "failed", { parameters: { day: "2026-11-27" } }),
-  parameters: [{ field: "day", a: "2026-11-26", b: "2026-11-27" }],
-  definition: [
-    {
-      field: "tasks.extract.statements",
-      a: ["SELECT region,\n  try_divide(sum(temp_c), count(*)) AS avg_temp\nFROM main.ops.readings_daily"],
-      b: ["SELECT region,\n  sum(temp_c) / count(*) AS avg_temp\nFROM main.ops.readings_daily"],
-    },
-  ],
-  tasks: [
-    {
-      task_key: "aggregate",
-      a: compared("succeeded", { task_kind: "python", bytes_scanned: null, rows_read: null, rows_written: null }),
-      b: null,
-    },
-    {
-      task_key: "extract",
-      a: compared("succeeded"),
-      b: compared("failed", { attempt: 2, duration_ms: 41_000, rows_written: null }),
-    },
-    { task_key: "prepare", a: compared("succeeded"), b: compared("succeeded", { duration_ms: 43_000 }) },
-  ],
-};
-
 /** `GET …/runs/run_212`: the failed run of `JOB_RUNS`. */
 export const RUN_212 = fullRun(212, "failed");
 
@@ -1361,7 +1262,6 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
     const url = new URL(request.url());
     const method = request.method();
     sent.push({ method, path: url.pathname, request });
-    if (/^\/api\/v1\/(w\/[^/]+|org|me)\/events$/.test(url.pathname)) return; // a stream: held open, quiet
     open++;
     try {
       await reply(route, method, url);
@@ -1524,8 +1424,6 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return WORKSPACES;
       case "/api/v1/version":
         return VERSION;
-      case "/api/v1/me/recent":
-        return RECENT;
       case "/api/v1/auth/methods":
         return AUTH_METHODS;
       case "/api/v1/auth/setup/c0de":
@@ -1537,11 +1435,6 @@ function answerFor(method: string, url: URL, request: Request): unknown {
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities":
         return CAPABILITIES;
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
-        return onboarding();
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/search":
-        return url.searchParams.get("q") === "orders" ? SEARCH : { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
@@ -1578,8 +1471,6 @@ function answerFor(method: string, url: URL, request: Request): unknown {
         return (url.searchParams.get("job") ?? "job_").startsWith("job_") ? JOB_RUNS : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
         return FIRES_PREVIEW;
-      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_211/comparison":
-        return url.searchParams.get("with") === "run_212" ? COMPARISON : undefined;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
         return RUN_212;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
@@ -1607,11 +1498,9 @@ function answerFor(method: string, url: URL, request: Request): unknown {
           return EVENTS;
         case "/workload":
           return WORKLOAD;
-        case "/advice":
-          return ADVICE;
         case "/capabilities":
           return {
-            views: { sessions: { available: true }, workload: { available: true }, advisor: { available: true } },
+            views: { sessions: { available: true }, workload: { available: true } },
           };
       }
     }
@@ -1768,9 +1657,6 @@ function answerFor(method: string, url: URL, request: Request): unknown {
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions")
     return NOTEBOOK_SESSION;
   if (method === "GET" && path === NB_VERSIONS_PATH) return NB_VERSIONS;
-  // The SQL editor's completion and parse-error call (a page test answers it itself): nothing to offer, no error.
-  if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements:complete")
-    return { from: 0, items: [], parse_error: null };
   if (method === "POST" && (path === "/api/v1/auth/sign-out" || path === "/api/v1/me/sessions:revoke-all")) return {};
   return undefined;
 }

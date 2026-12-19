@@ -3,59 +3,73 @@
 import { QueryClient } from "@tanstack/svelte-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { workspaceIds } from "./client";
-import type { EventStream } from "./events";
-import { Live } from "./live.svelte.ts";
-
-type Options = ConstructorParameters<typeof EventStream>[0];
-const streams = vi.hoisted(() => [] as unknown[]);
-
-vi.mock("./events", () => ({
-  EventStream: class {
-    constructor(options: unknown) {
-      streams.push(options);
-    }
-    start() {}
-    stop() {}
-    visibility() {}
-  },
-}));
+import { Live, WATCH_POLL_MS } from "./live.svelte.ts";
 
 let live: Live;
 let order: string[];
+const visibility = vi.fn<() => DocumentVisibilityState>();
 
-beforeEach(async () => {
+beforeEach(() => {
+  vi.useFakeTimers();
+  visibility.mockReturnValue("visible");
+  vi.spyOn(document, "visibilityState", "get").mockImplementation(visibility);
   const client = new QueryClient();
-  live = new Live(client, "/api/v1/w/acme/events", ["w", "acme"], () => {});
+  live = new Live(client, ["w", "acme"]);
   order = [];
   vi.spyOn(workspaceIds, "forget").mockImplementation(() => void order.push("forget"));
   vi.spyOn(client, "invalidateQueries").mockImplementation(async (filter) => {
-    order.push(`invalidate ${(filter?.queryKey ?? []).join("/")}`);
+    order.push((filter?.queryKey ?? []).join("/"));
   });
-  live.watch(["workspace.renamed", "compute.state"]);
-  await Promise.resolve(); // the stream opens in a microtask
 });
 
 afterEach(() => {
   live.destroy();
-  streams.length = 0;
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-const opened = () => streams.at(-1) as Options;
-
-it("a rename drops the held names, then everything under the root asks again on a new stream", async () => {
-  opened().onEvent({ id: "1", type: "workspace.renamed", subject: { type: "workspace", id: "ws_1" } });
-  expect(order).toEqual(["forget", "invalidate w/acme"]);
-  await Promise.resolve();
-  expect(streams).toHaveLength(2);
+it("reads again what a page watches, each branch once, at every interval", () => {
+  live.watch(["workspace.member_add", "workspace.member_remove"]);
+  vi.advanceTimersByTime(WATCH_POLL_MS - 1);
+  expect(order).toEqual([]);
+  vi.advanceTimersByTime(1);
+  const once = ["forget", "w/acme/workspace_member", "w/acme/role_binding", "w/acme/grant", "w/acme/capabilities"];
+  expect(order).toEqual(once);
+  vi.advanceTimersByTime(WATCH_POLL_MS);
+  expect(order).toEqual([...once, ...once]);
 });
 
-it("another subject's event keeps them", () => {
-  opened().onEvent({ id: "1", type: "compute.state", subject: { type: "compute", id: "c1" } });
-  expect(order).toEqual(["invalidate w/acme/compute"]);
+it("keeps the workspace ids when nothing watched can rename one", () => {
+  live.watch(["compute.state"]);
+  vi.advanceTimersByTime(WATCH_POLL_MS);
+  expect(order).toEqual(["w/acme/compute"]);
 });
 
-it("a reload drops them too: a missed event may have been a rename", () => {
-  opened().onReload();
-  expect(order).toEqual(["forget", "invalidate w/acme"]);
+it("asks nothing in a hidden tab", () => {
+  live.watch(["compute.state"]);
+  visibility.mockReturnValue("hidden");
+  vi.advanceTimersByTime(WATCH_POLL_MS);
+  expect(order).toEqual([]);
+});
+
+it("reads nothing more after the last page that watches, and ends with the frame", () => {
+  const first = live.watch(["compute.state"]);
+  const second = live.watch(["compute.state"]);
+  first();
+  vi.advanceTimersByTime(WATCH_POLL_MS);
+  expect(order).toEqual(["w/acme/compute"]);
+  second();
+  vi.advanceTimersByTime(WATCH_POLL_MS);
+  expect(order).toEqual(["w/acme/compute"]);
+  live.destroy();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps its interval when a page starts its watch anew", () => {
+  const stop = live.watch(["setting.update"]);
+  vi.advanceTimersByTime(WATCH_POLL_MS - 1);
+  stop();
+  live.watch(["setting.update"]);
+  vi.advanceTimersByTime(1);
+  expect(order).toEqual(["w/acme/setting"]);
 });

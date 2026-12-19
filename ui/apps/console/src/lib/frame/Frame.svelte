@@ -1,11 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The frame of every signed-in page (UI6): top bar with the switcher,
-     search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px; the
-     stale line while the stream is down. In a workspace the menu and "+ New" come from the capability report
-     (an entry is absent without the right) and search looks in the workspace; in the organization area the menu is
+     search, + New, help, theme and profile; the menu, an icon rail under 1280 px and a drawer under 768 px. In a workspace the menu and "+ New" come from the capability report
+     (an entry is absent without the right); in the organization area the menu is
      the organization's for an organization administrator and the person's own (profile, tokens) for anyone else;
-     under `/me` it is the person's own. Outside a workspace there is no "+ New" and the palette has commands only.
+     under `/me` it is the person's own. Outside a workspace there is no "+ New". The palette goes to pages and runs commands.
      The trial line comes with the cloud edition; the compute picker (workspace only) is UI1-7's (UI-D,
      `#lib/computes/ComputePicker.svelte`). -->
 <script lang="ts">
@@ -15,9 +14,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Snippet } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
-  import type { Live } from "#lib/api/live.svelte.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
-  import * as st from "#lib/i18n/gen/states.ts";
   import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
   import { keys } from "#lib/query.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
@@ -28,7 +25,6 @@
   import Icon from "#lib/ui/Icon.svelte";
   import Dropdown from "./Dropdown.svelte";
   import { consolePath, openPath } from "#lib/nav.ts";
-  import { forgetSetupRedirects } from "#lib/prefs.ts";
   import { menuLabel, newLabel } from "./labels";
   import {
     allowed,
@@ -47,7 +43,7 @@
   } from "./menu";
   import Palette from "./Palette.svelte";
 
-  let { area, live, children }: { area: Area; live: Live; children: Snippet } = $props();
+  let { area, children }: { area: Area; children: Snippet } = $props();
 
   const client = useQueryClient();
   const me = createQuery(meQuery);
@@ -139,7 +135,6 @@
       }
     }
     client.clear();
-    forgetSetupRedirects();
     location.assign(consolePath("/login"));
   }
 
@@ -237,11 +232,11 @@
     </div>
     <button
       class="k-search"
-      aria-label={ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder()}
+      aria-label={m.commandsPlaceholder()}
       onclick={() => (paletteOpen = true)}
     >
       <Icon name="search" small /><span class="ph">
-        {ws === undefined ? m.commandsPlaceholder() : m.searchPlaceholder()}
+        {m.commandsPlaceholder()}
       </span><kbd>/</kbd>
     </button>
     <span class="spacer"></span>
@@ -262,7 +257,15 @@
         <div class="lbl">
           {version.data ? m.helpVersions({ platform: version.data.platform, api: version.data.api }) : m.help()}
         </div>
-        <a role="menuitem" href={`${base}/onboarding`} onclick={close}>{m.helpSetup()}</a>
+        <button
+          role="menuitem"
+          onclick={() => {
+            close();
+            paletteOpen = true;
+          }}
+        >
+          {m.commandsPlaceholder()}
+        </button>
       {/snippet}
     </Dropdown>
     <Dropdown label={m.theme()}>
@@ -294,9 +297,6 @@
       {/snippet}
     </Dropdown>
   </header>
-  {#if live.state === "reconnecting" || live.state === "polling"}
-    <div class="k-strip k-stale" role="status">{live.state === "polling" ? st.polling() : st.reconnecting()}</div>
-  {/if}
   <nav class="k-nav" id="k-nav" aria-label={ws === undefined ? areaName : m.navLabel()}>
     <ul>
       {#each menu as e, i (e.id)}
@@ -324,4 +324,4 @@
     {@render children()}
   </main>
 </div>
-<Palette {ws} {commands} bind:open={paletteOpen} />
+<Palette {commands} bind:open={paletteOpen} />

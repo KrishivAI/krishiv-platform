@@ -106,16 +106,6 @@ export const computeWorkloadQuery = (ws: string, compute: string, enabled: boole
   staleTime: 0,
 });
 
-/** The advisor tab reads the engine's query history: when it opens and when asked to, never on a timer. */
-export const computeAdviceQuery = (ws: string, compute: string, enabled: boolean) => ({
-  queryKey: keys.computeAdvice(ws, compute),
-  queryFn: async () =>
-    body(await api.GET("/api/v1/w/{ws}/computes/{compute}/advice", { params: { path: { ws, compute } } })),
-  enabled,
-  refetchOnWindowFocus: false,
-  refetchOnReconnect: false,
-});
-
 export const computeCapabilitiesQuery = (ws: string, compute: string) => ({
   queryKey: keys.computeCapabilities(ws, compute),
   queryFn: async () =>

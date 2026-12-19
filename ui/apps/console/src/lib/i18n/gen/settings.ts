@@ -20,8 +20,6 @@ export const computeNone = (): string => msg("settings", "computeNone", "None");
 export const computesFailed = (): string => msg("settings", "computesFailed", "The list of computes did not load");
 export const computeGone = (values: { compute: string | number }): string => msg("settings", "computeGone", "{compute} (not in the list)", values);
 export const cost = (): string => msg("settings", "cost", "Cost guards");
-export const read = (): string => msg("settings", "read", "Ask before a statement reads more than (GB)");
-export const readHelp = (): string => msg("settings", "readHelp", "The editor shows the estimate and asks once. 10 unless changed; 0 asks every time.");
 export const quota = (): string => msg("settings", "quota", "Personal schema quota (GB)");
 export const quotaHelp = (): string => msg("settings", "quotaHelp", "For each person's own schema. Empty: no limit.");
 export const downloads = (): string => msg("settings", "downloads", "Downloads");

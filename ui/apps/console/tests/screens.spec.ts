@@ -69,14 +69,6 @@ const PAGES: Screen[] = [
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { name: "compute", path: "/w/acme/computes/etl-m", ready: "etl-m", at: NOW },
-  { name: "compute-advisor", path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", at: NOW, part: "#advisor-h" },
-  {
-    name: "compute-workload",
-    path: "/w/acme/computes/etl-m?tab=workload",
-    ready: "etl-m",
-    at: NOW,
-    part: "#workload-h",
-  },
   { name: "compute-edit", path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", at: NOW },
   { name: "access", path: "/w/acme/access", ready: "Access", at: NOW },
   {
@@ -105,12 +97,6 @@ const PAGES: Screen[] = [
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
   { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
-  {
-    name: "job-compare",
-    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
-    ready: "Compare runs",
-    at: NOW,
-  },
   { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   {

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The one cache for what the server holds. Keys start with the root (`auth`, `me`, `org`, or `w` and the
 // workspace), then the resource, its id and its parameters, so signing out or changing workspace drops a whole
-// branch, and an event of a subject invalidates `[...root, subject.type]`. A workspace's keys sit under `w` so
+// branch, and a change of a subject invalidates `[...root, subject]`. A workspace's keys sit under `w` so
 // that a workspace named `me`, `org` or `auth` is not one of those roots.
 import { MutationCache, QueryCache, QueryClient } from "@tanstack/svelte-query";
 import { ApiError } from "./api/client";
@@ -50,7 +50,7 @@ export function makeQueryClient(
   });
 }
 
-/** Events that end more than their subject: the query branches they refresh besides their own. */
+/** Changes that end more than their subject: the query branches they refresh besides their own. */
 const ALSO_REFRESHES: ReadonlyMap<string, readonly string[]> = new Map([
   ["credential.update", ["session", "token"]],
   ["session.revoke_all", ["token"]],
@@ -70,18 +70,27 @@ const ALSO_REFRESHES: ReadonlyMap<string, readonly string[]> = new Map([
   ["person.accept", ["team_member"]],
 ]);
 
-/** The queries a stream's event invalidates: those of its subject type under the stream's root, and of the others it
- * ends. The person's own stream names the caller (`person`), whose query is the root itself. */
+/** The changes whose subject is not what their name starts with. */
+const SUBJECT: ReadonlyMap<string, string> = new Map([
+  ["me.update", "person"],
+  ["workspace.member_add", "workspace_member"],
+  ["workspace.member_remove", "workspace_member"],
+  ["team.member_add", "team_member"],
+  ["team.member_remove", "team_member"],
+]);
+
+/** The queries a change (`team.update`) touches: those of its subject under `keyRoot`, and of the others it ends.
+ * Under the person's own root, `person` is the caller, whose query is the root itself. */
 export function refreshedBy(
-  event: { type: string; subject?: { type: string } },
+  change: string,
   keyRoot: readonly string[],
 ): { queryKey: readonly string[]; exact?: boolean }[] {
-  if (!event.subject) return [];
+  const subject = SUBJECT.get(change) ?? change.split(".", 1)[0]!;
   const own =
-    event.subject.type === "person" && keyRoot.length === 1 && keyRoot[0] === "me"
+    subject === "person" && keyRoot.length === 1 && keyRoot[0] === "me"
       ? { queryKey: keyRoot, exact: true }
-      : { queryKey: [...keyRoot, event.subject.type] };
-  return [own, ...(ALSO_REFRESHES.get(event.type) ?? []).map((type) => ({ queryKey: [...keyRoot, type] }))];
+      : { queryKey: [...keyRoot, subject] };
+  return [own, ...(ALSO_REFRESHES.get(change) ?? []).map((type) => ({ queryKey: [...keyRoot, type] }))];
 }
 
 export const keys = {
@@ -90,7 +99,6 @@ export const keys = {
   invitation: (code: string) => ["auth", "invitation", code] as const,
   version: () => ["version"] as const,
   me: () => ["me"] as const,
-  recent: () => ["me", "recent"] as const,
   deviceRequest: (code: string) => ["me", "device-request", code] as const,
   // `token`: the subject type of `token.create|delete`.
   myTokens: () => ["me", "token", "list"] as const,
@@ -137,8 +145,6 @@ export const keys = {
   settings: (ws: string) => ["w", ws, "workspace_setting", "list"] as const,
   workspaceOne: (ws: string) => ["w", ws, "workspace", "one"] as const,
   capabilities: (ws: string) => ["w", ws, "capabilities"] as const,
-  search: (ws: string, q: string) => ["w", ws, "search", q] as const,
-  onboarding: (ws: string) => ["w", ws, "onboarding"] as const,
   /** The workspace's id for its plain links: a rename (`workspace.renamed`) reads it again. */
   workspaceId: (ws: string) => ["w", ws, "workspace", "id"] as const,
   operation: (ws: string, op: string) => ["w", ws, "operation", op] as const,
@@ -151,7 +157,6 @@ export const keys = {
   computeSessions: (ws: string, c: string) => ["w", ws, "compute", "one", c, "sessions"] as const,
   computeEvents: (ws: string, c: string) => ["w", ws, "compute", "one", c, "events"] as const,
   computeWorkload: (ws: string, c: string) => ["w", ws, "compute", "one", c, "workload"] as const,
-  computeAdvice: (ws: string, c: string) => ["w", ws, "compute", "one", c, "advice"] as const,
   computeCapabilities: (ws: string, c: string) => ["w", ws, "compute", "one", c, "capabilities"] as const,
   computeSizes: (ws: string) => ["w", ws, "compute-sizes"] as const,
   // `statement` is the subject type of `statement.state`: the event refreshes the statement's state.
@@ -188,8 +193,6 @@ export const keys = {
   jobRuns: (ws: string, job: string) => ["w", ws, "run", "list", job] as const,
   // One run and its task attempts (`GET …/runs/{run}`, `…/tasks`).
   run: (ws: string, run: string) => ["w", ws, "run", "one", run] as const,
-  // Two runs side by side (`GET …/runs/{a}/comparison?with={b}`): a change of either one changes it.
-  runComparison: (ws: string, a: string, b: string) => ["w", ws, "run", "comparison", a, b] as const,
   runTasks: (ws: string, run: string) => ["w", ws, "run", "one", run, "tasks"] as const,
   // What projects deployed: the targets, then everything of one target (`person`: another person's row, for an admin).
   projects: (ws: string) => ["w", ws, "project", "list"] as const,

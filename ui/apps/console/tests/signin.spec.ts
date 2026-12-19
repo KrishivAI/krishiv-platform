@@ -5,7 +5,7 @@
 // not an organization admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { liveEvents, ME, NOW, ORG_SETTINGS, PROVIDERS, stubApi, type Overrides } from "./stubs";
+import { ME, nextPoll, NOW, ORG_SETTINGS, PROVIDERS, runningClock, stubApi, type Overrides } from "./stubs";
 
 const SETTINGS_PATH = "/api/v1/org/settings/";
 const PROVIDERS_PATH = "/api/v1/org/oidc-providers";
@@ -125,16 +125,16 @@ test("a lower token lifetime saved here is the one My tokens offers next, withou
 
 test("another admin's token lifetime change reads /me again", async ({ page }) => {
   const overrides: Overrides = {};
-  await page.clock.setFixedTime(new Date(NOW));
+  await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  const live = await liveEvents(page);
   await page.goto("/org/sign-in");
   await stubs.settled();
+  await expect(field(page, TOKEN)).toHaveValue("90");
   overrides[`GET ${SETTINGS_PATH}token.max_days`] = {
     json: { ...ORG_SETTINGS["token.max_days"], value: 30, version: 4 },
   };
   overrides["GET /api/v1/me"] = { json: { ...ME, max_token_lifetime_days: 30 } };
-  await live.send("/api/v1/org/events", { type: "setting.update", subject: { type: "setting", id: "token.max_days" } });
+  await nextPoll(page);
   await expect(field(page, TOKEN)).toHaveValue("30");
   await expect.poll(() => stubs.sent.filter((s) => s.path === "/api/v1/me").length).toBeGreaterThan(1);
   await expect(await tokenLifetimes(page)).toHaveText(UP_TO_30);

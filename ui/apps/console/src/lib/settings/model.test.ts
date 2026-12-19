@@ -7,8 +7,6 @@ describe("workspace settings", () => {
   it.each<[SettingField, unknown, string]>([
     ["compute", "cmp-1", "cmp-1"],
     ["compute", null, ""],
-    ["read", 10_000_000_000, "10"],
-    ["read", 0, "0"],
     ["quota", 1, "0.000000001"],
     ["quota", null, ""],
     ["quota", 100_000_000_000, "100"],
@@ -19,10 +17,6 @@ describe("workspace settings", () => {
   });
 
   it.each<[SettingField, string]>([
-    ["read", ""],
-    ["read", "-1"],
-    ["read", "ten"],
-    ["read", "1e3"],
     ["quota", "99999999999"],
     ["rows", ""],
     ["rows", "0"],

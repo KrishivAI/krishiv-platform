@@ -90,16 +90,10 @@ export const ME_MENU: readonly MenuEntry[] = [
   { id: "tokens", icon: "key", path: "/tokens", group: "work" },
 ];
 
-/** An area's stream path and the root of the query keys its events invalidate (TA5.5). */
-export function streamOf(area: Area): { path: string; keyRoot: readonly string[] } {
-  switch (area.kind) {
-    case "workspace":
-      return { path: `/api/v1/w/${encodeURIComponent(area.ws)}/events`, keyRoot: keys.workspace(area.ws) };
-    case "org":
-      return { path: "/api/v1/org/events", keyRoot: keys.org() };
-    default:
-      return { path: "/api/v1/me/events", keyRoot: keys.me() };
-  }
+/** The root of an area's query keys. */
+export function keyRootOf(area: Area): readonly string[] {
+  if (area.kind === "workspace") return keys.workspace(area.ws);
+  return area.kind === "org" ? keys.org() : keys.me();
 }
 
 /** The base path of a workspace's pages (`/w/acme`), before the console's own base is applied. */

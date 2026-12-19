@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Workspace settings: the four keys the page edits, each as the text of its field, and the fields' checks. Sizes are
+// Workspace settings: the three keys the page edits, each as the text of its field, and the fields' checks. Sizes are
 // typed in GB of 10^9 bytes, as tenancy counts them.
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, body } from "#lib/api/client.ts";
@@ -12,7 +12,6 @@ export type Setting = components["schemas"]["Setting"];
 /** The fields that are one setting each, with the key of the setting. */
 export const SETTING_KEYS = {
   compute: "compute.default",
-  read: "statement.read_threshold_bytes",
   quota: "schema.personal_quota_bytes",
   rows: "results.download_max_rows",
 } as const;
@@ -26,7 +25,7 @@ const GB = 1e9;
 export function textOf(field: SettingField, value: unknown): string {
   if (typeof value === "string") return value;
   if (typeof value !== "number") return "";
-  return field === "read" || field === "quota" ? plain(value / GB) : String(value);
+  return field === "quota" ? plain(value / GB) : String(value);
 }
 
 /** A number without an exponent: 1e-9 is `0.000000001`, which the field takes back. */

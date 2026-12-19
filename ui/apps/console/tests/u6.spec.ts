@@ -8,15 +8,7 @@
 // counts once).
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import {
-  CAPABILITIES,
-  CAPABILITIES_CREATE_COMPUTE,
-  NOW,
-  onboarding,
-  setupLink,
-  stubApi,
-  type Overrides,
-} from "./stubs";
+import { CAPABILITIES_CREATE_COMPUTE, NOW, setupLink, stubApi, type Overrides } from "./stubs";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
@@ -46,20 +38,7 @@ const PAGES: {
   },
   { path: "/invite/c0de", ready: "You were added to Acme", controls: 3 },
   { path: "/device?code=WDJB-MJHT", ready: "Confirm krishiv login", controls: 2 },
-  { path: "/w/acme", ready: "Home", controls: 14 },
-  // First run: three steps left, the MCP commands, the sample button and the connection form's entry shown.
-  {
-    path: "/w/acme/onboarding",
-    ready: "Set up with your agent",
-    controls: 24,
-    // With the right to create a connection, so the connection form's entry is audited too.
-    overrides: {
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding": { json: onboarding(2) },
-      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
-        json: { ...CAPABILITIES, create: [...CAPABILITIES.create, "connection"] },
-      },
-    },
-  },
+  { path: "/w/acme", ready: "Home", controls: 16 },
   { path: "/w/acme/computes", ready: "Computes", controls: 23 },
   {
     path: "/w/acme/computes/new",
@@ -67,20 +46,12 @@ const PAGES: {
     controls: 21,
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 27 },
-  { path: "/w/acme/computes/etl-m?tab=advisor", ready: "etl-m", longReady: "etl-m", controls: 21, part: "#advisor-h" },
-  {
-    path: "/w/acme/computes/etl-m?tab=workload",
-    ready: "etl-m",
-    longReady: "etl-m",
-    controls: 19,
-    part: "#workload-h",
-  },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 23 },
   { path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", controls: 20 },
   { path: "/w/acme/access", ready: "Access", controls: 30 },
   { path: "/w/acme/access?tab=grants&object=table/main.ops.readings", ready: "Access", controls: 23 },
   { path: "/w/acme/access?tab=explain", ready: "Access", controls: 19 },
-  { path: "/w/acme/settings", ready: "Settings", controls: 19 },
+  { path: "/w/acme/settings", ready: "Settings", controls: 18 },
   { path: "/me/tokens", ready: "My tokens", controls: 13 },
   { path: "/me", ready: "My profile", controls: 21 },
   { path: "/org/people", ready: "People", controls: 25 },
@@ -107,12 +78,7 @@ const PAGES: {
     path: "/w/acme/jobs/daily_device_stats/runs/run_212",
     ready: "Run run_212",
     longReady: /run_212/,
-    controls: 22,
-  },
-  {
-    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
-    ready: "Compare runs",
-    controls: 26,
+    controls: 21,
   },
   { path: "/w/acme/jobs/new", ready: "New job", controls: 30 },
   { path: "/w/acme/jobs/schedule", ready: "Schedule", controls: 19 },

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Jobs pages' reads: the job list a page at a time. `run.state`
-// events refresh it through the `job` root once the stream carries them.
+// The Jobs pages' reads: the job list a page at a time.
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
 import type { Attempt, Job, JobFire, JobVersion, Run } from "./model.ts";
@@ -76,18 +75,6 @@ export const runQuery = (ws: string, run: string) => ({
   queryKey: keys.run(ws, run),
   queryFn: async (): Promise<Run> =>
     body(await api.GET("/api/v1/w/{ws}/runs/{run}", { params: { path: { ws, run } } })),
-  retry: false,
-});
-
-/** Two runs side by side: what differs in their parameters and definitions, and each task's last attempt in both. */
-export const comparisonQuery = (ws: string, a: string, b: string) => ({
-  queryKey: keys.runComparison(ws, a, b),
-  queryFn: async () =>
-    body(
-      await api.GET("/api/v1/w/{ws}/runs/{run}/comparison", {
-        params: { path: { ws, run: a }, query: { with: b } },
-      }),
-    ),
   retry: false,
 });
 
