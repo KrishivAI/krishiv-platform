@@ -452,7 +452,7 @@ async fn an_object_another_target_manages_is_refused_at_once() -> TestResult {
     // The second target takes over `w.edited` after the first was accepted.
     admin(
         &w,
-        "UPDATE managed_objects SET target_id = (SELECT id FROM project_targets WHERE name = 'staging'), \
+        "UPDATE managed_objects SET target_id = (SELECT t.id FROM project_targets t JOIN project_target_names n ON n.id = t.target_name_id WHERE n.name = 'staging'), \
            address = 'schema/w.theirs' WHERE address = 'schema/w.edited'"
             .to_owned(),
     )
