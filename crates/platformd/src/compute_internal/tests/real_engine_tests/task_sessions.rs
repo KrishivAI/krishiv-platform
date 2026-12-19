@@ -446,7 +446,7 @@ async fn a_closed_session_takes_no_statement_also_when_the_engine_forgot_it() ->
 }
 
 /// Test 6: the attempt ends and its session is closed while the commit is on its way. The catalog refuses what comes
-/// for an attempt that is over, so a repair beside it cannot meet a late row.
+/// for an attempt that is over, while its principal has nothing else open on the member.
 #[tokio::test]
 #[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn a_commit_that_arrives_after_its_attempt_ended_changes_nothing() -> TestResult {
