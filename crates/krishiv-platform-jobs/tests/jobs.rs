@@ -609,6 +609,7 @@ async fn attempt(
 /// Every item's `field` across the pages of `uri`, walked with `page_size=1`.
 async fn walk(app: &Router, uri: &str, field: &str) -> Result<Vec<Value>, Box<dyn Error>> {
     let mut seen = Vec::new();
+    let mut listed = Vec::new();
     let mut token: Option<String> = None;
     let more = if uri.contains('?') { '&' } else { '?' };
     loop {
@@ -621,10 +622,14 @@ async fn walk(app: &Router, uri: &str, field: &str) -> Result<Vec<Value>, Box<dy
             return Err(format!("{}: {}", page.status, page.body).into());
         }
         for item in page.body["items"].as_array().into_iter().flatten() {
+            // A token holds its issue time, so a cursor that repeats shows in the items, not in the text.
+            if listed.contains(item) {
+                return Err(format!("listed twice: {item}").into());
+            }
+            listed.push(item.clone());
             seen.push(item[field].clone());
         }
         match page.body["next_page_token"].as_str() {
-            Some(t) if token.as_deref() == Some(t) => return Err("the cursor repeats".into()),
             Some(t) => token = Some(t.to_owned()),
             None => return Ok(seen),
         }
