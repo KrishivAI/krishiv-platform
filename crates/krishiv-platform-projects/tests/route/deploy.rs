@@ -18,7 +18,12 @@ use super::plan::{MAKER_ANN, Schemas, actions, body, counts, plan};
 use super::*;
 
 /// The routes as `who` calls them, with the `Idempotency-Key` middleware.
-fn app(w: &World, who: Uuid, access: Access, kinds: &Arc<Schemas>) -> TestResult<Router> {
+pub(super) fn app(
+    w: &World,
+    who: Uuid,
+    access: Access,
+    kinds: &Arc<Schemas>,
+) -> TestResult<Router> {
     limited(w, who, access, kinds, ROOMY)
 }
 
@@ -45,15 +50,20 @@ fn limited(
 }
 
 /// What a deploy answered: the status, the `Location`, whether it was replayed, and the body.
-struct Answered {
-    status: StatusCode,
+pub(super) struct Answered {
+    pub(super) status: StatusCode,
     location: Option<String>,
     replayed: bool,
-    body: Value,
+    pub(super) body: Value,
 }
 
 /// Deploys `body` on `prod` of `sales`, with `key` as the `Idempotency-Key`.
-async fn deploy(w: &World, app: &Router, body: &Value, key: Option<&str>) -> TestResult<Answered> {
+pub(super) async fn deploy(
+    w: &World,
+    app: &Router,
+    body: &Value,
+    key: Option<&str>,
+) -> TestResult<Answered> {
     let ws = WorkspaceId::from_uuid(w.ws);
     let mut request = Request::post(format!(
         "/api/v1/w/{ws}/projects/sales/targets/prod/deployments"
@@ -83,7 +93,12 @@ async fn deploy(w: &World, app: &Router, body: &Value, key: Option<&str>) -> Tes
 }
 
 /// Uploads `tar` and plans it with `resources` as Ann: the plan's id.
-async fn planned(w: &World, app: &Router, tar: &[u8], resources: Value) -> TestResult<String> {
+pub(super) async fn planned(
+    w: &World,
+    app: &Router,
+    tar: &[u8],
+    resources: Value,
+) -> TestResult<String> {
     put(w, app, "sales", &version(tar), tar).await?;
     let (status, answer) = plan(w, app, "prod", &body(tar, resources)).await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -107,7 +122,7 @@ async fn target_state(w: &World) -> TestResult<(Option<Uuid>, i64)> {
 }
 
 /// Manages `id` as `address` on the only target, with the fields `{"comment": "a"}`.
-async fn manage(w: &World, id: Uuid, address: &str) -> TestResult {
+pub(super) async fn manage(w: &World, id: Uuid, address: &str) -> TestResult {
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     sqlx::query(
         "INSERT INTO managed_objects (org_id, workspace_id, object_kind, object_id, target_id, address, hold, \

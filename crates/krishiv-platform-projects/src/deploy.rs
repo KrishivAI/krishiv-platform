@@ -23,6 +23,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::apply;
 use crate::by::By;
 use crate::compare::{ABSENT, Action, Change, Drift};
 use crate::order;
@@ -85,6 +86,9 @@ struct PlanRow {
 struct Stored {
     changes: Vec<Change>,
     same: Vec<StoredSame>,
+    /// What a rollback leaves although its version does not declare it, by address.
+    #[serde(default)]
+    kept: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -167,6 +171,8 @@ pub async fn accept(
         kind.confirm(tx, same.object_id, deployer, plan.run_as)
             .await?;
     }
+
+    hold(tx, at.target, &stored, &plan.resolved_hash, kinds).await?;
 
     stored::lock(tx, at.org, at.workspace)
         .await
@@ -281,6 +287,46 @@ pub async fn accept(
     signature.sign(&mut record);
     write_record(tx, &record).await.map_err(store_error)?;
     Ok(id)
+}
+
+/// What the deployment records of objects it does not change (design note "Accept"): a declared one is held as
+/// `declared` with the declared fields as last applied, and one that a rollback leaves is held as `kept`. The loop
+/// writes the objects it changes.
+async fn hold(
+    tx: &mut TenantTx,
+    target: Uuid,
+    stored: &Stored,
+    resolved: &[u8],
+    kinds: &Kinds,
+) -> Result<(), ApiError> {
+    if !stored.same.is_empty() {
+        let declared = apply::declared(tx, resolved).await?;
+        for same in &stored.same {
+            let kind = kind_of(kinds, &same.kind)?;
+            let fields = declared
+                .get(&same.address)
+                .and_then(|spec| kind.check(name_of(&same.address), spec).ok())
+                .ok_or_else(plan_gone)?;
+            sqlx::query(
+                "UPDATE managed_objects SET hold = 'declared', applied = $3 WHERE target_id = $1 AND address = $2",
+            )
+            .bind(target)
+            .bind(&same.address)
+            .bind(Value::Object(fields.into_iter().collect()))
+            .execute(&mut **tx)
+            .await
+            .map_err(refused)?;
+        }
+    }
+    sqlx::query(
+        "UPDATE managed_objects SET hold = 'kept' WHERE target_id = $1 AND address = ANY($2)",
+    )
+    .bind(target)
+    .bind(&stored.kept)
+    .execute(&mut **tx)
+    .await
+    .map_err(refused)?;
+    Ok(())
 }
 
 /// Asks the loop to cancel the deployment `id` of the target row `target` (design note "Cancel"): the resource in

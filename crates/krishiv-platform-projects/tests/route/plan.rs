@@ -11,7 +11,7 @@ use krishiv_platform_api::project_kind::{
 };
 use krishiv_platform_projects::plan::{BUNDLE_GONE, LIVE_PLANS, TARGET_TAKEN};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{FieldProblem, ProjectPlanId};
+use krishiv_platform_types::{ErrorCode, FieldProblem, ProjectPlanId};
 use serde_json::json;
 
 use super::*;
@@ -21,6 +21,10 @@ use super::*;
 pub(super) struct Schemas {
     objects: Mutex<BTreeMap<String, (Uuid, ManagedFields)>>,
     pub(super) blocked: Mutex<bool>,
+    /// The name whose next changes are refused, or fail as an internal error.
+    pub(super) failing: Mutex<Option<(String, ErrorCode)>>,
+    /// Every change made, as `<action> <name>`.
+    pub(super) applied: Mutex<Vec<String>>,
 }
 
 impl Schemas {
@@ -29,6 +33,32 @@ impl Schemas {
         if let Ok(mut objects) = self.objects.lock() {
             objects.insert(name.to_owned(), (id, fields.into_iter().collect()));
         }
+    }
+}
+
+impl Schemas {
+    fn change(&self, change: KindChange<'_>) -> Result<Option<KindObject>, ApiError> {
+        let failing = self.failing.lock().ok().and_then(|f| f.clone());
+        if let Some((name, code)) = failing
+            && name == change.name
+        {
+            return Err(ApiError::new(code, "The fake kind says no."));
+        }
+        if let Ok(mut applied) = self.applied.lock() {
+            applied.push(format!("{:?} {}", change.action, change.name));
+        }
+        let Ok(mut objects) = self.objects.lock() else {
+            return Ok(None);
+        };
+        if change.action == KindAction::Delete {
+            objects.remove(change.name);
+            return Ok(None);
+        }
+        objects.insert(change.name.to_owned(), (change.id, change.fields.clone()));
+        Ok(Some(KindObject {
+            version: format!("v{}", change.fields.len()),
+            fields: change.fields.clone(),
+        }))
     }
 }
 
@@ -87,9 +117,10 @@ impl ProjectKind for Schemas {
     fn apply<'a>(
         &'a self,
         _: &'a mut TenantTx,
-        _: KindChange<'a>,
+        change: KindChange<'a>,
     ) -> KindFuture<'a, Option<KindObject>> {
-        Box::pin(async { Ok(None) })
+        let answer = self.change(change);
+        Box::pin(async move { answer })
     }
 }
 

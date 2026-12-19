@@ -3,5 +3,7 @@
   only while the target and every object it changes are as the plan saw them (`409 KRISHIV_PROJECT_PLAN_GONE`,
   `KRISHIV_PROJECT_TARGET_MOVED`, `KRISHIV_PROJECT_OBJECT_MOVED`); answers `202` with the deployment, its rows in the
   apply loop's order, and replays under the same `Idempotency-Key`. Audit actions `project_deployment.create` and
-  `project_deployment.lose_files` (a deployment whose files were taken to make room). The apply loop is not running
-  yet, and the route is not mounted by `platformd serve` yet.
+  `project_deployment.lose_files` (a deployment whose files were taken to make room). The apply loop
+  (`krishiv_platform_projects::apply::Apply`) makes the changes, one resource a transaction, with the deployer's rights
+  read again for each; audit actions `project_deployment.apply_resource` and `project_deployment.end`. No program runs
+  the loop yet, and the route is not mounted by `platformd serve` yet.
