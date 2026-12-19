@@ -5,7 +5,10 @@
 //! Code and results of a notebook never pass `platformd`. The relay, a role of `krishiv-dataplane`, moves them between
 //! the page and the workspace's storage; it has no store of its own and asks `platformd` for every right.
 //!
-//! This crate holds the forms so far: [`NotebookView`], the answer to a read; [`SqlOutput`], the only output a page may
+//! [`service`] is the relay's HTTP side on any [`NotebookFiles`]; [`TicketKeys`] checks the [`Ticket`] every request
+//! carries. The program around it listens, loads the keys and reaches the storage; kernels come later.
+//!
+//! The forms: [`NotebookView`], the answer to a read; [`SqlOutput`], the only output a page may
 //! write; and [`StoredOutputs`], the object kept per person and cell. [`write_sql_output`], [`read_outputs`] and
 //! [`clear_output`] are the rules of those objects on any [`OutputStore`]. No error of it quotes a cell's code, a value or a
 //! name of a column, since errors reach logs.
@@ -13,23 +16,32 @@
 mod cells;
 mod condition;
 mod error;
+mod files;
 mod outputs;
+mod refusal;
+mod service;
 mod sql_output;
 mod stored;
+mod ticket;
 mod view;
 
 pub use cells::{CellOutput, CellOutputs};
 pub use condition::{ConditionError, WriteCondition};
 pub use error::{NotebookError, OutputError};
+pub use files::{FilesError, FilesFuture, NotebookFiles, OpenedFile, VersionName};
 pub use outputs::{
     OutputStore, OutputsError, StoreError, StoreFuture, StoredEntry, StoredObject,
     UnreadableOutput, clear_output, clear_outputs, read_outputs, write_sql_output,
 };
+pub use service::{ServiceConfig, service};
 pub use sql_output::{
     DataBundle, Field, Output, OutputMetadata, RunState, Schema, SqlOutput, TABLE_MIME, Table,
     TableMetadata,
 };
 pub use stored::{KernelOrder, STORED_FORMAT, StoredOutputs, fits_notebook};
+pub use ticket::{
+    KeyList, ListedKey, Right, Subject, TICKET_AUDIENCE, Ticket, TicketError, TicketKeys,
+};
 pub use view::{EmbeddedOutputs, FilePlace, NotebookView, ReadVersion, Writer, saved_bytes};
 
 /// The rows a stored result table keeps.
