@@ -2286,6 +2286,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "krishiv-dataplane"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "krishiv-notebook-format",
+ "krishiv-platform-http",
+ "krishiv-platform-kernel-relay",
+ "krishiv-platform-telemetry",
+ "krishiv-platform-types",
+ "p256",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+]
+
+[[package]]
 name = "krishiv-notebook-format"
 version = "0.1.0"
 dependencies = [
@@ -2617,11 +2640,20 @@ dependencies = [
 name = "krishiv-platform-kernel-relay"
 version = "0.1.0"
 dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "http-body-util",
  "krishiv-notebook-format",
+ "krishiv-platform-http",
+ "krishiv-platform-types",
+ "p256",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
+ "tower",
+ "uuid",
 ]
 
 [[package]]

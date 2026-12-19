@@ -15,7 +15,7 @@ pub const STORED_FORMAT: u64 = 1;
 ///
 /// What a kernel stored names the kernel ([`StoredOutputs::kernel`]); a SQL cell's result has none, and only such an
 /// object is written by the page or deleted without asking a kernel.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Raw", into = "Raw")]
 pub struct StoredOutputs {
     /// The run: a statement's id, or the id of the kernel's `execute_request`.
@@ -32,6 +32,19 @@ pub struct StoredOutputs {
     pub lost: bool,
     /// The run had more than is kept.
     pub too_large: bool,
+}
+
+impl std::fmt::Debug for StoredOutputs {
+    /// The number of outputs in place of them: results never reach a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredOutputs")
+            .field("execution", &self.execution)
+            .field("kernel", &self.kernel)
+            .field("state", &self.state)
+            .field("outputs", &self.outputs.len())
+            .field("lost", &self.lost)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Where a stored object is in the order of one kernel.
