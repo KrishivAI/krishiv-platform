@@ -4,7 +4,7 @@
 //! token, for an access token of one workspace's MCP address (RFC 6749 sections 4.1.3 and 6, RFC 8707).
 //!
 //! **Its own route.** The CLI's token route speaks this API's JSON; an MCP client library speaks OAuth's: a form in,
-//! [`McpToken`] out, and [`McpTokenError`] for every fault, the frame's too ([`refusal`]).
+//! [`McpToken`] out, and [`McpTokenError`] for every fault, the frame's too (`refusal`).
 //!
 //! **One transaction** spends the code or the refresh token, asks again whether the person may use the workspace,
 //! and writes the token's live row and its audit record. A crash leaves none of them, and a token whose row is not
