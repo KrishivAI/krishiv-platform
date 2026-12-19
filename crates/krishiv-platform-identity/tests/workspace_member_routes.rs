@@ -427,6 +427,9 @@ async fn an_admin_adds_lists_and_filters_members_of_every_kind() -> TestResult {
         assert_eq!(got.status, StatusCode::OK, "{query}: {}", got.body);
         assert_eq!(names(&got.body), expected, "{query}");
     }
+    let nul = format!("{}?q=a%00", members(ws));
+    let refused = w.call(&token, "GET", &nul, None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
 
     let first = w
         .call(&token, "GET", &format!("{}?page_size=3", members(ws)), None)

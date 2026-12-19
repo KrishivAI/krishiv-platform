@@ -91,6 +91,20 @@ fn known_kind(kind: Option<&str>) -> Result<(), HttpError> {
     )))
 }
 
+/// Refuses a NUL in the search text: no name holds one, and the database does not take it.
+fn searchable(q: Option<&str>) -> Result<(), HttpError> {
+    if !q.is_some_and(|q| q.contains('\0')) {
+        return Ok(());
+    }
+    Err(HttpError(ApiError::invalid_fields(
+        "The search has a character no name can have.",
+        vec![FieldProblem {
+            field: "q".to_owned(),
+            problem: "Remove the NUL character.".to_owned(),
+        }],
+    )))
+}
+
 fn caller_of(signed: &Signed) -> Caller {
     Caller {
         org_id: signed.org_id,
@@ -163,6 +177,7 @@ async fn list(
     let Path(ws) = path.map_err(|_| HttpError(ApiError::not_found()))?;
     let workspace = workspace_of(&ws)?;
     known_kind(query.kind.as_deref())?;
+    searchable(query.q.as_deref())?;
     let wanted = ListQuery {
         page_size: query.page_size,
         page_token: query.page_token,
