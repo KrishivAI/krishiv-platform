@@ -708,12 +708,25 @@ impl Race for TakenOver<'_> {
         self.folder
     }
     async fn race(&self) -> Result<(), Box<dyn Error>> {
-        let mut tx = self.vol.db.store.cross_organization().await?;
-        let later = SystemClock.now() + SignedDuration::from_hours(1);
         let lease = SignedDuration::from_hours(1);
-        queue::claim(&mut tx, &[TASK.to_owned()], Uuid::new_v4(), later, lease)
-            .await?
-            .ok_or("the lapsed lease is free")?;
+        // The claim skips a locked row, and the sweep's renewals lock it briefly (the first one as the pass starts):
+        // like a worker's next tick, try again until the lapsed lease is taken.
+        let mut tries = 0;
+        let tx = loop {
+            let mut tx = self.vol.db.store.cross_organization().await?;
+            let later = SystemClock.now() + SignedDuration::from_hours(1);
+            let names = [TASK.to_owned()];
+            let claim = queue::claim(&mut tx, &names, Uuid::new_v4(), later, lease);
+            if claim.await?.is_some() {
+                break tx;
+            }
+            tx.rollback().await?;
+            tries += 1;
+            if tries == 400 {
+                return Err("the lapsed lease is never free".into());
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
         // The row stays locked past a renewal: the renewal waits for this transaction, which must still be polled.
         tokio::time::sleep(Duration::from_millis(100)).await;
         tx.commit().await?;

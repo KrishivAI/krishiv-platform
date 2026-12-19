@@ -726,7 +726,12 @@ async fn every_operation_leaves_the_records_the_registry_says() -> TestResult {
     let without = |called: &BTreeSet<&'static str>| -> Vec<&str> {
         operations()
             .into_keys()
-            .filter(|o| !called.contains(o) && !DIRECTORY.contains(o) && !FILES.contains(o) && !CATALOG.contains(o))
+            .filter(|o| {
+                !called.contains(o)
+                    && !DIRECTORY.contains(o)
+                    && !FILES.contains(o)
+                    && !CATALOG.contains(o)
+            })
             .collect()
     };
     assert_eq!(without(&run.allowed), WITHOUT_ALLOWED);

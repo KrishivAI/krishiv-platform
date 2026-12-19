@@ -28,9 +28,9 @@ use crate::iceberg::commit::admission::{AdmissionFlags, AdmissionRefusal, admit}
 use crate::iceberg::commit::hooks::HookRefusal;
 use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::error::IcebergError;
-use crate::quota::{ByteSource, add_bytes};
 use crate::iceberg::store::Writer;
 use crate::iceberg::trace::{self, Act, By, Subject};
+use crate::quota::{ByteSource, add_bytes};
 
 /// Step 7 begins within this of the metadata write's start.
 pub const BEGIN_WITHIN: Duration = Duration::from_secs(30);
