@@ -9,6 +9,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
+use krishiv_platform_types::log::Cause;
 
 /// Why the engine did not do what was asked.
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +34,20 @@ pub enum EngineError {
     Unavailable(String),
 }
 
+impl EngineError {
+    /// What the log says of it: the kind, and of the engine's own text only the length.
+    pub(crate) fn cause(&self) -> Cause {
+        match self {
+            Self::NotFound(text) => Cause::new("not found: ").length_of(text),
+            Self::Conflict(text) => Cause::new("conflict: ").length_of(text),
+            Self::Refused(text) => Cause::new("refused: ").length_of(text),
+            Self::TooLarge(bytes) => Cause::new("larger in bytes than ").number(*bytes),
+            Self::PoolsUsedUp(text) => Cause::new("no address pool is free: ").length_of(text),
+            Self::Unavailable(text) => Cause::new("the engine failed: ").length_of(text),
+        }
+    }
+}
+
 /// What an engine says about itself.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EngineInfo {
@@ -51,6 +66,8 @@ pub struct NetworkSpec {
     pub name: String,
     /// No way out of it, and no way in but from the machine itself.
     pub internal: bool,
+    /// A container can be given an address of its own choice in it.
+    pub fixed_addresses: bool,
     /// Its labels.
     pub labels: BTreeMap<String, String>,
 }
@@ -76,7 +93,10 @@ pub enum MountKind {
     /// A named Docker volume.
     Volume(String),
     /// A volume without a name, removed together with the container.
-    Anonymous,
+    Anonymous {
+        /// The most bytes it may hold. An engine that cannot hold it to that refuses the container.
+        size: Option<u64>,
+    },
 }
 
 /// One mount of a container.
@@ -88,6 +108,24 @@ pub struct ContainerMount {
     pub target: PathBuf,
     /// Whether the container may only read it.
     pub read_only: bool,
+}
+
+/// A name in a container's hosts file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostName {
+    /// The name.
+    pub name: String,
+    /// Where it leads; none means the machine the engine runs on.
+    pub address: Option<IpAddr>,
+}
+
+/// What a container is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// A sandbox: its agent starts as root, with the few rights it needs to start programs as another user.
+    Sandbox,
+    /// The egress proxy: an ordinary user with no rights, which the engine starts again when it ends.
+    Proxy,
 }
 
 /// A container, as it is asked for. What every container of this backend has in common (no capability but three, no
@@ -106,8 +144,10 @@ pub struct ContainerSpec {
     pub runtime: Option<String>,
     /// The network it joins; none means no network at all.
     pub network: Option<String>,
-    /// Names that lead to the machine the engine runs on.
-    pub host_names: Vec<String>,
+    /// The names in its hosts file.
+    pub host_names: Vec<HostName>,
+    /// What it is for, which decides its rights.
+    pub purpose: Purpose,
     /// The memory it may use. There is no swap on top.
     pub memory_bytes: u64,
     /// The processor time it may use.
@@ -146,8 +186,16 @@ pub struct ContainerInfo {
     pub oom_killed: bool,
     /// When it ended.
     pub finished_at: Option<Timestamp>,
-    /// Its address in its network, while it runs.
-    pub address: Option<IpAddr>,
+    /// Its address in each of its networks, by the network's name, while it runs.
+    pub addresses: BTreeMap<String, IpAddr>,
+}
+
+impl ContainerInfo {
+    /// Its address in `network`, while it runs.
+    #[must_use]
+    pub fn address_in(&self, network: &str) -> Option<IpAddr> {
+        self.addresses.get(network).copied()
+    }
 }
 
 /// What lies at a path of a container.
@@ -191,6 +239,23 @@ pub trait Engine: Send + Sync + 'static {
         key: &str,
         value: &str,
     ) -> impl Future<Output = Result<Vec<NetworkInfo>, EngineError>> + Send;
+
+    /// Puts a container into one more network, at this address. The network was made with
+    /// [`NetworkSpec::fixed_addresses`]; [`EngineError::NotFound`] if it does not exist, also for a container that does
+    /// not run.
+    fn connect(
+        &self,
+        network: &str,
+        container: &str,
+        address: IpAddr,
+    ) -> impl Future<Output = Result<(), EngineError>> + Send;
+
+    /// Takes a container out of a network; that either does not exist, or that it is not in it, is fine.
+    fn disconnect(
+        &self,
+        network: &str,
+        container: &str,
+    ) -> impl Future<Output = Result<(), EngineError>> + Send;
 
     /// Removes a network; one that does not exist is fine.
     fn remove_network(&self, name: &str) -> impl Future<Output = Result<(), EngineError>> + Send;

@@ -11,16 +11,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_egress::wanted::{Applied, Policy, Wanted};
 use krishiv_platform_sandbox_backend::{
-    BootstrapCredential, Egress, Image, IngressRole, InstallId, IpRange, Isolation, Mount,
-    MountSource, ObservedState, Profile, SandboxBackend, SandboxError, SandboxSize, SandboxSpec,
+    AllowedHost, BootstrapCredential, Egress, EgressEnforcement, Image, InCellEndpoint,
+    IngressRole, InstallId, IpRange, Isolation, Mount, MountSource, ObservedState, Profile,
+    SandboxBackend, SandboxError, SandboxSize, SandboxSpec, label,
 };
 use krishiv_platform_sandbox_docker::engine::{
-    ContainerInfo, ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo, MountKind,
-    NetworkInfo, NetworkSpec, PathKind,
+    ContainerInfo, ContainerMount, ContainerSpec, ContainerStatus, Engine, EngineError, EngineInfo,
+    HostName, MountKind, NetworkInfo, NetworkSpec, PathKind, Purpose,
 };
 use krishiv_platform_sandbox_docker::{
-    AgentIdentity, Callers, DockerConfig, DockerSandboxes, PinnedImage,
+    AgentIdentity, Callers, DockerConfig, DockerSandboxes, EgressProxy, PinnedImage,
 };
 use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{End, EndRecord, Sensitive};
@@ -28,6 +30,7 @@ use uuid::Uuid;
 
 const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HOST_KERNEL: &str = "7.0.0-host";
+const NO_QUOTA: &str = "quota size requested but no quota support";
 
 #[derive(Debug)]
 struct Held {
@@ -47,8 +50,115 @@ struct State {
     end_file: Option<Vec<u8>>,
     /// What a container prints that ends at once; `None` for one that stays.
     prints: Option<(i64, String)>,
+    /// What the check of the firewall prints; `None` for one that never ends.
+    dials: Option<(i64, String)>,
     pools_used_up: bool,
+    /// Its volumes are on a file system with quotas.
+    quota: bool,
     no_gateway: bool,
+    /// The removal of a container never ends.
+    stuck: bool,
+    proxy: Proxy,
+    /// The last network of each of these names had no way out; also after its removal.
+    internal: BTreeSet<String>,
+    /// The networks in which a container can have an address of its choice.
+    fixed: BTreeSet<String>,
+}
+
+impl State {
+    fn printed_by(&self, name: &str) -> Option<(i64, String)> {
+        let made = self.created.iter().rev().find(|spec| spec.name == name);
+        if made.is_some_and(dials) {
+            self.dials.clone()
+        } else {
+            self.prints.clone()
+        }
+    }
+}
+
+/// It is the check of the firewall.
+fn dials(spec: &ContainerSpec) -> bool {
+    spec.argv.get(1).is_some_and(|word| word == "dial")
+}
+
+/// What the program in the proxy's container does, without the network.
+#[derive(Debug, Default)]
+struct Proxy {
+    wanted: Option<Wanted>,
+    applied: Applied,
+    /// The proxy starts anew when it gets its next list, before it reads it.
+    ends_at_next_list: bool,
+    /// So many more looks still find the answer before the last one.
+    late: u32,
+    before: Applied,
+    /// It runs and does nothing.
+    stuck: bool,
+    /// How often it got a list.
+    lists: u32,
+}
+
+impl Proxy {
+    /// A new run: nothing is open, and the list of the run before is not taken.
+    fn starts(&mut self) {
+        self.before = std::mem::take(&mut self.applied);
+        self.applied.run = fresh().to_string();
+    }
+
+    fn gets(&mut self, wanted: Wanted, member_at: &BTreeMap<String, IpAddr>) {
+        self.lists += 1;
+        if std::mem::take(&mut self.ends_at_next_list) {
+            self.starts();
+        } else if !self.stuck && wanted.run == self.applied.run {
+            if self.wanted.as_ref() != Some(&wanted) {
+                assert!(wanted.version > self.applied.version, "a new list is newer");
+            }
+            self.before = std::mem::take(&mut self.applied);
+            self.applied.run.clone_from(&wanted.run);
+            self.applied.version = wanted.version;
+            for (id, attachment) in &wanted.sandboxes {
+                if member_at.get(&network_of(id)) == Some(&attachment.listen) {
+                    self.applied.open.insert(id.clone());
+                } else {
+                    let reason = "no such address".to_owned();
+                    self.applied.failed.insert(id.clone(), reason);
+                }
+            }
+        }
+        self.wanted = Some(wanted);
+    }
+
+    fn answer(&mut self) -> Applied {
+        if self.late > 0 {
+            self.late -= 1;
+            return self.before.clone();
+        }
+        self.applied.clone()
+    }
+}
+
+const PROXY: &str = "krishiv-egress-proxy";
+const STATE: &str = "/run/krishiv/state";
+
+fn network_of(id: &str) -> String {
+    format!("krishiv-sbx-{id}")
+}
+
+fn packed(value: &impl serde::Serialize) -> Vec<u8> {
+    let text = serde_json::to_vec(value).expect("json");
+    let mut header = tar::Header::new_gnu();
+    header.set_size(text.len() as u64);
+    let mut archive = tar::Builder::new(Vec::new());
+    archive
+        .append_data(&mut header, "file", text.as_slice())
+        .expect("an archive");
+    archive.into_inner().expect("an archive")
+}
+
+fn unpacked(archive: &[u8]) -> Wanted {
+    let mut archive = tar::Archive::new(archive);
+    let mut files = archive.entries().expect("an archive");
+    let file = files.next().expect("a file").expect("a file");
+    serde_json::from_reader(file).expect("a wanted list")
 }
 
 #[derive(Debug, Clone, Default)]
@@ -108,12 +218,21 @@ impl Engine for Fake {
             ));
         }
         let gateway = (!state.no_gateway).then_some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert!(!state.networks.contains_key(&spec.name));
         let network = NetworkInfo {
             name: spec.name.clone(),
             gateway,
             labels: spec.labels.clone(),
             created_at: Some(Timestamp::now()),
         };
+        if spec.internal {
+            state.internal.insert(spec.name.clone());
+        } else {
+            state.internal.remove(&spec.name);
+        }
+        if spec.fixed_addresses {
+            state.fixed.insert(spec.name.clone());
+        }
         state.networks.insert(spec.name.clone(), network);
         Ok(())
     }
@@ -131,8 +250,47 @@ impl Engine for Fake {
         Ok(found.map(copy_network).collect())
     }
 
+    async fn connect(
+        &self,
+        network: &str,
+        container: &str,
+        address: IpAddr,
+    ) -> Result<(), EngineError> {
+        let state = self.state();
+        if !state.networks.contains_key(network) {
+            return Err(EngineError::NotFound(network.to_owned()));
+        }
+        if !state.fixed.contains(network) {
+            return Err(EngineError::Refused(format!("{network}: no range")));
+        }
+        drop(state);
+        self.change(container, |info| {
+            info.addresses.insert(network.to_owned(), address);
+        })
+    }
+
+    async fn disconnect(&self, network: &str, container: &str) -> Result<(), EngineError> {
+        let gone = self.change(container, |info| {
+            info.addresses.remove(network);
+        });
+        gone.or_else(|error| match error {
+            EngineError::NotFound(_) => Ok(()),
+            error => Err(error),
+        })
+    }
+
     async fn remove_network(&self, name: &str) -> Result<(), EngineError> {
-        self.state().networks.remove(name);
+        let mut state = self.state();
+        // The next network may get the same addresses.
+        if let Some(held) = state.containers.get(PROXY) {
+            assert!(!held.info.addresses.contains_key(name), "{name}: a member");
+            let open = &state.proxy.applied.open;
+            let open = open.iter().any(|id| network_of(id) == name);
+            let runs = held.info.status == ContainerStatus::Running;
+            assert!(!(runs && open), "{name}: the proxy still serves it");
+        }
+        state.networks.remove(name);
+        state.fixed.remove(name);
         Ok(())
     }
 
@@ -140,6 +298,11 @@ impl Engine for Fake {
         let mut state = self.state();
         if state.containers.contains_key(&spec.name) {
             return Err(EngineError::Conflict(spec.name.clone()));
+        }
+        let sized =
+            |mount: &ContainerMount| matches!(mount.kind, MountKind::Anonymous { size: Some(_) });
+        if !state.quota && spec.mounts.iter().any(sized) {
+            return Err(EngineError::Refused(NO_QUOTA.to_owned()));
         }
         state.created.push(spec.clone());
         let info = ContainerInfo {
@@ -150,7 +313,7 @@ impl Engine for Fake {
             exit_code: None,
             oom_killed: false,
             finished_at: None,
-            address: None,
+            addresses: BTreeMap::new(),
         };
         let held = Held { info };
         state.containers.insert(spec.name.clone(), held);
@@ -158,7 +321,17 @@ impl Engine for Fake {
     }
 
     async fn start(&self, name: &str) -> Result<(), EngineError> {
-        let prints = self.state().prints.clone();
+        let mut state = self.state();
+        let prints = state.printed_by(name);
+        let joined = state.containers.get(name).map(|held| &held.info.addresses);
+        let mut joined = joined.into_iter().flat_map(BTreeMap::keys);
+        if joined.any(|network| network != name && !state.networks.contains_key(network)) {
+            return Err(EngineError::NotFound(name.to_owned()));
+        }
+        if name == PROXY {
+            state.proxy.starts();
+        }
+        drop(state);
         self.change(name, |info| match prints {
             Some((code, _)) => {
                 info.status = ContainerStatus::Exited;
@@ -166,7 +339,8 @@ impl Engine for Fake {
             }
             None => {
                 info.status = ContainerStatus::Running;
-                info.address = Some(IpAddr::V4(Ipv4Addr::LOCALHOST));
+                let address = IpAddr::V4(Ipv4Addr::LOCALHOST);
+                info.addresses.insert(name.to_owned(), address);
             }
         })
     }
@@ -187,7 +361,14 @@ impl Engine for Fake {
     }
 
     async fn remove_container(&self, name: &str) -> Result<(), EngineError> {
-        self.state().containers.remove(name);
+        if self.state().stuck {
+            std::future::pending::<()>().await;
+        }
+        let mut state = self.state();
+        state.containers.remove(name);
+        if name == PROXY {
+            state.proxy = Proxy::default();
+        }
         Ok(())
     }
 
@@ -200,6 +381,15 @@ impl Engine for Fake {
     }
 
     async fn upload(&self, name: &str, path: &str, archive: Vec<u8>) -> Result<(), EngineError> {
+        if path == STATE {
+            let mut state = self.state();
+            let state = &mut *state;
+            let held = state.containers.get(name);
+            let held = held.ok_or_else(|| EngineError::NotFound(name.to_owned()))?;
+            let addresses = &held.info.addresses;
+            state.proxy.gets(unpacked(&archive), addresses);
+            return Ok(());
+        }
         assert_eq!(path, "/run/krishiv");
         self.change(name, |info| {
             assert_eq!(info.status, ContainerStatus::Created);
@@ -214,6 +404,12 @@ impl Engine for Fake {
         path: &str,
         limit: usize,
     ) -> Result<Option<Vec<u8>>, EngineError> {
+        if path == format!("{STATE}/wanted.json") {
+            return Ok(self.state().proxy.wanted.as_ref().map(packed));
+        }
+        if path == format!("{STATE}/applied.json") {
+            return Ok(Some(packed(&self.state().proxy.answer())));
+        }
         assert_eq!(path, "/run/krishiv/agent/end");
         match self.state().end_file.clone() {
             Some(file) if file.len() > limit => Err(EngineError::TooLarge(limit)),
@@ -221,11 +417,10 @@ impl Engine for Fake {
         }
     }
 
-    async fn output(&self, _: &str, _: usize) -> Result<String, EngineError> {
+    async fn output(&self, name: &str, _: usize) -> Result<String, EngineError> {
         Ok(self
             .state()
-            .prints
-            .clone()
+            .printed_by(name)
             .map_or_else(String::new, |(_, text)| text))
     }
 }
@@ -248,7 +443,7 @@ fn copy_container(from: &ContainerInfo) -> ContainerInfo {
         exit_code: from.exit_code,
         oom_killed: from.oom_killed,
         finished_at: from.finished_at,
-        address: from.address,
+        addresses: from.addresses.clone(),
     }
 }
 
@@ -292,6 +487,8 @@ fn config() -> DockerConfig {
             digest: DIGEST.to_owned(),
         }),
         socket: PathBuf::from("/var/run/docker.sock"),
+        proxy: None,
+        wall_ports: Vec::new(),
     }
 }
 
@@ -445,7 +642,7 @@ async fn a_sandbox_is_one_container_on_a_network_of_its_own() {
     assert_eq!(container.network.as_ref(), Some(&container.name));
     assert_eq!(container.memory_bytes, spec.size.memory_bytes);
     let last = container.mounts.last().expect("a mount");
-    assert_eq!(last.kind, MountKind::Anonymous);
+    assert_eq!(last.kind, MountKind::Anonymous { size: None });
     assert_eq!(last.target, PathBuf::from("/run/krishiv"));
     // What the engine shows to everyone who may ask it holds no secret.
     let shown = format!("{container:?}");
@@ -453,6 +650,69 @@ async fn a_sandbox_is_one_container_on_a_network_of_its_own() {
     let upload = state.uploads.get(&container.name).expect("an upload");
     let held = String::from_utf8_lossy(upload);
     assert!(held.contains("the-private-key") && held.contains("the-bootstrap-credential"));
+}
+
+/// Opens on an engine and makes a sandbox; gives the reason why the limits do not hold, and the size of its folder.
+async fn with_disk(
+    gvisor: bool,
+    quota: bool,
+    change: fn(&mut DockerConfig),
+) -> (Option<String>, Option<u64>) {
+    let fake = engine();
+    if gvisor {
+        fake.state().info.runtimes.push("runsc".to_owned());
+        fake.state().prints = Some((0, "4.19.0-gvisor".to_owned()));
+    }
+    fake.state().quota = quota;
+    let mut config = config();
+    change(&mut config);
+    let backend = open(&fake, &config).await;
+    assert!(fake.is_empty(), "the check's container is gone");
+    fake.state().prints = None;
+    let spec = spec(&config);
+    backend.create(&spec).await.expect("a sandbox");
+    let limit = backend.disk_limit();
+    let caps = backend.capabilities().await;
+    assert_eq!(caps.limits_enforced, limit.is_none());
+    let state = fake.state();
+    let made = state.created.last().expect("the sandbox");
+    assert!(made.name.ends_with(&key(&spec)) && made.memory_bytes == spec.size.memory_bytes);
+    let Some(MountKind::Anonymous { size }) = made.mounts.last().map(|mount| &mount.kind) else {
+        unreachable!("its own folder comes last")
+    };
+    (limit, *size)
+}
+
+#[tokio::test]
+async fn the_limits_hold_with_a_quota_and_gvisor_only() {
+    let nothing: fn(&mut DockerConfig) = |_| ();
+    let no_image: fn(&mut DockerConfig) = |config| config.probe_image = None;
+    let no_such_image: fn(&mut DockerConfig) = |config| {
+        config.probe_image = Some(PinnedImage {
+            reference: "other".to_owned(),
+            digest: DIGEST.to_owned(),
+        });
+    };
+    let size = Some(1 << 30);
+    assert_eq!(with_disk(true, true, nothing).await, (None, size));
+    for (gvisor, quota, change, reason, sized) in [
+        (false, true, nothing, "without gVisor", size),
+        (true, false, nothing, NO_QUOTA, None),
+        (false, false, nothing, NO_QUOTA, None),
+        (true, true, no_image, "no image is set", None),
+        (
+            true,
+            true,
+            no_such_image,
+            "the image of the check: other",
+            None,
+        ),
+    ] {
+        let (limit, got) = with_disk(gvisor, quota, change).await;
+        assert_eq!(got, sized, "{reason}");
+        let limit = limit.expect("a reason");
+        assert!(limit.contains(reason), "{limit}");
+    }
 }
 
 #[tokio::test]
@@ -583,7 +843,7 @@ async fn a_create_that_was_cut_off_is_made_anew() {
     let made = backend.create(&spec).await.expect("a sandbox");
     fake.only(|info| {
         info.status = ContainerStatus::Created;
-        info.address = None;
+        info.addresses.clear();
     });
     let seen = backend.observe(&made).await.expect("a state");
     assert_eq!((seen.state, seen.end), (ObservedState::Ended, None));
@@ -687,7 +947,7 @@ async fn the_end_is_the_agents_record_before_the_engines_view() {
             info.exit_code = Some(code);
             info.oom_killed = oom;
             info.finished_at = Some(engine_time);
-            info.address = None;
+            info.addresses.clear();
         });
         let seen = backend.observe(&made).await.expect("a state");
         assert_eq!(seen.state, ObservedState::Ended);
@@ -733,4 +993,449 @@ async fn a_container_of_another_install_is_not_touched() {
     assert!(!fake.is_empty());
     backend.destroy(&made).await.expect("it is gone");
     assert!(fake.is_empty());
+}
+
+/// The sandbox in the proxy's list.
+fn key(spec: &SandboxSpec) -> String {
+    spec.id.as_uuid().simple().to_string()
+}
+
+/// An engine with the proxy's image too, and a configuration that uses it.
+fn proxied() -> (Fake, DockerConfig) {
+    let fake = engine();
+    fake.state().images.insert(format!("proxy@{DIGEST}"));
+    let mut config = config();
+    config.proxy = Some(EgressProxy {
+        image: PinnedImage {
+            reference: "proxy".to_owned(),
+            digest: DIGEST.to_owned(),
+        },
+        program: PathBuf::from("/krishiv-egress-proxy"),
+        closed: vec!["192.0.2.7/32".to_owned()],
+    });
+    (fake, config)
+}
+
+/// A sandbox that may reach one host and one endpoint in the cell.
+fn with_way_out(config: &DockerConfig) -> SandboxSpec {
+    let mut spec = spec(config);
+    spec.egress = Egress::Allowlist(BTreeSet::from([AllowedHost {
+        name: "pypi.org".to_owned(),
+        port: Some(443),
+    }]));
+    spec.in_cell_endpoints = vec![InCellEndpoint {
+        name: "krishiv-connect".to_owned(),
+        host: "host.docker.internal".to_owned(),
+        port: 15_002,
+    }];
+    spec
+}
+
+impl Fake {
+    fn open_ids(&self) -> Vec<String> {
+        self.state().proxy.applied.open.iter().cloned().collect()
+    }
+
+    fn proxy_at(&self, spec: &SandboxSpec) -> Option<IpAddr> {
+        let state = self.state();
+        let proxy = state.containers.get(PROXY)?;
+        let network = network_of(&key(spec));
+        proxy.info.addresses.get(&network).copied()
+    }
+}
+
+#[tokio::test]
+async fn a_way_out_leads_through_the_proxy_only() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let caps = backend.capabilities().await;
+    assert_eq!(caps.egress, EgressEnforcement::Allowlist);
+    let closed = spec(&config);
+    backend.create(&closed).await.expect("a sandbox");
+    assert!(fake.proxy_at(&closed).is_none(), "no way out, no proxy");
+
+    let spec = with_way_out(&config);
+    let id = key(&spec);
+    backend.create(&spec).await.expect("a sandbox");
+    assert_eq!(fake.open_ids(), std::slice::from_ref(&id));
+    let listen = fake.proxy_at(&spec).expect("the proxy is a member");
+
+    let state = fake.state();
+    let wanted = state.proxy.wanted.as_ref().expect("a list");
+    assert_eq!(wanted.closed, ["192.0.2.7/32"]);
+    let attachment = wanted.sandboxes.get(&id).expect("the sandbox");
+    assert_eq!(attachment.listen, listen);
+    assert_eq!(attachment.sandbox, IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let Policy::Hosts(hosts) = &attachment.policy else {
+        unreachable!("a list of hosts")
+    };
+    let hosts: Vec<_> = hosts.iter().map(|h| (h.name.as_str(), h.port)).collect();
+    assert_eq!(hosts, [("pypi.org", Some(443))]);
+    let forward = attachment.forwards.get(&15_002).expect("the endpoint");
+    assert_eq!(forward.host, "host.docker.internal");
+
+    let network = network_of(&id);
+    let made = |name: &str| state.created.iter().find(|c| c.name == name);
+    let sandbox = made(&network).expect("the sandbox");
+    let host = |name: &str| HostName {
+        name: name.to_owned(),
+        address: Some(listen),
+    };
+    assert_eq!(
+        sandbox.host_names.to_vec(),
+        [host("krishiv-connect"), host("krishiv-proxy")]
+    );
+    assert!(state.internal.contains(&network), "no other way out");
+    let files = state.uploads.get(&network).expect("the agent's files");
+    let files = String::from_utf8_lossy(files);
+    assert!(files.contains("http://krishiv-proxy:3128"), "{files}");
+    let proxy = made(PROXY).expect("the proxy");
+    assert_eq!(proxy.purpose, Purpose::Proxy);
+    assert_eq!(proxy.network.as_deref(), Some("krishiv-roles"));
+}
+
+#[tokio::test]
+async fn a_network_goes_after_the_proxy_has_closed_the_sandbox() {
+    // The fake refuses to remove a network that the proxy serves or is a member of.
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let (first, second) = (with_way_out(&config), with_way_out(&config));
+    let made = backend.create(&first).await.expect("a sandbox");
+    backend.create(&second).await.expect("a sandbox");
+    fake.state().proxy.late = 3;
+    backend.destroy(&made).await.expect("it is gone");
+    assert_eq!(fake.open_ids(), [key(&second)]);
+    assert!(fake.proxy_at(&first).is_none());
+    assert!(fake.proxy_at(&second).is_some());
+}
+
+#[tokio::test]
+async fn a_proxy_that_starts_anew_in_the_middle_of_a_removal_is_waited_for() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let (first, second) = (with_way_out(&config), with_way_out(&config));
+    let made = backend.create(&first).await.expect("a sandbox");
+    backend.create(&second).await.expect("a sandbox");
+    let run = fake.state().proxy.applied.run.clone();
+    let lists = fake.state().proxy.lists;
+    // It ends when the list without the sandbox arrives, and for some looks the old answer is still there.
+    fake.state().proxy.ends_at_next_list = true;
+    fake.state().proxy.late = 3;
+    backend.destroy(&made).await.expect("it is gone");
+    assert_ne!(fake.state().proxy.applied.run, run);
+    assert!(fake.state().proxy.lists >= lists + 2, "one for each run");
+    assert_eq!(fake.open_ids(), [key(&second)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_network_stays_while_the_proxy_does_not_confirm() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let spec = with_way_out(&config);
+    let made = backend.create(&spec).await.expect("a sandbox");
+    fake.state().proxy.stuck = true;
+    refused(backend.destroy(&made).await, "does not confirm");
+    let network = network_of(&key(&spec));
+    assert!(fake.state().networks.contains_key(&network));
+    // A proxy that ended serves nobody.
+    let ended = |info: &mut ContainerInfo| info.status = ContainerStatus::Exited;
+    fake.change(PROXY, ended).expect("the proxy");
+    backend.destroy(&made).await.expect("it is gone");
+    assert!(!fake.state().networks.contains_key(&network));
+}
+
+#[tokio::test]
+async fn a_lost_or_changed_proxy_is_made_anew_at_the_same_addresses() {
+    let (fake, mut config) = proxied();
+    let backend = open(&fake, &config).await;
+    let first = with_way_out(&config);
+    backend.create(&first).await.expect("a sandbox");
+    let address = fake.proxy_at(&first);
+    fake.state().containers.remove(PROXY);
+    let second = with_way_out(&config);
+    backend.create(&second).await.expect("a sandbox");
+    assert_eq!(fake.proxy_at(&first), address);
+    assert_eq!(fake.open_ids().len(), 2);
+
+    // A new platformd with another program reads the list from the old container.
+    let proxy = config.proxy.as_mut().expect("a proxy");
+    proxy.program = PathBuf::from("/another");
+    proxy.closed = Vec::new();
+    let backend = open(&fake, &config).await;
+    let third = with_way_out(&config);
+    backend.create(&third).await.expect("a sandbox");
+    assert_eq!(fake.proxy_at(&first), address);
+    assert_eq!(fake.open_ids().len(), 3);
+    let state = fake.state();
+    let wanted = state.proxy.wanted.as_ref().expect("a list");
+    assert!(wanted.closed.is_empty());
+}
+
+#[tokio::test]
+async fn a_sandbox_is_made_and_removed_beside_a_running_proxy() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let first = with_way_out(&config);
+    backend.create(&first).await.expect("a sandbox");
+    backend.create(&spec(&config)).await.expect("no way out");
+    let second = with_way_out(&config);
+    backend.create(&second).await.expect("a way out");
+
+    // A create that was cut off before the proxy joined its network.
+    let cut = with_way_out(&config);
+    let made = backend.create(&cut).await.expect("a sandbox");
+    let network = network_of(&key(&cut));
+    fake.disconnect(&network, PROXY).await.expect("it left");
+    backend.destroy(&made).await.expect("it is gone");
+    assert!(!fake.state().networks.contains_key(&network));
+    assert_eq!(fake.open_ids().len(), 2);
+}
+
+#[tokio::test]
+async fn a_network_that_is_gone_does_not_keep_the_proxy_from_its_start() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let (first, second) = (with_way_out(&config), with_way_out(&config));
+    backend.create(&first).await.expect("a sandbox");
+    backend.create(&second).await.expect("a sandbox");
+    let network = network_of(&key(&first));
+    fake.state().networks.remove(&network);
+    let ended = |info: &mut ContainerInfo| info.status = ContainerStatus::Exited;
+    fake.change(PROXY, ended).expect("the proxy");
+    backend.create(&with_way_out(&config)).await.expect("one");
+    assert!(fake.proxy_at(&first).is_none());
+    assert!(fake.proxy_at(&second).is_some());
+    assert_eq!(fake.open_ids().len(), 2);
+}
+
+#[tokio::test]
+async fn the_same_create_again_opens_the_way_out_again() {
+    let (fake, config) = proxied();
+    let spec = with_way_out(&config);
+    let made = open(&fake, &config).await.create(&spec).await;
+    made.expect("a sandbox");
+    // The proxy was lost with its list while no platformd ran.
+    fake.remove_container(PROXY).await.expect("it is gone");
+    let again = open(&fake, &config).await.create(&spec).await;
+    again.expect("the sandbox");
+    assert_eq!(fake.open_ids(), [key(&spec)]);
+}
+
+#[tokio::test]
+async fn a_lost_list_is_written_above_what_the_proxy_applied() {
+    let (fake, config) = proxied();
+    let spec = with_way_out(&config);
+    let made = open(&fake, &config).await.create(&spec).await;
+    made.expect("a sandbox");
+    // The file is gone, and the proxy still runs with what it read from it.
+    let applied = {
+        let mut state = fake.state();
+        state.proxy.wanted = None;
+        state.proxy.applied.version
+    };
+    let again = open(&fake, &config).await.create(&spec).await;
+    again.expect("the sandbox");
+    assert_eq!(fake.open_ids(), [key(&spec)]);
+    assert!(fake.state().proxy.applied.version > applied);
+}
+
+#[tokio::test]
+async fn what_the_proxy_cannot_do_is_refused() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    for (name, port, part) in [
+        ("other", 15_002, "used twice"),
+        ("other", 3_128, "used twice"),
+        ("krishiv-proxy", 99, "the egress proxy's"),
+    ] {
+        let mut spec = with_way_out(&config);
+        spec.in_cell_endpoints.push(InCellEndpoint {
+            name: name.to_owned(),
+            host: "10.0.0.1".to_owned(),
+            port,
+        });
+        refused(backend.create(&spec).await, part);
+    }
+    assert!(fake.is_empty());
+    fake.state().images.remove(&format!("proxy@{DIGEST}"));
+    let spec = with_way_out(&config);
+    refused(backend.create(&spec).await, "image is not on this machine");
+    assert!(fake.is_empty(), "nothing half made is left");
+}
+
+#[tokio::test]
+async fn the_proxy_of_another_install_is_not_used() {
+    let (fake, config) = proxied();
+    let backend = open(&fake, &config).await;
+    let spec = with_way_out(&config);
+    backend.create(&spec).await.expect("a sandbox");
+    let mut other = self::config();
+    other.proxy.clone_from(&config.proxy);
+    let backend = open(&fake, &other).await;
+    let got = backend.create(&with_way_out(&other)).await;
+    refused(got, "belongs to another install");
+    assert_eq!(fake.open_ids(), [key(&spec)]);
+}
+
+/// An engine and a config with a check of two ports, which prints `prints`.
+fn walled(prints: &str) -> (Fake, DockerConfig) {
+    let (fake, mut config) = proxied();
+    config.wall_ports = vec![80, 5432];
+    fake.state().dials = Some((0, prints.to_owned()));
+    (fake, config)
+}
+
+const CLOSED: &str = "80=timeout 5432=unreachable\n";
+
+fn checks(fake: &Fake) -> usize {
+    fake.state()
+        .created
+        .iter()
+        .filter(|spec| dials(spec))
+        .count()
+}
+
+async fn separates(backend: &DockerSandboxes<Fake>) -> bool {
+    let separates = backend.capabilities().await.separates_customer_code;
+    assert_eq!(separates, backend.separation_limit().is_none());
+    separates
+}
+
+#[tokio::test]
+async fn a_machine_closed_to_sandboxes_separates_customer_code() {
+    let (fake, config) = walled(CLOSED);
+    let backend = open(&fake, &config).await;
+    assert!(separates(&backend).await);
+    assert!(fake.is_empty(), "the check leaves nothing");
+    {
+        let state = fake.state();
+        let check = state.created.first().expect("the check");
+        let gateway = Ipv4Addr::LOCALHOST.to_string();
+        let agent = config.agent.display().to_string();
+        assert_eq!(check.argv, [&agent, "dial", &gateway, "80", "5432"]);
+        assert_eq!(check.network.as_ref(), Some(&check.name));
+        assert!(state.internal.contains(&check.name), "no way out");
+    }
+    backend.create(&spec(&config)).await.expect("a sandbox");
+}
+
+#[tokio::test]
+async fn without_ports_nothing_is_checked_and_nothing_claimed() {
+    let (fake, mut config) = walled(CLOSED);
+    config.wall_ports = Vec::new();
+    let backend = open(&fake, &config).await;
+    assert!(!separates(&backend).await);
+    backend.create(&spec(&config)).await.expect("a sandbox");
+    assert_eq!(checks(&fake), 0);
+}
+
+#[tokio::test]
+async fn an_open_machine_gets_no_new_sandbox() {
+    for (code, prints, part) in [
+        (0, "80=timeout 5432=refused", "port 5432"),
+        (0, "80=connected 5432=timeout", "port 80"),
+        (0, "80=timeout", "unclear"),
+        (3, CLOSED, "failed"),
+    ] {
+        let (fake, config) = walled(prints);
+        fake.state().dials = Some((code, prints.to_owned()));
+        let backend = open(&fake, &config).await;
+        assert!(!separates(&backend).await, "{prints}");
+        refused(backend.create(&spec(&config)).await, part);
+        assert!(fake.is_empty(), "{prints}");
+    }
+}
+
+#[tokio::test]
+async fn a_check_that_cannot_be_made_closes_nothing_and_says_why() {
+    let (fake, mut config) = walled(CLOSED);
+    config.proxy = None;
+    let backend = open(&fake, &config).await;
+    assert!(!separates(&backend).await);
+    refused(backend.create(&spec(&config)).await, "no egress proxy");
+
+    let (fake, mut config) = walled(CLOSED);
+    config.probe_image = None;
+    let backend = open(&fake, &config).await;
+    refused(backend.create(&spec(&config)).await, "no image is set");
+
+    let (fake, config) = walled(CLOSED);
+    fake.state().no_gateway = true;
+    let backend = open(&fake, &config).await;
+    refused(backend.create(&spec(&config)).await, "no gateway");
+    assert!(fake.is_empty());
+
+    let (fake, config) = walled(CLOSED);
+    fake.state().pools_used_up = true;
+    let backend = open(&fake, &config).await;
+    let got = backend.create(&spec(&config)).await;
+    assert!(
+        matches!(got, Err(SandboxError::LimitReached { .. })),
+        "{got:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_that_never_ends_is_given_up_and_leaves_nothing() {
+    let (fake, config) = walled(CLOSED);
+    fake.state().dials = None;
+    let backend = open(&fake, &config).await;
+    assert!(!separates(&backend).await);
+    refused(backend.create(&spec(&config)).await, "no answer");
+    assert!(fake.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_whose_container_cannot_be_removed_still_answers() {
+    let (fake, config) = walled(CLOSED);
+    fake.state().stuck = true;
+    let backend = open(&fake, &config).await;
+    assert!(separates(&backend).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn sandboxes_made_together_share_a_check_and_later_ones_get_their_own() {
+    let (fake, config) = walled(CLOSED);
+    let backend = open(&fake, &config).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    let (one, two) = (spec(&config), spec(&config));
+    let (first, second) = tokio::join!(backend.create(&one), backend.create(&two));
+    first.expect("a sandbox");
+    second.expect("a sandbox");
+    assert_eq!(checks(&fake), 2, "one at opening, one for both");
+
+    // The firewall opens: what runs stays, and nothing new is made.
+    fake.state().dials = Some((0, "80=connected 5432=timeout".to_owned()));
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    backend.create(&one).await.expect("it runs already");
+    assert_eq!(checks(&fake), 2, "no check for a sandbox that runs");
+    refused(backend.create(&spec(&config)).await, "port 80");
+    assert_eq!(checks(&fake), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_machine_is_checked_again_without_a_new_sandbox() {
+    let (fake, config) = walled(CLOSED);
+    let backend = open(&fake, &config).await;
+    fake.state().dials = Some((0, "80=refused 5432=timeout".to_owned()));
+    tokio::time::sleep(Duration::from_mins(16)).await;
+    assert!(!separates(&backend).await);
+}
+
+#[tokio::test]
+async fn opening_removes_the_old_network_of_a_check() {
+    let (fake, config) = walled(CLOSED);
+    let at = |age| Some(Timestamp::now() - SignedDuration::from_mins(age));
+    for (name, age) in [("krishiv-sbx-probe-old", 60), ("krishiv-sbx-probe-new", 1)] {
+        let network = NetworkInfo {
+            name: name.to_owned(),
+            gateway: None,
+            labels: [(label::INSTALL.to_owned(), config.install.0.to_string())].into(),
+            created_at: at(age),
+        };
+        fake.state().networks.insert(name.to_owned(), network);
+    }
+    open(&fake, &config).await;
+    let left: Vec<_> = fake.state().networks.keys().cloned().collect();
+    assert_eq!(left, ["krishiv-sbx-probe-new"]);
 }

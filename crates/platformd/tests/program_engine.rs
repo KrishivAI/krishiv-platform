@@ -28,6 +28,7 @@ fn target() -> Target {
         principal: Uuid::new_v4(),
         session_id: Uuid::new_v4(),
         operation_id: Uuid::new_v4(),
+        mode: krishiv_platform_engine_client::SessionMode::Read,
         engine_handle: None,
     }
 }
@@ -98,7 +99,6 @@ async fn no_call_before_init_and_the_engine_is_built_at_the_first_call_after() -
         catalog: None,
         schema: None,
         parameters: Default::default(),
-        only_reads: false,
     };
     let submitted = engine.submit(&submission).await;
     assert!(
