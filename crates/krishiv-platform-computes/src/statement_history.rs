@@ -81,10 +81,11 @@ fn principal(kind: Option<&str>, id: Uuid) -> Option<(String, &'static str)> {
 
 /// `tags.source` for a statement's origin.
 fn source(origin: &str) -> &'static str {
-    if origin == "mcp" {
-        "agent"
-    } else {
-        "sql_editor"
+    match origin {
+        "mcp" => "agent",
+        // A table load: no client of the list ran it.
+        "load" => "other",
+        _ => "sql_editor",
     }
 }
 
@@ -255,8 +256,9 @@ mod tests {
     }
 
     #[test]
-    fn the_console_is_the_sql_editor_and_the_mcp_an_agent() {
+    fn the_console_is_the_sql_editor_the_mcp_an_agent_and_a_load_no_client() {
         assert_eq!(source("console"), "sql_editor");
+        assert_eq!(source("load"), "other");
         assert_eq!(source("mcp"), "agent");
     }
 }

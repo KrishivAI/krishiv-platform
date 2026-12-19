@@ -6,6 +6,7 @@
 use std::error::Error;
 
 use krishiv_platform_engine_client::fake::{self, Fake};
+use krishiv_platform_engine_client::load::{Format, LoadStep, Source, preview};
 use krishiv_platform_engine_client::proto::ExecutePlanResponse;
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
@@ -321,6 +322,68 @@ async fn a_writing_session_is_confirmed_or_sent_nothing() -> TestResult {
     }
     assert!(fake.lock().queries.is_empty());
     client.confirm_mode(IDS).await?;
+    Ok(())
+}
+
+/// A load's session asks for no mode, takes the plans of its own step, and never a text: that would read any path.
+#[tokio::test]
+async fn a_load_session_takes_its_own_plans_and_no_text() -> TestResult {
+    let (fake, client) = serve().await?;
+    let source = Source {
+        path: "/lake/.load/1/file".to_owned(),
+        format: Format::Parquet,
+    };
+    let show = preview(&source, 10);
+    let loads = Ids {
+        mode: SessionMode::Load(LoadStep::Preview),
+        ..IDS
+    };
+    drop(client.execute_load(loads, show.clone()).await?);
+    // The same load again is the same operation.
+    drop(client.execute_load(loads, show.clone()).await?);
+    client.status(loads).await?;
+    let sent = {
+        let st = fake.lock();
+        assert_eq!(st.loads.len(), 1);
+        assert!(st.queries.is_empty());
+        assert!(st.read_only.iter().chain(&st.no_paths).all(Option::is_none));
+        st.executes.len()
+    };
+
+    let appends = Ids {
+        mode: SessionMode::Load(LoadStep::Append),
+        ..IDS
+    };
+    let writes = Ids {
+        mode: SessionMode::Write,
+        ..IDS
+    };
+    for (what, answer) in [
+        ("a text", client.execute_sql(loads, "SELECT 1", true).await),
+        (
+            "a text to append",
+            client.execute_sql(appends, "SELECT 1", true).await,
+        ),
+        ("a catalog", client.set_current_catalog(loads, "lab").await),
+        (
+            "another step's plan",
+            client.execute_load(appends, show.clone()).await,
+        ),
+        (
+            "a statement that writes",
+            client.execute_load(writes, show.clone()).await,
+        ),
+        (
+            "a statement that reads",
+            client.execute_load(IDS, show.clone()).await,
+        ),
+    ] {
+        assert!(
+            matches!(answer, Err(CallError::OtherSession)),
+            "{what} was not refused"
+        );
+    }
+    assert_eq!(fake.lock().executes.len(), sent, "nothing more was sent");
     Ok(())
 }
 

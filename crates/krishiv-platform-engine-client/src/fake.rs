@@ -30,7 +30,7 @@ use crate::proto::{
     GetReadinessResponse, GetStatusRequest, GetStatusResponse, GetVersionRequest,
     GetVersionResponse, InterruptRequest, InterruptResponse, ListQueriesRequest,
     ListQueriesResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_FAILED,
-    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, QueryContext,
+    OPERATION_STATE_RUNNING, OPERATION_STATE_SUCCEEDED, OperationStatus, Plan, QueryContext,
     ReattachExecuteRequest, ReleaseExecuteRequest, ReleaseExecuteResponse, ReleaseSessionRequest,
     ReleaseSessionResponse, ResultComplete, RpcStatus, SparkThrowable,
 };
@@ -142,6 +142,8 @@ pub struct State {
     pub catalogs: Vec<String>,
     /// The SQL text of every ExecutePlan.
     pub queries: Vec<String>,
+    /// The plan of every `ExecutePlan` that carries neither a text nor a catalog call: a table load's.
+    pub loads: Vec<Plan>,
     /// `last_response_id` of every reattach.
     pub reattaches: Vec<Option<String>>,
     /// A reattach after this response id is taken and never answered, as a stalled engine's.
@@ -330,7 +332,13 @@ impl Fake {
             return Err(engine_error("KRISHIV_SESSION_LIMIT", "53000", "too many"));
         }
         st.sessions.insert(r.session_id.clone());
-        let root = r.plan.and_then(|p| p.root).unwrap_or_default();
+        let plan = r.plan.unwrap_or_default();
+        let root = plan.root.clone().unwrap_or_default();
+        let load = root.sql.is_none() && root.catalog.is_none();
+        let query = match &root.sql {
+            Some(sql) => sql.query.clone(),
+            None => format!("{plan:?}"),
+        };
         if let Some(known) = st.ops.get_mut(&op) {
             if known.released {
                 return Err(engine_error(
@@ -339,7 +347,7 @@ impl Fake {
                     "abandoned",
                 ));
             }
-            if root.sql.as_ref().is_none_or(|sql| sql.query != known.text) {
+            if query != known.text {
                 return Err(engine_error(
                     "INVALID_HANDLE.OPERATION_ALREADY_EXISTS",
                     "HY000",
@@ -359,8 +367,11 @@ impl Fake {
                 &op, "c1", None,
             ))])));
         }
-        let query = root.sql.map(|sql| sql.query).unwrap_or_default();
-        st.queries.push(query.clone());
+        if load {
+            st.loads.push(plan);
+        } else {
+            st.queries.push(query.clone());
+        }
         match query.as_str() {
             "SELEX 1" | "USE SCHEMA `refused`" => {
                 return Err(engine_error(

@@ -31,6 +31,42 @@ const EVAL_MODE_TRY: i32 = 3;
 /// `WriteOperationV2.Mode`.
 const MODE_APPEND: i32 = 4;
 
+/// What a load's session does. Each step has a session of its own, so a preview never runs in one that may write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LoadStep {
+    /// It shows the file's first rows ([`preview`]).
+    Preview,
+    /// It appends the file's rows to a table ([`append`]).
+    Append,
+}
+
+/// A plan only this module makes: the one thing a load's session takes.
+#[derive(Clone, PartialEq)]
+pub struct LoadPlan {
+    step: LoadStep,
+    plan: Plan,
+}
+
+impl LoadPlan {
+    /// The step it belongs to.
+    #[must_use]
+    pub const fn step(&self) -> LoadStep {
+        self.step
+    }
+
+    pub(crate) fn into_plan(self) -> Plan {
+        self.plan
+    }
+}
+
+impl std::fmt::Debug for LoadPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoadPlan")
+            .field("step", &self.step)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The encodings a text file is read in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Encoding {
@@ -259,16 +295,19 @@ fn rows(source: &Source) -> Relation {
 
 /// The plan of a preview: the file's first `limit` rows, not cast.
 #[must_use]
-pub fn preview(source: &Source, limit: u16) -> Plan {
-    Plan {
-        root: Some(Relation {
-            limit: Some(Limit {
-                input: Some(Box::new(rows(source))),
-                limit: i32::from(limit),
+pub fn preview(source: &Source, limit: u16) -> LoadPlan {
+    LoadPlan {
+        step: LoadStep::Preview,
+        plan: Plan {
+            root: Some(Relation {
+                limit: Some(Limit {
+                    input: Some(Box::new(rows(source))),
+                    limit: i32::from(limit),
+                }),
+                ..Relation::default()
             }),
-            ..Relation::default()
-        }),
-        command: None,
+            command: None,
+        },
     }
 }
 
@@ -280,7 +319,7 @@ pub fn append(
     columns: &[LoadColumn],
     table: &TableName,
     key: &str,
-) -> Option<Plan> {
+) -> Option<LoadPlan> {
     if columns.is_empty() || key.is_empty() {
         return None;
     }
@@ -292,16 +331,20 @@ pub fn append(
         ..Relation::default()
     };
     let name = [&table.catalog, &table.schema, &table.table].map(|part| quoted(part));
-    Some(Plan {
-        root: None,
-        command: Some(Command {
-            write_operation_v2: Some(WriteOperationV2 {
-                input: Some(input),
-                table_name: name.join("."),
-                options: BTreeMap::from([(IDEMPOTENCY_KEY_OPTION.to_owned(), key.to_owned())]),
-                mode: MODE_APPEND,
+    let write = WriteOperationV2 {
+        input: Some(input),
+        table_name: name.join("."),
+        options: BTreeMap::from([(IDEMPOTENCY_KEY_OPTION.to_owned(), key.to_owned())]),
+        mode: MODE_APPEND,
+    };
+    Some(LoadPlan {
+        step: LoadStep::Append,
+        plan: Plan {
+            root: None,
+            command: Some(Command {
+                write_operation_v2: Some(write),
             }),
-        }),
+        },
     })
 }
 
@@ -331,13 +374,16 @@ mod tests {
         }
     }
 
-    fn write(plan: Plan) -> Option<WriteOperationV2> {
-        plan.command?.write_operation_v2
+    fn write(load: LoadPlan) -> Option<WriteOperationV2> {
+        assert_eq!(load.step(), LoadStep::Append);
+        load.into_plan().command?.write_operation_v2
     }
 
     #[test]
     fn a_preview_reads_the_first_rows_and_casts_nothing() -> Result<(), prost::DecodeError> {
-        let plan = Plan::decode(preview(&csv(), 1000).encode_to_vec().as_slice())?;
+        let load = preview(&csv(), 1000);
+        assert_eq!(load.step(), LoadStep::Preview);
+        let plan = Plan::decode(load.into_plan().encode_to_vec().as_slice())?;
         assert_eq!(plan.command, None);
         let limit = plan.root.and_then(|r| r.limit).unwrap_or_default();
         assert_eq!(limit.limit, 1000);
@@ -461,7 +507,8 @@ mod tests {
     }
 
     #[test]
-    fn a_source_prints_no_path() {
+    fn a_source_and_a_plan_print_no_path() {
+        assert!(!format!("{:?}", preview(&csv(), 1)).contains(".load"));
         assert!(!format!("{:?}", csv()).contains(".load"));
     }
 }

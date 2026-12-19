@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, state, (extract(epoch FROM coalesce(finished_at, created_at)) * 1000000)::bigint AS \"at_us!\" FROM console_statements WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND owner_principal = $2 ORDER BY coalesce(finished_at, created_at) DESC, id DESC LIMIT $3",
+  "query": "SELECT id, state, (extract(epoch FROM coalesce(finished_at, created_at)) * 1000000)::bigint AS \"at_us!\" FROM console_statements WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND owner_principal = $2 AND origin <> 'load' ORDER BY coalesce(finished_at, created_at) DESC, id DESC LIMIT $3",
   "describe": {
     "columns": [
       {
@@ -45,5 +45,5 @@
       null
     ]
   },
-  "hash": "bf7b014251bf53466069e9f3bc21a1bc0167c31d70921180c803ddca289bc544"
+  "hash": "567740774cf815147afc21b6a49619098d2e49259bc99aa0613d98738b476a21"
 }

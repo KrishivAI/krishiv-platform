@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! What a statement's session may do, by its mode: the groups it acts with, and the class and words of each refusal.
+//! What a session may do, by its mode: the groups it acts with, and the class and words of each refusal.
 
 use krishiv_platform_engine_client::SessionMode;
+use krishiv_platform_engine_client::load::LoadStep;
 
 /// The groups the calls of a statement that only reads act with. The engine binds a session to them, so they never change in a
 /// row's life: they follow the row's mode ([`groups`]), not the person's teams. The member's configuration (`platformd` writes it)
@@ -10,15 +11,15 @@ use krishiv_platform_engine_client::SessionMode;
 /// is checked by name.
 pub const STATEMENT_GROUPS: &[&str] = &["krishiv-platform-statements"];
 
-/// The groups of a statement that may write: only ever with [`SessionMode::Write`].
+/// The groups of a statement that may write, only ever with [`SessionMode::Write`], and of a table load's append.
 pub const WRITE_GROUPS: &[&str] = &["krishiv-platform-writes"];
 
 /// The groups of a session of `mode`.
 #[must_use]
 pub const fn groups(mode: SessionMode) -> &'static [&'static str] {
     match mode {
-        SessionMode::Read => STATEMENT_GROUPS,
-        SessionMode::Write => WRITE_GROUPS,
+        SessionMode::Read | SessionMode::Load(LoadStep::Preview) => STATEMENT_GROUPS,
+        SessionMode::Write | SessionMode::Load(LoadStep::Append) => WRITE_GROUPS,
     }
 }
 

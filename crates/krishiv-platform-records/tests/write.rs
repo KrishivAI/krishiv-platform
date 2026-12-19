@@ -461,6 +461,7 @@ async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
     for (origin, want) in [
         (Some("console"), "sql_editor"),
         (Some("mcp"), "agent"),
+        (Some("load"), "other"),
         (None, "bi_tool"),
     ] {
         let mut f = fixture().await?;
