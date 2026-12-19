@@ -35,6 +35,7 @@ describe("text", () => {
 
   it("knows the engine's permission errors", () => {
     expect(notAllowed("INSUFFICIENT_TABLE_PRIVILEGE")).toBe(true);
+    expect(notAllowed("permission_denied")).toBe(true);
     expect(notAllowed("TABLE_OR_VIEW_NOT_FOUND")).toBe(false);
   });
 });

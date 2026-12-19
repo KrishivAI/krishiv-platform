@@ -38,6 +38,7 @@
   import { merge } from "./merge.ts";
   import PanelSettings from "./PanelSettings.svelte";
   import { dashboardQuery, dashboardsKey, runQuery } from "./queries.ts";
+  import { noCompute } from "./text.ts";
 
   let { ws, object }: { ws: string; /** As it was when the editor opened. */ object: DashboardObject } = $props();
 
@@ -125,7 +126,7 @@
       if (part) return { run: part };
       if (run.isError)
         return {
-          hint: run.error instanceof ApiError && run.error.status === 403 ? e.hintNoCompute() : e.hintFailed(),
+          hint: noCompute(run.error) ? e.hintNoCompute() : e.hintFailed(),
         };
       return {};
     }
@@ -367,7 +368,7 @@
     </ul>
   </div>
 {/if}
-{#if run.isError && !(run.error instanceof ApiError && run.error.status === 403)}
+{#if run.isError && !noCompute(run.error)}
   <ErrorState error={run.error} onRetry={() => run.refetch()} />
 {/if}
 

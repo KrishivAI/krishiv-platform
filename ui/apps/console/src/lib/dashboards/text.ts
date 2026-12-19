@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The dashboards' words: ranges, owners, numbers and times in the person's language.
 import type { components } from "#lib/api/schema.gen.ts";
+import { ApiError } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/dashboards.ts";
 import { readRange, type Unit } from "./choices.ts";
 import type { Refresh } from "./document.ts";
@@ -110,4 +111,8 @@ export function cut(text: string, width: number): string {
 
 /** A panel the person may not read: the engine's permission classes, whichever object they name. */
 export const notAllowed = (errorClass: string): boolean =>
-  /PERMISSION|PRIVILEGE|NOT_ALLOWED|FORBIDDEN/.test(errorClass);
+  /PERMISSION|PRIVILEGE|NOT_ALLOWED|FORBIDDEN/i.test(errorClass);
+
+/** No compute to run on: the person may not use it, or it is absent or hidden from them, which the server tells alike. */
+export const noCompute = (error: unknown): boolean =>
+  error instanceof ApiError && (error.status === 403 || error.errorClass === "KRISHIV_COMPUTE_NOT_FOUND");
