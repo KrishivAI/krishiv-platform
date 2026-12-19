@@ -2551,9 +2551,9 @@ export interface components {
             /** @description The principal. */
             principal: components["schemas"]["PrincipalRef"];
         };
-        /** @description The body that makes or renames a team, a service principal or an organization (a merge patch for a rename). */
+        /** @description The body that makes or renames a team or a service principal (a merge patch for a rename). */
         Named: {
-            /** @description The name. */
+            /** @description 1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name. */
             name: string;
         };
         /** @description The body that adds a member. */
@@ -3175,10 +3175,18 @@ export interface components {
             catalog?: string | null;
             /** @description The compute's name. */
             compute: string;
-            /** @description Named parameter values; not taken yet: a request with any is refused. */
+            /**
+             * @description The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a
+             *     value (never spliced into the text). Not with `positional_parameters`.
+             */
             parameters?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * @description The statement's parameters by position: the `?` markers' values, in order, bound as `parameters` are. Not
+             *     with `parameters`.
+             */
+            positional_parameters?: unknown[] | null;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */

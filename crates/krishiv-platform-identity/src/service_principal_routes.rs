@@ -52,7 +52,7 @@ use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ErrorCode, FieldProblem, Page, PlatformId as _, ServicePrincipalId, TokenId,
+    ApiError, ErrorCode, Page, PlatformId as _, ServicePrincipalId, TokenId,
 };
 use serde_json::{Map, Value};
 
@@ -72,6 +72,8 @@ pub const PRINCIPAL_IN_USE: &str = "KRISHIV_PRINCIPAL_IN_USE";
 
 /// The class of `409` when a token is asked for a deactivated service principal.
 pub const PRINCIPAL_DEACTIVATED: &str = "KRISHIV_PRINCIPAL_DEACTIVATED";
+/// The class of a `409` for a name another service principal of the organization has.
+pub const SERVICE_PRINCIPAL_NAME_TAKEN: &str = "KRISHIV_SERVICE_PRINCIPAL_NAME_TAKEN";
 
 /// The entries this module mounts.
 #[must_use]
@@ -183,16 +185,13 @@ fn refusal(refused: Refused) -> HttpError {
     HttpError(match refused {
         Refused::NotFound => ApiError::not_found(),
         Refused::StaleVersion => ApiError::stale_version(),
-        Refused::Invalid { field, problem } => ApiError::invalid_fields(
-            format!(
-                "The service principal name must be 1 to {} characters, with no control characters.",
-                crate::setup::MAX_NAME_CHARS
-            ),
-            vec![FieldProblem {
-                field: field.to_owned(),
-                problem,
-            }],
-        ),
+        Refused::NameTaken(name) => ApiError::new(
+            ErrorCode::Conflict,
+            format!("A service principal named `{name}` exists."),
+        )
+        .with_class(SERVICE_PRINCIPAL_NAME_TAKEN, None)
+        .with_hint("Choose another name."),
+        Refused::Name { name, why } => why.into_api_error("service principal", "name", &name),
         Refused::InUse(tables) => {
             let named = holdings_words(&tables);
             let mut facts = Map::new();

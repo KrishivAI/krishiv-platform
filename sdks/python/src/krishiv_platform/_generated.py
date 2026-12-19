@@ -519,7 +519,7 @@ class Member(TypedDict):
 
 
 class Named(TypedDict):
-    """The body that makes or renames a team, a service principal or an organization (a merge patch for a rename)."""
+    """The body that makes or renames a team or a service principal (a merge patch for a rename)."""
 
     name: Required[str]
 
@@ -873,6 +873,7 @@ class RunRequest(TypedDict):
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
     parameters: NotRequired[Union[dict[str, Any], None]]
+    positional_parameters: NotRequired[Union[list[Any], None]]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]

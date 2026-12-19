@@ -24,7 +24,9 @@ use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::service_principal::{self, Refused};
 use krishiv_platform_identity::service_principal_routes::PRINCIPAL_DEACTIVATED;
-use krishiv_platform_identity::service_principal_routes::{self, PRINCIPAL_IN_USE};
+use krishiv_platform_identity::service_principal_routes::{
+    self, PRINCIPAL_IN_USE, SERVICE_PRINCIPAL_NAME_TAKEN,
+};
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -405,6 +407,38 @@ fn id_of(body: &Value) -> Result<Uuid, Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn a_service_principal_keeps_a_name_older_than_the_rules() -> TestResult {
+    let w = World::new().await?;
+    let t = w.token(TokenScope::Write).await?;
+    let made = w
+        .call(&t, "POST", BASE, None, Some(json!({"name": "loader"})))
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    let id = made.body["id"].as_str().ok_or("an id")?.to_owned();
+    w.exec(
+        None,
+        "UPDATE principals SET name = 'Nightly loader', name_key = 'nightly loader' \
+         WHERE org_id = $1 AND name_key = 'loader' AND id <> $2",
+        &[w.org, Uuid::nil()],
+    )
+    .await?;
+
+    // The same legacy name again writes nothing; another one of that form is refused.
+    let url = format!("{BASE}/{id}");
+    let legacy = json!({"name": "Nightly loader"});
+    let same = w
+        .call(&t, "PATCH", &url, Some("\"1\""), Some(legacy))
+        .await?;
+    assert_eq!(same.status, StatusCode::OK, "{}", same.body);
+    assert_eq!(same.etag.as_deref(), Some("\"1\""));
+    let bad = json!({"name": "two words"});
+    let refused = w.call(&t, "PATCH", &url, Some("\"1\""), Some(bad)).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(w.records("service_principal.update").await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> TestResult {
     let w = World::new().await?;
     let t = w.token(TokenScope::Write).await?;
@@ -415,7 +449,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
             "POST",
             BASE,
             None,
-            Some(json!({"name": "Nightly loader"})),
+            Some(json!({"name": "Nightly-loader"})),
         )
         .await?;
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
@@ -425,21 +459,41 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
     assert_eq!(made.body["deactivated"], json!(false));
     assert_eq!(
         w.records("service_principal.create").await?,
-        [(Some(id.clone()), Some("Nightly loader".to_owned()))]
+        [(Some(id.clone()), Some("Nightly-loader".to_owned()))]
     );
     let second = w
         .call(&t, "POST", BASE, None, Some(json!({"name": "alpha"})))
         .await?;
     assert_eq!(second.status, StatusCode::CREATED);
 
-    // A blank name is a field problem.
-    let blank = w
-        .call(&t, "POST", BASE, None, Some(json!({"name": "  "})))
-        .await?;
-    assert_eq!(blank.status, StatusCode::BAD_REQUEST, "{}", blank.body);
-    assert_eq!(w.failed("service_principal.create").await?, 1);
+    // A name in the wrong form, in an id's form or reserved is a field problem.
+    for bad in [
+        "  ".to_owned(),
+        "two words".to_owned(),
+        "sp_01arz3ndektsv4rrffq69g5fav".to_owned(),
+        "Admin".to_owned(),
+    ] {
+        let refused = w
+            .call(&t, "POST", BASE, None, Some(json!({"name": bad})))
+            .await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    }
+    // A name another service principal has, by its fold, is 409: on a create and on a rename.
+    for (method, path, version) in [
+        ("POST", BASE.to_owned(), None),
+        ("PATCH", format!("{BASE}/{id}"), Some("\"1\"")),
+    ] {
+        let taken = w
+            .call(&t, method, &path, version, Some(json!({"name": "ALPHA"})))
+            .await?;
+        assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+        assert_eq!(class(&taken.body), Some(SERVICE_PRINCIPAL_NAME_TAKEN));
+    }
+    // Each refusal left one failed record.
+    assert_eq!(w.failed("service_principal.create").await?, 5);
+    assert_eq!(w.failed("service_principal.update").await?, 1);
 
-    // One page of one, by name fold: "alpha" before "Nightly loader".
+    // One page of one, by name fold: "alpha" before "Nightly-loader".
     let page = w
         .call(&t, "GET", &format!("{BASE}?page_size=1"), None, None)
         .await?;
@@ -455,7 +509,7 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
             None,
         )
         .await?;
-    assert_eq!(rest.body["items"][0]["name"], json!("Nightly loader"));
+    assert_eq!(rest.body["items"][0]["name"], json!("Nightly-loader"));
     assert!(rest.body.get("next_page_token").is_none_or(Value::is_null));
 
     let one = w
@@ -487,13 +541,13 @@ async fn an_admin_makes_reads_pages_renames_and_deletes_service_principals() -> 
             "PATCH",
             &format!("{BASE}/{id}"),
             Some("\"1\""),
-            Some(json!({"name": "Nightly loader"})),
+            Some(json!({"name": "Nightly-loader"})),
         )
         .await?;
     assert_eq!(same.status, StatusCode::OK);
     assert_eq!(same.etag.as_deref(), Some("\"1\""));
     assert!(w.records("service_principal.update").await?.is_empty());
-    assert_eq!(w.failed("service_principal.update").await?, 1);
+    assert_eq!(w.failed("service_principal.update").await?, 2);
     let renamed = w
         .call(
             &t,

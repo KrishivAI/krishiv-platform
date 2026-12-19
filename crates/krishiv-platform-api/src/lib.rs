@@ -13,6 +13,7 @@
 
 pub mod access;
 pub mod audited;
+pub mod catalog_names;
 pub mod console;
 mod db;
 pub mod denials;

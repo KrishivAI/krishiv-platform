@@ -1,0 +1,1 @@
+- Changed: the installation's host command is `<dir>/bin/krishiv-host`, because `krishiv` is the engine's command (`krishiv platform ...` runs it). `<dir>/krishiv` still works for one release.

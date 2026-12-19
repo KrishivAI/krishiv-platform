@@ -4,9 +4,9 @@
 # this file or licensing.toml (the npm licence list) changed (`changes` output `ui`; nightly always). Types, lint,
 # format, unit tests, the generated files, two reproducible builds, the built-file scan and budgets on the runner (job
 # `ui`); the Playwright run (policy, U6 page gates, screenshots) in the pinned Playwright image, with no network, in
-# jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `full`: the merge queue, push to main,
-# nightly and a pull request labelled `run-full-ci`; `e2e-timing` on a schedule and a push to main only. vps2 only for
-# a push to main and nightly; a pull request and the merge queue run on GitHub-hosted runners. No concurrency group of its
+# jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `full`: the merge queue,
+# nightly and a pull request labelled `run-full-ci`; `e2e-timing` on a schedule or a dispatch only. vps2 only for
+# nightly; a pull request and the merge queue run on GitHub-hosted runners. No concurrency group of its
 # own: ci.yml's governs the run that calls this one.
 name: ui
 
@@ -70,7 +70,7 @@ jobs:
   e2e:
     # The whole suite in one job outgrew the 30 min limit: 865 tests were cancelled at ~460 (run 47765714839).
     # Three shards, each with its own limit; label `vps2` matches all three platform runners (the release one too),
-    # so a UI push to main fills them for about 10 min, as the one job could take any of them before. `--fully-parallel`
+    # so a nightly run fills them for about 10 min, as the one job could take any of them before. `--fully-parallel`
     # lets a shard split a spec file (u6.spec.ts alone is a third of the suite); every test opens its own page and
     # stubs, so the order is free.
     needs: ui
@@ -122,8 +122,8 @@ jobs:
     # The U5 timing checks, after the shards (playwright.config.ts: no other test shares the CPU with the page
     # measured). A sharded run cannot carry them: a project that depends on `chromium` keeps the whole suite in shard 1.
     needs: e2e
-    # Timing on a loaded queue runner is noise: a schedule (nightly) and a push to main only.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    # Timing on a loaded queue runner is noise: a schedule (nightly) or a dispatch only.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     defaults:

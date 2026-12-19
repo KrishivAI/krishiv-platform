@@ -12,7 +12,8 @@
 //! What it does: starts the sandbox's command once the identity directory is there, confined (`enter`, `seccomp`);
 //! ends everything at the deadline, whatever else it is doing (`deadline`); answers the control channel (`control`:
 //! identity, deadline, status, values, stop) and the data channel (`data`: a command with its input and output, or a
-//! file).
+//! file). Who may connect is settled before the first frame (`listen`): on a Unix socket by the user the kernel names,
+//! on a TCP port by the certificate the caller shows (`tls`).
 //!
 //! Three rules hold it together:
 //!
@@ -30,8 +31,10 @@ mod deadline;
 mod enter;
 mod files;
 mod helper;
+mod listen;
 mod processes;
 mod seccomp;
+mod tls;
 mod trust;
 
 use std::ffi::OsString;
@@ -74,6 +77,9 @@ pub fn files_main(args: impl IntoIterator<Item = OsString>) -> u8 {
 ///
 /// Never `eprintln!` here: the sandbox's command has the same standard error. It can fill the pipe, set it not to
 /// wait, or outlive the reader, and `eprintln!` then waits for ever or panics.
+///
+/// The command can still fill the pipe between the look and the write, and the write then waits for the reader. So
+/// the thread that ends the sandbox at its deadline never calls this.
 pub(crate) fn note(text: std::fmt::Arguments<'_>) {
     let message = format!("krishiv-sandboxd: {text}\n");
     // As much as a pipe that has room takes without waiting (`PIPE_BUF`).

@@ -2522,10 +2522,33 @@
       },
       "Named": {
         "additionalProperties": false,
-        "description": "The body that makes or renames a team, a service principal or an organization (a merge patch for a rename).",
+        "description": "The body that makes or renames a team or a service principal (a merge patch for a rename).",
         "properties": {
           "name": {
-            "description": "The name.",
+            "description": "1 to 63 ASCII letters, digits, `-` and `_`, beginning with a letter; not the form of an id and not a reserved name.",
+            "not": {
+              "anyOf": [
+                {
+                  "pattern": "^[sS][yY][sS][tT][eE][mM]$"
+                },
+                {
+                  "pattern": "^[aA][dD][mM][iI][nN]$"
+                },
+                {
+                  "pattern": "^[uU][sS][eE][rR][sS]$"
+                },
+                {
+                  "pattern": "^[dD][eE][fF][aA][uU][lL][tT]$"
+                },
+                {
+                  "pattern": "^[kK][rR][iI][sS][hH][iI][vV]$"
+                },
+                {
+                  "pattern": "^[A-Za-z]+_[0-9a-hjkmnp-tv-zA-HJKMNP-TV-Z]{26}$"
+                }
+              ]
+            },
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,62}$",
             "type": "string"
           }
         },
@@ -4016,12 +4039,20 @@
           },
           "parameters": {
             "additionalProperties": {},
-            "description": "Named parameter values; not taken yet: a request with any is refused.",
+            "description": "The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a\nvalue (never spliced into the text). Not with `positional_parameters`.",
             "propertyNames": {
               "type": "string"
             },
             "type": [
               "object",
+              "null"
+            ]
+          },
+          "positional_parameters": {
+            "description": "The statement's parameters by position: the `?` markers' values, in order, bound as `parameters` are. Not\nwith `parameters`.",
+            "items": {},
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -15210,6 +15241,18 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "How long to wait for a running statement to end, in seconds.",
+            "in": "query",
+            "name": "wait_timeout",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 30,
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -15278,6 +15321,15 @@
             "in": "path",
             "name": "statement",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`; none for the first page.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
             "schema": {
               "type": "string"
             }

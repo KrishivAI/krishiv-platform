@@ -20,7 +20,7 @@ use tempfile::TempDir;
 pub(crate) const NAME: &str = "sbx_test";
 const BOOTSTRAP: &str = "bootstrap-credential";
 const CONTROL: &str = "control-credential";
-const PATIENCE: Duration = Duration::from_secs(30);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 /// The agent starts no program while it holds a descriptor somebody else left open, and a CI runner leaves one. So
 /// this closes all but the first three, then becomes the program of its arguments.
 const ONLY_THREE_DESCRIPTORS: &str = r#"
@@ -63,14 +63,27 @@ pub(crate) fn until<T>(mut what: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+/// What a connection runs over.
+pub(crate) trait Stream: std::io::Read + std::io::Write {}
+
+impl<T: std::io::Read + std::io::Write> Stream for T {}
+
 pub(crate) struct Connection {
-    stream: UnixStream,
+    stream: Box<dyn Stream>,
     read: Vec<u8>,
 }
 
 impl Connection {
+    pub(crate) fn over(stream: impl Stream + 'static) -> Self {
+        Self {
+            stream: Box::new(stream),
+            read: Vec::new(),
+        }
+    }
+
     pub(crate) fn send<F: ChannelFrame>(&mut self, frame: &F) {
         self.stream.write_all(&encode(frame).unwrap()).unwrap();
+        self.stream.flush().unwrap();
     }
 
     /// The next frame; `None` when the agent closed the connection.
@@ -248,19 +261,12 @@ impl Sandbox {
         let socket = self.path("agent.sock");
         let stream = until(|| UnixStream::connect(&socket).ok());
         stream.set_read_timeout(Some(PATIENCE)).unwrap();
-        Connection {
-            stream,
-            read: Vec::new(),
-        }
+        Connection::over(stream)
     }
 
     pub(crate) fn open_control(&self, credential: Credential) -> (Connection, ControlReply) {
         let mut connection = self.connect();
-        let reply = connection.ask(&ControlRequest::Open(Open {
-            version: VERSION,
-            sandbox: NAME.to_owned(),
-            credential,
-        }));
+        let reply = connection.open_control(credential);
         (connection, reply)
     }
 
@@ -283,11 +289,7 @@ impl Sandbox {
     /// An open data connection.
     pub(crate) fn data(&self) -> Connection {
         let mut connection = self.connect();
-        connection.send(&DataRequest::Open(OpenData {
-            version: VERSION,
-            sandbox: NAME.to_owned(),
-        }));
-        let reply = connection.next::<DataReply>().unwrap();
+        let reply = connection.open_data();
         assert!(matches!(reply, DataReply::Opened(_)), "{reply:?}");
         connection
     }
@@ -328,6 +330,22 @@ impl Drop for Sandbox {
 }
 
 impl Connection {
+    pub(crate) fn open_control(&mut self, credential: Credential) -> ControlReply {
+        self.ask(&ControlRequest::Open(Open {
+            version: VERSION,
+            sandbox: NAME.to_owned(),
+            credential,
+        }))
+    }
+
+    pub(crate) fn open_data(&mut self) -> DataReply {
+        self.send(&DataRequest::Open(OpenData {
+            version: VERSION,
+            sandbox: NAME.to_owned(),
+        }));
+        self.next().unwrap()
+    }
+
     pub(crate) fn give_identity(&mut self) {
         let reply = self.ask(&identity(&[("token", "the-first-token")], &[]));
         assert_eq!(reply, ControlReply::Done);
