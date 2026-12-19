@@ -14,6 +14,7 @@
 
 use std::time::Duration;
 
+use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
 use serde_json::Value;
@@ -51,6 +52,8 @@ pub struct Target {
     pub session_id: Uuid,
     /// The engine operation id `platformd` chose.
     pub operation_id: Uuid,
+    /// What the session may do, as the row keeps it: every call of a session names the same.
+    pub mode: SessionMode,
     /// The engine's handle from the submit's answer, when it gave one.
     pub engine_handle: Option<String>,
 }
@@ -256,6 +259,11 @@ pub struct NoAnswer(pub Cause);
 
 /// A member's engine, as the statement routes call it. Every call but `submit` is bounded by its caller.
 pub trait StatementEngine: Send + Sync {
+    /// Whether the member gives `target`'s principal a session that may write, and never by a path
+    /// ([`SessionMode::Write`]), asked without opening one. `false`: its engine does not know such sessions, or was
+    /// started before the platform had a group for them; its statements only read.
+    fn takes_writes<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>>;
+
     /// Opens (or finds) the session `submission.target.session_id` for `submission.target.principal` and submits the
     /// statement under `submission.target.operation_id`.
     fn submit<'a>(

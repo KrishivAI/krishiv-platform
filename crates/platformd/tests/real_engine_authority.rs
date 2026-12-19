@@ -22,8 +22,8 @@ use krishiv_platform_computes::statement_api::{
 };
 use krishiv_platform_engine_client::{CERTIFICATE_NAME, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, ENGINE_ROLE, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust,
-    ProgramCertificate, ROLE_STATEMENTS,
+    Authority, CLIENT_CA_PATH, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust, ProgramCertificate,
+    ROLE_STATEMENTS,
 };
 use platformd::program_engine::tls_source;
 use uuid::Uuid;
@@ -200,6 +200,7 @@ fn submission(server: &Server, text: &str) -> Submission {
             principal: Uuid::new_v4(),
             session_id: Uuid::new_v4(),
             operation_id: Uuid::new_v4(),
+            mode: krishiv_platform_engine_client::SessionMode::Read,
             engine_handle: None,
         },
         text: text.to_owned(),
@@ -214,10 +215,9 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
 {
     let now = SystemTime::now();
     let authority = Authority::create("install-test", now)?;
-    assert_eq!(ENGINE_ROLE, "operator");
     let server = start(&authority, MEMBER, now).await?;
 
-    // The program certificate is the engine's operator and acts for the statement's owner.
+    // The program certificate is a client the engine knows and acts for the statement's owner.
     let program = engine(&authority, &authority.issue_program(ROLE_STATEMENTS, now)?);
     // `assert_true` fails the statement unless it runs as its owner (result pages are not wired over Connect yet).
     let mut s = submission(&server, "");

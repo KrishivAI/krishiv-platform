@@ -372,24 +372,97 @@ fn no_pool_type_or_connection_outside_the_store() -> Result<(), Box<dyn Error>> 
     Ok(())
 }
 
+/// Every way into an engine's session, each with the files that may use it. A session outside this list could be a plain
+/// one, or one that writes for a person whose statements only read: `EngineClient` asks for a mode on every call, so
+/// nothing else may name the engine's service or its act-as headers, and whoever names `SessionMode::Write` decides who writes.
+const ENGINE_SESSIONS: &[(&str, &[&str])] = &[
+    (
+        "EngineClient::connect",
+        &["crates/krishiv-platform-computes/src/statement_api/connect.rs"],
+    ),
+    (
+        "SessionMode::Write",
+        &[
+            // The question to the member, whether it takes such sessions: it carries no statement.
+            "crates/krishiv-platform-computes/src/statement_api/connect.rs",
+            // The decision: the owner may write, and the member takes it.
+            "crates/krishiv-platform-computes/src/statement_api/run.rs",
+            // The groups that go with the mode.
+            "crates/krishiv-platform-computes/src/statement_api/session_mode.rs",
+            // The mode of a stored row.
+            "crates/krishiv-platform-computes/src/statements.rs",
+        ],
+    ),
+    // A mode named without its type would pass the line above.
+    ("SessionMode::{", &[]),
+    ("SessionMode::*", &[]),
+    (
+        "SparkConnectService/",
+        &["crates/krishiv-platform-engine-client/src/client.rs"],
+    ),
+    (
+        "\"x-krishiv-act-as-",
+        &[
+            "crates/krishiv-platform-engine-client/src/client.rs",
+            // The other direction: what a compute sends to the platform's catalog.
+            "crates/platformd/src/act_as.rs",
+        ],
+    ),
+    (
+        "\"x-krishiv-no-paths\"",
+        &["crates/krishiv-platform-engine-client/src/client.rs"],
+    ),
+];
+
+#[test]
+fn engine_sessions_open_in_their_listed_files_only() -> Result<(), Box<dyn Error>> {
+    let mut found = Vec::new();
+    for (relative, library) in library_files()? {
+        // The scripted engine of the tests is the other side of the wire.
+        if relative.ends_with("krishiv-platform-engine-client/src/fake.rs") {
+            continue;
+        }
+        let code: Vec<_> = library
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        for (pattern, _) in ENGINE_SESSIONS {
+            if code.iter().any(|line| line.contains(pattern)) {
+                found.push((*pattern, relative.clone()));
+            }
+        }
+    }
+    let mut listed: Vec<_> = ENGINE_SESSIONS
+        .iter()
+        .flat_map(|(pattern, files)| files.iter().map(|f| (*pattern, (*f).to_owned())))
+        .collect();
+    found.sort();
+    listed.sort();
+    // Equal, not a subset: an entry nobody uses is a hole the next change could fill unseen.
+    assert_eq!(found, listed, "ENGINE_SESSIONS does not match the code");
+    Ok(())
+}
+
 /// The tables of the access decision that have one writer ("One writer"; the permission version), each with the
 /// files that may write it. A new writer fails [`access_tables_have_their_listed_writers_only`] until it is added
-/// here, so it is seen in review. The purge, the spec's other writer of `grants`, adds its line when it is built.
-/// A principal's removal is a team's delete (`identity/src/team.rs`): a grant whose grantee is removed goes with the
-/// principal's rows, and nothing is read before a removal deletes the principal's rows, so it deletes the team's
-/// `grants`, `role_bindings` and `org_grants` rows in its own transaction, no `grant_write`, raises the
+/// here, so it is seen in review. The purge (`access/src/purge.rs`) deletes a purged securable's grants and their
+/// version. A principal's removal is a team's delete (`identity/src/team.rs`): a grant whose grantee is removed
+/// goes with the principal's rows, and nothing is read before a removal deletes the principal's rows, so it deletes
+/// the team's `grants`, `role_bindings` and `org_grants` rows in its own transaction, no `grant_write`, raises the
 /// `grant_versions` row of each object a deleted grant was on (a share dialog's `If-Match` read before goes stale)
 /// and every workspace's version through `principal_state::announce`. Both run `principal_state::GRANTS_DELETE`,
 /// the one statement that deletes the `grants` a principal holds and raises those versions. A service principal's
 /// delete refuses while it holds any grant or binding in a workspace that is not deleted. It deletes the
 /// `org_grants` whose object it is (`MANAGE` on the service principal, as a team's delete does for the team): a
-/// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it
-/// deletes too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
+/// grant on a removed object goes with it. What it holds in a deleted workspace, which no route reaches, it deletes
+/// too: the `grants` through `GRANTS_DELETE` and the `role_bindings` itself.
 const ACCESS_WRITERS: &[(&str, &[&str])] = &[
-    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version.
+    // `grant_write`, run in the caller's transaction, is the one writer of a grant and of its object's version;
+    // `purge_grants` deletes both with a purged securable's row.
     (
         "grants",
         &[
+            "crates/krishiv-platform-access/src/purge.rs",
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
         ],
@@ -397,6 +470,7 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
     (
         "grant_versions",
         &[
+            "crates/krishiv-platform-access/src/purge.rs",
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
         ],

@@ -29,10 +29,13 @@ use krishiv_platform_computes::statement_api::{
     Submitted, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
-    MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, RESUBMIT_WINDOW, RESULT_LIFE, ROW_TOO_LARGE, Sqlstate,
+    self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
+    ROW_TOO_LARGE, Sqlstate, Submitting,
 };
+use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_testkit::{ManualClock, TestDb};
+use krishiv_platform_types::clock::Clock as _;
 use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -61,6 +64,15 @@ struct Script {
     hold_first: Option<Arc<tokio::sync::Notify>>,
     /// Every submit gets no answer.
     silent_submits: bool,
+    /// Whether the member takes sessions that may write; the first `silent_modes` calls get no answer.
+    takes_writes: bool,
+    silent_modes: u32,
+    /// How often it was asked.
+    modes_asked: u32,
+    /// The question tells the first that it was asked, then waits for the second before it answers.
+    hold_mode: Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+    /// The targets whose progress was asked.
+    followed: Vec<Target>,
     submitted: Vec<Submission>,
     cancelled: Vec<Target>,
     released: Vec<Target>,
@@ -81,6 +93,25 @@ impl Engine {
 }
 
 impl StatementEngine for Engine {
+    fn takes_writes<'a>(&'a self, _target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
+        Box::pin(async move {
+            let (answer, hold) = {
+                let mut script = self.script();
+                script.modes_asked += 1;
+                if script.silent_modes > 0 {
+                    script.silent_modes -= 1;
+                    return Err(NoAnswer("no answer".into()));
+                }
+                (script.takes_writes, script.hold_mode.clone())
+            };
+            if let Some((asked, answers)) = hold {
+                asked.notify_one();
+                answers.notified().await;
+            }
+            Ok(answer)
+        })
+    }
+
     fn submit<'a>(&'a self, s: &'a Submission) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async move {
             let (answer, hold) = {
@@ -108,11 +139,13 @@ impl StatementEngine for Engine {
 
     fn progress<'a>(
         &'a self,
-        _target: &'a Target,
+        target: &'a Target,
         _wait: Duration,
     ) -> BoxFuture<'a, Result<Progress, NoAnswer>> {
         Box::pin(async move {
-            self.script()
+            let mut script = self.script();
+            script.followed.push(target.clone());
+            script
                 .progress
                 .clone()
                 .ok_or_else(|| NoAnswer("down".into()))
@@ -212,7 +245,7 @@ impl StatementAccess for Access {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .get(&compute_id)
                 .cloned()
-                .unwrap_or(RunDecision::Allowed))
+                .unwrap_or(RunDecision::Allowed { may_write: false }))
         })
     }
 
@@ -640,6 +673,153 @@ async fn run_submits_to_the_serving_member_and_follows_to_the_end() -> TestResul
     assert_eq!(
         (state.as_str(), member, class),
         ("succeeded", Some(member_id), None)
+    );
+    Ok(())
+}
+
+/// The session may write only for a caller whose statements may, on a member that takes such sessions; every other
+/// statement reads, and a caller who may not write is never asked about. A member that gives no answer is asked again
+/// before anything is recorded or sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_writes_only_where_its_caller_and_its_member_allow_it() -> TestResult {
+    for (n, (may_write, takes_writes, silent, mode, asked)) in [
+        (true, true, 0, SessionMode::Write, 1),
+        (true, true, 2, SessionMode::Write, 3),
+        (true, false, 0, SessionMode::Read, 1),
+        (false, true, 0, SessionMode::Read, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = World::new(&format!("stmtmode{n}")).await?;
+        serving(&w).await?;
+        w.access
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(w.key.compute_id, RunDecision::Allowed { may_write });
+        {
+            let mut script = w.engine.script();
+            script.progress = Some(Progress::Succeeded { row_count: None });
+            script.takes_writes = takes_writes;
+            script.silent_modes = silent;
+        }
+        let (status, body) = w
+            .run(
+                json!({"text": "INSERT INTO t VALUES (1)", "compute": "ETL", "wait_timeout": SETTLE_WAIT}),
+                None,
+            )
+            .await?;
+        assert_eq!(
+            (status, &body["state"]),
+            (StatusCode::OK, &json!("succeeded")),
+            "{n}: {body}"
+        );
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!((modes, script.modes_asked), (vec![mode], asked), "{n}");
+    }
+    Ok(())
+}
+
+/// A write whose first answer was lost may have landed, also when the engine does not know it: a repeat with its key
+/// never sends it again, and an unknown one stays open, because the first send may still be on its way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeated_write_is_followed_and_never_sent_again() -> TestResult {
+    let w = World::new("stmtwriteonce").await?;
+    serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.takes_writes = true;
+        script.silent_submits = true;
+        script.progress = Some(Progress::Unknown);
+    }
+    let insert = || select("INSERT INTO t VALUES (1)");
+    let (_, body) = w.run(insert(), Some("k")).await?;
+    let id = id_of(&body)?;
+    w.tasks_ended().await?;
+    assert_eq!(w.engine.script().submitted.len(), 1);
+
+    w.engine.script().silent_submits = false;
+    let (_, body) = w.run(insert(), Some("k")).await?;
+    assert_eq!(id_of(&body)?, id);
+    w.tasks_ended().await?;
+    assert_eq!(
+        w.stored(&id).await?.0,
+        "pending",
+        "it may still be on its way"
+    );
+    assert_eq!(w.engine.script().submitted.len(), 1, "not sent again");
+
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: None });
+    w.run(insert(), Some("k")).await?;
+    w.tasks_ended().await?;
+    assert_eq!(w.stored(&id).await?.0, "succeeded");
+    let script = w.engine.script();
+    assert_eq!(script.submitted.len(), 1, "not sent again");
+    assert!(script.followed.iter().all(|t| t.mode == SessionMode::Write));
+    Ok(())
+}
+
+/// A repeat on another member recorded the row first: the submit sends nothing and follows the operation there, in
+/// the mode the row has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_submit_follows_a_row_that_another_member_took_first() -> TestResult {
+    let w = World::new("stmtmodeother").await?;
+    let first = serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    let (asked, answers) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    {
+        let mut script = w.engine.script();
+        script.progress = Some(Progress::Running);
+        script.takes_writes = true;
+        script.hold_mode = Some((Arc::clone(&asked), Arc::clone(&answers)));
+    }
+    let (_, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+    let id = id_of(&body)?;
+    tokio::time::timeout(Duration::from_secs(5), asked.notified()).await?;
+    let other = member(&w, "running").await?;
+    let owner = Owner {
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        principal: w.principal,
+    };
+    let recorded = statements::submitting(
+        &w.db.store,
+        &owner,
+        id.parse::<StatementId>()?.as_uuid(),
+        other,
+        SessionMode::Read,
+        w.clock.now(),
+    )
+    .await?;
+    assert_eq!(recorded, Submitting::Recorded);
+    answers.notify_one();
+
+    w.state_until(&id, |b| b["state"] == "running").await?;
+    w.tasks_ended().await?;
+    let (_, member_id, ..) = w.stored(&id).await?;
+    assert_eq!(member_id, Some(other), "never moved to {first}");
+    let script = w.engine.script();
+    assert!(script.submitted.is_empty(), "its text was sent to nobody");
+    assert!(
+        !script.followed.is_empty()
+            && script
+                .followed
+                .iter()
+                .all(|t| (t.member_id, t.mode) == (other, SessionMode::Read))
     );
     Ok(())
 }

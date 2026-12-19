@@ -1508,6 +1508,15 @@ async fn readyz_is_503_while_the_public_listener_drains() -> TestResult {
     let (ops, public) = (running.ops, running.public);
     assert_eq!(readyz_until(ops, |s| s == Some(200)).await, Some(200));
 
+    // The purge of the trash is one of the process's own works.
+    let mut tx = db.store.cross_organization().await?;
+    let purge: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM queue_tasks WHERE name = 'catalog.trash_purge'")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    assert_eq!(purge, 1);
+
     // A request half sent: its connection is open and has been read from when shutdown begins. At graceful
     // shutdown hyper closes a connection on which nothing was read yet (`Dispatcher::disable_keep_alive`,
     // `has_initial_read_write_state`) and drains one mid-request. axum spawns a connection's task at accept, in
@@ -2312,6 +2321,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         operation_id: &operation,
         user_id: &user,
         groups: STATEMENT_GROUPS,
+        mode: krishiv_platform_engine_client::SessionMode::Read,
     };
     let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
     let mut responses = 0;
