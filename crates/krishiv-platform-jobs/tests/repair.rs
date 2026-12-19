@@ -409,6 +409,14 @@ async fn a_repair_waits_for_the_old_session_or_for_a_person_to_accept_it() -> Te
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
 
     repaired(&db, w, json!({"accept_unfinished": true})).await?;
+    let mut conn = db.connect_admin().await?;
+    let accepted: Vec<String> = sqlx::query_scalar(
+        "SELECT details ->> 'accept_unfinished' FROM audit_records \
+         WHERE action = 'run.repair' AND outcome = 'allowed' AND principal_id IS NOT NULL",
+    )
+    .fetch_all(&mut conn)
+    .await?;
+    assert_eq!(accepted, ["true"]);
     let waived = "SELECT task_key || ' ' || repair_pass FROM task_attempts WHERE close_waived_at IS NOT NULL";
     assert_eq!(texts(&db, w, waived).await?, ["a 0"]);
     // Still owed: the Sweeper goes on closing it.

@@ -164,7 +164,14 @@ impl Jobs {
             let answer = self
                 .repair_in(attempt.tx(), &by.caller, ws, (run, id.as_uuid()), &body)
                 .await?;
-            by.run(attempt.tx(), &REPAIR_RUN, id.as_uuid(), &[]).await?;
+            // Who accepted that an earlier statement may still finish stays on record.
+            let details: &[(&str, &str)] = if body.accept_unfinished {
+                &[("accept_unfinished", "true")]
+            } else {
+                &[]
+            };
+            by.run(attempt.tx(), &REPAIR_RUN, id.as_uuid(), details)
+                .await?;
             idempotency::store_answer(attempt.tx(), reservation.as_ref(), &answer).await?;
             Ok(answer)
         }
@@ -221,9 +228,12 @@ impl Jobs {
             ));
         };
         let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE}"
+            "SELECT count(*) FROM runs \
+             WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 AND state IN {ACTIVE}"
         )))
         .bind(job)
+        .bind(caller.org_id)
+        .bind(ws)
         .fetch_one(&mut **tx)
         .await
         .map_err(sql_error)?;
@@ -256,7 +266,7 @@ impl Jobs {
                     "Leave `tasks` out to repair every task that did not succeed.",
                 )
             })?;
-        settle_open_sessions(tx, id, body.accept_unfinished).await?;
+        settle_open_sessions(tx, &holder(caller, ws), id, body.accept_unfinished).await?;
         let run = Self::find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just repaired is not found"))?;
@@ -270,14 +280,22 @@ impl Jobs {
 
 /// The sessions of the run `id`, just opened again, that are not confirmed closed and belong to a task of the new pass:
 /// refused, or given up when the person accepted that their statements may still finish. The Sweeper closes them still.
-async fn settle_open_sessions(tx: &mut TenantTx, id: Uuid, accepted: bool) -> Result<(), ApiError> {
-    let open = "a.run_id = r.id AND r.id = $1 AND a.repair_pass < r.repair_pass AND a.task_key = ANY(r.repair_set) \
+async fn settle_open_sessions(
+    tx: &mut TenantTx,
+    holder: &Holder,
+    id: Uuid,
+    accepted: bool,
+) -> Result<(), ApiError> {
+    let open = "r.org_id = $2 AND r.workspace_id = $3 AND r.id = $1 \
+                AND a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id AND a.repair_pass < r.repair_pass AND a.task_key = ANY(r.repair_set) \
                 AND a.engine_session_id IS NOT NULL AND a.session_closed_at IS NULL AND a.close_waived_at IS NULL";
     if accepted {
         sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE task_attempts a SET close_waived_at = now() FROM runs r WHERE {open}"
         )))
         .bind(id)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
@@ -287,13 +305,15 @@ async fn settle_open_sessions(tx: &mut TenantTx, id: Uuid, accepted: bool) -> Re
         "SELECT EXISTS (SELECT 1 FROM task_attempts a, runs r WHERE {open})"
     )))
     .bind(id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)?;
     if waits {
         return Err(ApiError::new(
             ErrorCode::NotReady,
-            "A statement of this run's last attempt may still be running.",
+            "A statement of an earlier attempt of this run may still be running.",
         )
         .with_class(KRISHIV_JOB_SESSION_OPEN, None)
         .with_hint(
@@ -315,13 +335,17 @@ async fn source(
     // Every run that ran has attempts in pass 0, of the version it started with.
     let row = sqlx::query(
         "SELECT r.run_as_principal, coalesce(r.first_run_as, r.run_as_principal) AS first_run_as, r.parameters, \
-                (SELECT a.job_version_id FROM task_attempts a WHERE a.run_id = r.id AND a.repair_pass = 0 LIMIT 1) \
+                (SELECT a.job_version_id FROM task_attempts a WHERE a.org_id = r.org_id AND a.workspace_id = r.workspace_id \
+                        AND a.run_id = r.id AND a.repair_pass = 0 LIMIT 1) \
                     AS first_version, \
-                EXISTS (SELECT 1 FROM task_attempts a WHERE a.run_id = r.id AND a.engine_session_id IS NOT NULL \
-                                                        AND a.session_closed_at IS NULL) AS stopping \
-         FROM runs r WHERE r.id = $1",
+                EXISTS (SELECT 1 FROM task_attempts a WHERE a.org_id = r.org_id AND a.workspace_id = r.workspace_id \
+                        AND a.run_id = r.id AND a.engine_session_id IS NOT NULL AND a.session_closed_at IS NULL) \
+                    AS stopping \
+         FROM runs r WHERE r.org_id = $2 AND r.workspace_id = $3 AND r.id = $1",
     )
     .bind(id)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
     .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)?;

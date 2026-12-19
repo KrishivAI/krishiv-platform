@@ -44,8 +44,12 @@ Restarting the platform also breaks the connection, so the SQL statements it is 
 
 Look at the target table first. Then repair the run if the statement has to run again. A repair is refused with
 `KRISHIV_JOB_SESSION_OPEN` while the engine has not confirmed that the old session is closed. Try again after a minute. If
-the refusal stays, set `accept_unfinished` in the repair request: you then accept that the old statement was not confirmed
-to have stopped.
+the refusal stays, set `accept_unfinished` in the repair request. The old statement is then not confirmed to have stopped:
+**its write can still be committed, next to the write of the repaired task.** The audit record of the repair says who
+accepted this.
+
+If the job's principal changed since the run, a repair as the new principal is refused until the old session is closed,
+also with `accept_unfinished`. Repair the run with `version: original`, or start a new run.
 
 The platform's catalog refuses a commit that arrives after its attempt ended, as long as the same principal runs nothing
 else on that engine. While a repaired task runs there as the same principal, the catalog cannot tell the two apart. That
